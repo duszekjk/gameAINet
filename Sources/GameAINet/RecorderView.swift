@@ -125,7 +125,9 @@ struct RecorderView: View {
 
             Section {
                 HStack {
-                    if recorder.isRecording {
+                    if recorder.isWaiting {
+                        Button("Cancel waiting") { recorder.cancelWaiting() }
+                    } else if recorder.isRecording {
                         Button("Stop recording") { Task { await recorder.stop() } }
                             .keyboardShortcut(".", modifiers: [.command])
                     } else {
@@ -168,7 +170,9 @@ struct RecorderView: View {
             guard hotkey == nil else { return }
             let handler = GlobalHotkey { [recorder] in
                 Task { @MainActor in
-                    if recorder.isRecording {
+                    if recorder.isWaiting {
+                        recorder.cancelWaiting()
+                    } else if recorder.isRecording {
                         await recorder.stop()
                     } else {
                         saveCurrentProject()

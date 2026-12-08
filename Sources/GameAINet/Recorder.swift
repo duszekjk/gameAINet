@@ -23,6 +23,8 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     @Published var selectedTargetID = ""
     @Published var selectedSourceDimensions = ""
     @Published var isRecording = false
+    @Published var isWaiting = false
+    private var startGeneration = 0
     @Published var status = "Ready"
     @Published var errorText: String?
     @Published var lastSessionURL: URL?
@@ -67,14 +69,40 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         }
     }
 
+    func cancelWaiting() {
+        guard isWaiting else { return }
+        startGeneration += 1
+        isWaiting = false
+        status = "Ready"
+    }
+
     func start(destination: URL) async {
-        guard !isRecording else { return }
+        guard !isRecording && !isWaiting else { return }
+        startGeneration += 1
+        let generation = startGeneration
         errorText = nil
         status = "Preparing…"
         do {
             let config = configuration
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let selectedID = selectedTargetID
+            var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            if config.area == .window {
+                isWaiting = true
+                while generation == startGeneration {
+                    if let window = content.windows.first(where: { "window:\($0.windowID)" == selectedID }),
+                       window.frame.width > 600 && window.frame.height > 600 {
+                        break
+                    }
+                    status = "Waiting for game window (>600×600 pt)…"
+                    try await Task.sleep(nanoseconds: 2_000_000_000)
+                    guard generation == startGeneration else { return }
+                    content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+                }
+                guard generation == startGeneration else { return }
+                isWaiting = false
+                status = "Preparing…"
+            }
+            guard generation == startGeneration else { return }
             let target: CaptureTarget?
             if config.area == .window {
                 target = content.windows.first(where: { "window:\($0.windowID)" == selectedID }).map {
@@ -102,7 +130,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 guard let window = content.windows.first(where: { $0.windowID == id }) else {
                     throw RecorderError.configuration("Window disappeared.")
                 }
-                guard window.frame.width >= 320 && window.frame.height >= 240 else {
+                guard window.frame.width > 600 && window.frame.height > 600 else {
                     throw RecorderError.configuration("Selected window is only \(Int(window.frame.width))×\(Int(window.frame.height)) points. This appears to be a small auxiliary window, not the game. Choose the main game window (look for approximately 1024×768) and try again.")
                 }
                 filter = SCContentFilter(desktopIndependentWindow: window)
@@ -201,6 +229,8 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             self.isRecording = true
             self.status = "Recording…"
         } catch {
+            guard generation == startGeneration else { return }
+            isWaiting = false
             status = "Ready"
             errorText = error.localizedDescription
         }
