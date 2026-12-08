@@ -29,7 +29,7 @@ final class GlobalHotkey {
                 guard result == noErr,
                       identifier.signature == GlobalHotkey.signature,
                       identifier.id == GlobalHotkey.identifier else {
-                    return eventNotHandledErr
+                    return OSStatus(eventNotHandledErr)
                 }
                 let hotkey = Unmanaged<GlobalHotkey>.fromOpaque(userData).takeUnretainedValue()
                 hotkey.action()
