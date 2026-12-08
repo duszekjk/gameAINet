@@ -6,6 +6,9 @@ struct RecorderView: View {
     @State private var destination: URL = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("GameAINet", isDirectory: true)
 
+    @State private var customWidthText = "960"
+    @State private var customHeightText = "540"
+
     var body: some View {
         Form {
             Section("Capture source") {
@@ -37,13 +40,27 @@ struct RecorderView: View {
                 }
                 if recorder.configuration.outputSize == .custom {
                     HStack {
-                        TextField("Width", value: $recorder.configuration.customWidth, format: .number)
+                        Text("Width")
+                        TextField("Width", text: $customWidthText)
+                            .frame(width: 95)
+                            .onChange(of: customWidthText) { newValue in
+                                if let value = Int(newValue), value > 0 { recorder.configuration.customWidth = value }
+                            }
                         Text("×")
-                        TextField("Height", value: $recorder.configuration.customHeight, format: .number)
+                        Text("Height")
+                        TextField("Height", text: $customHeightText)
+                            .frame(width: 95)
+                            .onChange(of: customHeightText) { newValue in
+                                if let value = Int(newValue), value > 0 { recorder.configuration.customHeight = value }
+                            }
+                        Spacer()
                     }
                 }
-                Stepper("Frames per second: \(recorder.configuration.framesPerSecond)",
-                        value: $recorder.configuration.framesPerSecond, in: 1...20)
+                Picker("Frames per second", selection: $recorder.configuration.framesPerSecond) {
+                    ForEach(RecorderConfiguration.frameRateOptions, id: \.self) { rate in
+                        Text(rate.formatted(.number.precision(.fractionLength(0...1))) + " FPS").tag(rate)
+                    }
+                }
                 Picker("Image format", selection: $recorder.configuration.imageEncoding) {
                     ForEach(ImageEncoding.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -105,6 +122,9 @@ struct RecorderView: View {
         .padding(12)
         .disabled(recorder.isRecording && recorder.status == "Stopping…")
         .task { await recorder.refreshTargets() }
+        .onChange(of: recorder.configuration.area) { _ in
+            Task { await recorder.refreshTargets() }
+        }
     }
 
     private func chooseDestination() {

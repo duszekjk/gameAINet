@@ -116,7 +116,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             let streamConfig = SCStreamConfiguration()
             streamConfig.width = max(1, Int(rect.width))
             streamConfig.height = max(1, Int(rect.height))
-            streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, config.framesPerSecond)))
+            streamConfig.minimumFrameInterval = CMTime(seconds: 1.0 / config.framesPerSecond, preferredTimescale: 60_000)
             streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
             streamConfig.queueDepth = 3
             streamConfig.showsCursor = false
@@ -224,7 +224,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     private func saveFrame(_ buffer: CVPixelBuffer) {
         guard isRecording, let frameDirectory, let frames else { return }
         let timestamp = ProcessInfo.processInfo.systemUptime
-        guard timestamp - lastFrameTime >= 1.0 / Double(max(1, activeConfiguration.framesPerSecond)) * 0.9 else { return }
+        guard timestamp - lastFrameTime >= 1.0 / activeConfiguration.framesPerSecond * 0.9 else { return }
         lastFrameTime = timestamp
         let image = CIImage(cvPixelBuffer: buffer)
         let size = activeConfiguration.outputDimensions(for: image.extent.size)

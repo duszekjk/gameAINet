@@ -25,12 +25,14 @@ enum ImageEncoding: String, CaseIterable, Identifiable, Codable {
 }
 
 struct RecorderConfiguration: Codable {
+    static let frameRateOptions: [Double] = [0.1, 0.5, 1, 2, 3, 4, 5, 10, 15, 24, 30, 60, 120]
+
     var area: CaptureArea = .display
     var centerFraction: Double = 0.5
     var outputSize: OutputSize = .half
     var customWidth: Int = 960
     var customHeight: Int = 540
-    var framesPerSecond: Int = 5
+    var framesPerSecond: Double = 5
     var imageEncoding: ImageEncoding = .jpeg
     var jpegQuality: Double = 0.85
     var captureKeyboard: Bool = true
