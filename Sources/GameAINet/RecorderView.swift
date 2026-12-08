@@ -33,6 +33,11 @@ struct RecorderView: View {
                 Picker("Source", selection: $recorder.selectedTargetID) {
                     ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
                 }
+                if let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) {
+                    Text("Selected source: " + target.name)
+                        .font(.caption).foregroundStyle(.secondary)
+                        .textSelection(.enabled)
+                }
                 HStack {
                     Button("Refresh sources") { Task { await recorder.refreshTargets() } }
                     Spacer()

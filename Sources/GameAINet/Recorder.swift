@@ -21,6 +21,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     @Published var configuration = RecorderConfiguration()
     @Published var availableTargets: [CaptureTarget] = []
     @Published var selectedTargetID = ""
+    @Published var selectedSourceDimensions = ""
     @Published var isRecording = false
     @Published var status = "Ready"
     @Published var errorText: String?
@@ -51,12 +52,14 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             let displays = content.displays.map { CaptureTarget(kind: .display($0.displayID),
                 name: "Display \($0.displayID) — \($0.width)×\($0.height)") }
             let windows = content.windows.filter { $0.frame.width > 100 && $0.frame.height > 100 }
+                .sorted { $0.frame.width * $0.frame.height > $1.frame.width * $1.frame.height }
                 .map { CaptureTarget(kind: .window($0.windowID),
-                    name: "\($0.owningApplication?.applicationName ?? "App") — \($0.title ?? "Window")") }
+                    name: "\($0.owningApplication?.applicationName ?? "App") — \($0.title ?? "Window") [\(Int($0.frame.width))×\(Int($0.frame.height)) pt]") }
             availableTargets = configuration.area == .window ? windows : displays
             if !availableTargets.contains(where: { $0.id == selectedTargetID }) {
                 selectedTargetID = availableTargets.first?.id ?? ""
             }
+            selectedSourceDimensions = availableTargets.first(where: { $0.id == selectedTargetID })?.name ?? ""
             errorText = nil
         } catch {
             errorText = "Screen Recording permission required: \(error.localizedDescription)"
@@ -98,6 +101,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             case .window(let id):
                 guard let window = content.windows.first(where: { $0.windowID == id }) else {
                     throw RecorderError.configuration("Window disappeared.")
+                }
+                guard window.frame.width >= 320 && window.frame.height >= 240 else {
+                    throw RecorderError.configuration("Selected window is only \(Int(window.frame.width))×\(Int(window.frame.height)) points. This appears to be a small auxiliary window, not the game. Choose the main game window (look for approximately 1024×768) and try again.")
                 }
                 filter = SCContentFilter(desktopIndependentWindow: window)
                 // SCWindow.frame is measured in points; request Retina pixels before resizing.
@@ -145,6 +151,8 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 "started_at_utc": ISO8601DateFormatter().string(from: Date()),
                 "clock": "process_system_uptime",
                 "capture_target": target.name,
+                "capture_requested_width": width,
+                "capture_requested_height": height,
                 "capture_area": config.area.rawValue,
                 "source_rect": ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height],
                 "output_width": Int(output.width),
