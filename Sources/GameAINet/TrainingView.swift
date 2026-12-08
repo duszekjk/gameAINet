@@ -50,6 +50,7 @@ struct TrainingView: View {
                     Picker("Batch size", selection: $trainer.batchSize) {
                         ForEach([1,2,4,8,16,32], id: \.self) { Text(String($0)).tag($0) }
                     }
+                    Stepper("Frames per recurrent sequence: \(trainer.sequenceLength)", value: $trainer.sequenceLength, in: 2...32)
                     HStack {
                         Text("Learning rate")
                         TextField("Learning rate", value: $trainer.learningRate, format: .number)

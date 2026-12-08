@@ -18,7 +18,8 @@ final class TrainingController: ObservableObject {
     @Published var backbone = "mobilenet"
     @Published var mouseMode = "auto"
     @Published var epochs = 20
-    @Published var batchSize = 8
+    @Published var batchSize = 2
+    @Published var sequenceLength = 8
     @Published var learningRate = 0.0001
     @Published var running = false
     @Published var status = "Ready"
@@ -49,7 +50,7 @@ final class TrainingController: ObservableObject {
                              "--dataset", dataset, "--output", output,
                              "--backbone", backbone, "--mouse", mouseMode,
                              "--epochs", String(epochs), "--batch", String(batchSize),
-                             "--lr", String(learningRate)]
+                             "--lr", String(learningRate), "--sequence", String(sequenceLength)]
         process.standardOutput = pipe
         process.standardError = pipe
         self.process = process
