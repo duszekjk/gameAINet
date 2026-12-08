@@ -67,6 +67,7 @@ class Sessions(Dataset):
         ki = bisect_right(keyboard_times,t)
         mi = bisect_right(mouse_times,t)
         history = keyboard[max(0,ki-20):ki]
+        current_mouse = mouse[mi-1] if mi else {}
         history_vector = np.zeros((20,4),dtype=np.float32)
         for i,e in enumerate(history):
             history_vector[i] = [self.vocab.get(("k" if e["type"].startswith("key") else "b")+str(int(num(e,"keycode" if e["type"].startswith("key") else "button"))),1)/max(1,len(self.vocab)),
@@ -98,7 +99,7 @@ class Sessions(Dataset):
             mt[j]=[min(10.,max(0.,num(e,"t")-previous_time)),num(e,prefix+"_dx"),num(e,prefix+"_dy")]
             previous_time=num(e,"t"); mmask[j]=1
         return (image(previous),image(current),torch.from_numpy(history_vector.flatten()),
-                torch.from_numpy(held),torch.tensor([num(current,"width")/4096,num(current,"height")/4096],dtype=torch.float32),
+                torch.from_numpy(held),torch.tensor([num(current_mouse,"normalized_x",0.5),num(current_mouse,"normalized_y",0.5)],dtype=torch.float32),
                 torch.from_numpy(kt),torch.from_numpy(kid),torch.from_numpy(kup),torch.from_numpy(kd),torch.from_numpy(kmask),
                 torch.from_numpy(mt),torch.from_numpy(mmask))
 
