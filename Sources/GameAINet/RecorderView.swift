@@ -6,8 +6,6 @@ struct RecorderView: View {
     @State private var destination: URL = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("GameAINet", isDirectory: true)
 
-    @State private var customWidthText = "960"
-    @State private var customHeightText = "540"
 
     var body: some View {
         Form {
@@ -39,29 +37,17 @@ struct RecorderView: View {
                     ForEach(OutputSize.allCases) { Text($0.rawValue).tag($0) }
                 }
                 if recorder.configuration.outputSize == .custom {
-                    HStack(spacing: 10) {
-                        Text("Width")
-                        TextField("", text: $customWidthText)
-                            .textFieldStyle(.roundedBorder)
-                            .labelsHidden()
-                            .frame(width: 100)
-                            .onChange(of: customWidthText) { newValue in
-                                if let value = Int(newValue), value > 0 {
-                                    recorder.configuration.customWidth = value
-                                }
+                    Picker("Preset resolution", selection: $recorder.configuration.resolutionPreset) {
+                        Section("AI training") {
+                            ForEach(ResolutionPreset.ai) { preset in
+                                Text("AI · " + preset.rawValue).tag(preset)
                             }
-                        Text("×")
-                        Text("Height")
-                        TextField("", text: $customHeightText)
-                            .textFieldStyle(.roundedBorder)
-                            .labelsHidden()
-                            .frame(width: 100)
-                            .onChange(of: customHeightText) { newValue in
-                                if let value = Int(newValue), value > 0 {
-                                    recorder.configuration.customHeight = value
-                                }
+                        }
+                        Section("Games") {
+                            ForEach(ResolutionPreset.games) { preset in
+                                Text("Game · " + preset.rawValue).tag(preset)
                             }
-                        Spacer()
+                        }
                     }
                 }
                 Picker("Frames per second", selection: $recorder.configuration.framesPerSecond) {
