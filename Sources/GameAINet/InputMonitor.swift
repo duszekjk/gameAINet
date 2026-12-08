@@ -65,6 +65,12 @@ final class InputMonitor {
     }
 
     private func process(type: CGEventType, event: CGEvent) {
+        // The global recording shortcut is a control signal, not a training action.
+        if (type == .keyDown || type == .keyUp),
+           event.getIntegerValueField(.keyboardEventKeycode) == 111,
+           event.flags.contains([.maskControl, .maskAlternate, .maskCommand]) {
+            return
+        }
         let time = ProcessInfo.processInfo.systemUptime
         let location = event.location
         var item: [String: JSONValue] = [

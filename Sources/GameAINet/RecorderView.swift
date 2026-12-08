@@ -7,6 +7,9 @@ struct RecorderView: View {
         .appendingPathComponent("GameAINet", isDirectory: true)
 
 
+    @State private var hotkey: GlobalHotkey?
+    @State private var hotkeyError: String?
+
     var body: some View {
         Form {
             Section("Capture source") {
@@ -76,6 +79,19 @@ struct RecorderView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
+            Section("Global recording shortcut") {
+                HStack {
+                    Text("Toggle recording")
+                    Spacer()
+                    Text("⌃⌥⌘F12").fontWeight(.semibold)
+                }
+                Text("Works while a game is focused. Use the same shortcut to stop. The shortcut is reserved for recording control.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if let hotkeyError {
+                    Text(hotkeyError).foregroundStyle(.red)
+                }
+            }
+
             Section("Recording location") {
                 HStack {
                     Text(destination.path).lineLimit(1).truncationMode(.middle)
@@ -116,6 +132,28 @@ struct RecorderView: View {
         .padding(12)
         .disabled(recorder.isRecording && recorder.status == "Stopping…")
         .task { await recorder.refreshTargets() }
+        .onAppear {
+            guard hotkey == nil else { return }
+            let handler = GlobalHotkey { [recorder] in
+                Task { @MainActor in
+                    if recorder.isRecording {
+                        await recorder.stop()
+                    } else {
+                        await recorder.start(destination: destination)
+                    }
+                }
+            }
+            do {
+                try handler.start()
+                hotkey = handler
+            } catch {
+                hotkeyError = error.localizedDescription
+            }
+        }
+        .onDisappear {
+            hotkey?.stop()
+            hotkey = nil
+        }
         .onChange(of: recorder.configuration.area) { _ in
             Task { await recorder.refreshTargets() }
         }
