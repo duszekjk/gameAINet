@@ -3,6 +3,9 @@ import CoreGraphics
 import Foundation
 
 final class InputMonitor {
+    private let stateLock = NSLock()
+    private var heldKeys = Set<Int>()
+    private var heldButtons = Set<Int>()
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var runLoop: CFRunLoop?
@@ -58,6 +61,12 @@ final class InputMonitor {
         CGEvent.tapEnable(tap: tap, enable: true)
     }
 
+    func heldState() -> (keys: [Int], buttons: [Int]) {
+        stateLock.lock()
+        defer { stateLock.unlock() }
+        return (heldKeys.sorted(), heldButtons.sorted())
+    }
+
     func stop() {
         if let source, let runLoop { CFRunLoopRemoveSource(runLoop, source, .commonModes) }
         if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
@@ -72,6 +81,17 @@ final class InputMonitor {
            event.getIntegerValueField(.keyboardEventKeycode) == 10 {
             return
         }
+        stateLock.lock()
+        let key = Int(event.getIntegerValueField(.keyboardEventKeycode))
+        let button = Int(event.getIntegerValueField(.mouseEventButtonNumber))
+        switch type {
+        case .keyDown: heldKeys.insert(key)
+        case .keyUp: heldKeys.remove(key)
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown: heldButtons.insert(button)
+        case .leftMouseUp, .rightMouseUp, .otherMouseUp: heldButtons.remove(button)
+        default: break
+        }
+        stateLock.unlock()
         let time = ProcessInfo.processInfo.systemUptime
         let location = event.location
         var item: [String: JSONValue] = [

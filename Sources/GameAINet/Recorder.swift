@@ -213,6 +213,8 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         frames = nil
         stream = nil
         frameDirectory = nil
+        metrics.finish()
+        statistics = metrics.snapshot()
         isRecording = false
         status = "Stopped — \(frameIndex) frames"
     }
@@ -227,20 +229,41 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, sampleBuffer.isValid,
               let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[String: Any]]
+        var contentRect: CGRect?
+        if let info = attachments?.first,
+           let rect = info[SCStreamFrameInfo.contentRect.rawValue] as? CGRect {
+            contentRect = rect
+        } else if let info = attachments?.first,
+                  let rect = info[SCStreamFrameInfo.contentRect.rawValue] as? NSValue {
+            contentRect = rect.rectValue
+        }
         Task { @MainActor in
-            self.saveFrame(buffer)
+            self.saveFrame(buffer, contentRect: contentRect)
         }
     }
 
-    private func saveFrame(_ buffer: CVPixelBuffer) {
+    private func saveFrame(_ buffer: CVPixelBuffer, contentRect: CGRect?) {
         guard isRecording, let frameDirectory, let frames else { return }
         let timestamp = ProcessInfo.processInfo.systemUptime
         guard timestamp - lastFrameTime >= 1.0 / activeConfiguration.framesPerSecond * 0.9 else { return }
         lastFrameTime = timestamp
         let image = CIImage(cvPixelBuffer: buffer)
-        let size = activeConfiguration.outputDimensions(for: image.extent.size)
-        let scaled = image.transformed(by: CGAffineTransform(scaleX: size.width / image.extent.width,
-                                                              y: size.height / image.extent.height))
+        // Crop ScreenCaptureKit padding before independently scaling each axis.
+        var content = image
+        if let rect = contentRect, rect.width > 0, rect.height > 0 {
+            let bounds = image.extent
+            let candidate = CGRect(x: rect.minX, y: bounds.height - rect.maxY,
+                                   width: rect.width, height: rect.height).intersection(bounds)
+            if candidate.width > 0 && candidate.height > 0 {
+                content = image.cropped(to: candidate)
+            }
+        }
+        let size = activeConfiguration.outputDimensions(for: content.extent.size)
+        let scaled = content.transformed(by: CGAffineTransform(translationX: -content.extent.minX, y: -content.extent.minY))
+            .transformed(by: CGAffineTransform(scaleX: size.width / content.extent.width,
+                                               y: size.height / content.extent.height))
+            .cropped(to: CGRect(origin: .zero, size: size))
         let color = CGColorSpaceCreateDeviceRGB()
         let extensionName = activeConfiguration.imageEncoding.fileExtension
         let filename = String(format: "%06d.%@", frameIndex, extensionName)
@@ -254,7 +277,14 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 try imageContext.writePNGRepresentation(of: scaled, to: url, format: .RGBA8,
                     colorSpace: color)
             }
-            frames.append(["file": .string("frames/" + filename),
+            let held = input?.heldState() ?? (keys: [Int](), buttons: [Int]())
+            frames.append(["source_width": .number(Double(content.extent.width)),
+                           "source_height": .number(Double(content.extent.height)),
+                           "buffer_width": .number(Double(CVPixelBufferGetWidth(buffer))),
+                           "buffer_height": .number(Double(CVPixelBufferGetHeight(buffer))),
+                           "held_keys": .string(held.keys.map(String.init).joined(separator: ";")),
+                           "held_mouse_buttons": .string(held.buttons.map(String.init).joined(separator: ";")),
+                           "file": .string("frames/" + filename),
                            "index": .number(Double(frameIndex)),
                            "width": .number(Double(size.width)),
                            "height": .number(Double(size.height))], at: timestamp)

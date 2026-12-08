@@ -3,7 +3,7 @@ import Foundation
 /// Fixed-schema CSV logs. All timestamps are relative to monotonic system uptime.
 final class EventLog {
     static let eventColumns = ["t","type","keycode","autorepeat","flags","x","y","relative_x","relative_y","normalized_x","normalized_y","button","click_count","scroll_x","scroll_y"]
-    static let frameColumns = ["t","index","file","width","height"]
+    static let frameColumns = ["t","index","file","width","height","source_width","source_height","buffer_width","buffer_height","held_keys","held_mouse_buttons"]
 
     private let queue = DispatchQueue(label: "gameainet.eventlog")
     private var handle: FileHandle?
