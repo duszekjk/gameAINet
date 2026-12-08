@@ -1,0 +1,193 @@
+#!/usr/bin/env python3
+"""GameAINet sequence imitation trainer. Requires torch, torchvision, pillow, numpy."""
+import argparse, csv, json, math, random, sys
+from pathlib import Path
+import numpy as np
+from PIL import Image
+import torch
+from torch import nn
+from torch.utils.data import Dataset, DataLoader
+from torchvision.models import mobilenet_v3_small, resnet18, efficientnet_b0
+
+def read_csv(path):
+    with path.open(newline="") as f:
+        return list(csv.DictReader(f))
+
+def num(row, key, default=0.):
+    try: return float(row.get(key) or default)
+    except (ValueError, TypeError): return default
+
+def vocab_for(sessions):
+    keys = set()
+    for _, events, _ in sessions:
+        for e in events:
+            if e.get("type") in ("key_down", "key_up", "flags_changed") and e.get("keycode"):
+                keys.add("k"+str(int(num(e,"keycode"))))
+            if e.get("type") in ("mouse_down","mouse_up") and e.get("button"):
+                keys.add("b"+str(int(num(e,"button"))))
+    return ["PAD","UNK"] + sorted(keys)
+
+def mouse_diagnostic(events):
+    movements = [e for e in events if e.get("type") == "mouse_move"]
+    if len(movements) < 10: return "insufficient movement data"
+    cursor = sum(abs(num(e,"normalized_dx"))+abs(num(e,"normalized_dy")) for e in movements)
+    raw = sum(abs(num(e,"normalized_raw_dx"))+abs(num(e,"normalized_raw_dy")) for e in movements)
+    if raw > .01 and cursor < raw * .05: return "raw (cursor appears locked)"
+    if cursor > .01: return "cursor or raw"
+    return "insufficient movement data"
+
+class Sessions(Dataset):
+    def __init__(self, sessions, vocab, mouse_mode, image_size=224, horizon=30):
+        self.items = []
+        self.vocab = {v:i for i,v in enumerate(vocab)}
+        self.mouse_mode = mouse_mode
+        self.image_size = image_size
+        self.horizon = horizon
+        for root, events, frames in sessions:
+            events.sort(key=lambda e:num(e,"t"))
+            frames.sort(key=lambda e:num(e,"t"))
+            keyboard = [e for e in events if e.get("type") in ("key_down","key_up","mouse_down","mouse_up")]
+            mouse = [e for e in events if e.get("type")=="mouse_move"]
+            for i in range(1,len(frames)):
+                if (root / frames[i]["file"]).exists() and (root / frames[i-1]["file"]).exists():
+                    self.items.append((root, frames[i-1], frames[i], keyboard, mouse))
+    def __len__(self): return len(self.items)
+    def __getitem__(self, index):
+        root, previous, current, keyboard, mouse = self.items[index]
+        def image(row):
+            with Image.open(root / row["file"]) as im:
+                im = im.convert("RGB").resize((self.image_size,self.image_size))
+                a = np.asarray(im, dtype=np.float32).copy()/255.
+            return torch.from_numpy(a.transpose(2,0,1))
+        t = num(current,"t")
+        history = [e for e in keyboard if num(e,"t")<=t][-20:]
+        history_vector = np.zeros((20,4),dtype=np.float32)
+        for i,e in enumerate(history):
+            history_vector[i] = [self.vocab.get(("k" if e["type"].startswith("key") else "b")+str(int(num(e,"keycode" if e["type"].startswith("key") else "button"))),1)/max(1,len(self.vocab)),
+                                 float(e["type"].endswith("down")), max(-1.,(num(e,"t")-t)/10),1.]
+        held = np.zeros(len(self.vocab),dtype=np.float32)
+        for code in (current.get("held_keys") or "").split(";"):
+            if code: held[self.vocab.get("k"+code,1)] = 1.
+        for code in (current.get("held_mouse_buttons") or "").split(";"):
+            if code: held[self.vocab.get("b"+code,1)] = 1.
+        future_keys = [e for e in keyboard if num(e,"t")>t][:self.horizon]
+        future_mouse = [e for e in mouse if num(e,"t")>t][:self.horizon]
+        kt = np.zeros(self.horizon,dtype=np.int64)
+        kid = np.zeros(self.horizon,dtype=np.int64)
+        kd = np.zeros(self.horizon,dtype=np.float32)
+        kmask = np.zeros(self.horizon,dtype=np.float32)
+        previous_time=t
+        for j,e in enumerate(future_keys):
+            typ=e["type"]; kt[j]=1 if typ.startswith("key") else 2
+            kid[j]=self.vocab.get(("k" if typ.startswith("key") else "b")+str(int(num(e,"keycode" if typ.startswith("key") else "button"))),1)
+            kd[j]=min(10.,max(0.,num(e,"t")-previous_time)); previous_time=num(e,"t")
+            kmask[j]=1
+        mt=np.zeros((self.horizon,3),dtype=np.float32)
+        mmask=np.zeros(self.horizon,dtype=np.float32)
+        previous_time=t
+        for j,e in enumerate(future_mouse):
+            prefix="normalized_raw" if self.mouse_mode=="raw" else "normalized"
+            mt[j]=[min(10.,max(0.,num(e,"t")-previous_time)),num(e,prefix+"_dx"),num(e,prefix+"_dy")]
+            previous_time=num(e,"t"); mmask[j]=1
+        return (image(previous),image(current),torch.from_numpy(history_vector.flatten()),
+                torch.from_numpy(held),torch.tensor([num(current,"width")/4096,num(current,"height")/4096],dtype=torch.float32),
+                torch.from_numpy(kt),torch.from_numpy(kid),torch.from_numpy(kd),torch.from_numpy(kmask),
+                torch.from_numpy(mt),torch.from_numpy(mmask))
+
+class Model(nn.Module):
+    def __init__(self, backbone, vocab_size, horizon=30):
+        super().__init__()
+        if backbone=="mobilenet":
+            net=mobilenet_v3_small(weights=None); dim=net.classifier[0].in_features; net.classifier=nn.Identity()
+        elif backbone=="resnet18":
+            net=resnet18(weights=None); dim=net.fc.in_features; net.fc=nn.Identity()
+        else:
+            net=efficientnet_b0(weights=None); dim=net.classifier[1].in_features; net.classifier=nn.Identity()
+        self.encoder=net
+        self.frame=nn.Sequential(nn.Linear(dim,1024),nn.ReLU())
+        self.history=nn.Sequential(nn.Linear(80,100),nn.ReLU())
+        self.fusion=nn.Sequential(nn.Linear(2048+100+vocab_size+2+4096,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
+        self.state=nn.Linear(1024,4096)
+        self.keyboard=nn.Linear(1024,horizon*(3+vocab_size+2))
+        self.mouse=nn.Linear(1024,horizon*4)
+        self.vocab_size=vocab_size; self.horizon=horizon
+    def forward(self,previous,current,history,held,dimensions,state):
+        a=self.frame(self.encoder(previous)); b=self.frame(self.encoder(current))
+        fused=self.fusion(torch.cat([a,b,self.history(history),held,dimensions,state],dim=-1))
+        k=self.keyboard(fused).reshape(-1,self.horizon,3+self.vocab_size+2)
+        m=self.mouse(fused).reshape(-1,self.horizon,4)
+        return k,m,self.state(fused)
+
+def loss_fn(k,m,batch,vocab_size):
+    _,_,_,_,_,kt,kid,kd,kmask,mt,mmask=batch
+    typ=k[:,:,:3]; identity=k[:,:,3:3+vocab_size]; delay=k[:,:,3+vocab_size]; down=k[:,:,4+vocab_size]
+    # End-of-sequence is type 0; padded slots are supervised as END.
+    ce=nn.functional.cross_entropy(typ.transpose(1,2),kt)
+    denom=kmask.sum().clamp(min=1)
+    ce=ce+(nn.functional.cross_entropy(identity.transpose(1,2),kid,reduction="none")*kmask).sum()/denom
+    ce=ce+(nn.functional.binary_cross_entropy_with_logits(down,(kt>0).float(),reduction="none")*kmask).sum()/denom*.1
+    ce=ce+(nn.functional.smooth_l1_loss(nn.functional.softplus(delay),kd,reduction="none")*kmask).sum()/denom
+    mdelay=nn.functional.softplus(m[:,:,0]); movement=m[:,:,1:3]
+    md=(nn.functional.smooth_l1_loss(mdelay,mt[:,:,0],reduction="none")*mmask).sum()/mmask.sum().clamp(min=1)
+    md=md+(nn.functional.smooth_l1_loss(movement,mt[:,:,1:3],reduction="none").mean(-1)*mmask).sum()/mmask.sum().clamp(min=1)
+    end=nn.functional.binary_cross_entropy_with_logits(m[:,:,3],mmask)
+    return ce+md+end,ce.detach(),md.detach(),end.detach()
+
+def emit(**values):
+    print(json.dumps(values),flush=True)
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument("--dataset",required=True);p.add_argument("--output",required=True)
+    p.add_argument("--epochs",type=int,default=20);p.add_argument("--batch",type=int,default=8)
+    p.add_argument("--lr",type=float,default=0.0001)
+    p.add_argument("--backbone",choices=["mobilenet","resnet18","efficientnet"],default="mobilenet")
+    p.add_argument("--mouse",choices=["auto","cursor","raw"],default="auto")
+    args=p.parse_args()
+    roots=[x for x in Path(args.dataset).iterdir() if x.is_dir() and (x/"frames.csv").exists()] if Path(args.dataset).is_dir() else []
+    if (Path(args.dataset)/"frames.csv").exists(): roots=[Path(args.dataset)]
+    sessions=[(r,read_csv(r/"events.csv"),read_csv(r/"frames.csv")) for r in roots if (r/"events.csv").exists()]
+    if not sessions: raise ValueError("No sessions with frames.csv and events.csv found")
+    recommendation=mouse_diagnostic([e for _,events,_ in sessions for e in events])
+    mode=("raw" if recommendation.startswith("raw") else "cursor") if args.mouse=="auto" else args.mouse
+    vocab=vocab_for(sessions); ds=Sessions(sessions,vocab,mode)
+    if len(ds)<2: raise ValueError("Need at least 3 usable frames")
+    random.seed(42); torch.manual_seed(42)
+    indices=list(range(len(ds))); random.shuffle(indices)
+    split=max(1,int(len(indices)*.8)); train_ids=indices[:split]; val_ids=indices[split:] or indices[:1]
+    train=DataLoader(torch.utils.data.Subset(ds,train_ids),batch_size=args.batch,shuffle=True,num_workers=0)
+    val=DataLoader(torch.utils.data.Subset(ds,val_ids),batch_size=args.batch,num_workers=0)
+    device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    model=Model(args.backbone,len(vocab)).to(device); optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr)
+    out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
+    (out/"config.json").write_text(json.dumps({"vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,"backbone":args.backbone},indent=2))
+    emit(kind="info",message=f"{len(ds)} samples, {len(vocab)} classes, {device}, mouse={mode} ({recommendation})")
+    best=float("inf")
+    for epoch in range(1,args.epochs+1):
+        results=[]
+        for phase,loader in (("train",train),("val",val)):
+            model.train(phase=="train")
+            totals=np.zeros(4); count=0
+            for batch in loader:
+                batch=[v.to(device) for v in batch]
+                previous,current,history,held,dimensions=batch[:5]
+                state=torch.zeros(previous.size(0),4096,device=device)
+                with torch.set_grad_enabled(phase=="train"):
+                    k,m,_=model(previous,current,history,held,dimensions,state)
+                    loss,kl,ml,el=loss_fn(k,m,batch,len(vocab))
+                    if phase=="train":
+                        optimizer.zero_grad();loss.backward();nn.utils.clip_grad_norm_(model.parameters(),1.);optimizer.step()
+                totals+=np.array([loss.item(),kl.item(),ml.item(),el.item()])*previous.size(0)
+                count+=previous.size(0)
+            results.append((totals/max(count,1)).tolist())
+        emit(kind="epoch",epoch=epoch,epochs=args.epochs,train_loss=results[0][0],val_loss=results[1][0],keyboard_loss=results[1][1],mouse_loss=results[1][2],end_loss=results[1][3])
+        checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),"epoch":epoch,"vocab":vocab,"backbone":args.backbone,"mouse_mode":mode}
+        torch.save(checkpoint,out/"latest.pt")
+        if results[1][0]<best:
+            best=results[1][0];torch.save(checkpoint,out/"best.pt")
+    emit(kind="done",message="Training complete")
+
+if __name__=="__main__":
+    try: main()
+    except Exception as e:
+        emit(kind="error",message=str(e));sys.exit(1)
