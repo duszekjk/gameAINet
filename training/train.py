@@ -53,18 +53,20 @@ class Sessions(Dataset):
             first = len(self.items)
             for i in range(1,len(frames)):
                 if (root / frames[i]["file"]).exists() and (root / frames[i-1]["file"]).exists():
-                    self.items.append((root, frames[i-1], frames[i], keyboard, mouse))
+                    self.items.append((root, frames[i-1], frames[i], keyboard, mouse, [num(e,"t") for e in keyboard], [num(e,"t") for e in mouse]))
             if len(self.items) > first: self.session_ranges.append(list(range(first,len(self.items))))
     def __len__(self): return len(self.items)
     def __getitem__(self, index):
-        root, previous, current, keyboard, mouse = self.items[index]
+        root, previous, current, keyboard, mouse, keyboard_times, mouse_times = self.items[index]
         def image(row):
             with Image.open(root / row["file"]) as im:
                 im = im.convert("RGB").resize((self.image_size,self.image_size))
                 a = np.asarray(im, dtype=np.float32).copy()/255.
             return torch.from_numpy(a.transpose(2,0,1))
         t = num(current,"t")
-        history = [e for e in keyboard if num(e,"t")<=t][-20:]
+        ki = bisect_right(keyboard_times,t)
+        mi = bisect_right(mouse_times,t)
+        history = keyboard[max(0,ki-20):ki]
         history_vector = np.zeros((20,4),dtype=np.float32)
         for i,e in enumerate(history):
             history_vector[i] = [self.vocab.get(("k" if e["type"].startswith("key") else "b")+str(int(num(e,"keycode" if e["type"].startswith("key") else "button"))),1)/max(1,len(self.vocab)),
@@ -74,8 +76,8 @@ class Sessions(Dataset):
             if code: held[self.vocab.get("k"+code,1)] = 1.
         for code in (current.get("held_mouse_buttons") or "").replace("|",";").split(";"):
             if code: held[self.vocab.get("b"+code,1)] = 1.
-        future_keys = [e for e in keyboard if num(e,"t")>t][:self.horizon]
-        future_mouse = [e for e in mouse if num(e,"t")>t][:self.horizon]
+        future_keys = keyboard[ki:ki+self.horizon]
+        future_mouse = mouse[mi:mi+self.horizon]
         kt = np.zeros(self.horizon,dtype=np.int64)
         kup = np.zeros(self.horizon,dtype=np.float32)
         kid = np.zeros(self.horizon,dtype=np.int64)
