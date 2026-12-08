@@ -83,9 +83,13 @@ struct RecorderView: View {
                 HStack {
                     Text("Toggle recording")
                     Spacer()
-                    Text("⌃⌥⌘F12").fontWeight(.semibold)
+                    Text("§   ±")
+                        .font(.system(size: 22, weight: .semibold, design: .rounded))
+                        .frame(width: 82, height: 54)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.secondary.opacity(0.35)))
                 }
-                Text("Works while a game is focused. Use the same shortcut to stop. The shortcut is reserved for recording control.")
+                Text("Press the § / ± key below Escape and above Tab to start or stop recording, even when the game is focused. This key is reserved for recording control.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let hotkeyError {
                     Text(hotkeyError).foregroundStyle(.red)

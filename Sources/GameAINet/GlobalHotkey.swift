@@ -1,7 +1,7 @@
 import Carbon
 import Foundation
 
-/// System-wide recording toggle: Control + Option + Command + F12.
+/// System-wide recording toggle: the § / ± key (physical keycode 10).
 /// Carbon registers this shortcut with the system so it works when games have focus.
 final class GlobalHotkey {
     private var hotkeyRef: EventHotKeyRef?
@@ -42,7 +42,7 @@ final class GlobalHotkey {
         }
         let id = EventHotKeyID(signature: Self.signature, id: Self.identifier)
         let registration = RegisterEventHotKey(
-            111, UInt32(controlKey | optionKey | cmdKey), id,
+            10, 0, id,
             GetApplicationEventTarget(), 0, &hotkeyRef
         )
         guard registration == noErr else {
