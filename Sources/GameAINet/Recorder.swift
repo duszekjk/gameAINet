@@ -2,6 +2,7 @@ import AppKit
 import CoreGraphics
 import CoreImage
 import Foundation
+import ImageIO
 import ScreenCaptureKit
 import UniformTypeIdentifiers
 
@@ -215,10 +216,8 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
         guard type == .screen, sampleBuffer.isValid,
               let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
-        let retained = CVPixelBufferRetain(buffer)
         Task { @MainActor in
-            defer { CVPixelBufferRelease(retained) }
-            self.saveFrame(retained)
+            self.saveFrame(buffer)
         }
     }
 
@@ -239,7 +238,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             switch activeConfiguration.imageEncoding {
             case .jpeg:
                 try imageContext.writeJPEGRepresentation(of: scaled, to: url, colorSpace: color,
-                    options: [.lossyCompressionQuality: activeConfiguration.jpegQuality])
+                    options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): activeConfiguration.jpegQuality])
             case .png:
                 try imageContext.writePNGRepresentation(of: scaled, to: url, format: .RGBA8,
                     colorSpace: color)
