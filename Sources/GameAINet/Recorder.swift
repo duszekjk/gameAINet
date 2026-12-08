@@ -26,6 +26,8 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     @Published var errorText: String?
     @Published var lastSessionURL: URL?
 
+    let metrics = RecordingMetrics()
+    @Published var statistics = RecordingSnapshot()
     private var stream: SCStream?
     private var events: EventLog?
     private var frames: EventLog?
@@ -41,7 +43,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     private let imageContext = CIContext()
     private let frameQueue = DispatchQueue(label: "gameainet.frames", qos: .userInitiated)
 
-    func refreshTargets() async {
+    func refreshStatistics() { statistics = metrics.snapshot() }\n\n    func refreshTargets() async {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let displays = content.displays.map { CaptureTarget(kind: .display($0.displayID),
@@ -157,7 +159,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
 
             let eventLog = try EventLog(url: session.appendingPathComponent("events.csv"), startedAt: startTime, columns: EventLog.eventColumns)
             let frameLog = try EventLog(url: session.appendingPathComponent("frames.csv"), startedAt: startTime, columns: EventLog.frameColumns)
-            let monitor = InputMonitor(log: eventLog, configuration: config, origin: captureOrigin, captureSize: captureSize)
+            let monitor = InputMonitor(log: eventLog, configuration: config, origin: captureOrigin, captureSize: captureSize, metrics: metrics)
             do { try monitor.start() } catch {
                 eventLog.close(); frameLog.close()
                 throw error
@@ -172,7 +174,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 throw error
             }
 
-            self.events = eventLog
+            metrics.reset()\n            statistics = metrics.snapshot()\n            self.events = eventLog
             self.frames = frameLog
             self.input = monitor
             self.stream = stream
@@ -250,7 +252,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                            "index": .number(Double(frameIndex)),
                            "width": .number(Double(size.width)),
                            "height": .number(Double(size.height))], at: timestamp)
-            frameIndex += 1
+            let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0\n            metrics.recordFrame(bytes: bytes)\n            frameIndex += 1
         } catch {
             errorText = "Could not write frame: \(error.localizedDescription)"
         }
