@@ -96,7 +96,10 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                     throw RecorderError.configuration("Window disappeared.")
                 }
                 filter = SCContentFilter(desktopIndependentWindow: window)
-                width = Int(window.frame.width); height = Int(window.frame.height)
+                // SCWindow.frame is measured in points; request Retina pixels before resizing.
+                let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 1
+                width = max(1, Int(ceil(window.frame.width * scale)))
+                height = max(1, Int(ceil(window.frame.height * scale)))
                 captureOrigin = window.frame.origin
             }
 
@@ -132,7 +135,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
 
             let startTime = ProcessInfo.processInfo.systemUptime
             let metadata: [String: Any] = [
-                "format_version": 1,
+                "format_version": 2,\n                "log_format": "csv",\n                "resize_mode": "stretch",
                 "started_at_utc": ISO8601DateFormatter().string(from: Date()),
                 "clock": "process_system_uptime",
                 "capture_target": target.name,
@@ -152,8 +155,8 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted, .sortedKeys])
                 .write(to: session.appendingPathComponent("metadata.json"), options: .atomic)
 
-            let eventLog = try EventLog(url: session.appendingPathComponent("events.jsonl"), startedAt: startTime)
-            let frameLog = try EventLog(url: session.appendingPathComponent("frames.jsonl"), startedAt: startTime)
+            let eventLog = try EventLog(url: session.appendingPathComponent("events.csv"), startedAt: startTime, columns: EventLog.eventColumns)
+            let frameLog = try EventLog(url: session.appendingPathComponent("frames.csv"), startedAt: startTime, columns: EventLog.frameColumns)
             let monitor = InputMonitor(log: eventLog, configuration: config, origin: captureOrigin, captureSize: captureSize)
             do { try monitor.start() } catch {
                 eventLog.close(); frameLog.close()

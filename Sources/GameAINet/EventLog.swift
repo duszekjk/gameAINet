@@ -1,25 +1,41 @@
-import AppKit
 import Foundation
 
-/// All timestamps derive from system uptime (monotonic), not wall-clock time.
+/// Fixed-schema CSV logs. All timestamps are relative to monotonic system uptime.
 final class EventLog {
+    static let eventColumns = ["t","type","keycode","autorepeat","flags","x","y","relative_x","relative_y","normalized_x","normalized_y","button","click_count","scroll_x","scroll_y"]
+    static let frameColumns = ["t","index","file","width","height"]
+
     private let queue = DispatchQueue(label: "gameainet.eventlog")
     private var handle: FileHandle?
-    private let encoder = JSONEncoder()
+    private let columns: [String]
     private let startedAt: TimeInterval
 
-    init(url: URL, startedAt: TimeInterval) throws {
+    init(url: URL, startedAt: TimeInterval, columns: [String]) throws {
         self.startedAt = startedAt
+        self.columns = columns
         FileManager.default.createFile(atPath: url.path, contents: nil)
         handle = try FileHandle(forWritingTo: url)
+        handle?.write(Data((columns.joined(separator: ",") + "\n").utf8))
     }
 
     func append(_ payload: [String: JSONValue], at timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime) {
         queue.async { [self] in
             var value = payload
             value["t"] = .number(max(0, timestamp - startedAt))
-            guard let data = try? encoder.encode(value) else { return }
-            handle?.write(data + Data([0x0A]))
+            let row = columns.map { column -> String in
+                guard let entry = value[column] else { return "" }
+                let raw: String
+                switch entry {
+                case .string(let s): raw = s
+                case .number(let n): raw = String(n)
+                case .bool(let b): raw = b ? "1" : "0"
+                }
+                if raw.contains(",") || raw.contains("\n") || raw.contains("\"") {
+                    return "\"" + raw.replacingOccurrences(of: "\"", with: "\"\"") + "\""
+                }
+                return raw
+            }.joined(separator: ",") + "\n"
+            handle?.write(Data(row.utf8))
         }
     }
 
