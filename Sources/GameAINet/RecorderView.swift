@@ -16,6 +16,21 @@ struct RecorderView: View {
 
     var body: some View {
         Form {
+            if recorder.isRecording || recorder.isWaiting {
+                Section("Recording status") {
+                    HStack {
+                        Text(recorder.status)
+                            .font(.headline)
+                        Spacer()
+                        if recorder.isWaiting {
+                            Button("Cancel waiting") { recorder.cancelWaiting() }
+                        } else {
+                            Button("Stop recording") { Task { await recorder.stop() } }
+                        }
+                    }
+                    recordingDashboard
+                }
+            } else {
             Section("Recent projects") {
                 Picker("Project", selection: $selectedProjectID) {
                     Text("New / current selection").tag("")
@@ -155,6 +170,10 @@ struct RecorderView: View {
                     Text(error).foregroundStyle(.red).textSelection(.enabled)
                 }
             }
+            Section("Last recording") {
+                recordingDashboard
+            }
+            }
         }
         .formStyle(.grouped)
         .padding(12)
@@ -244,6 +263,42 @@ struct RecorderView: View {
         let name = target.name.components(separatedBy: " — ").first ?? target.name
         projects.save(id: id, name: name, configuration: recorder.configuration, destination: destination)
         selectedProjectID = id
+    }
+
+    private var recordingDashboard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let stats = recorder.statistics
+            HStack {
+                Text("Frames: \\(stats.frames)")
+                Spacer()
+                Text("Size: \\(ByteCountFormatter.string(fromByteCount: stats.bytes, countStyle: .file))")
+                Spacer()
+                Text("Elapsed: \\(Int(stats.elapsed)) s")
+            }
+            .monospacedDigit()
+            HStack {
+                Text("Keys: \\(stats.keys)")
+                Spacer()
+                Text("Mouse moves: \\(stats.moves)")
+                Spacer()
+                Text("Clicks: \\(stats.clicks)")
+            }
+            .font(.caption)
+            if !stats.frameHistory.isEmpty {
+                Text("Frames per minute").font(.caption)
+                Chart(Array(stats.frameHistory.enumerated()), id: \\.offset) { entry in
+                    BarMark(x: .value("Minute", entry.offset), y: .value("Frames", entry.element))
+                }
+                .frame(height: 110)
+            }
+            if !stats.inputHistory.isEmpty {
+                Text("Input events per minute").font(.caption)
+                Chart(Array(stats.inputHistory.enumerated()), id: \\.offset) { entry in
+                    BarMark(x: .value("Minute", entry.offset), y: .value("Events", entry.element))
+                }
+                .frame(height: 110)
+            }
+        }
     }
 
     private func chooseDestination() {
