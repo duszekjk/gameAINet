@@ -6,6 +6,11 @@ final class InputMonitor {
     private let stateLock = NSLock()
     private var heldKeys = Set<Int>()
     private var heldButtons = Set<Int>()
+    private var previousMouseLocation: CGPoint?
+    private var accumulatedDX = 0.0
+    private var accumulatedDY = 0.0
+    private var lastMouseEmission: TimeInterval?
+    private let mouseSampleInterval = 0.1
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var runLoop: CFRunLoop?
@@ -70,6 +75,7 @@ final class InputMonitor {
     func stop() {
         if let source, let runLoop { CFRunLoopRemoveSource(runLoop, source, .commonModes) }
         if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        flushMouseMovement(at: ProcessInfo.processInfo.systemUptime)
         source = nil
         tap = nil
         runLoop = nil
@@ -94,6 +100,19 @@ final class InputMonitor {
         stateLock.unlock()
         let time = ProcessInfo.processInfo.systemUptime
         let location = event.location
+        if type == .mouseMoved || type == .leftMouseDragged ||
+           type == .rightMouseDragged || type == .otherMouseDragged {
+            if let previous = previousMouseLocation {
+                accumulatedDX += Double(location.x - previous.x) / Double(max(1, captureSize.width))
+                accumulatedDY += Double(location.y - previous.y) / Double(max(1, captureSize.height))
+            }
+            previousMouseLocation = location
+            if lastMouseEmission == nil { lastMouseEmission = time }
+            if time - (lastMouseEmission ?? time) >= mouseSampleInterval {
+                flushMouseMovement(at: time)
+            }
+            return
+        }
         var item: [String: JSONValue] = [
             "type": .string(eventName(type)),
             "x": .number(Double(location.x)),
@@ -118,6 +137,22 @@ final class InputMonitor {
         }
         metrics.recordInput(eventName(type))
         log.append(item, at: time)
+    }
+
+    private func flushMouseMovement(at time: TimeInterval) {
+        guard accumulatedDX != 0 || accumulatedDY != 0 else {
+            lastMouseEmission = time
+            return
+        }
+        let dx = accumulatedDX
+        let dy = accumulatedDY
+        accumulatedDX = 0
+        accumulatedDY = 0
+        lastMouseEmission = time
+        log.append(["type": .string("mouse_move"),
+                    "normalized_dx": .number(dx),
+                    "normalized_dy": .number(dy)], at: time)
+        metrics.recordInput("mouse_move")
     }
 
     private func eventName(_ event: CGEventType) -> String {
