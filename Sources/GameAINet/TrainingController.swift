@@ -1,0 +1,118 @@
+import Foundation
+import Combine
+
+struct TrainingPoint: Identifiable {
+    var id: Int { epoch }
+    let epoch: Int
+    let train: Double
+    let validation: Double
+    let keyboard: Double
+    let mouse: Double
+}
+
+@MainActor
+final class TrainingController: ObservableObject {
+    @Published var dataset = ""
+    @Published var output = ""
+    @Published var python = "python3"
+    @Published var backbone = "mobilenet"
+    @Published var mouseMode = "auto"
+    @Published var epochs = 20
+    @Published var batchSize = 8
+    @Published var learningRate = 0.0001
+    @Published var running = false
+    @Published var status = "Ready"
+    @Published var points: [TrainingPoint] = []
+    @Published var currentEpoch = 0
+    @Published var logLines: [String] = []
+    private var process: Process?
+    private var pipe: Pipe?
+    private var pending = Data()
+
+    func start() {
+        guard !running else { return }
+        guard !dataset.isEmpty, !output.isEmpty else {
+            status = "Choose a dataset and output folder."
+            return
+        }
+        let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("training/train.py")
+        guard FileManager.default.fileExists(atPath: script.path) else {
+            status = "Training script not found: \(script.path)"
+            return
+        }
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = [python, "-u", script.path,
+                             "--dataset", dataset, "--output", output,
+                             "--backbone", backbone, "--mouse", mouseMode,
+                             "--epochs", String(epochs), "--batch", String(batchSize),
+                             "--lr", String(learningRate)]
+        process.standardOutput = pipe
+        process.standardError = pipe
+        self.process = process
+        self.pipe = pipe
+        pending = Data()
+        points = []
+        logLines = []
+        currentEpoch = 0
+        do {
+            try process.run()
+            running = true
+            status = "Training…"
+            pipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                let bytes = handle.availableData
+                guard !bytes.isEmpty else { return }
+                Task { @MainActor in self?.consume(bytes) }
+            }
+            process.terminationHandler = { [weak self] finished in
+                Task { @MainActor in
+                    self?.pipe?.fileHandleForReading.readabilityHandler = nil
+                    self?.running = false
+                    self?.status = finished.terminationStatus == 0 ? "Training finished" : "Training stopped (exit \(finished.terminationStatus))"
+                    self?.process = nil
+                }
+            }
+        } catch {
+            status = "Could not start Python: \(error.localizedDescription)"
+            self.process = nil
+        }
+    }
+
+    private func consume(_ data: Data) {
+        pending.append(data)
+        while let end = pending.firstIndex(of: 10) {
+            let line = String(decoding: pending.prefix(upTo: end), as: UTF8.self)
+            pending.removeSubrange(...end)
+            guard !line.isEmpty else { continue }
+            if let payload = line.data(using: .utf8),
+               let json = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] {
+                switch json["kind"] as? String {
+                case "epoch":
+                    let point = TrainingPoint(epoch: json["epoch"] as? Int ?? 0,
+                        train: json["train_loss"] as? Double ?? 0,
+                        validation: json["val_loss"] as? Double ?? 0,
+                        keyboard: json["keyboard_loss"] as? Double ?? 0,
+                        mouse: json["mouse_loss"] as? Double ?? 0)
+                    currentEpoch = point.epoch
+                    points.append(point)
+                    status = "Epoch \(point.epoch)/\(epochs)"
+                case "error", "info", "done":
+                    logLines.append(json["message"] as? String ?? line)
+                default: logLines.append(line)
+                }
+            } else {
+                logLines.append(line)
+            }
+            if logLines.count > 100 { logLines.removeFirst(logLines.count - 100) }
+        }
+    }
+
+    func stop() {
+        guard let process, process.isRunning else { return }
+        status = "Stopping…"
+        process.interrupt()
+    }
+}

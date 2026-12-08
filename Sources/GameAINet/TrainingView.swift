@@ -1,0 +1,113 @@
+import SwiftUI
+import Charts
+import AppKit
+
+struct TrainingView: View {
+    @ObservedObject var trainer: TrainingController
+
+    var body: some View {
+        Form {
+            if trainer.running {
+                Section("Training status") {
+                    HStack {
+                        Text(trainer.status)
+                        Spacer()
+                        Button("Stop training") { trainer.stop() }
+                    }
+                    ProgressView(value: Double(trainer.currentEpoch), total: Double(max(1,trainer.epochs)))
+                }
+            } else {
+                Section("Dataset and checkpoints") {
+                    HStack {
+                        Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button("Choose dataset…") { chooseFolder { trainer.dataset = $0.path } }
+                    }
+                    HStack {
+                        Text(trainer.output.isEmpty ? "No checkpoint directory" : trainer.output)
+                            .lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        Button("Choose output…") { chooseFolder { trainer.output = $0.path } }
+                    }
+                }
+                Section("Network") {
+                    Picker("Image encoder", selection: $trainer.backbone) {
+                        Text("MobileNetV3 Small").tag("mobilenet")
+                        Text("ResNet18").tag("resnet18")
+                        Text("EfficientNet-B0").tag("efficientnet")
+                    }
+                    Picker("Mouse signal", selection: $trainer.mouseMode) {
+                        Text("Automatic detection").tag("auto")
+                        Text("Cursor displacement").tag("cursor")
+                        Text("Raw mouse delta").tag("raw")
+                    }
+                    Text("Two frames · shared image encoder · 4096 recurrent features · 30 keyboard/button events + 30 mouse movements")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Optimization") {
+                    Stepper("Epochs: \(trainer.epochs)", value: $trainer.epochs, in: 1...1000)
+                    Picker("Batch size", selection: $trainer.batchSize) {
+                        ForEach([1,2,4,8,16,32], id: \.self) { Text(String($0)).tag($0) }
+                    }
+                    HStack {
+                        Text("Learning rate")
+                        TextField("Learning rate", value: $trainer.learningRate, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    HStack {
+                        Text("Python executable")
+                        TextField("python3", text: $trainer.python)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    Button("Start training") { trainer.start() }
+                        .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty)
+                }
+            }
+            Section("Loss curves") {
+                if trainer.points.isEmpty {
+                    Text("Loss curves will appear after the first epoch.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    Chart {
+                        ForEach(trainer.points) { p in
+                            LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.train))
+                                .foregroundStyle(by: .value("Series","Train"))
+                            LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.validation))
+                                .foregroundStyle(by: .value("Series","Validation"))
+                        }
+                    }
+                    .frame(height: 190)
+                    Chart {
+                        ForEach(trainer.points) { p in
+                            LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.keyboard))
+                                .foregroundStyle(by: .value("Head","Keyboard"))
+                            LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.mouse))
+                                .foregroundStyle(by: .value("Head","Mouse"))
+                        }
+                    }
+                    .frame(height: 150)
+                    if let p = trainer.points.last {
+                        Text("Epoch \(p.epoch) · train \(p.train.formatted(.number.precision(.fractionLength(4)))) · validation \(p.validation.formatted(.number.precision(.fractionLength(4))))")
+                            .font(.caption).monospacedDigit()
+                    }
+                }
+            }
+            Section("Process output") {
+                Text(trainer.status).foregroundStyle(.secondary)
+                ForEach(Array(trainer.logLines.suffix(12).enumerated()),id: \.offset) { _,line in
+                    Text(line).font(.caption.monospaced()).textSelection(.enabled)
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func chooseFolder(_ update: (URL) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url { update(url) }
+    }
+}
