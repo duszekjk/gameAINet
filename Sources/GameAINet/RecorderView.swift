@@ -7,11 +7,24 @@ struct RecorderView: View {
         .appendingPathComponent("GameAINet", isDirectory: true)
 
 
+    @StateObject private var projects = ProjectStore()
+    @State private var selectedProjectID = ""
+    @State private var restoringProject = false
     @State private var hotkey: GlobalHotkey?
     @State private var hotkeyError: String?
 
     var body: some View {
         Form {
+            Section("Recent projects") {
+                Picker("Project", selection: $selectedProjectID) {
+                    Text("New / current selection").tag("")
+                    ForEach(projects.projects) { project in
+                        Text(project.name).tag(project.id)
+                    }
+                }
+                Text("Window recordings are grouped by application. Each project remembers its capture settings and destination.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Capture source") {
                 Picker("Area", selection: $recorder.configuration.area) {
                     ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
@@ -111,7 +124,9 @@ struct RecorderView: View {
                             .keyboardShortcut(".", modifiers: [.command])
                     } else {
                         Button("Start recording") {
-                            Task { await recorder.start(destination: destination) }
+                            Task { saveCurrentProject()
+                            saveCurrentProject()
+                        await recorder.start(destination: destination) }
                         }
                         .keyboardShortcut("r", modifiers: [.command])
                         .disabled(recorder.availableTargets.isEmpty)
@@ -158,9 +173,52 @@ struct RecorderView: View {
             hotkey?.stop()
             hotkey = nil
         }
+        .onChange(of: selectedProjectID) { id in
+            guard !restoringProject, !id.isEmpty, let project = projects.project(id: id),
+                  !recorder.isRecording else { return }
+            restoringProject = true
+            recorder.configuration = project.configuration
+            destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
+            Task {
+                await recorder.refreshTargets()
+                if recorder.configuration.area == .window,
+                   let target = recorder.availableTargets.first(where: { projectID(for: $0) == id }) {
+                    recorder.selectedTargetID = target.id
+                }
+                restoringProject = false
+            }
+        }
+        .onChange(of: recorder.selectedTargetID) { _ in
+            guard !restoringProject, !recorder.isRecording, recorder.configuration.area == .window,
+                  let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) else { return }
+            let id = projectID(for: target)
+            if let project = projects.project(id: id) {
+                selectedProjectID = id
+                recorder.configuration = project.configuration
+                destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
+            } else {
+                selectedProjectID = ""
+            }
+        }
         .onChange(of: recorder.configuration.area) { _ in
             Task { await recorder.refreshTargets() }
         }
+    }
+
+    private func projectID(for target: CaptureTarget) -> String {
+        // CaptureTarget names are constructed as "Application — Window title".
+        // Use the owning application, never the transient window title.
+        let application = target.name.components(separatedBy: " — ").first ?? target.name
+        return "window-app:" + application
+    }
+
+    private func saveCurrentProject() {
+        guard recorder.configuration.area == .window,
+              let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) else { return }
+        let id = projectID(for: target)
+        let name = target.name.components(separatedBy: " — ").first ?? target.name
+        projects.save(id: id, name: name, configuration: recorder.configuration, destination: destination)
+        selectedProjectID = id
     }
 
     private func chooseDestination() {
