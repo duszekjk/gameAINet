@@ -2,6 +2,7 @@
 """GameAINet sequence imitation trainer. Requires torch, torchvision, pillow, numpy."""
 import argparse, csv, json, math, random, sys
 from pathlib import Path
+from bisect import bisect_right
 import numpy as np
 from PIL import Image
 import torch
@@ -23,7 +24,7 @@ def vocab_for(sessions):
         for e in events:
             if e.get("type") in ("key_down", "key_up", "flags_changed") and e.get("keycode"):
                 keys.add("k"+str(int(num(e,"keycode"))))
-            if e.get("type") in ("mouse_down","mouse_up") and e.get("button"):
+            if e.get("type") in ("mouse_down","mouse_up") and e.get("button") is not None and e.get("button") != "":
                 keys.add("b"+str(int(num(e,"button"))))
     return ["PAD","UNK"] + sorted(keys)
 
@@ -39,6 +40,7 @@ def mouse_diagnostic(events):
 class Sessions(Dataset):
     def __init__(self, sessions, vocab, mouse_mode, image_size=224, horizon=30):
         self.items = []
+        self.session_ranges = []
         self.vocab = {v:i for i,v in enumerate(vocab)}
         self.mouse_mode = mouse_mode
         self.image_size = image_size
@@ -48,9 +50,11 @@ class Sessions(Dataset):
             frames.sort(key=lambda e:num(e,"t"))
             keyboard = [e for e in events if e.get("type") in ("key_down","key_up","mouse_down","mouse_up")]
             mouse = [e for e in events if e.get("type")=="mouse_move"]
+            first = len(self.items)
             for i in range(1,len(frames)):
                 if (root / frames[i]["file"]).exists() and (root / frames[i-1]["file"]).exists():
                     self.items.append((root, frames[i-1], frames[i], keyboard, mouse))
+            if len(self.items) > first: self.session_ranges.append(list(range(first,len(self.items))))
     def __len__(self): return len(self.items)
     def __getitem__(self, index):
         root, previous, current, keyboard, mouse = self.items[index]
@@ -66,19 +70,21 @@ class Sessions(Dataset):
             history_vector[i] = [self.vocab.get(("k" if e["type"].startswith("key") else "b")+str(int(num(e,"keycode" if e["type"].startswith("key") else "button"))),1)/max(1,len(self.vocab)),
                                  float(e["type"].endswith("down")), max(-1.,(num(e,"t")-t)/10),1.]
         held = np.zeros(len(self.vocab),dtype=np.float32)
-        for code in (current.get("held_keys") or "").split(";"):
+        for code in (current.get("held_keys") or "").replace("|",";").split(";"):
             if code: held[self.vocab.get("k"+code,1)] = 1.
-        for code in (current.get("held_mouse_buttons") or "").split(";"):
+        for code in (current.get("held_mouse_buttons") or "").replace("|",";").split(";"):
             if code: held[self.vocab.get("b"+code,1)] = 1.
         future_keys = [e for e in keyboard if num(e,"t")>t][:self.horizon]
         future_mouse = [e for e in mouse if num(e,"t")>t][:self.horizon]
         kt = np.zeros(self.horizon,dtype=np.int64)
+        kup = np.zeros(self.horizon,dtype=np.float32)
         kid = np.zeros(self.horizon,dtype=np.int64)
         kd = np.zeros(self.horizon,dtype=np.float32)
         kmask = np.zeros(self.horizon,dtype=np.float32)
         previous_time=t
         for j,e in enumerate(future_keys):
             typ=e["type"]; kt[j]=1 if typ.startswith("key") else 2
+            kup[j]=float(typ.endswith("down"))
             kid[j]=self.vocab.get(("k" if typ.startswith("key") else "b")+str(int(num(e,"keycode" if typ.startswith("key") else "button"))),1)
             kd[j]=min(10.,max(0.,num(e,"t")-previous_time)); previous_time=num(e,"t")
             kmask[j]=1
@@ -91,7 +97,7 @@ class Sessions(Dataset):
             previous_time=num(e,"t"); mmask[j]=1
         return (image(previous),image(current),torch.from_numpy(history_vector.flatten()),
                 torch.from_numpy(held),torch.tensor([num(current,"width")/4096,num(current,"height")/4096],dtype=torch.float32),
-                torch.from_numpy(kt),torch.from_numpy(kid),torch.from_numpy(kd),torch.from_numpy(kmask),
+                torch.from_numpy(kt),torch.from_numpy(kid),torch.from_numpy(kup),torch.from_numpy(kd),torch.from_numpy(kmask),
                 torch.from_numpy(mt),torch.from_numpy(mmask))
 
 class Model(nn.Module):
@@ -119,13 +125,13 @@ class Model(nn.Module):
         return k,m,self.state(fused)
 
 def loss_fn(k,m,batch,vocab_size):
-    _,_,_,_,_,kt,kid,kd,kmask,mt,mmask=batch
+    _,_,_,_,_,kt,kid,kup,kd,kmask,mt,mmask=batch
     typ=k[:,:,:3]; identity=k[:,:,3:3+vocab_size]; delay=k[:,:,3+vocab_size]; down=k[:,:,4+vocab_size]
     # End-of-sequence is type 0; padded slots are supervised as END.
     ce=nn.functional.cross_entropy(typ.transpose(1,2),kt)
     denom=kmask.sum().clamp(min=1)
     ce=ce+(nn.functional.cross_entropy(identity.transpose(1,2),kid,reduction="none")*kmask).sum()/denom
-    ce=ce+(nn.functional.binary_cross_entropy_with_logits(down,(kt>0).float(),reduction="none")*kmask).sum()/denom*.1
+    ce=ce+(nn.functional.binary_cross_entropy_with_logits(down,kup,reduction="none")*kmask).sum()/denom*.1
     ce=ce+(nn.functional.smooth_l1_loss(nn.functional.softplus(delay),kd,reduction="none")*kmask).sum()/denom
     mdelay=nn.functional.softplus(m[:,:,0]); movement=m[:,:,1:3]
     md=(nn.functional.smooth_l1_loss(mdelay,mt[:,:,0],reduction="none")*mmask).sum()/mmask.sum().clamp(min=1)
@@ -153,8 +159,21 @@ def main():
     vocab=vocab_for(sessions); ds=Sessions(sessions,vocab,mode)
     if len(ds)<2: raise ValueError("Need at least 3 usable frames")
     random.seed(42); torch.manual_seed(42)
-    indices=list(range(len(ds))); random.shuffle(indices)
-    split=max(1,int(len(indices)*.8)); train_ids=indices[:split]; val_ids=indices[split:] or indices[:1]
+    # Keep entire sessions together to avoid adjacent-frame leakage.
+    if len(ds.session_ranges) > 1:
+        groups=ds.session_ranges.copy(); random.shuffle(groups)
+        split=max(1,int(len(groups)*.8))
+        if split == len(groups): split -= 1
+        train_ids=[i for group in groups[:split] for i in group]
+        val_ids=[i for group in groups[split:] for i in group]
+    else:
+        # Chronological holdout with a gap between the partitions.
+        indices=ds.session_ranges[0]
+        split=max(1,int(len(indices)*.8))
+        gap=min(30,max(1,len(indices)//100))
+        train_ids=indices[:max(1,split-gap)]
+        val_ids=indices[split:]
+        if not val_ids: raise ValueError("Not enough frames for validation")
     train=DataLoader(torch.utils.data.Subset(ds,train_ids),batch_size=args.batch,shuffle=True,num_workers=0)
     val=DataLoader(torch.utils.data.Subset(ds,val_ids),batch_size=args.batch,num_workers=0)
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
@@ -163,6 +182,9 @@ def main():
     (out/"config.json").write_text(json.dumps({"vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,"backbone":args.backbone},indent=2))
     emit(kind="info",message=f"{len(ds)} samples, {len(vocab)} classes, {device}, mouse={mode} ({recommendation})")
     best=float("inf")
+    metrics_path=out/"metrics.csv"
+    with metrics_path.open("w",newline="") as f:
+        csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss"])
     for epoch in range(1,args.epochs+1):
         results=[]
         for phase,loader in (("train",train),("val",val)):
@@ -181,6 +203,8 @@ def main():
                 count+=previous.size(0)
             results.append((totals/max(count,1)).tolist())
         emit(kind="epoch",epoch=epoch,epochs=args.epochs,train_loss=results[0][0],val_loss=results[1][0],keyboard_loss=results[1][1],mouse_loss=results[1][2],end_loss=results[1][3])
+        with metrics_path.open("a",newline="") as f:
+            csv.writer(f).writerow([epoch,results[0][0],*results[1]])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),"epoch":epoch,"vocab":vocab,"backbone":args.backbone,"mouse_mode":mode}
         torch.save(checkpoint,out/"latest.pt")
         if results[1][0]<best:
