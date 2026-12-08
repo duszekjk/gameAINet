@@ -124,9 +124,10 @@ struct RecorderView: View {
                             .keyboardShortcut(".", modifiers: [.command])
                     } else {
                         Button("Start recording") {
-                            Task { saveCurrentProject()
-                            saveCurrentProject()
-                        await recorder.start(destination: destination) }
+                            Task {
+                                saveCurrentProject()
+                                await recorder.start(destination: destination)
+                            }
                         }
                         .keyboardShortcut("r", modifiers: [.command])
                         .disabled(recorder.availableTargets.isEmpty)
@@ -158,6 +159,7 @@ struct RecorderView: View {
                     if recorder.isRecording {
                         await recorder.stop()
                     } else {
+                        saveCurrentProject()
                         await recorder.start(destination: destination)
                     }
                 }
