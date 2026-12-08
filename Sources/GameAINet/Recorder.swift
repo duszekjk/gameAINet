@@ -1,0 +1,256 @@
+import AppKit
+import CoreGraphics
+import CoreImage
+import Foundation
+import ScreenCaptureKit
+import UniformTypeIdentifiers
+
+enum RecorderError: LocalizedError {
+    case permissions(String)
+    case configuration(String)
+    var errorDescription: String? {
+        switch self {
+        case .permissions(let message), .configuration(let message): return message
+        }
+    }
+}
+
+@MainActor
+final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelegate {
+    @Published var configuration = RecorderConfiguration()
+    @Published var availableTargets: [CaptureTarget] = []
+    @Published var selectedTargetID = ""
+    @Published var isRecording = false
+    @Published var status = "Ready"
+    @Published var errorText: String?
+    @Published var lastSessionURL: URL?
+
+    private var stream: SCStream?
+    private var events: EventLog?
+    private var frames: EventLog?
+    private var input: InputMonitor?
+    private var frameDirectory: URL?
+    private var sessionStart = 0.0
+    private var frameIndex = 0
+    private var lastFrameTime = -Double.infinity
+    private var activeConfiguration = RecorderConfiguration()
+    private var sourceRect = CGRect.zero
+    private var captureOrigin = CGPoint.zero
+    private var captureSize = CGSize.zero
+    private let imageContext = CIContext()
+    private let frameQueue = DispatchQueue(label: "gameainet.frames", qos: .userInitiated)
+
+    func refreshTargets() async {
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let displays = content.displays.map { CaptureTarget(kind: .display($0.displayID),
+                name: "Display \($0.displayID) — \($0.width)×\($0.height)") }
+            let windows = content.windows.filter { $0.frame.width > 100 && $0.frame.height > 100 }
+                .map { CaptureTarget(kind: .window($0.windowID),
+                    name: "\($0.owningApplication?.applicationName ?? "App") — \($0.title ?? "Window")") }
+            availableTargets = configuration.area == .window ? windows : displays
+            if !availableTargets.contains(where: { $0.id == selectedTargetID }) {
+                selectedTargetID = availableTargets.first?.id ?? ""
+            }
+            errorText = nil
+        } catch {
+            errorText = "Screen Recording permission required: \(error.localizedDescription)"
+            availableTargets = []
+        }
+    }
+
+    func start(destination: URL) async {
+        guard !isRecording else { return }
+        errorText = nil
+        status = "Preparing…"
+        do {
+            let config = configuration
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let selectedID = selectedTargetID
+            let target: CaptureTarget?
+            if config.area == .window {
+                target = content.windows.first(where: { "window:\($0.windowID)" == selectedID }).map {
+                    CaptureTarget(kind: .window($0.windowID), name: $0.title ?? "Window")
+                }
+            } else {
+                target = content.displays.first(where: { "display:\($0.displayID)" == selectedID }).map {
+                    CaptureTarget(kind: .display($0.displayID), name: "Display")
+                }
+            }
+            guard let target else { throw RecorderError.configuration("Select a valid capture source and refresh the list.") }
+
+            let filter: SCContentFilter
+            let width: Int
+            let height: Int
+            switch target.kind {
+            case .display(let id):
+                guard let display = content.displays.first(where: { $0.displayID == id }) else {
+                    throw RecorderError.configuration("Display disappeared.")
+                }
+                filter = SCContentFilter(display: display, excludingWindows: [])
+                width = display.width; height = display.height
+                captureOrigin = CGPoint(x: display.frame.minX, y: display.frame.minY)
+            case .window(let id):
+                guard let window = content.windows.first(where: { $0.windowID == id }) else {
+                    throw RecorderError.configuration("Window disappeared.")
+                }
+                filter = SCContentFilter(desktopIndependentWindow: window)
+                width = Int(window.frame.width); height = Int(window.frame.height)
+                captureOrigin = window.frame.origin
+            }
+
+            var rect = CGRect(x: 0, y: 0, width: width, height: height)
+            if config.area == .center {
+                let fraction = min(1, max(0.1, config.centerFraction))
+                rect = CGRect(x: CGFloat(width) * (1 - fraction) / 2,
+                              y: CGFloat(height) * (1 - fraction) / 2,
+                              width: CGFloat(width) * fraction,
+                              height: CGFloat(height) * fraction).integral
+                captureOrigin.x += rect.minX
+                captureOrigin.y += rect.minY
+            }
+            sourceRect = rect
+            captureSize = rect.size
+            let output = config.outputDimensions(for: rect.size)
+            let streamConfig = SCStreamConfiguration()
+            streamConfig.width = max(1, Int(rect.width))
+            streamConfig.height = max(1, Int(rect.height))
+            streamConfig.minimumFrameInterval = CMTime(value: 1, timescale: CMTimeScale(max(1, config.framesPerSecond)))
+            streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
+            streamConfig.queueDepth = 3
+            streamConfig.showsCursor = false
+            if config.area == .center {
+                streamConfig.sourceRect = rect
+            }
+
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
+            let date = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+            let session = destination.appendingPathComponent("session_\(date)_\(UUID().uuidString.prefix(6))", isDirectory: true)
+            let frameDir = session.appendingPathComponent("frames", isDirectory: true)
+            try FileManager.default.createDirectory(at: frameDir, withIntermediateDirectories: true)
+
+            let startTime = ProcessInfo.processInfo.systemUptime
+            let metadata: [String: Any] = [
+                "format_version": 1,
+                "started_at_utc": ISO8601DateFormatter().string(from: Date()),
+                "clock": "process_system_uptime",
+                "capture_target": target.name,
+                "capture_area": config.area.rawValue,
+                "source_rect": ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height],
+                "output_width": Int(output.width),
+                "output_height": Int(output.height),
+                "fps": config.framesPerSecond,
+                "image_format": config.imageEncoding.fileExtension,
+                "recording_configuration": [
+                    "keyboard": config.captureKeyboard,
+                    "mouse_movement": config.captureMouseMovement,
+                    "mouse_buttons": config.captureMouseButtons,
+                    "scroll": config.captureScroll
+                ]
+            ]
+            try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted, .sortedKeys])
+                .write(to: session.appendingPathComponent("metadata.json"), options: .atomic)
+
+            let eventLog = try EventLog(url: session.appendingPathComponent("events.jsonl"), startedAt: startTime)
+            let frameLog = try EventLog(url: session.appendingPathComponent("frames.jsonl"), startedAt: startTime)
+            let monitor = InputMonitor(log: eventLog, configuration: config, origin: captureOrigin, captureSize: captureSize)
+            do { try monitor.start() } catch {
+                eventLog.close(); frameLog.close()
+                throw error
+            }
+            let stream = SCStream(filter: filter, configuration: streamConfig, delegate: self)
+            do {
+                try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frameQueue)
+                try await stream.startCapture()
+            } catch {
+                monitor.stop()
+                eventLog.close(); frameLog.close()
+                throw error
+            }
+
+            self.events = eventLog
+            self.frames = frameLog
+            self.input = monitor
+            self.stream = stream
+            self.frameDirectory = frameDir
+            self.sessionStart = startTime
+            self.frameIndex = 0
+            self.lastFrameTime = -Double.infinity
+            self.activeConfiguration = config
+            self.lastSessionURL = session
+            self.isRecording = true
+            self.status = "Recording…"
+        } catch {
+            status = "Ready"
+            errorText = error.localizedDescription
+        }
+    }
+
+    func stop() async {
+        guard isRecording else { return }
+        status = "Stopping…"
+        input?.stop()
+        input = nil
+        if let stream {
+            try? await stream.stopCapture()
+        }
+        frameQueue.sync {}
+        events?.close()
+        frames?.close()
+        events = nil
+        frames = nil
+        stream = nil
+        frameDirectory = nil
+        isRecording = false
+        status = "Stopped — \(frameIndex) frames"
+    }
+
+    nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
+        Task { @MainActor in
+            self.errorText = "Capture stopped: \(error.localizedDescription)"
+            await self.stop()
+        }
+    }
+
+    nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, sampleBuffer.isValid,
+              let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
+        let retained = CVPixelBufferRetain(buffer)
+        Task { @MainActor in
+            defer { CVPixelBufferRelease(retained) }
+            self.saveFrame(retained)
+        }
+    }
+
+    private func saveFrame(_ buffer: CVPixelBuffer) {
+        guard isRecording, let frameDirectory, let frames else { return }
+        let timestamp = ProcessInfo.processInfo.systemUptime
+        guard timestamp - lastFrameTime >= 1.0 / Double(max(1, activeConfiguration.framesPerSecond)) * 0.9 else { return }
+        lastFrameTime = timestamp
+        let image = CIImage(cvPixelBuffer: buffer)
+        let size = activeConfiguration.outputDimensions(for: image.extent.size)
+        let scaled = image.transformed(by: CGAffineTransform(scaleX: size.width / image.extent.width,
+                                                              y: size.height / image.extent.height))
+        let color = CGColorSpaceCreateDeviceRGB()
+        let extensionName = activeConfiguration.imageEncoding.fileExtension
+        let filename = String(format: "%06d.%@", frameIndex, extensionName)
+        let url = frameDirectory.appendingPathComponent(filename)
+        do {
+            switch activeConfiguration.imageEncoding {
+            case .jpeg:
+                try imageContext.writeJPEGRepresentation(of: scaled, to: url, colorSpace: color,
+                    options: [.lossyCompressionQuality: activeConfiguration.jpegQuality])
+            case .png:
+                try imageContext.writePNGRepresentation(of: scaled, to: url, format: .RGBA8,
+                    colorSpace: color)
+            }
+            frames.append(["file": .string("frames/" + filename),
+                           "index": .number(Double(frameIndex)),
+                           "width": .number(Double(size.width)),
+                           "height": .number(Double(size.height))], at: timestamp)
+            frameIndex += 1
+        } catch {
+            errorText = "Could not write frame: \(error.localizedDescription)"
+        }
+    }
+}

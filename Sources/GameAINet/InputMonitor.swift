@@ -1,0 +1,108 @@
+import AppKit
+import CoreGraphics
+import Foundation
+
+final class InputMonitor {
+    private var tap: CFMachPort?
+    private var source: CFRunLoopSource?
+    private var runLoop: CFRunLoop?
+    private let log: EventLog
+    private let config: RecorderConfiguration
+    private let origin: CGPoint
+    private let captureSize: CGSize
+
+    init(log: EventLog, configuration: RecorderConfiguration, origin: CGPoint, captureSize: CGSize) {
+        self.log = log
+        self.config = configuration
+        self.origin = origin
+        self.captureSize = captureSize
+    }
+
+    func start() throws {
+        var types: [CGEventType] = []
+        if config.captureKeyboard { types += [.keyDown, .keyUp, .flagsChanged] }
+        if config.captureMouseMovement { types += [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged] }
+        if config.captureMouseButtons { types += [.leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp] }
+        if config.captureScroll { types.append(.scrollWheel) }
+        guard !types.isEmpty else { return }
+
+        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(
+            tap: .cgSessionEventTap,
+            place: .headInsertEventTap,
+            options: .listenOnly,
+            eventsOfInterest: mask,
+            callback: { _, type, event, userInfo in
+                guard let userInfo else { return Unmanaged.passUnretained(event) }
+                let monitor = Unmanaged<InputMonitor>.fromOpaque(userInfo).takeUnretainedValue()
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    if let tap = monitor.tap { CGEvent.tapEnable(tap: tap, enable: true) }
+                } else {
+                    monitor.process(type: type, event: event)
+                }
+                return Unmanaged.passUnretained(event)
+            },
+            userInfo: context
+        ) else {
+            throw RecorderError.permissions("Input Monitoring permission is required. Enable it in System Settings → Privacy & Security → Input Monitoring, then restart the app.")
+        }
+        self.tap = tap
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        self.source = source
+        let loop = CFRunLoopGetMain()
+        self.runLoop = loop
+        CFRunLoopAddSource(loop, source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    func stop() {
+        if let source, let runLoop { CFRunLoopRemoveSource(runLoop, source, .commonModes) }
+        if let tap { CGEvent.tapEnable(tap: tap, enable: false) }
+        source = nil
+        tap = nil
+        runLoop = nil
+    }
+
+    private func process(type: CGEventType, event: CGEvent) {
+        let time = ProcessInfo.processInfo.systemUptime
+        let location = event.location
+        var item: [String: JSONValue] = [
+            "type": .string(eventName(type)),
+            "x": .number(Double(location.x)),
+            "y": .number(Double(location.y)),
+            "relative_x": .number(Double(location.x - origin.x)),
+            "relative_y": .number(Double(location.y - origin.y)),
+            "normalized_x": .number(Double((location.x - origin.x) / max(1, captureSize.width))),
+            "normalized_y": .number(Double((location.y - origin.y) / max(1, captureSize.height)))
+        ]
+        switch type {
+        case .keyDown, .keyUp, .flagsChanged:
+            item["keycode"] = .number(Double(event.getIntegerValueField(.keyboardEventKeycode)))
+            item["autorepeat"] = .bool(event.getIntegerValueField(.keyboardEventAutorepeat) != 0)
+            item["flags"] = .number(Double(event.flags.rawValue))
+        case .leftMouseDown, .leftMouseUp, .rightMouseDown, .rightMouseUp, .otherMouseDown, .otherMouseUp:
+            item["button"] = .number(Double(event.getIntegerValueField(.mouseEventButtonNumber)))
+            item["click_count"] = .number(Double(event.getIntegerValueField(.mouseEventClickState)))
+        case .scrollWheel:
+            item["scroll_x"] = .number(Double(event.getDoubleValueField(.scrollWheelEventPointDeltaAxis2)))
+            item["scroll_y"] = .number(Double(event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)))
+        default: break
+        }
+        log.append(item, at: time)
+    }
+
+    private func eventName(_ event: CGEventType) -> String {
+        switch event {
+        case .keyDown: return "key_down"
+        case .keyUp: return "key_up"
+        case .flagsChanged: return "flags_changed"
+        case .mouseMoved: return "mouse_move"
+        case .leftMouseDragged, .rightMouseDragged, .otherMouseDragged: return "mouse_drag"
+        case .leftMouseDown, .rightMouseDown, .otherMouseDown: return "mouse_down"
+        case .leftMouseUp, .rightMouseUp, .otherMouseUp: return "mouse_up"
+        case .scrollWheel: return "scroll"
+        default: return "unknown"
+        }
+    }
+}
