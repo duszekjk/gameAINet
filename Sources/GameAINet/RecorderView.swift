@@ -39,19 +39,27 @@ struct RecorderView: View {
                     ForEach(OutputSize.allCases) { Text($0.rawValue).tag($0) }
                 }
                 if recorder.configuration.outputSize == .custom {
-                    HStack {
+                    HStack(spacing: 10) {
                         Text("Width")
-                        TextField("Width", text: $customWidthText)
-                            .frame(width: 95)
+                        TextField("", text: $customWidthText)
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
+                            .frame(width: 100)
                             .onChange(of: customWidthText) { newValue in
-                                if let value = Int(newValue), value > 0 { recorder.configuration.customWidth = value }
+                                if let value = Int(newValue), value > 0 {
+                                    recorder.configuration.customWidth = value
+                                }
                             }
                         Text("×")
                         Text("Height")
-                        TextField("Height", text: $customHeightText)
-                            .frame(width: 95)
+                        TextField("", text: $customHeightText)
+                            .textFieldStyle(.roundedBorder)
+                            .labelsHidden()
+                            .frame(width: 100)
                             .onChange(of: customHeightText) { newValue in
-                                if let value = Int(newValue), value > 0 { recorder.configuration.customHeight = value }
+                                if let value = Int(newValue), value > 0 {
+                                    recorder.configuration.customHeight = value
+                                }
                             }
                         Spacer()
                     }
