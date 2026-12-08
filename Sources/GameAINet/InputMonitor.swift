@@ -9,6 +9,9 @@ final class InputMonitor {
     private var previousMouseLocation: CGPoint?
     private var accumulatedDX = 0.0
     private var accumulatedDY = 0.0
+    private var rawDX = 0.0
+    private var rawDY = 0.0
+    private var latestMouseLocation: CGPoint?
     private var lastMouseEmission: TimeInterval?
     private let mouseSampleInterval = 0.1
     private var tap: CFMachPort?
@@ -106,7 +109,10 @@ final class InputMonitor {
                 accumulatedDX += Double(location.x - previous.x) / Double(max(1, captureSize.width))
                 accumulatedDY += Double(location.y - previous.y) / Double(max(1, captureSize.height))
             }
+            rawDX += Double(event.getIntegerValueField(.mouseEventDeltaX))
+            rawDY += Double(event.getIntegerValueField(.mouseEventDeltaY))
             previousMouseLocation = location
+            latestMouseLocation = location
             if lastMouseEmission == nil { lastMouseEmission = time }
             if time - (lastMouseEmission ?? time) >= mouseSampleInterval {
                 flushMouseMovement(at: time)
@@ -140,18 +146,31 @@ final class InputMonitor {
     }
 
     private func flushMouseMovement(at time: TimeInterval) {
-        guard accumulatedDX != 0 || accumulatedDY != 0 else {
+        guard accumulatedDX != 0 || accumulatedDY != 0 || rawDX != 0 || rawDY != 0 else {
             lastMouseEmission = time
             return
         }
         let dx = accumulatedDX
         let dy = accumulatedDY
+        let deviceDX = rawDX
+        let deviceDY = rawDY
+        rawDX = 0
+        rawDY = 0
         accumulatedDX = 0
         accumulatedDY = 0
         lastMouseEmission = time
+        let position = latestMouseLocation ?? .zero
         log.append(["type": .string("mouse_move"),
                     "normalized_dx": .number(dx),
-                    "normalized_dy": .number(dy)], at: time)
+                    "normalized_dy": .number(dy),
+                    "raw_dx": .number(deviceDX),
+                    "raw_dy": .number(deviceDY),
+                    "normalized_raw_dx": .number(deviceDX / Double(max(1, captureSize.width))),
+                    "normalized_raw_dy": .number(deviceDY / Double(max(1, captureSize.height))),
+                    "x": .number(Double(position.x)),
+                    "y": .number(Double(position.y)),
+                    "normalized_x": .number(Double((position.x - origin.x) / max(1, captureSize.width))),
+                    "normalized_y": .number(Double((position.y - origin.y) / max(1, captureSize.height)))], at: time)
         metrics.recordInput("mouse_move")
     }
 
