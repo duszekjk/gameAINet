@@ -269,31 +269,31 @@ struct RecorderView: View {
         VStack(alignment: .leading, spacing: 12) {
             let stats = recorder.statistics
             HStack {
-                Text("Frames: \\(stats.frames)")
+                Text("Frames: \(stats.frames)")
                 Spacer()
-                Text("Size: \\(ByteCountFormatter.string(fromByteCount: stats.bytes, countStyle: .file))")
+                Text("Size: \(ByteCountFormatter.string(fromByteCount: stats.bytes, countStyle: .file))")
                 Spacer()
-                Text("Elapsed: \\(Int(stats.elapsed)) s")
+                Text("Elapsed: \(Int(stats.elapsed)) s")
             }
             .monospacedDigit()
             HStack {
-                Text("Keys: \\(stats.keys)")
+                Text("Keys: \(stats.keys)")
                 Spacer()
-                Text("Mouse moves: \\(stats.moves)")
+                Text("Mouse moves: \(stats.moves)")
                 Spacer()
-                Text("Clicks: \\(stats.clicks)")
+                Text("Clicks: \(stats.clicks)")
             }
             .font(.caption)
             if !stats.frameHistory.isEmpty {
                 Text("Frames per minute").font(.caption)
-                Chart(Array(stats.frameHistory.enumerated()), id: \\.offset) { entry in
+                Chart(Array(stats.frameHistory.enumerated()), id: \.offset) { entry in
                     BarMark(x: .value("Minute", entry.offset), y: .value("Frames", entry.element))
                 }
                 .frame(height: 110)
             }
             if !stats.inputHistory.isEmpty {
                 Text("Input events per minute").font(.caption)
-                Chart(Array(stats.inputHistory.enumerated()), id: \\.offset) { entry in
+                Chart(Array(stats.inputHistory.enumerated()), id: \.offset) { entry in
                     BarMark(x: .value("Minute", entry.offset), y: .value("Events", entry.element))
                 }
                 .frame(height: 110)
