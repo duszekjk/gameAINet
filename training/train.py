@@ -102,6 +102,23 @@ class Sessions(Dataset):
                 torch.from_numpy(kt),torch.from_numpy(kid),torch.from_numpy(kup),torch.from_numpy(kd),torch.from_numpy(kmask),
                 torch.from_numpy(mt),torch.from_numpy(mmask))
 
+class SequenceDataset(Dataset):
+    """Contiguous within-session windows; never cross recording boundaries."""
+    def __init__(self, base, indices, length):
+        self.base = base
+        allowed = set(indices)
+        self.windows = []
+        for group in base.session_ranges:
+            for start in range(0, len(group), length):
+                window = group[start:start+length]
+                if len(window) >= 2 and all(i in allowed for i in window):
+                    self.windows.append(window)
+    def __len__(self): return len(self.windows)
+    def __getitem__(self, index):
+        rows = [self.base[i] for i in self.windows[index]]
+        return tuple(torch.stack([row[j] for row in rows]) for j in range(len(rows[0])))
+
+
 class Model(nn.Module):
     def __init__(self, backbone, vocab_size, horizon=30):
         super().__init__()
@@ -116,15 +133,28 @@ class Model(nn.Module):
         self.history=nn.Sequential(nn.Linear(80,100),nn.ReLU())
         self.fusion=nn.Sequential(nn.Linear(2048+100+vocab_size+2+4096,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
         self.state=nn.Linear(1024,4096)
-        self.keyboard=nn.Linear(1024,horizon*(3+vocab_size+2))
-        self.mouse=nn.Linear(1024,horizon*4)
+        self.keyboard_cell=nn.GRUCell(3+vocab_size+2,1024)
+        self.mouse_cell=nn.GRUCell(4,1024)
+        self.keyboard=nn.Linear(1024,3+vocab_size+2)
+        self.mouse=nn.Linear(1024,4)
         self.vocab_size=vocab_size; self.horizon=horizon
     def forward(self,previous,current,history,held,dimensions,state):
         a=self.frame(self.encoder(previous)); b=self.frame(self.encoder(current))
         fused=self.fusion(torch.cat([a,b,self.history(history),held,dimensions,state],dim=-1))
-        k=self.keyboard(fused).reshape(-1,self.horizon,3+self.vocab_size+2)
-        m=self.mouse(fused).reshape(-1,self.horizon,4)
-        return k,m,self.state(fused)
+        kh=fused
+        mh=fused
+        kp=torch.zeros(fused.size(0),3+self.vocab_size+2,device=fused.device)
+        mp=torch.zeros(fused.size(0),4,device=fused.device)
+        keyboard_steps=[]
+        mouse_steps=[]
+        for _ in range(self.horizon):
+            kh=self.keyboard_cell(kp,kh)
+            mh=self.mouse_cell(mp,mh)
+            kp=self.keyboard(kh)
+            mp=self.mouse(mh)
+            keyboard_steps.append(kp)
+            mouse_steps.append(mp)
+        return torch.stack(keyboard_steps,dim=1),torch.stack(mouse_steps,dim=1),self.state(fused)
 
 def loss_fn(k,m,batch,vocab_size):
     _,_,_,_,_,kt,kid,kup,kd,kmask,mt,mmask=batch
@@ -149,6 +179,7 @@ def main():
     p.add_argument("--dataset",required=True);p.add_argument("--output",required=True)
     p.add_argument("--epochs",type=int,default=20);p.add_argument("--batch",type=int,default=8)
     p.add_argument("--lr",type=float,default=0.0001)
+    p.add_argument("--sequence",type=int,default=8)
     p.add_argument("--backbone",choices=["mobilenet","resnet18","efficientnet"],default="mobilenet")
     p.add_argument("--mouse",choices=["auto","cursor","raw"],default="auto")
     args=p.parse_args()
@@ -176,12 +207,15 @@ def main():
         train_ids=indices[:max(1,split-gap)]
         val_ids=indices[split:]
         if not val_ids: raise ValueError("Not enough frames for validation")
-    train=DataLoader(torch.utils.data.Subset(ds,train_ids),batch_size=args.batch,shuffle=True,num_workers=0)
-    val=DataLoader(torch.utils.data.Subset(ds,val_ids),batch_size=args.batch,num_workers=0)
+    train_data=SequenceDataset(ds,train_ids,max(2,args.sequence))
+    val_data=SequenceDataset(ds,val_ids,max(2,args.sequence))
+    if not train_data or not val_data: raise ValueError("Not enough contiguous frames for sequence training and validation")
+    train=DataLoader(train_data,batch_size=args.batch,shuffle=True,num_workers=0)
+    val=DataLoader(val_data,batch_size=args.batch,num_workers=0)
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     model=Model(args.backbone,len(vocab)).to(device); optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr)
     out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
-    (out/"config.json").write_text(json.dumps({"vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,"backbone":args.backbone},indent=2))
+    (out/"config.json").write_text(json.dumps({"vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,"backbone":args.backbone,"sequence_length":args.sequence,"autoregressive":True},indent=2))
     emit(kind="info",message=f"{len(ds)} samples, {len(vocab)} classes, {device}, mouse={mode} ({recommendation})")
     best=float("inf")
     metrics_path=out/"metrics.csv"
@@ -194,20 +228,29 @@ def main():
             totals=np.zeros(4); count=0
             for batch in loader:
                 batch=[v.to(device) for v in batch]
-                previous,current,history,held,dimensions=batch[:5]
-                state=torch.zeros(previous.size(0),4096,device=device)
+                sequence_length=batch[0].shape[1]
+                state=torch.zeros(batch[0].size(0),4096,device=device)
+                step_losses=[]
+                step_parts=[]
                 with torch.set_grad_enabled(phase=="train"):
-                    k,m,_=model(previous,current,history,held,dimensions,state)
-                    loss,kl,ml,el=loss_fn(k,m,batch,len(vocab))
+                    for step in range(sequence_length):
+                        row=[v[:,step] for v in batch]
+                        previous,current,history,held,dimensions=row[:5]
+                        k,m,state=model(previous,current,history,held,dimensions,state)
+                        loss,kl,ml,el=loss_fn(k,m,row,len(vocab))
+                        step_losses.append(loss)
+                        step_parts.append(torch.stack([loss.detach(),kl,ml,el]))
+                    loss=torch.stack(step_losses).mean()
                     if phase=="train":
                         optimizer.zero_grad();loss.backward();nn.utils.clip_grad_norm_(model.parameters(),1.);optimizer.step()
-                totals+=np.array([loss.item(),kl.item(),ml.item(),el.item()])*previous.size(0)
-                count+=previous.size(0)
+                parts=torch.stack(step_parts).mean(dim=0)
+                totals+=parts.cpu().numpy()*batch[0].size(0)
+                count+=batch[0].size(0)
             results.append((totals/max(count,1)).tolist())
         emit(kind="epoch",epoch=epoch,epochs=args.epochs,train_loss=results[0][0],val_loss=results[1][0],keyboard_loss=results[1][1],mouse_loss=results[1][2],end_loss=results[1][3])
         with metrics_path.open("a",newline="") as f:
             csv.writer(f).writerow([epoch,results[0][0],*results[1]])
-        checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),"epoch":epoch,"vocab":vocab,"backbone":args.backbone,"mouse_mode":mode}
+        checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),"epoch":epoch,"vocab":vocab,"backbone":args.backbone,"mouse_mode":mode,"sequence_length":args.sequence}
         torch.save(checkpoint,out/"latest.pt")
         if results[1][0]<best:
             best=results[1][0];torch.save(checkpoint,out/"best.pt")
