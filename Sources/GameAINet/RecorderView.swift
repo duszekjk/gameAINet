@@ -1,5 +1,6 @@
 import AppKit
-import SwiftUI\nimport Charts
+import SwiftUI
+import Charts
 
 struct RecorderView: View {
     @ObservedObject var recorder: Recorder
@@ -151,7 +152,13 @@ struct RecorderView: View {
         .formStyle(.grouped)
         .padding(12)
         .disabled(recorder.isRecording && recorder.status == "Stopping…")
-        .task {\n            await recorder.refreshTargets()\n            while !Task.isCancelled {\n                recorder.refreshStatistics()\n                try? await Task.sleep(nanoseconds: 10_000_000_000)\n            }\n        }
+        .task {
+            await recorder.refreshTargets()
+            while !Task.isCancelled {
+                recorder.refreshStatistics()
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
+        }
         .onAppear {
             guard hotkey == nil else { return }
             let handler = GlobalHotkey { [recorder] in

@@ -43,7 +43,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     private let imageContext = CIContext()
     private let frameQueue = DispatchQueue(label: "gameainet.frames", qos: .userInitiated)
 
-    func refreshStatistics() { statistics = metrics.snapshot() }\n\n    func refreshTargets() async {
+    func refreshStatistics() { statistics = metrics.snapshot() }
+
+    func refreshTargets() async {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
             let displays = content.displays.map { CaptureTarget(kind: .display($0.displayID),
@@ -137,7 +139,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
 
             let startTime = ProcessInfo.processInfo.systemUptime
             let metadata: [String: Any] = [
-                "format_version": 2,\n                "log_format": "csv",\n                "resize_mode": "stretch",
+                "format_version": 2,
+                "log_format": "csv",
+                "resize_mode": "stretch",
                 "started_at_utc": ISO8601DateFormatter().string(from: Date()),
                 "clock": "process_system_uptime",
                 "capture_target": target.name,
@@ -174,7 +178,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 throw error
             }
 
-            metrics.reset()\n            statistics = metrics.snapshot()\n            self.events = eventLog
+            metrics.reset()
+            statistics = metrics.snapshot()
+            self.events = eventLog
             self.frames = frameLog
             self.input = monitor
             self.stream = stream
@@ -252,7 +258,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                            "index": .number(Double(frameIndex)),
                            "width": .number(Double(size.width)),
                            "height": .number(Double(size.height))], at: timestamp)
-            let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0\n            metrics.recordFrame(bytes: bytes)\n            frameIndex += 1
+            let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
+            metrics.recordFrame(bytes: bytes)
+            frameIndex += 1
         } catch {
             errorText = "Could not write frame: \(error.localizedDescription)"
         }

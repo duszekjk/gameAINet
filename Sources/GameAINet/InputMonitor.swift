@@ -6,13 +6,15 @@ final class InputMonitor {
     private var tap: CFMachPort?
     private var source: CFRunLoopSource?
     private var runLoop: CFRunLoop?
-    private let metrics: RecordingMetrics\n    private let log: EventLog
+    private let metrics: RecordingMetrics
+    private let log: EventLog
     private let config: RecorderConfiguration
     private let origin: CGPoint
     private let captureSize: CGSize
 
     init(log: EventLog, configuration: RecorderConfiguration, origin: CGPoint, captureSize: CGSize, metrics: RecordingMetrics) {
-        self.metrics = metrics\n        self.log = log
+        self.metrics = metrics
+        self.log = log
         self.config = configuration
         self.origin = origin
         self.captureSize = captureSize
@@ -94,7 +96,8 @@ final class InputMonitor {
             item["scroll_y"] = .number(Double(event.getDoubleValueField(.scrollWheelEventPointDeltaAxis1)))
         default: break
         }
-        metrics.recordInput(eventName(type))\n        log.append(item, at: time)
+        metrics.recordInput(eventName(type))
+        log.append(item, at: time)
     }
 
     private func eventName(_ event: CGEventType) -> String {
