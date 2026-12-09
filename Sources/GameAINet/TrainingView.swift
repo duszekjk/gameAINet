@@ -20,16 +20,16 @@ struct TrainingView: View {
                     }
                     ProgressView(value: trainer.phaseProgress)
                     HStack {
-                        Text("Epoch \\(trainer.currentEpoch)/\\(trainer.epochs) · \\(trainer.phase == "train" ? "Training" : "Validation") · \\(Int(trainer.phaseProgress * 100))%")
+                        Text("Epoch \(trainer.currentEpoch)/\(trainer.epochs) · \(trainer.phase == "train" ? "Training" : "Validation") · \(Int(trainer.phaseProgress * 100))%")
                         Spacer()
-                        Text("ETA: \\(etaText(trainer.epochETA))")
+                        Text("ETA: \(etaText(trainer.epochETA))")
                     }
                     .font(.caption).monospacedDigit()
                     ProgressView(value: trainer.overallProgress)
                     HStack {
-                        Text("Total training · \\(Int(trainer.overallProgress * 100))%")
+                        Text("Total training · \(Int(trainer.overallProgress * 100))%")
                         Spacer()
-                        Text("ETA: \\(etaText(trainer.totalETA))")
+                        Text("ETA: \(etaText(trainer.totalETA))")
                     }
                     .font(.caption).monospacedDigit()
                 }
@@ -187,9 +187,9 @@ struct TrainingView: View {
     private func etaText(_ seconds: TimeInterval?) -> String {
         guard let seconds, seconds.isFinite, seconds >= 0 else { return "Calculating…" }
         let value = Int(seconds.rounded(.up))
-        if value >= 3600 { return "\\(value / 3600)h \\((value % 3600) / 60)m" }
-        if value >= 60 { return "\\(value / 60)m \\(value % 60)s" }
-        return "\\(value)s"
+        if value >= 3600 { return "\(value / 3600)h \((value % 3600) / 60)m" }
+        if value >= 60 { return "\(value / 60)m \(value % 60)s" }
+        return "\(value)s"
     }
 
     private func futurePreview(input: NSImage, predicted: NSImage, difference: NSImage) -> some View {
