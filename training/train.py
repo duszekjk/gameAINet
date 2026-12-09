@@ -15,7 +15,9 @@ def read_csv(path):
         return list(csv.DictReader(f))
 
 def num(row, key, default=0.):
-    try: return float(row.get(key) or default)
+    try:
+        value=float(row.get(key) or default)
+        return value if math.isfinite(value) else default
     except (ValueError, TypeError): return default
 
 def vocab_for(sessions):
@@ -52,7 +54,8 @@ class Sessions(Dataset):
             mouse = [e for e in events if e.get("type")=="mouse_move"]
             first = len(self.items)
             for i in range(1,len(frames)):
-                if (root / frames[i]["file"]).exists() and (root / frames[i-1]["file"]).exists():
+                if not frames[i].get("file") or not frames[i-1].get("file"): continue
+                if (root / frames[i]["file"]).is_file() and (root / frames[i-1]["file"]).is_file():
                     self.items.append((root, frames[i-1], frames[i], keyboard, mouse, [num(e,"t") for e in keyboard], [num(e,"t") for e in mouse]))
             if len(self.items) > first: self.session_ranges.append(list(range(first,len(self.items))))
     def __len__(self): return len(self.items)
@@ -226,7 +229,9 @@ def main():
         csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss"])
 
     active_epoch=0
+    skipped=0
     def run_phase(phase, initial_states=None):
+        nonlocal skipped
         training=phase=="train"
         model.train(training)
         totals=np.zeros(4,dtype=np.float64)
@@ -246,22 +251,41 @@ def main():
                 chunk_losses=[]
                 chunk_parts=[]
                 chunk_counts=[]
+                valid_slots=[]
                 for slot,indices in enumerate(group):
                     end=min(len(indices),positions[slot]+max(1,args.sequence))
                     if positions[slot]>=end: continue
                     losses=[]
                     parts=[]
+                    original_state=states[slot].detach().clone()
+                    failed=False
                     for index in indices[positions[slot]:end]:
-                        row=[x.unsqueeze(0).to(device) for x in ds[index]]
-                        with torch.set_grad_enabled(training):
-                            k,m,states[slot]=model(*row[:5],states[slot])
-                            loss,kl,ml,el=loss_fn(k,m,row,len(vocab))
-                            if not torch.isfinite(loss).all():
-                                raise FloatingPointError(f"Non-finite {phase} loss at epoch {active_epoch}, session {offset+slot+1}, frame {positions[slot]+len(losses)+1}. Check input data and model stability.")
-                        losses.append(loss)
-                        parts.append(torch.stack([loss.detach(),kl,ml,el]))
+                        try:
+                            row=[x.unsqueeze(0).to(device) for x in ds[index]]
+                            if not all(torch.isfinite(x).all().item() for x in row):
+                                raise ValueError("non-finite input tensor")
+                            with torch.set_grad_enabled(training):
+                                k,m,next_state=model(*row[:5],states[slot])
+                                loss,kl,ml,el=loss_fn(k,m,row,len(vocab))
+                                if not torch.isfinite(loss).all().item() or not torch.isfinite(next_state).all().item():
+                                    raise FloatingPointError("non-finite loss or recurrent state")
+                            states[slot]=next_state
+                            losses.append(loss)
+                            parts.append(torch.stack([loss.detach(),kl,ml,el]))
+                        except (OSError, ValueError, FloatingPointError) as error:
+                            skipped+=1
+                            emit(kind="info",message=f"Skipping {phase} session {offset+slot+1}, frame {index}: {error}")
+                            failed=True
+                            break
+                    if failed:
+                        # Discard this TBPTT chunk, not merely the last frame:
+                        # its computation graph and recurrent state may be contaminated.
+                        states[slot]=original_state
+                        positions[slot]=end
+                        continue
                     positions[slot]=end
                     states[slot]=states[slot].detach()
+                    valid_slots.append((slot,original_state))
                     chunk_losses.append(torch.stack(losses).sum())
                     chunk_parts.append(torch.stack(parts).sum(dim=0))
                     chunk_counts.append(len(losses))
@@ -270,8 +294,15 @@ def main():
                 if training:
                     optimizer.zero_grad()
                     (torch.stack(chunk_losses).sum()/count).backward()
-                    nn.utils.clip_grad_norm_(model.parameters(),1.)
-                    optimizer.step()
+                    norm=nn.utils.clip_grad_norm_(model.parameters(),1.,error_if_nonfinite=False)
+                    if torch.isfinite(norm).item():
+                        optimizer.step()
+                    else:
+                        skipped+=count
+                        emit(kind="info",message=f"Skipping {phase} update at epoch {active_epoch}: non-finite gradient norm")
+                        for slot,old_state in valid_slots: states[slot]=old_state
+                        optimizer.zero_grad(set_to_none=True)
+                        continue
                 totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
                 total_frames+=count
                 if total_frames-last_report>=max(1,phase_total//100) or total_frames==phase_total:
@@ -301,7 +332,7 @@ def main():
         if val_result[0]<best:
             best=val_result[0]
             torch.save(checkpoint,out/"best.pt")
-    emit(kind="done",message="Training complete")
+    emit(kind="done",message=f"Training complete; skipped frames/updates: {skipped}")
 
 if __name__=="__main__":
     try: main()
