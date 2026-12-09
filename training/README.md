@@ -48,3 +48,20 @@ training, not an audio encoder or audio prediction head.
 The trainer maintains independent memory per session, including through the
 chronological training/validation split. TBPTT consumes more GPU memory and
 can reduce throughput; benchmark different window lengths.
+
+### Drop-in MP4 imports
+
+Put `.mp4` files directly in the dataset directory alongside existing session
+folders. Starting training automatically extracts centrally cropped frames into
+`<video_stem>_video/` once, then reuses the extraction on subsequent runs.
+Changed source files or crop settings trigger a fresh extraction. Requires
+`ffmpeg` on PATH (install using `brew install ffmpeg`).
+
+The crop aspect ratio is taken from the first existing full recording's frame
+dimensions, if available. Otherwise the fallback is 4:3 (overridable using
+`--video-aspect-width` and `--video-aspect-height`). For a 16:9 video with
+centered 4:3 gameplay, this removes left and right pillarboxing. Frame
+extraction defaults to 5 FPS (override using `--video-fps`).
+
+Only the extracted JPEGs are read during training; the MP4 is never decoded
+in the training loop. Enable future-frame prediction for video-only sessions.
