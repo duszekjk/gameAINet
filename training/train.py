@@ -178,7 +178,7 @@ def emit(**values):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--dataset",required=True);p.add_argument("--output",required=True)
-    p.add_argument("--epochs",type=int,default=20);p.add_argument("--batch",type=int,default=8)
+    p.add_argument("--epochs",type=int,default=20);p.add_argument("--batch",type=int,default=2)
     p.add_argument("--lr",type=float,default=0.0001)
     p.add_argument("--sequence",type=int,default=8)
     p.add_argument("--backbone",choices=["mobilenet","resnet18","efficientnet"],default="mobilenet")
@@ -193,68 +193,93 @@ def main():
     vocab=vocab_for(sessions); ds=Sessions(sessions,vocab,mode)
     if len(ds)<2: raise ValueError("Need at least 3 usable frames")
     random.seed(42); torch.manual_seed(42)
-    # Keep entire sessions together to avoid adjacent-frame leakage.
-    if len(ds.session_ranges) > 1:
-        groups=ds.session_ranges.copy(); random.shuffle(groups)
-        split=max(1,int(len(groups)*.8))
-        if split == len(groups): split -= 1
-        train_ids=[i for group in groups[:split] for i in group]
-        val_ids=[i for group in groups[split:] for i in group]
-    else:
-        # Chronological holdout with a gap between the partitions.
-        indices=ds.session_ranges[0]
-        split=max(1,int(len(indices)*.8))
-        gap=min(30,max(1,len(indices)//100))
-        train_ids=indices[:max(1,split-gap)]
-        val_ids=indices[split:]
-        if not val_ids: raise ValueError("Not enough frames for validation")
-    train_data=SequenceDataset(ds,train_ids,max(2,args.sequence))
-    val_data=SequenceDataset(ds,val_ids,max(2,args.sequence))
-    if not train_data or not val_data: raise ValueError("Not enough contiguous frames for sequence training and validation")
-    train=DataLoader(train_data,batch_size=args.batch,shuffle=True,num_workers=0)
-    val=DataLoader(val_data,batch_size=args.batch,num_workers=0)
+    # One independent recurrent stream per session. A session is never shuffled.
+    # Split each session chronologically, reserving its last 10% for validation.
+    partitions=[]
+    for group in ds.session_ranges:
+        if len(group)<4:
+            continue
+        cut=max(2,min(len(group)-2,int(len(group)*.9)))
+        partitions.append((group[:cut],group[cut:]))
+    if not partitions: raise ValueError("Need at least 5 usable frames per session")
+    if args.batch < len(partitions):
+        emit(kind="info",message="Batch size is limited by the number of sessions; sessions are processed in groups.")
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-    model=Model(args.backbone,len(vocab)).to(device); optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr)
+    model=Model(args.backbone,len(vocab)).to(device)
+    optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr)
     out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
-    (out/"config.json").write_text(json.dumps({"vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,"backbone":args.backbone,"sequence_length":args.sequence,"autoregressive":True},indent=2))
-    emit(kind="info",message=f"{len(ds)} samples, {len(vocab)} classes, {device}, mouse={mode} ({recommendation})")
+    (out/"config.json").write_text(json.dumps({
+        "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
+        "backbone":args.backbone,"tbptt_length":args.sequence,
+        "validation_fraction":0.1,"session_count":len(partitions)
+    },indent=2))
+    emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation})")
     best=float("inf")
     metrics_path=out/"metrics.csv"
     with metrics_path.open("w",newline="") as f:
         csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss"])
+
+    def run_phase(phase):
+        training=phase=="train"
+        model.train(training)
+        totals=np.zeros(4,dtype=np.float64)
+        total_frames=0
+        # Each stream keeps its own state for the entire session partition.
+        # State is detached only at TBPTT boundaries; its values are retained.
+        streams=[part[0 if training else 1] for part in partitions]
+        max_streams=max(1,min(args.batch,len(streams)))
+        for offset in range(0,len(streams),max_streams):
+            group=streams[offset:offset+max_streams]
+            positions=[0]*len(group)
+            states=[torch.zeros(1,4096,device=device) for _ in group]
+            while any(pos<len(indices) for pos,indices in zip(positions,group)):
+                chunk_losses=[]
+                chunk_parts=[]
+                chunk_counts=[]
+                for slot,indices in enumerate(group):
+                    end=min(len(indices),positions[slot]+max(1,args.sequence))
+                    if positions[slot]>=end: continue
+                    losses=[]
+                    parts=[]
+                    for index in indices[positions[slot]:end]:
+                        row=[x.unsqueeze(0).to(device) for x in ds[index]]
+                        with torch.set_grad_enabled(training):
+                            k,m,states[slot]=model(*row[:5],states[slot])
+                            loss,kl,ml,el=loss_fn(k,m,row,len(vocab))
+                        losses.append(loss)
+                        parts.append(torch.stack([loss.detach(),kl,ml,el]))
+                    positions[slot]=end
+                    states[slot]=states[slot].detach()
+                    chunk_losses.append(torch.stack(losses).sum())
+                    chunk_parts.append(torch.stack(parts).sum(dim=0))
+                    chunk_counts.append(len(losses))
+                if not chunk_counts: continue
+                count=sum(chunk_counts)
+                if training:
+                    optimizer.zero_grad()
+                    (torch.stack(chunk_losses).sum()/count).backward()
+                    nn.utils.clip_grad_norm_(model.parameters(),1.)
+                    optimizer.step()
+                totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
+                total_frames+=count
+        return (totals/max(1,total_frames)).tolist()
+
     for epoch in range(1,args.epochs+1):
-        results=[]
-        for phase,loader in (("train",train),("val",val)):
-            model.train(phase=="train")
-            totals=np.zeros(4); count=0
-            for batch in loader:
-                batch=[v.to(device) for v in batch]
-                sequence_length=batch[0].shape[1]
-                state=torch.zeros(batch[0].size(0),4096,device=device)
-                step_losses=[]
-                step_parts=[]
-                with torch.set_grad_enabled(phase=="train"):
-                    for step in range(sequence_length):
-                        row=[v[:,step] for v in batch]
-                        previous,current,history,held,dimensions=row[:5]
-                        k,m,state=model(previous,current,history,held,dimensions,state)
-                        loss,kl,ml,el=loss_fn(k,m,row,len(vocab))
-                        step_losses.append(loss)
-                        step_parts.append(torch.stack([loss.detach(),kl,ml,el]))
-                    loss=torch.stack(step_losses).mean()
-                    if phase=="train":
-                        optimizer.zero_grad();loss.backward();nn.utils.clip_grad_norm_(model.parameters(),1.);optimizer.step()
-                parts=torch.stack(step_parts).mean(dim=0)
-                totals+=parts.cpu().numpy()*batch[0].size(0)
-                count+=batch[0].size(0)
-            results.append((totals/max(count,1)).tolist())
-        emit(kind="epoch",epoch=epoch,epochs=args.epochs,train_loss=results[0][0],val_loss=results[1][0],keyboard_loss=results[1][1],mouse_loss=results[1][2],end_loss=results[1][3])
+        train_result=run_phase("train")
+        with torch.no_grad():
+            val_result=run_phase("val")
+        emit(kind="epoch",epoch=epoch,epochs=args.epochs,
+             train_loss=train_result[0],val_loss=val_result[0],
+             keyboard_loss=val_result[1],mouse_loss=val_result[2],end_loss=val_result[3])
         with metrics_path.open("a",newline="") as f:
-            csv.writer(f).writerow([epoch,results[0][0],*results[1]])
-        checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),"epoch":epoch,"vocab":vocab,"backbone":args.backbone,"mouse_mode":mode,"sequence_length":args.sequence}
+            csv.writer(f).writerow([epoch,train_result[0],*val_result])
+        checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
+                    "epoch":epoch,"vocab":vocab,"backbone":args.backbone,
+                    "mouse_mode":mode,"tbptt_length":args.sequence}
         torch.save(checkpoint,out/"latest.pt")
-        if results[1][0]<best:
-            best=results[1][0];torch.save(checkpoint,out/"best.pt")
+        if val_result[0]<best:
+            best=val_result[0]
+            torch.save(checkpoint,out/"best.pt")
     emit(kind="done",message="Training complete")
 
 if __name__=="__main__":
