@@ -93,21 +93,21 @@ struct InputFrequencyChart: View {
             } else {
                 Text("\(sessions) recording(s) · Counts are actual key/button down and up events, not time held.")
                     .font(.caption).foregroundStyle(.secondary)
-                Chart(counts) { item in
+                ScrollView(.horizontal) {
+                    Chart(counts) { item in
                     BarMark(x: .value("Input", item.label),
                             y: .value("Events", item.total))
                         .annotation(position: .top, alignment: .center) {
                             Text(item.total.formatted()).font(.caption2).monospacedDigit()
                         }
                 }
-                .chartXScale(domain: counts.map(\.label))
-                .frame(height: 230)
-                .chartScrollableAxes(.horizontal)
-                .chartXVisibleDomain(length: min(counts.count, 10))
+                    .chartXScale(domain: counts.map(\.label))
+                    .frame(width: max(540, CGFloat(counts.count) * 74), height: 230)
                 .chartXAxis {
                     AxisMarks(values: .automatic) { _ in
                         AxisValueLabel(orientation: .vertical)
                     }
+                }
                 }
                 Text("Down / Up counts").font(.caption).foregroundStyle(.secondary)
                 ForEach(counts) { item in
