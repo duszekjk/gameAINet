@@ -54,18 +54,21 @@ class Sessions(Dataset):
             keyboard = [e for e in events if e.get("type") in ("key_down","key_up","mouse_down","mouse_up")]
             mouse = [e for e in events if e.get("type")=="mouse_move"]
             first = len(self.items)
+            frame_positions = []
             for i in range(1,len(frames)):
                 if not frames[i].get("file") or not frames[i-1].get("file"): continue
                 if (root / frames[i]["file"]).is_file() and (root / frames[i-1]["file"]).is_file():
                     self.items.append((root, frames[i-1], frames[i], keyboard, mouse, [num(e,"t") for e in keyboard], [num(e,"t") for e in mouse]))
+                    frame_positions.append(i)
             if len(self.items) > first:
                 group=list(range(first,len(self.items)))
                 self.session_ranges.append(group)
                 for pos,index in enumerate(group):
                     # +3,+6,+9,+12 relative to the CURRENT screenshot, within this session.
                     # Store the paths now, but load thumbnails only when requested.
+                    i=frame_positions[pos]
                     self.future_targets[index]=[root / frames[i+step]["file"] if i+step<len(frames) and frames[i+step].get("file") else None
-                        for step in (3,6,9,12) for i in [index-first+1]]
+                        for step in (3,6,9,12)]
     def future_grid(self,index):
         images=[]
         for path in self.future_targets[index]:
@@ -260,6 +263,14 @@ def main():
         cut=max(2,min(len(group)-2,int(len(group)*.9)))
         partitions.append((group[:cut],group[cut:]))
     if not partitions: raise ValueError("Need at least 5 usable frames per session")
+    # Stable preview indices, nearest to each partition midpoint with four valid future frames.
+    preview_indices={}
+    for phase,part_index in (("train",0),("val",1)):
+        candidates=[index for train,val in partitions for index in (train,val)[part_index]]
+        if candidates:
+            middle=candidates[len(candidates)//2]
+            eligible=[index for index in candidates if all(path is not None and path.is_file() for path in ds.future_targets[index])]
+            if eligible: preview_indices[phase]=min(eligible,key=lambda index:abs(index-middle))
     if args.batch < len(partitions):
         emit(kind="info",message="Batch size is limited by the number of sessions; sessions are processed in groups.")
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
@@ -333,7 +344,7 @@ def main():
                                     loss=loss+future_loss
                                 if not torch.isfinite(loss).all().item() or not torch.isfinite(next_state).all().item():
                                     raise FloatingPointError("non-finite loss or recurrent state")
-                            if args.future_frames and future_target is not None and preview is None:
+                            if args.future_frames and future_target is not None and index==preview_indices.get(phase):
                                 preview=(row[1].detach().cpu(),future_pred.detach().cpu())
                             states[slot]=next_state
                             losses.append(loss)
