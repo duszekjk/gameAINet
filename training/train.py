@@ -152,9 +152,9 @@ class Sessions(Dataset):
             history_vector[i] = [self.vocab.get(("k" if e["type"].startswith("key") else "b")+str(int(num(e,"keycode" if e["type"].startswith("key") else "button"))),1)/max(1,len(self.vocab)),
                                  float(e["type"].endswith("down")), max(-1.,(num(e,"t")-t)/10),1.]
         held = np.zeros(len(self.vocab),dtype=np.float32)
-        for code in (current.get("held_keys") or "").replace("|",";").split(";"):
+        for code in ((current.get("held_keys") or "") if self.has_controls[index] else "").replace("|",";").split(";"):
             if code: held[self.vocab.get("k"+code,1)] = 1.
-        for code in (current.get("held_mouse_buttons") or "").replace("|",";").split(";"):
+        for code in ((current.get("held_mouse_buttons") or "") if self.has_controls[index] else "").replace("|",";").split(";"):
             if code: held[self.vocab.get("b"+code,1)] = 1.
         future_keys = keyboard[ki:ki+self.horizon]
         future_mouse = mouse[mi:mi+self.horizon]
@@ -217,7 +217,7 @@ class Model(nn.Module):
         self.delayed_memory=nn.ModuleList([
             nn.Sequential(nn.Linear(8192,1024),nn.ReLU()) for _ in range(3)
         ])
-        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+100+vocab_size+2+8192+3*1024,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
+        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+100+vocab_size+2+1+8192+3*1024,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
         self.state=nn.Linear(1024,8192)
         self.future_head=nn.Sequential(nn.Linear(1024,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
         self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
@@ -232,7 +232,7 @@ class Model(nn.Module):
         self.feature_cache_limit = 512
         self.feature_cache_hits = 0
         self.feature_cache_misses = 0
-    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None):
+    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None):
         state=state.clamp(-self.state_clip,self.state_clip)
         # Current frames train the shared encoder exactly once per step.
         # All historical encodings are detached and cached per session/path/size.
@@ -294,7 +294,9 @@ class Model(nn.Module):
         d=self.frame_half(half3_feature)
         long_projected=self.frame_quarter(long_features)
         long_summary=self.long_summary(long_projected.flatten(1))
-        fused=self.fusion(torch.cat([a,b,c,d,long_summary,self.history(history),held,dimensions,state,
+        if control_available is None:
+            control_available=torch.ones(current.size(0),1,device=current.device)
+        fused=self.fusion(torch.cat([a,b,c,d,long_summary,self.history(history),held,dimensions,control_available,state,
                                     *[layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)]],dim=-1))
         kh=fused
         mh=fused
@@ -559,7 +561,8 @@ def main():
                                 for j,path in enumerate(paths):
                                     keys[j].append((offset+slot,str(path)))
                                 keys[4].append([(offset+slot,str(path)) if path is not None else None for path in long_paths])
-                            k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys)
+                            availability=torch.tensor([[float(ds.has_controls[index])] for _,index in usable],device=device)
+                            k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys,control_available=availability)
                             controlled_indices=[j for j,(_,index) in enumerate(usable) if ds.has_controls[index]]
                             if controlled_indices:
                                 controlled_batch=[part[controlled_indices] for part in batch]
@@ -587,13 +590,7 @@ def main():
                         if training:
                             # Accumulate the complete temporal graph and backpropagate
                             # once at the end of the truncated sequence.
-                            if profiling:
-                                synchronize()
-                                tick=time.perf_counter()
                             window_losses.append(loss * len(usable))
-                            if profiling:
-                                synchronize()
-                                profile["backward"]+=time.perf_counter()-tick
                         accumulated+=len(usable)
                         if profiling: profile_batches+=1
                         chunk_parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()])*len(usable))
@@ -607,7 +604,11 @@ def main():
                         synchronize()
                         optimizer_start=time.perf_counter()
                     if training:
+                        backward_start=time.perf_counter() if args.profile_steps and profiled_optimizer_updates==0 else None
                         torch.stack(window_losses).sum().backward()
+                        if backward_start is not None:
+                            synchronize()
+                            profile["backward"]+=time.perf_counter()-backward_start
                         # Accumulated gradients are sums of per-step batch means.
                         for parameter in model.parameters():
                             if parameter.grad is not None: parameter.grad.div_(accumulated)
@@ -618,6 +619,8 @@ def main():
                             skipped+=accumulated
                             emit(kind="info",message=f"Skipping {phase} update at epoch {active_epoch}: non-finite gradient norm")
                             optimizer.zero_grad(set_to_none=True)
+                            states=[state.detach() for state in states]
+                            memories=[[value.detach() for value in history] for history in memories]
                             continue
                     if optimizer_profile:
                         synchronize()
