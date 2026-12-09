@@ -94,6 +94,23 @@ struct TrainingView: View {
                         .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty)
                 }
             }
+            if let input = trainer.previewInput, let predicted = trainer.previewPredicted {
+                Section("Validation future-frame preview") {
+                    Text("Current input (left) and predicted frames +3, +6, +9, +12 (right). Each predicted frame is displayed at the same size as the input.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    GeometryReader { geometry in
+                        let tile = min((geometry.size.width - 12) / 3, geometry.size.height / 2)
+                        HStack(alignment: .center, spacing: 12) {
+                            Image(nsImage: input).resizable().interpolation(.high)
+                                .frame(width: tile, height: tile)
+                            Image(nsImage: predicted).resizable().interpolation(.high)
+                                .frame(width: tile * 2, height: tile * 2)
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(height: 270)
+                }
+            }
             Section("Loss curves") {
                 if trainer.points.isEmpty {
                     Text("Loss curves will appear after the first epoch.")

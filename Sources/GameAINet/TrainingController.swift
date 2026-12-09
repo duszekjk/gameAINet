@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Combine
 
 struct TrainingPoint: Identifiable {
@@ -27,6 +28,8 @@ final class TrainingController: ObservableObject {
     @Published var running = false
     @Published var status = "Ready"
     @Published var points: [TrainingPoint] = []
+    @Published var previewInput: NSImage?
+    @Published var previewPredicted: NSImage?
     @Published var currentEpoch = 0
     @Published var phaseProgress = 0.0
     @Published var phase = "train"
@@ -96,6 +99,8 @@ final class TrainingController: ObservableObject {
         self.pipe = pipe
         pending = Data()
         points = []
+        previewInput = nil
+        previewPredicted = nil
         logLines = []
         currentEpoch = 0
         phaseProgress = 0
@@ -141,6 +146,11 @@ final class TrainingController: ObservableObject {
                     phaseProgress = 1
                     points.append(point)
                     status = "Epoch \(point.epoch)/\(epochs)"
+                case "preview":
+                    if let input = json["input"] as? String, let predicted = json["predicted"] as? String {
+                        previewInput = NSImage(contentsOfFile: input)
+                        previewPredicted = NSImage(contentsOfFile: predicted)
+                    }
                 case "progress":
                     phase = json["phase"] as? String ?? "train"
                     currentEpoch = json["epoch"] as? Int ?? currentEpoch
