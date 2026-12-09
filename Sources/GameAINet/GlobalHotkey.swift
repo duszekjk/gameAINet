@@ -31,12 +31,12 @@ final class GlobalHotkey {
                 let result = GetEventParameter(event, EventParamName(kEventParamDirectObject),
                                                EventParamType(typeEventHotKeyID), nil,
                                                MemoryLayout<EventHotKeyID>.size, nil, &identifier)
+                let hotkey = Unmanaged<GlobalHotkey>.fromOpaque(userData).takeUnretainedValue()
                 guard result == noErr,
                       identifier.signature == GlobalHotkey.signature,
                       identifier.id == hotkey.identifier else {
                     return OSStatus(eventNotHandledErr)
                 }
-                let hotkey = Unmanaged<GlobalHotkey>.fromOpaque(userData).takeUnretainedValue()
                 hotkey.action()
                 return noErr
             },
