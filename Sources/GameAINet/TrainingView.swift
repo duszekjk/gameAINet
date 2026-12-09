@@ -221,9 +221,17 @@ struct TrainingView: View {
             learningRateText = String(trainer.learningRate)
             stateClipText = String(trainer.stateClip)
         }
+        .onChange(of: trainer.output) { path in
+            if !selectedProjectID.isEmpty && !path.isEmpty {
+                UserDefaults.standard.set(path, forKey: "GameAINet.projectOutput." + selectedProjectID)
+            }
+        }
         .onChange(of: selectedProjectID) { id in
             guard let project = projects.project(id: id) else { return }
             trainer.dataset = project.destinationPath
+            if let saved = UserDefaults.standard.string(forKey: "GameAINet.projectOutput." + id) {
+                trainer.output = saved
+            }
         }
     }
 
