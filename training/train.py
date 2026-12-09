@@ -50,8 +50,8 @@ class Sessions(Dataset):
         self.horizon = horizon
         self.future_targets = {}
         self.context_frames = {}
-        self.image_cache = OrderedDict()
-        self.image_cache_limit = 256
+        self.image_caches = {}
+        self.image_cache_limit = 25
         self.image_cache_hits = 0
         self.image_cache_misses = 0
         for root, events, frames in sessions:
@@ -87,10 +87,12 @@ class Sessions(Dataset):
                     self.future_targets[index]=[valid_paths[i+step] if i+step<len(frames) else None
                         for step in (3,6,9,12)]
     def image_pyramid(self,path):
+        session_key=str(path.parent.parent)
+        cache=self.image_caches.setdefault(session_key,OrderedDict())
         key=str(path)
-        cached=self.image_cache.get(key)
+        cached=cache.get(key)
         if cached is not None:
-            self.image_cache.move_to_end(key)
+            cache.move_to_end(key)
             self.image_cache_hits+=1
             return cached
         with Image.open(path) as im:
@@ -98,10 +100,10 @@ class Sessions(Dataset):
             half=full.resize((self.image_size//2,self.image_size//2),Image.Resampling.BILINEAR)
             quarter=half.resize((self.image_size//4,self.image_size//4),Image.Resampling.BILINEAR)
             pyramid=tuple(np.asarray(x,dtype=np.uint8).copy() for x in (full,half,quarter))
-        self.image_cache[key]=pyramid
+        cache[key]=pyramid
         self.image_cache_misses+=1
-        if len(self.image_cache)>self.image_cache_limit:
-            self.image_cache.popitem(last=False)
+        if len(cache)>self.image_cache_limit:
+            cache.popitem(last=False)
         return pyramid
 
     def image_tensor(self,path,size):
@@ -110,7 +112,7 @@ class Sessions(Dataset):
         return torch.from_numpy(pixels.transpose(2,0,1).astype(np.float32)/255.)
 
     def clear_image_cache(self):
-        self.image_cache.clear()
+        self.image_caches.clear()
 
     def future_grid(self,index):
         images=[]
@@ -491,7 +493,7 @@ def main():
                 Image.fromarray(pixels,"RGB").resize((size,size),Image.Resampling.LANCZOS).save(target)
                 paths[name]=str(target.resolve())
             emit(kind="preview",epoch=epoch,split=split,**paths)
-        emit(kind="info",message=f"Frame cache: {ds.image_cache_hits} hits, {ds.image_cache_misses} misses")
+        emit(kind="info",message=f"Frame cache (25 per session): {ds.image_cache_hits} hits, {ds.image_cache_misses} misses")
         latency=benchmark_inference()
         if latency is not None:
             emit(kind="inference_benchmark",epoch=epoch,**latency)
