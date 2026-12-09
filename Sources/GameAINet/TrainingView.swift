@@ -6,6 +6,8 @@ struct TrainingView: View {
     @ObservedObject var trainer: TrainingController
     @ObservedObject var projects: ProjectStore
     @State private var selectedProjectID = ""
+    @State private var learningRateText = ""
+    @State private var stateClipText = ""
 
     var body: some View {
         Form {
@@ -57,17 +59,20 @@ struct TrainingView: View {
                         Text("Cursor displacement").tag("cursor")
                         Text("Raw mouse delta").tag("raw")
                     }
-                    Text("Two frames · shared image encoder · 4096 recurrent features · 30 keyboard/button events + 30 mouse movements")
+                    Text("Six multi-scale frames · shared image encoder · 8192 recurrent features · 30 keyboard/button events + 30 mouse movements")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Optimization") {
                     HStack {
                         Text("Recurrent input clip (±)")
-                        TextField("1.0", value: $trainer.stateClip, format: .number)
+                        TextField("1.0", text: $stateClipText)
+                            .onChange(of: stateClipText) { text in
+                                if let value = Double(text.replacingOccurrences(of: ",", with: ".")), value.isFinite && value > 0 { trainer.stateClip = value }
+                            }
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 100)
                     }
-                    Text("Limits the 4096 state values only when reused as input; the state output remains unrestricted.")
+                    Text("Limits the 8192 state values only when reused as input; the state output remains unrestricted.")
                         .font(.caption).foregroundStyle(.secondary)
                     Picker("Loss function", selection: $trainer.lossMode) {
                         Text("Mean squared error (one-hot)").tag("mse")
@@ -77,12 +82,15 @@ struct TrainingView: View {
                     Picker("Batch size", selection: $trainer.batchSize) {
                         ForEach([1,2,4,8,16,32], id: \.self) { Text(String($0)).tag($0) }
                     }
-                    Stepper("Gradient history (TBPTT frames): \(trainer.sequenceLength)", value: $trainer.sequenceLength, in: 2...32)
-                    Text("The 4096-value memory persists across the full recording; this only controls how far gradients propagate.")
+                    Stepper("Gradient accumulation frames: \(trainer.sequenceLength)", value: $trainer.sequenceLength, in: 2...32)
+                    Text("The 8192-value memory persists across the recording; gradients do not propagate between frames. This controls optimizer update frequency.")
                         .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Text("Learning rate")
-                        TextField("Learning rate", value: $trainer.learningRate, format: .number)
+                        TextField("Learning rate", text: $learningRateText)
+                            .onChange(of: learningRateText) { text in
+                                if let value = Double(text.replacingOccurrences(of: ",", with: ".")), value.isFinite && value > 0 { trainer.learningRate = value }
+                            }
                             .textFieldStyle(.roundedBorder)
                     }
                     HStack {
@@ -145,6 +153,10 @@ struct TrainingView: View {
             }
         }
         .formStyle(.grouped)
+        .onAppear {
+            learningRateText = String(trainer.learningRate)
+            stateClipText = String(trainer.stateClip)
+        }
         .onChange(of: selectedProjectID) { id in
             guard let project = projects.project(id: id) else { return }
             trainer.dataset = project.destinationPath
