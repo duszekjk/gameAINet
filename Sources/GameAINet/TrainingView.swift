@@ -58,6 +58,14 @@ struct TrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Optimization") {
+                    HStack {
+                        Text("Recurrent input clip (±)")
+                        TextField("1.0", value: $trainer.stateClip, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 100)
+                    }
+                    Text("Limits the 4096 state values only when reused as input; the state output remains unrestricted.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Picker("Loss function", selection: $trainer.lossMode) {
                         Text("Mean squared error (one-hot)").tag("mse")
                         Text("Composite (CE / BCE / Huber)").tag("composite")

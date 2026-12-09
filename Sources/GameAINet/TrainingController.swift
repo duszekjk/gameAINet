@@ -16,6 +16,7 @@ final class TrainingController: ObservableObject {
     @Published var output = UserDefaults.standard.string(forKey: "GameAINet.training.output") ?? ""
     @Published var python = UserDefaults.standard.string(forKey: "GameAINet.training.python") ?? ".venv/bin/python"
     @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
+    @Published var stateClip = UserDefaults.standard.object(forKey: "GameAINet.training.stateClip") as? Double ?? 1.0
     @Published var lossMode = UserDefaults.standard.string(forKey: "GameAINet.training.lossMode") ?? "mse"
     @Published var mouseMode = UserDefaults.standard.string(forKey: "GameAINet.training.mouseMode") ?? "auto"
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
@@ -40,6 +41,7 @@ final class TrainingController: ObservableObject {
             ("output", $output.map { $0 as Any }.eraseToAnyPublisher()),
             ("python", $python.map { $0 as Any }.eraseToAnyPublisher()),
             ("backbone", $backbone.map { $0 as Any }.eraseToAnyPublisher()),
+            ("stateClip", $stateClip.map { $0 as Any }.eraseToAnyPublisher()),
             ("lossMode", $lossMode.map { $0 as Any }.eraseToAnyPublisher()),
             ("mouseMode", $mouseMode.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochs", $epochs.map { $0 as Any }.eraseToAnyPublisher()),
@@ -56,6 +58,10 @@ final class TrainingController: ObservableObject {
 
     func start() {
         guard !running else { return }
+        guard stateClip.isFinite && stateClip > 0 else {
+            status = "Recurrent input clip must be positive and finite."
+            return
+        }
         guard !dataset.isEmpty, !output.isEmpty else {
             status = "Choose a dataset and output folder."
             return
@@ -80,7 +86,7 @@ final class TrainingController: ObservableObject {
                              "--backbone", backbone, "--mouse", mouseMode,
                              "--epochs", String(epochs), "--batch", String(batchSize),
                              "--lr", String(learningRate), "--sequence", String(sequenceLength),
-                             "--loss", lossMode]
+                             "--loss", lossMode, "--state-clip", String(stateClip)]
         process.standardOutput = pipe
         process.standardError = pipe
         self.process = process

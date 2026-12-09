@@ -142,7 +142,10 @@ class Model(nn.Module):
         self.keyboard=nn.Linear(1024,3+vocab_size+2)
         self.mouse=nn.Linear(1024,4)
         self.vocab_size=vocab_size; self.horizon=horizon
+        self.state_clip=1.0
     def forward(self,previous,current,history,held,dimensions,state):
+        # Bound only the recurrent INPUT; keep the state output unrestricted.
+        state=state.clamp(-self.state_clip,self.state_clip)
         a=self.frame(self.encoder(previous)); b=self.frame(self.encoder(current))
         fused=self.fusion(torch.cat([a,b,self.history(history),held,dimensions,state],dim=-1))
         kh=fused
@@ -212,7 +215,10 @@ def main():
     p.add_argument("--backbone",choices=["mobilenet","resnet18","efficientnet"],default="mobilenet")
     p.add_argument("--mouse",choices=["auto","cursor","raw"],default="auto")
     p.add_argument("--loss",choices=["mse","composite"],default="mse")
+    p.add_argument("--state-clip",type=float,default=1.0)
     args=p.parse_args()
+    if not math.isfinite(args.state_clip) or args.state_clip<=0:
+        p.error("--state-clip must be a positive finite number")
     roots=[x for x in Path(args.dataset).iterdir() if x.is_dir() and (x/"frames.csv").exists()] if Path(args.dataset).is_dir() else []
     if (Path(args.dataset)/"frames.csv").exists(): roots=[Path(args.dataset)]
     sessions=[(r,read_csv(r/"events.csv"),read_csv(r/"frames.csv")) for r in roots if (r/"events.csv").exists()]
@@ -235,11 +241,12 @@ def main():
         emit(kind="info",message="Batch size is limited by the number of sessions; sessions are processed in groups.")
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     model=Model(args.backbone,len(vocab)).to(device)
+    model.state_clip=args.state_clip
     optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr)
     out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
-        "backbone":args.backbone,"tbptt_length":args.sequence,"loss":args.loss,
+        "backbone":args.backbone,"tbptt_length":args.sequence,"loss":args.loss,"state_clip":args.state_clip,
         "validation_fraction":0.1,"session_count":len(partitions),
         "validation_inherits_training_state":True
     },indent=2))
@@ -348,7 +355,7 @@ def main():
             csv.writer(f).writerow([epoch,train_result[0],*val_result])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,
-                    "mouse_mode":mode,"tbptt_length":args.sequence,"loss":args.loss}
+                    "mouse_mode":mode,"tbptt_length":args.sequence,"loss":args.loss,"state_clip":args.state_clip}
         torch.save(checkpoint,out/"latest.pt")
         if val_result[0]<best:
             best=val_result[0]
