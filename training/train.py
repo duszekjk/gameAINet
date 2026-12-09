@@ -214,9 +214,13 @@ class Model(nn.Module):
     def forward(self,previous,current,older2,older3,seconds2,seconds4,history,held,dimensions,state,older_state):
         # Bound only the recurrent INPUT; keep the state output unrestricted.
         state=state.clamp(-self.state_clip,self.state_clip)
-        a=self.frame(self.encoder(previous)); b=self.frame(self.encoder(current))
-        c=self.frame_half(self.encoder(older2)); d=self.frame_half(self.encoder(older3))
-        e=self.frame_quarter(self.encoder(seconds2)); f=self.frame_quarter(self.encoder(seconds4))
+        # Three encoder calls instead of six: paired images share one trainable backbone.
+        full_features=self.encoder(torch.cat((previous,current),dim=0))
+        half_features=self.encoder(torch.cat((older2,older3),dim=0))
+        quarter_features=self.encoder(torch.cat((seconds2,seconds4),dim=0))
+        a,b=self.frame(full_features).chunk(2,dim=0)
+        c,d=self.frame_half(half_features).chunk(2,dim=0)
+        e,f=self.frame_quarter(quarter_features).chunk(2,dim=0)
         fused=self.fusion(torch.cat([a,b,c,d,e,f,self.history(history),held,dimensions,state,self.delayed_memory(older_state.clamp(-self.state_clip,self.state_clip))],dim=-1))
         kh=fused
         mh=fused
