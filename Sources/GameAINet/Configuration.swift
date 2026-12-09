@@ -64,6 +64,7 @@ struct RecorderConfiguration: Codable {
     var captureMouseMovement: Bool = true
     var captureMouseButtons: Bool = true
     var captureScroll: Bool = true
+    var captureGameAudio: Bool = true
 
     func outputDimensions(for source: CGSize) -> CGSize {
         switch outputSize {

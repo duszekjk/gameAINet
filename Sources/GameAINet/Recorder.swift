@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import CoreGraphics
 import CoreImage
@@ -32,6 +33,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     let metrics = RecordingMetrics()
     @Published var statistics = RecordingSnapshot()
     private var stream: SCStream?
+    private var audioWriter: AVAssetWriter?
+    private var audioInput: AVAssetWriterInput?
+    private let audioQueue = DispatchQueue(label: "gameainet.audio", qos: .utility)
     private var events: EventLog?
     private var frames: EventLog?
     private var input: InputMonitor?
@@ -161,6 +165,8 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
             streamConfig.queueDepth = 3
             streamConfig.showsCursor = false
+            streamConfig.capturesAudio = config.captureGameAudio
+            streamConfig.excludesCurrentProcessAudio = true
             if config.area == .center {
                 streamConfig.sourceRect = rect
             }
@@ -187,6 +193,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 "output_height": Int(output.height),
                 "fps": config.framesPerSecond,
                 "image_format": config.imageEncoding.fileExtension,
+                "audio": ["enabled": config.captureGameAudio, "file": "game_audio.m4a", "sample_rate": 16000, "channels": 1, "codec": "aac", "bitrate": 24000],
                 "recording_configuration": [
                     "keyboard": config.captureKeyboard,
                     "mouse_movement": config.captureMouseMovement,
@@ -204,12 +211,29 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 eventLog.close(); frameLog.close()
                 throw error
             }
+            if config.captureGameAudio {
+                let writer = try AVAssetWriter(outputURL: session.appendingPathComponent("game_audio.m4a"), fileType: .m4a)
+                let input = AVAssetWriterInput(mediaType: .audio, outputSettings: [
+                    AVFormatIDKey: Int(kAudioFormatMPEG4AAC),
+                    AVSampleRateKey: 16000,
+                    AVNumberOfChannelsKey: 1,
+                    AVEncoderBitRateKey: 24000
+                ])
+                input.expectsMediaDataInRealTime = true
+                guard writer.canAdd(input) else { throw RecorderError.configuration("Cannot configure low-bitrate game audio recording.") }
+                writer.add(input)
+                audioWriter = writer
+                audioInput = input
+            }
             let stream = SCStream(filter: filter, configuration: streamConfig, delegate: self)
             do {
                 try stream.addStreamOutput(self, type: .screen, sampleHandlerQueue: frameQueue)
+                if config.captureGameAudio { try stream.addStreamOutput(self, type: .audio, sampleHandlerQueue: audioQueue) }
                 try await stream.startCapture()
             } catch {
                 monitor.stop()
+                audioWriter?.cancelWriting()
+                audioWriter = nil; audioInput = nil
                 eventLog.close(); frameLog.close()
                 throw error
             }
@@ -245,6 +269,19 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             try? await stream.stopCapture()
         }
         frameQueue.sync {}
+        audioQueue.sync {}
+        if let writer = audioWriter {
+            if writer.status == .writing {
+                audioInput?.markAsFinished()
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    writer.finishWriting { continuation.resume() }
+                }
+            } else {
+                writer.cancelWriting()
+            }
+        }
+        audioWriter = nil
+        audioInput = nil
         events?.close()
         frames?.close()
         events = nil
@@ -265,6 +302,11 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     }
 
     nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
+        if type == .audio {
+            guard sampleBuffer.isValid else { return }
+            Task { @MainActor in self.saveAudio(sampleBuffer) }
+            return
+        }
         guard type == .screen, sampleBuffer.isValid,
               let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let attachments = CMSampleBufferGetSampleAttachmentsArray(sampleBuffer, createIfNecessary: false) as? [[String: Any]]
@@ -278,6 +320,20 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         }
         Task { @MainActor in
             self.saveFrame(buffer, contentRect: contentRect)
+        }
+    }
+
+    private func saveAudio(_ sampleBuffer: CMSampleBuffer) {
+        guard isRecording, let writer = audioWriter, let input = audioInput else { return }
+        if writer.status == .unknown {
+            guard writer.startWriting() else {
+                errorText = "Audio encoder failed: \(writer.error?.localizedDescription ?? "Unknown error")"
+                return
+            }
+            writer.startSession(atSourceTime: CMSampleBufferGetPresentationTimeStamp(sampleBuffer))
+        }
+        if writer.status == .writing && input.isReadyForMoreMediaData {
+            _ = input.append(sampleBuffer)
         }
     }
 

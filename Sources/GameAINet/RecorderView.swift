@@ -104,6 +104,12 @@ struct RecorderView: View {
                 }
             }
 
+            Section("Game audio") {
+                Toggle("Record low-quality game audio", isOn: $recorder.configuration.captureGameAudio)
+                Text("System/game audio only, no microphone. Saved as 16 kHz mono AAC at 24 kbps for detecting sound events.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
             Section("Timestamped events") {
                 Toggle("Keyboard key down/up", isOn: $recorder.configuration.captureKeyboard)
                 Toggle("Mouse button down/up and dragging", isOn: $recorder.configuration.captureMouseButtons)
