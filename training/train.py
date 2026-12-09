@@ -55,31 +55,31 @@ class Sessions(Dataset):
             keyboard = [e for e in events if e.get("type") in ("key_down","key_up","mouse_down","mouse_up")]
             mouse = [e for e in events if e.get("type")=="mouse_move"]
             first = len(self.items)
+            # Precompute valid frame paths and timestamps once; history lookup is O(log N).
+            valid_paths = [(root / f["file"] if f.get("file") and (root / f["file"]).is_file() else None) for f in frames]
+            valid_indices = [i for i,path in enumerate(valid_paths) if path is not None]
+            valid_times = [num(frames[i],"t") for i in valid_indices]
+            keyboard_times = [num(e,"t") for e in keyboard]
+            mouse_times = [num(e,"t") for e in mouse]
             frame_positions = []
             for i in range(1,len(frames)):
-                if not frames[i].get("file") or not frames[i-1].get("file"): continue
-                if (root / frames[i]["file"]).is_file() and (root / frames[i-1]["file"]).is_file():
-                    self.items.append((root, frames[i-1], frames[i], keyboard, mouse, [num(e,"t") for e in keyboard], [num(e,"t") for e in mouse]))
+                if valid_paths[i] is not None and valid_paths[i-1] is not None:
+                    self.items.append((root, frames[i-1], frames[i], keyboard, mouse, keyboard_times, mouse_times))
                     frame_positions.append(i)
             if len(self.items) > first:
                 group=list(range(first,len(self.items)))
                 self.session_ranges.append(group)
                 for pos,index in enumerate(group):
-                    # +3,+6,+9,+12 relative to the CURRENT screenshot, within this session.
-                    # Store the paths now, but load thumbnails only when requested.
                     i=frame_positions[pos]
-                    # Two adjacent older frames and two timestamp-based long-range frames.
-                    # Never use a future screenshot as historical context.
                     def older(seconds):
                         target=num(frames[i],"t")-seconds
-                        candidates=[j for j in range(i+1) if num(frames[j],"t")<=target and frames[j].get("file") and (root/frames[j]["file"]).is_file()]
-                        return root/frames[max(candidates,key=lambda j:num(frames[j],"t"))]["file"] if candidates else root/frames[i-1]["file"]
+                        position=bisect_right(valid_times,target)-1
+                        return valid_paths[valid_indices[position]] if position>=0 else valid_paths[i-1]
                     def adjacent(back):
-                        j=max(0,i-back)
-                        while j>0 and (not frames[j].get("file") or not (root/frames[j]["file"]).is_file()): j-=1
-                        return root/frames[j]["file"] if frames[j].get("file") and (root/frames[j]["file"]).is_file() else root/frames[i-1]["file"]
+                        position=bisect_right(valid_indices,i)-1-back
+                        return valid_paths[valid_indices[position]] if position>=0 else valid_paths[i-1]
                     self.context_frames[index]=(adjacent(2),adjacent(3),older(2),older(4))
-                    self.future_targets[index]=[root / frames[i+step]["file"] if i+step<len(frames) and frames[i+step].get("file") else None
+                    self.future_targets[index]=[valid_paths[i+step] if i+step<len(frames) else None
                         for step in (3,6,9,12)]
     def future_grid(self,index):
         images=[]
@@ -349,13 +349,14 @@ def main():
                     failed=False
                     for index in indices[positions[slot]:end]:
                         try:
-                            row=[x.unsqueeze(0).to(device) for x in ds[index]]
+                            cpu_row=ds[index]
+                            if not all(torch.isfinite(x).all().item() for x in cpu_row if x.is_floating_point()):
+                                raise ValueError("non-finite input tensor")
+                            row=[x.unsqueeze(0).to(device) for x in cpu_row]
                             future_target=None
                             if args.future_frames:
                                 future_target=ds.future_grid(index)
                                 if future_target is not None: future_target=future_target.unsqueeze(0).to(device)
-                            if not all(torch.isfinite(x).all().item() for x in row):
-                                raise ValueError("non-finite input tensor")
                             with torch.set_grad_enabled(training):
                                 k,m,next_state,future_pred=model(*row[:9],states[slot].detach(),memories[slot][-10] if len(memories[slot])>=10 else torch.zeros_like(states[slot]))
                                 loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,row,len(vocab))
@@ -363,8 +364,6 @@ def main():
                                 if future_target is not None:
                                     future_loss=nn.functional.mse_loss(future_pred,future_target)
                                     loss=loss+future_loss
-                                if not torch.isfinite(loss).all().item() or not torch.isfinite(next_state).all().item():
-                                    raise FloatingPointError("non-finite loss or recurrent state")
                             if args.future_frames and future_target is not None and index==preview_indices.get(phase):
                                 preview=(row[1].detach().cpu(),future_pred.detach().cpu(),future_target.detach().cpu())
                             states[slot]=next_state.detach()
