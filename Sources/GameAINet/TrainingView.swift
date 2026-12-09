@@ -49,6 +49,9 @@ struct TrainingView: View {
                         Text("ResNet18").tag("resnet18")
                         Text("EfficientNet-B0").tag("efficientnet")
                     }
+                    Toggle("Predict four future RGB frames (64×64 grid)", isOn: $trainer.predictFutureFrames)
+                    Text("Predicts screenshots +3, +6, +9 and +12, each 32×32. Adds a 4096-unit dense layer, RGB projection and two 3×3 convolutions.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Picker("Mouse signal", selection: $trainer.mouseMode) {
                         Text("Automatic detection").tag("auto")
                         Text("Cursor displacement").tag("cursor")

@@ -47,6 +47,7 @@ class Sessions(Dataset):
         self.mouse_mode = mouse_mode
         self.image_size = image_size
         self.horizon = horizon
+        self.future_targets = {}
         for root, events, frames in sessions:
             events.sort(key=lambda e:num(e,"t"))
             frames.sort(key=lambda e:num(e,"t"))
@@ -57,7 +58,24 @@ class Sessions(Dataset):
                 if not frames[i].get("file") or not frames[i-1].get("file"): continue
                 if (root / frames[i]["file"]).is_file() and (root / frames[i-1]["file"]).is_file():
                     self.items.append((root, frames[i-1], frames[i], keyboard, mouse, [num(e,"t") for e in keyboard], [num(e,"t") for e in mouse]))
-            if len(self.items) > first: self.session_ranges.append(list(range(first,len(self.items))))
+            if len(self.items) > first:
+                group=list(range(first,len(self.items)))
+                self.session_ranges.append(group)
+                for pos,index in enumerate(group):
+                    # +3,+6,+9,+12 relative to the CURRENT screenshot, within this session.
+                    # Store the paths now, but load thumbnails only when requested.
+                    self.future_targets[index]=[root / frames[i+step]["file"] if i+step<len(frames) and frames[i+step].get("file") else None
+                        for step in (3,6,9,12) for i in [index-first+1]]
+    def future_grid(self,index):
+        images=[]
+        for path in self.future_targets[index]:
+            if path is None or not path.is_file():
+                return None
+            with Image.open(path) as im:
+                a=np.asarray(im.convert("RGB").resize((32,32)),dtype=np.float32).copy()/255.
+            images.append(a)
+        grid=np.concatenate([np.concatenate(images[:2],axis=1),np.concatenate(images[2:],axis=1)],axis=0)
+        return torch.from_numpy(grid.transpose(2,0,1))
     def __len__(self): return len(self.items)
     def __getitem__(self, index):
         root, previous, current, keyboard, mouse, keyboard_times, mouse_times = self.items[index]
@@ -137,6 +155,8 @@ class Model(nn.Module):
         self.history=nn.Sequential(nn.Linear(80,100),nn.ReLU())
         self.fusion=nn.Sequential(nn.Linear(2048+100+vocab_size+2+4096,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
         self.state=nn.Linear(1024,4096)
+        self.future_head=nn.Sequential(nn.Linear(1024,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
+        self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
         self.keyboard_cell=nn.GRUCell(3+vocab_size+2,1024)
         self.mouse_cell=nn.GRUCell(4,1024)
         self.keyboard=nn.Linear(1024,3+vocab_size+2)
@@ -166,7 +186,8 @@ class Model(nn.Module):
             mouse_steps.append(mp)
             kp=kp_feedback
             mp=mp_feedback
-        return torch.stack(keyboard_steps,dim=1),torch.stack(mouse_steps,dim=1),self.state(fused)
+        future=self.future_refine(self.future_head(fused).reshape(-1,3,64,64)).sigmoid()
+        return torch.stack(keyboard_steps,dim=1),torch.stack(mouse_steps,dim=1),self.state(fused),future
 
 def loss_fn(k,m,batch,vocab_size):
     _,_,_,_,_,kt,kid,kup,kd,kmask,mt,mmask=batch
@@ -216,6 +237,7 @@ def main():
     p.add_argument("--mouse",choices=["auto","cursor","raw"],default="auto")
     p.add_argument("--loss",choices=["mse","composite"],default="mse")
     p.add_argument("--state-clip",type=float,default=1.0)
+    p.add_argument("--future-frames",action="store_true")
     args=p.parse_args()
     if not math.isfinite(args.state_clip) or args.state_clip<=0:
         p.error("--state-clip must be a positive finite number")
@@ -242,11 +264,14 @@ def main():
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     model=Model(args.backbone,len(vocab)).to(device)
     model.state_clip=args.state_clip
+    if not args.future_frames:
+        model.future_head.requires_grad_(False)
+        model.future_refine.requires_grad_(False)
     optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr)
     out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
-        "backbone":args.backbone,"tbptt_length":args.sequence,"loss":args.loss,"state_clip":args.state_clip,
+        "backbone":args.backbone,"tbptt_length":args.sequence,"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
         "validation_inherits_training_state":True
     },indent=2))
@@ -254,7 +279,7 @@ def main():
     best=float("inf")
     metrics_path=out/"metrics.csv"
     with metrics_path.open("w",newline="") as f:
-        csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss"])
+        csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss","future_loss"])
 
     active_epoch=0
     skipped=0
@@ -262,7 +287,7 @@ def main():
         nonlocal skipped
         training=phase=="train"
         model.train(training)
-        totals=np.zeros(4,dtype=np.float64)
+        totals=np.zeros(5,dtype=np.float64)
         total_frames=0
         phase_total=sum(len(part[0 if training else 1]) for part in partitions)
         last_report=0
@@ -290,16 +315,24 @@ def main():
                     for index in indices[positions[slot]:end]:
                         try:
                             row=[x.unsqueeze(0).to(device) for x in ds[index]]
+                            future_target=None
+                            if args.future_frames:
+                                future_target=ds.future_grid(index)
+                                if future_target is not None: future_target=future_target.unsqueeze(0).to(device)
                             if not all(torch.isfinite(x).all().item() for x in row):
                                 raise ValueError("non-finite input tensor")
                             with torch.set_grad_enabled(training):
-                                k,m,next_state=model(*row[:5],states[slot])
+                                k,m,next_state,future_pred=model(*row[:5],states[slot])
                                 loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,row,len(vocab))
+                                future_loss=torch.zeros((),device=device)
+                                if future_target is not None:
+                                    future_loss=nn.functional.mse_loss(future_pred,future_target)
+                                    loss=loss+future_loss
                                 if not torch.isfinite(loss).all().item() or not torch.isfinite(next_state).all().item():
                                     raise FloatingPointError("non-finite loss or recurrent state")
                             states[slot]=next_state
                             losses.append(loss)
-                            parts.append(torch.stack([loss.detach(),kl,ml,el]))
+                            parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()]))
                         except (OSError, ValueError, FloatingPointError) as error:
                             skipped+=1
                             emit(kind="info",message=f"Skipping {phase} session {offset+slot+1}, frame {index}: {error}")
@@ -350,12 +383,12 @@ def main():
             val_result,_=run_phase("val",training_states)
         emit(kind="epoch",epoch=epoch,epochs=args.epochs,
              train_loss=train_result[0],val_loss=val_result[0],
-             keyboard_loss=val_result[1],mouse_loss=val_result[2],end_loss=val_result[3])
+             keyboard_loss=val_result[1],mouse_loss=val_result[2],end_loss=val_result[3],future_loss=val_result[4])
         with metrics_path.open("a",newline="") as f:
             csv.writer(f).writerow([epoch,train_result[0],*val_result])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,
-                    "mouse_mode":mode,"tbptt_length":args.sequence,"loss":args.loss,"state_clip":args.state_clip}
+                    "mouse_mode":mode,"tbptt_length":args.sequence,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip}
         torch.save(checkpoint,out/"latest.pt")
         if val_result[0]<best:
             best=val_result[0]

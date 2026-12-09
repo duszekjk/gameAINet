@@ -17,6 +17,7 @@ final class TrainingController: ObservableObject {
     @Published var python = UserDefaults.standard.string(forKey: "GameAINet.training.python") ?? ".venv/bin/python"
     @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
     @Published var stateClip = UserDefaults.standard.object(forKey: "GameAINet.training.stateClip") as? Double ?? 1.0
+    @Published var predictFutureFrames = UserDefaults.standard.bool(forKey: "GameAINet.training.predictFutureFrames")
     @Published var lossMode = UserDefaults.standard.string(forKey: "GameAINet.training.lossMode") ?? "mse"
     @Published var mouseMode = UserDefaults.standard.string(forKey: "GameAINet.training.mouseMode") ?? "auto"
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
@@ -42,6 +43,7 @@ final class TrainingController: ObservableObject {
             ("python", $python.map { $0 as Any }.eraseToAnyPublisher()),
             ("backbone", $backbone.map { $0 as Any }.eraseToAnyPublisher()),
             ("stateClip", $stateClip.map { $0 as Any }.eraseToAnyPublisher()),
+            ("predictFutureFrames", $predictFutureFrames.map { $0 as Any }.eraseToAnyPublisher()),
             ("lossMode", $lossMode.map { $0 as Any }.eraseToAnyPublisher()),
             ("mouseMode", $mouseMode.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochs", $epochs.map { $0 as Any }.eraseToAnyPublisher()),
@@ -87,6 +89,7 @@ final class TrainingController: ObservableObject {
                              "--epochs", String(epochs), "--batch", String(batchSize),
                              "--lr", String(learningRate), "--sequence", String(sequenceLength),
                              "--loss", lossMode, "--state-clip", String(stateClip)]
+        if predictFutureFrames { process.arguments?.append("--future-frames") }
         process.standardOutput = pipe
         process.standardError = pipe
         self.process = process
