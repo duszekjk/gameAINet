@@ -370,15 +370,40 @@ def main():
     p.add_argument("--future-frames",action="store_true")
     p.add_argument("--prefetch-steps",type=int,default=4)
     p.add_argument("--profile-steps",type=int,default=8)
+    p.add_argument("--video-fps",type=float,default=5.0)
+    p.add_argument("--video-aspect-width",type=float,default=4.0)
+    p.add_argument("--video-aspect-height",type=float,default=3.0)
     p.add_argument("--video-streams",type=int,default=2)
     p.add_argument("--tbptt-frames",type=int,default=4)
     args=p.parse_args()
+    if args.video_fps<=0 or args.video_aspect_width<=0 or args.video_aspect_height<=0:
+        p.error("Video FPS and aspect ratio dimensions must be positive")
     if args.video_streams < 0 or args.video_streams >= args.batch or args.tbptt_frames < 1:
         p.error("--video-streams must be between 0 and batch-1; --tbptt-frames must be positive")
     if args.prefetch_steps < 0 or args.profile_steps < 0:
         p.error("--prefetch-steps and --profile-steps must be nonnegative")
     if not math.isfinite(args.state_clip) or args.state_clip<=0:
         p.error("--state-clip must be a positive finite number")
+    dataset_path=Path(args.dataset)
+    # Import MP4 files once before training. Cached extracted frames are reused
+    # in subsequent epochs and runs, with no decoding in the training hot path.
+    video_files=sorted(p for p in dataset_path.iterdir() if p.is_file() and p.suffix.lower()==".mp4") if dataset_path.is_dir() else []
+    if video_files:
+        from import_video import import_video
+        recorded=[p for p in dataset_path.iterdir() if p.is_dir() and (p/"frames.csv").exists() and (p/"events.csv").exists()]
+        reference_aspect=None
+        for session_dir in recorded:
+            for candidate in (session_dir/"frames").glob("*"):
+                if candidate.suffix.lower() in (".jpg",".jpeg",".png"):
+                    with Image.open(candidate) as reference:
+                        reference_aspect=reference.width/reference.height
+                    break
+            if reference_aspect is not None: break
+        if reference_aspect is None:
+            reference_aspect=args.video_aspect_width/args.video_aspect_height
+        for video_path in video_files:
+            output_dir=dataset_path/(video_path.stem+"_video")
+            import_video(video_path,output_dir,args.video_fps,reference_aspect)
     roots=[x for x in Path(args.dataset).iterdir() if x.is_dir() and (x/"frames.csv").exists()] if Path(args.dataset).is_dir() else []
     if (Path(args.dataset)/"frames.csv").exists(): roots=[Path(args.dataset)]
     sessions=[(r,read_csv(r/"events.csv") if (r/"events.csv").exists() else [],read_csv(r/"frames.csv")) for r in roots]
