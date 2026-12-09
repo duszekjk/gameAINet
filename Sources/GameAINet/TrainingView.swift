@@ -94,18 +94,18 @@ struct TrainingView: View {
                         .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty)
                 }
             }
-            if let trainInput = trainer.trainingPreviewInput, let trainPredicted = trainer.trainingPreviewPredicted {
+            if let trainInput = trainer.trainingPreviewInput, let trainPredicted = trainer.trainingPreviewPredicted, let trainDifference = trainer.trainingPreviewDifference {
                 Section("Training future-frame preview") {
-                    Text("Training sample · current input and predicted +3, +6, +9, +12.")
+                    Text("Training sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
-                    futurePreview(input: trainInput, predicted: trainPredicted)
+                    futurePreview(input: trainInput, predicted: trainPredicted, difference: trainDifference)
                 }
             }
-            if let input = trainer.previewInput, let predicted = trainer.previewPredicted {
+            if let input = trainer.previewInput, let predicted = trainer.previewPredicted, let difference = trainer.previewDifference {
                 Section("Validation future-frame preview") {
-                    Text("Validation sample · current input and predicted +3, +6, +9, +12.")
+                    Text("Validation sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
-                    futurePreview(input: input, predicted: predicted)
+                    futurePreview(input: input, predicted: predicted, difference: difference)
                 }
             }
             Section("Loss curves") {
@@ -151,13 +151,15 @@ struct TrainingView: View {
         }
     }
 
-    private func futurePreview(input: NSImage, predicted: NSImage) -> some View {
+    private func futurePreview(input: NSImage, predicted: NSImage, difference: NSImage) -> some View {
         GeometryReader { geometry in
-            let tile = min((geometry.size.width - 12) / 3, geometry.size.height / 2)
+            let tile = min((geometry.size.width - 24) / 5, geometry.size.height / 2)
             HStack(alignment: .center, spacing: 12) {
                 Image(nsImage: input).resizable().interpolation(.high)
                     .frame(width: tile, height: tile)
                 Image(nsImage: predicted).resizable().interpolation(.high)
+                    .frame(width: tile * 2, height: tile * 2)
+                Image(nsImage: difference).resizable().interpolation(.high)
                     .frame(width: tile * 2, height: tile * 2)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)

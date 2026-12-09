@@ -345,7 +345,7 @@ def main():
                                 if not torch.isfinite(loss).all().item() or not torch.isfinite(next_state).all().item():
                                     raise FloatingPointError("non-finite loss or recurrent state")
                             if args.future_frames and future_target is not None and index==preview_indices.get(phase):
-                                preview=(row[1].detach().cpu(),future_pred.detach().cpu())
+                                preview=(row[1].detach().cpu(),future_pred.detach().cpu(),future_target.detach().cpu())
                             states[slot]=next_state
                             losses.append(loss)
                             parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()]))
@@ -402,9 +402,10 @@ def main():
             if sample is None:
                 continue
             preview_dir.mkdir(exist_ok=True)
-            input_image,predicted_grid=sample
+            input_image,predicted_grid,target_grid=sample
+            difference=(predicted_grid-target_grid).abs().mul(2).clamp(0,1)
             paths={}
-            for name,tensor,size in (("input",input_image,224),("predicted",predicted_grid,448)):
+            for name,tensor,size in (("input",input_image,224),("predicted",predicted_grid,448),("difference",difference,448)):
                 pixels=(tensor.squeeze(0).permute(1,2,0).numpy().clip(0,1)*255).astype(np.uint8)
                 target=preview_dir/f"epoch_{epoch:04d}_{split}_{name}.png"
                 Image.fromarray(pixels,"RGB").resize((size,size),Image.Resampling.LANCZOS).save(target)

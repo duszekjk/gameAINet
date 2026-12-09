@@ -30,8 +30,10 @@ final class TrainingController: ObservableObject {
     @Published var points: [TrainingPoint] = []
     @Published var trainingPreviewInput: NSImage?
     @Published var trainingPreviewPredicted: NSImage?
+    @Published var trainingPreviewDifference: NSImage?
     @Published var previewInput: NSImage?
     @Published var previewPredicted: NSImage?
+    @Published var previewDifference: NSImage?
     @Published var currentEpoch = 0
     @Published var phaseProgress = 0.0
     @Published var phase = "train"
@@ -103,8 +105,10 @@ final class TrainingController: ObservableObject {
         points = []
         trainingPreviewInput = nil
         trainingPreviewPredicted = nil
+        trainingPreviewDifference = nil
         previewInput = nil
         previewPredicted = nil
+        previewDifference = nil
         logLines = []
         currentEpoch = 0
         phaseProgress = 0
@@ -151,13 +155,16 @@ final class TrainingController: ObservableObject {
                     points.append(point)
                     status = "Epoch \(point.epoch)/\(epochs)"
                 case "preview":
-                    if let input = json["input"] as? String, let predicted = json["predicted"] as? String {
+                    if let input = json["input"] as? String, let predicted = json["predicted"] as? String,
+                       let difference = json["difference"] as? String {
                         if json["split"] as? String == "train" {
                             trainingPreviewInput = NSImage(contentsOfFile: input)
                             trainingPreviewPredicted = NSImage(contentsOfFile: predicted)
+                            trainingPreviewDifference = NSImage(contentsOfFile: difference)
                         } else {
                             previewInput = NSImage(contentsOfFile: input)
                             previewPredicted = NSImage(contentsOfFile: predicted)
+                            previewDifference = NSImage(contentsOfFile: difference)
                         }
                     }
                 case "progress":
