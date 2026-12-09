@@ -65,3 +65,23 @@ extraction defaults to 5 FPS (override using `--video-fps`).
 
 Only the extracted JPEGs are read during training; the MP4 is never decoded
 in the training loop. Enable future-frame prediction for video-only sessions.
+
+## Play: autonomous game control (macOS)
+
+The **Play** tab uses `training/play.py` as a persistent Python inference
+worker. Select the same project/output directory used for training, select
+`best.pt` or `latest.pt`, refresh and explicitly select the game window,
+then press **Start AI control**. Bring the game to the foreground within five
+seconds. macOS must grant Screen Recording and Accessibility/Input Monitoring
+permissions for capture and synthetic keyboard/mouse events.
+
+The worker preserves the recurrent state across captures and decodes the
+30-step keyboard/button and mouse prediction heads. Every new prediction
+replaces all pending scheduled actions; already executed actions are retained.
+The Play controller releases AI-held inputs on Stop or window close.
+**Emergency stop:** Control + Option + Command + Escape.
+
+The initial runtime uses the existing 5 FPS screen-capture cadence and runs
+inference asynchronously without training. It has not been validated on
+native macOS/MPS; verify capture, cursor coordinates, permission handling,
+and action decoding in a safe test window before unattended gameplay.
