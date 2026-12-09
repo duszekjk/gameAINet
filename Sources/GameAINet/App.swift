@@ -7,6 +7,11 @@ struct GameAINetApp: App {
     @StateObject private var trainer = TrainingController()
     @StateObject private var projects = ProjectStore()
 
+    init() {
+        // A SwiftPM executable launched from Terminal may otherwise remain non-activating.
+        NSApplication.shared.setActivationPolicy(.regular)
+    }
+
     var body: some Scene {
         WindowGroup("Game AI Recorder") {
             TabView {
@@ -16,6 +21,10 @@ struct GameAINetApp: App {
                     .tabItem { Label("Training", systemImage: "chart.xyaxis.line") }
             }
             .frame(minWidth: 700, minHeight: 680)
+            .onAppear {
+                NSApplication.shared.setActivationPolicy(.regular)
+                NSApplication.shared.activate(ignoringOtherApps: true)
+            }
             .background(WindowCloseObserver { trainer.stopForWindowClose() })
         }
         .windowResizability(.contentSize)
