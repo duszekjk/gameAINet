@@ -224,7 +224,7 @@ class Model(nn.Module):
         self.state_clip=1.0
         self.future_enabled=False
         self.feature_cache = {}
-        self.feature_cache_limit = 25
+        self.feature_cache_limit = 512
         self.feature_cache_hits = 0
         self.feature_cache_misses = 0
     def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_state,frame_keys=None):
