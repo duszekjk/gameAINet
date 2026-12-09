@@ -116,6 +116,16 @@ struct TrainingView: View {
                     futurePreview(input: input, predicted: predicted, difference: difference)
                 }
             }
+            Section("Inference latency (batch 1)") {
+                if let median = trainer.inferenceMedianMs, let p95 = trainer.inferenceP95Ms {
+                    Text("Median: \(median.formatted(.number.precision(.fractionLength(1)))) ms · P95: \(p95.formatted(.number.precision(.fractionLength(1)))) ms")
+                        .monospacedDigit()
+                    Text("Model forward pass on the training device, measured after each epoch with GPU synchronization. Excludes screenshot capture, image decoding and keyboard injection.")
+                        .font(.caption).foregroundStyle(.secondary)
+                } else {
+                    Text("Measured after the first epoch.").foregroundStyle(.secondary)
+                }
+            }
             Section("Loss curves") {
                 if trainer.points.isEmpty {
                     Text("Loss curves will appear after the first epoch.")

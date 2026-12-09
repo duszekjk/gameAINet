@@ -34,6 +34,8 @@ final class TrainingController: ObservableObject {
     @Published var previewInput: NSImage?
     @Published var previewPredicted: NSImage?
     @Published var previewDifference: NSImage?
+    @Published var inferenceMedianMs: Double?
+    @Published var inferenceP95Ms: Double?
     @Published var currentEpoch = 0
     @Published var phaseProgress = 0.0
     @Published var phase = "train"
@@ -111,6 +113,8 @@ final class TrainingController: ObservableObject {
         previewDifference = nil
         logLines = []
         currentEpoch = 0
+        inferenceMedianMs = nil
+        inferenceP95Ms = nil
         phaseProgress = 0
         do {
             try process.run()
@@ -167,6 +171,9 @@ final class TrainingController: ObservableObject {
                             previewDifference = NSImage(contentsOfFile: difference)
                         }
                     }
+                case "inference_benchmark":
+                    inferenceMedianMs = json["median_ms"] as? Double
+                    inferenceP95Ms = json["p95_ms"] as? Double
                 case "progress":
                     phase = json["phase"] as? String ?? "train"
                     currentEpoch = json["epoch"] as? Int ?? currentEpoch

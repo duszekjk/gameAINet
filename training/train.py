@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """GameAINet sequence imitation trainer. Requires torch, torchvision, pillow, numpy."""
-import argparse, csv, json, math, random, sys
+import argparse, csv, json, math, random, sys, time
 from pathlib import Path
 from bisect import bisect_right
 import numpy as np
@@ -413,6 +413,35 @@ def main():
                 final_states[offset+slot]=(state.detach().clone(),[x.detach().clone() for x in memories[slot]])
         return (totals/max(1,total_frames)).tolist(),final_states,preview
 
+    def benchmark_inference():
+        # Model-only, batch=1, no image decoding or input capture.
+        # Synchronize MPS before and after each timed pass.
+        sample=next((group[0] for group in ds.session_ranges if group),None)
+        if sample is None: return None
+        row=[x.unsqueeze(0).to(device) for x in ds[sample]]
+        memory=torch.zeros(1,8192,device=device)
+        older_memory=torch.zeros_like(memory)
+        was_training=model.training
+        model.eval()
+        def sync():
+            if device.type=="mps": torch.mps.synchronize()
+            elif device.type=="cuda": torch.cuda.synchronize()
+        durations=[]
+        try:
+            with torch.inference_mode():
+                for iteration in range(15):
+                    sync()
+                    start=time.perf_counter()
+                    _,_,next_memory,_=model(*row[:9],memory,older_memory)
+                    sync()
+                    if iteration>=3: durations.append((time.perf_counter()-start)*1000)
+                    memory=next_memory.detach()
+        finally:
+            model.train(was_training)
+        return {"median_ms":float(np.median(durations)),
+                "p95_ms":float(np.percentile(durations,95)),
+                "min_ms":float(min(durations))}
+
     for epoch in range(1,args.epochs+1):
         active_epoch=epoch
         train_result,training_states,train_preview=run_phase("train")
@@ -435,6 +464,13 @@ def main():
                 Image.fromarray(pixels,"RGB").resize((size,size),Image.Resampling.LANCZOS).save(target)
                 paths[name]=str(target.resolve())
             emit(kind="preview",epoch=epoch,split=split,**paths)
+        latency=benchmark_inference()
+        if latency is not None:
+            emit(kind="inference_benchmark",epoch=epoch,**latency)
+            with (out/"inference_latency.csv").open("a",newline="") as f:
+                writer=csv.writer(f)
+                if f.tell()==0: writer.writerow(["epoch","median_ms","p95_ms","min_ms"])
+                writer.writerow([epoch,latency["median_ms"],latency["p95_ms"],latency["min_ms"]])
         emit(kind="epoch",epoch=epoch,epochs=args.epochs,
              train_loss=train_result[0],val_loss=val_result[0],
              keyboard_loss=val_result[1],mouse_loss=val_result[2],end_loss=val_result[3],future_loss=val_result[4])
