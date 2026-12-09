@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 @main
 struct GameAINetApp: App {
@@ -14,7 +15,41 @@ struct GameAINetApp: App {
                     .tabItem { Label("Training", systemImage: "chart.xyaxis.line") }
             }
             .frame(minWidth: 700, minHeight: 680)
+            .background(WindowCloseObserver { trainer.stopForWindowClose() })
         }
         .windowResizability(.contentSize)
+    }
+}
+
+private struct WindowCloseObserver: NSViewRepresentable {
+    let onClose: () -> Void
+    func makeNSView(context: Context) -> NSView {
+        let view = WindowObserverView()
+        view.onClose = onClose
+        return view
+    }
+    func updateNSView(_ nsView: NSView, context: Context) {
+        (nsView as? WindowObserverView)?.onClose = onClose
+    }
+}
+
+private final class WindowObserverView: NSView {
+    var onClose: (() -> Void)?
+    private weak var observedWindow: NSWindow?
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if let observedWindow {
+            NotificationCenter.default.removeObserver(self, name: NSWindow.willCloseNotification, object: observedWindow)
+        }
+        observedWindow = window
+        if let window {
+            NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)), name: NSWindow.willCloseNotification, object: window)
+        }
+    }
+    @objc private func windowWillClose(_ notification: Notification) {
+        onClose?()
+    }
+    deinit {
+        NotificationCenter.default.removeObserver(self)
     }
 }

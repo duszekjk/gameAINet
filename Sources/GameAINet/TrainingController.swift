@@ -130,4 +130,12 @@ final class TrainingController: ObservableObject {
         status = "Stopping…"
         process.interrupt()
     }
+
+    /// Closing the window must not leave an orphaned Python trainer.
+    /// SIGTERM is used for immediate shutdown; normal Stop remains SIGINT.
+    func stopForWindowClose() {
+        guard let process, process.isRunning else { return }
+        status = "Stopping training because the window closed…"
+        process.terminate()
+    }
 }
