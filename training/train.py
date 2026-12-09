@@ -51,6 +51,7 @@ class Sessions(Dataset):
         self.horizon = horizon
         self.future_targets = {}
         self.context_frames = {}
+        self.has_controls = {}
         self.image_caches = {}
         self.image_cache_limit = 25
         self.image_cache_hits = 0
@@ -61,6 +62,7 @@ class Sessions(Dataset):
             keyboard = [e for e in events if e.get("type") in ("key_down","key_up","mouse_down","mouse_up")]
             mouse = [e for e in events if e.get("type")=="mouse_move"]
             first = len(self.items)
+            controlled = any(e.get("type") in ("key_down","key_up","mouse_down","mouse_up","mouse_move") for e in events)
             # Precompute valid frame paths and timestamps once; history lookup is O(log N).
             valid_paths = [(root / f["file"] if f.get("file") and (root / f["file"]).is_file() else None) for f in frames]
             valid_indices = [i for i,path in enumerate(valid_paths) if path is not None]
@@ -72,6 +74,7 @@ class Sessions(Dataset):
                 if valid_paths[i] is not None and valid_paths[i-1] is not None:
                     self.items.append((root, frames[i-1], frames[i], keyboard, mouse, keyboard_times, mouse_times))
                     frame_positions.append(i)
+                    self.has_controls[len(self.items)-1] = controlled
             if len(self.items) > first:
                 group=list(range(first,len(self.items)))
                 self.session_ranges.append(group)
@@ -365,15 +368,19 @@ def main():
     p.add_argument("--future-frames",action="store_true")
     p.add_argument("--prefetch-steps",type=int,default=4)
     p.add_argument("--profile-steps",type=int,default=8)
+    p.add_argument("--video-streams",type=int,default=2)
+    p.add_argument("--tbptt-frames",type=int,default=4)
     args=p.parse_args()
+    if args.video_streams < 0 or args.video_streams >= args.batch or args.tbptt_frames < 1:
+        p.error("--video-streams must be between 0 and batch-1; --tbptt-frames must be positive")
     if args.prefetch_steps < 0 or args.profile_steps < 0:
         p.error("--prefetch-steps and --profile-steps must be nonnegative")
     if not math.isfinite(args.state_clip) or args.state_clip<=0:
         p.error("--state-clip must be a positive finite number")
     roots=[x for x in Path(args.dataset).iterdir() if x.is_dir() and (x/"frames.csv").exists()] if Path(args.dataset).is_dir() else []
     if (Path(args.dataset)/"frames.csv").exists(): roots=[Path(args.dataset)]
-    sessions=[(r,read_csv(r/"events.csv"),read_csv(r/"frames.csv")) for r in roots if (r/"events.csv").exists()]
-    if not sessions: raise ValueError("No sessions with frames.csv and events.csv found")
+    sessions=[(r,read_csv(r/"events.csv") if (r/"events.csv").exists() else [],read_csv(r/"frames.csv")) for r in roots]
+    if not sessions: raise ValueError("No sessions with frames.csv found")
     recommendation=mouse_diagnostic([e for _,events,_ in sessions for e in events])
     mode=("raw" if recommendation.startswith("raw") else "cursor") if args.mouse=="auto" else args.mouse
     vocab=vocab_for(sessions); ds=Sessions(sessions,vocab,mode)
@@ -382,12 +389,37 @@ def main():
     # One independent recurrent stream per session. A session is never shuffled.
     # Split each session chronologically, reserving its last 10% for validation.
     partitions=[]
+    partition_controlled=[]
     for group in ds.session_ranges:
         if len(group)<4:
             continue
         cut=max(2,min(len(group)-2,int(len(group)*.9)))
         partitions.append((group[:cut],group[cut:]))
+        partition_controlled.append(ds.has_controls[group[0]])
     if not partitions: raise ValueError("Need at least 5 usable frames per session")
+    # Prefer full recordings in every GPU batch, with video-only streams in
+    # the remaining slots. A session is never mixed with another session's state.
+    full=[i for i,controlled in enumerate(partition_controlled) if controlled]
+    video=[i for i,controlled in enumerate(partition_controlled) if not controlled]
+    order=[]
+    while full or video:
+        selected=full[:max(1,args.batch-args.video_streams)]+video[:args.video_streams]
+        del full[:max(1,args.batch-args.video_streams)]
+        del video[:args.video_streams]
+        # If either dataset type is exhausted, use available sessions.
+        remaining=args.batch-len(selected)
+        if remaining:
+            selected+=full[:remaining]
+            del full[:remaining]
+            remaining=args.batch-len(selected)
+        if remaining:
+            selected+=video[:remaining]
+            del video[:remaining]
+        order.extend(selected)
+    partitions=[partitions[i] for i in order]
+    partition_controlled=[partition_controlled[i] for i in order]
+    if any(not x for x in partition_controlled) and not args.future_frames:
+        raise ValueError("Video-only sessions require --future-frames to provide a supervised loss")
     # Two stable preview samples per session and phase.
     preview_indices={"train":set(),"val":set()}
     preview_metadata={}
@@ -412,7 +444,7 @@ def main():
     out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
-        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
+        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
         "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":[10,20,40],"delayed_memory_features":1024,
         "validation_inherits_training_state":True,"parallel_session_batching":True,
@@ -458,7 +490,7 @@ def main():
         profile_batches=0
         profiled_optimizer_updates=0
         # Each stream keeps its own state for the entire session partition.
-        # Memory is a numerical input at every frame: no gradients cross frame boundaries.
+        # Recurrent gradients cross frames within each truncated window.
         streams=[part[0 if training else 1] for part in partitions]
         max_streams=max(1,min(args.batch,len(streams)))
         emit(kind="info",message=f"{phase}: parallel recurrent streams={max_streams} (batch size={args.batch}, sessions={len(streams)})")
@@ -483,7 +515,8 @@ def main():
                     optimizer.zero_grad(set_to_none=True) if training else None
                     accumulated=0
                     chunk_parts=[]
-                    for step in range(max(1,args.sequence)):
+                    window_losses=[]
+                    for step in range(max(1,args.tbptt_frames if training else args.sequence)):
                         if cursor>=len(schedule): break
                         tick=time.perf_counter()
                         if args.prefetch_steps:
@@ -507,7 +540,7 @@ def main():
                             synchronize()
                             profile["transfer"]+=time.perf_counter()-tick
                             tick=time.perf_counter()
-                        current=torch.cat([states[slot].detach() for slot,_ in usable],dim=0)
+                        current=torch.cat([states[slot] for slot,_ in usable],dim=0)
                         delayed=[torch.cat([memories[slot][-lag] if len(memories[slot])>=lag else torch.zeros_like(states[slot])
                                            for slot,_ in usable],dim=0) for lag in (10,20,40)]
                         if profiling:
@@ -527,7 +560,14 @@ def main():
                                     keys[j].append((offset+slot,str(path)))
                                 keys[4].append([(offset+slot,str(path)) if path is not None else None for path in long_paths])
                             k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys)
-                            loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,batch,len(vocab))
+                            controlled_indices=[j for j,(_,index) in enumerate(usable) if ds.has_controls[index]]
+                            if controlled_indices:
+                                controlled_batch=[part[controlled_indices] for part in batch]
+                                loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(
+                                    k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab))
+                            else:
+                                loss=torch.zeros((),device=device)
+                                kl=ml=el=loss.detach()
                             future_loss=torch.zeros((),device=device)
                             if args.future_frames and future_preds is not None:
                                 valid=[j for j,t in enumerate(targets) if t is not None]
@@ -539,17 +579,18 @@ def main():
                             synchronize()
                             profile["forward_and_loss"]+=time.perf_counter()-tick
                         for j,(slot,index) in enumerate(usable):
-                            states[slot]=next_states[j:j+1].detach()
+                            states[slot]=next_states[j:j+1] if training and args.tbptt_frames>1 else next_states[j:j+1].detach()
                             memories[slot].append(states[slot])
                             if len(memories[slot])>40: memories[slot].pop(0)
                             if args.future_frames and targets[j] is not None and index in preview_indices[phase]:
                                 previews.append((index,batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0)))
                         if training:
-                            # Scale each step by its actual active stream count.
+                            # Accumulate the complete temporal graph and backpropagate
+                            # once at the end of the truncated sequence.
                             if profiling:
                                 synchronize()
                                 tick=time.perf_counter()
-                            (loss * len(usable)).backward()
+                            window_losses.append(loss * len(usable))
                             if profiling:
                                 synchronize()
                                 profile["backward"]+=time.perf_counter()-tick
@@ -557,11 +598,16 @@ def main():
                         if profiling: profile_batches+=1
                         chunk_parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()])*len(usable))
                     if not accumulated: continue
+                    if training and not any(value.requires_grad for value in window_losses):
+                        states=[state.detach() for state in states]
+                        memories=[[value.detach() for value in history] for history in memories]
+                        continue
                     optimizer_profile=bool(training and args.profile_steps and profiled_optimizer_updates < max(1,(args.profile_steps+max(1,args.sequence)-1)//max(1,args.sequence)))
                     if optimizer_profile:
                         synchronize()
                         optimizer_start=time.perf_counter()
                     if training:
+                        torch.stack(window_losses).sum().backward()
                         # Accumulated gradients are sums of per-step batch means.
                         for parameter in model.parameters():
                             if parameter.grad is not None: parameter.grad.div_(accumulated)
@@ -577,6 +623,9 @@ def main():
                         synchronize()
                         profile["optimizer"]+=time.perf_counter()-optimizer_start
                         profiled_optimizer_updates+=1
+                    # The next window must not reference the previous graph.
+                    states=[state.detach() for state in states]
+                    memories=[[value.detach() for value in history] for history in memories]
                     totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
                     total_frames+=accumulated
                     if total_frames-last_report>=max(1,phase_total//100) or total_frames==phase_total:
