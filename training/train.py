@@ -211,8 +211,10 @@ class Model(nn.Module):
         self.frame_quarter=nn.Sequential(nn.Linear(dim,256),nn.ReLU())
         self.long_summary=nn.Sequential(nn.Linear(20*256,1024),nn.ReLU())
         self.history=nn.Sequential(nn.Linear(80,100),nn.ReLU())
-        self.delayed_memory=nn.Sequential(nn.Linear(8192,1024),nn.ReLU())
-        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+100+vocab_size+2+8192+1024,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
+        self.delayed_memory=nn.ModuleList([
+            nn.Sequential(nn.Linear(8192,1024),nn.ReLU()) for _ in range(3)
+        ])
+        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+100+vocab_size+2+8192+3*1024,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
         self.state=nn.Linear(1024,8192)
         self.future_head=nn.Sequential(nn.Linear(1024,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
         self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
@@ -227,7 +229,7 @@ class Model(nn.Module):
         self.feature_cache_limit = 512
         self.feature_cache_hits = 0
         self.feature_cache_misses = 0
-    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_state,frame_keys=None):
+    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None):
         state=state.clamp(-self.state_clip,self.state_clip)
         # Current frames train the shared encoder exactly once per step.
         # All historical encodings are detached and cached per session/path/size.
@@ -290,7 +292,7 @@ class Model(nn.Module):
         long_projected=self.frame_quarter(long_features)
         long_summary=self.long_summary(long_projected.flatten(1))
         fused=self.fusion(torch.cat([a,b,c,d,long_summary,self.history(history),held,dimensions,state,
-                                    self.delayed_memory(older_state.clamp(-self.state_clip,self.state_clip))],dim=-1))
+                                    *[layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)]],dim=-1))
         kh=fused
         mh=fused
         kp=torch.zeros(fused.size(0),3+self.vocab_size+2,device=fused.device)
@@ -412,7 +414,7 @@ def main():
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
         "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
-        "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":10,"delayed_memory_features":1024,
+        "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":[10,20,40],"delayed_memory_features":1024,
         "validation_inherits_training_state":True,"parallel_session_batching":True,
         "prefetch_steps":args.prefetch_steps,"profile_steps":args.profile_steps
     },indent=2))
@@ -506,7 +508,8 @@ def main():
                             profile["transfer"]+=time.perf_counter()-tick
                             tick=time.perf_counter()
                         current=torch.cat([states[slot].detach() for slot,_ in usable],dim=0)
-                        delayed=torch.cat([memories[slot][-10] if len(memories[slot])>=10 else torch.zeros_like(states[slot]) for slot,_ in usable],dim=0)
+                        delayed=[torch.cat([memories[slot][-lag] if len(memories[slot])>=lag else torch.zeros_like(states[slot])
+                                           for slot,_ in usable],dim=0) for lag in (10,20,40)]
                         if profiling:
                             synchronize()
                             tick=time.perf_counter()
@@ -538,7 +541,7 @@ def main():
                         for j,(slot,index) in enumerate(usable):
                             states[slot]=next_states[j:j+1].detach()
                             memories[slot].append(states[slot])
-                            if len(memories[slot])>10: memories[slot].pop(0)
+                            if len(memories[slot])>40: memories[slot].pop(0)
                             if args.future_frames and targets[j] is not None and index in preview_indices[phase]:
                                 previews.append((index,batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0)))
                         if training:
@@ -593,7 +596,7 @@ def main():
         if sample is None: return None
         row=[x.unsqueeze(0).to(device) for x in ds[sample]]
         memory=torch.zeros(1,8192,device=device)
-        older_memory=torch.zeros_like(memory)
+        older_memory=[torch.zeros_like(memory) for _ in range(3)]
         was_training=model.training
         model.eval()
         def sync():
