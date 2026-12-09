@@ -301,7 +301,7 @@ def main():
     out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
-        "backbone":args.backbone,"tbptt_length":args.sequence,"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
+        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
         "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,
         "validation_inherits_training_state":True
@@ -325,7 +325,7 @@ def main():
         final_states={}
         preview=None
         # Each stream keeps its own state for the entire session partition.
-        # State is detached only at TBPTT boundaries; its values are retained.
+        # Memory is a numerical input at every frame: no gradients cross frame boundaries.
         streams=[part[0 if training else 1] for part in partitions]
         max_streams=max(1,min(args.batch,len(streams)))
         for offset in range(0,len(streams),max_streams):
@@ -354,7 +354,7 @@ def main():
                             if not all(torch.isfinite(x).all().item() for x in row):
                                 raise ValueError("non-finite input tensor")
                             with torch.set_grad_enabled(training):
-                                k,m,next_state,future_pred=model(*row[:9],states[slot])
+                                k,m,next_state,future_pred=model(*row[:9],states[slot].detach())
                                 loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,row,len(vocab))
                                 future_loss=torch.zeros((),device=device)
                                 if future_target is not None:
@@ -364,7 +364,7 @@ def main():
                                     raise FloatingPointError("non-finite loss or recurrent state")
                             if args.future_frames and future_target is not None and index==preview_indices.get(phase):
                                 preview=(row[1].detach().cpu(),future_pred.detach().cpu(),future_target.detach().cpu())
-                            states[slot]=next_state
+                            states[slot]=next_state.detach()
                             losses.append(loss)
                             parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()]))
                         except (OSError, ValueError, FloatingPointError) as error:
@@ -373,13 +373,11 @@ def main():
                             failed=True
                             break
                     if failed:
-                        # Discard this TBPTT chunk, not merely the last frame:
-                        # its computation graph and recurrent state may be contaminated.
+                        # Discard this optimization batch if a frame fails.
                         states[slot]=original_state
                         positions[slot]=end
                         continue
                     positions[slot]=end
-                    states[slot]=states[slot].detach()
                     valid_slots.append((slot,original_state))
                     chunk_losses.append(torch.stack(losses).sum())
                     chunk_parts.append(torch.stack(parts).sum(dim=0))
@@ -436,7 +434,7 @@ def main():
             csv.writer(f).writerow([epoch,train_result[0],*val_result])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,
-                    "mouse_mode":mode,"tbptt_length":args.sequence,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
+                    "mouse_mode":mode,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
         torch.save(checkpoint,out/"latest.pt")
         if val_result[0]<best:
             best=val_result[0]
