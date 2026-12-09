@@ -57,7 +57,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 .map { CaptureTarget(kind: .window($0.windowID),
                                      name: "\($0.owningApplication?.applicationName ?? "App") — \($0.title ?? "Window")") }
             if !targets.contains(where: { $0.id == selectedTargetID }) {
-                selectedTargetID = targets.first?.id ?? ""
+                selectedTargetID = ""
             }
         } catch { status = "Screen Recording permission required: \(error.localizedDescription)" }
     }
@@ -170,7 +170,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             try data.write(to: url)
             if let previous = frameURL { try? FileManager.default.removeItem(at: previous) }
             frameURL = url
-            let mouse = NSEvent.mouseLocation
+            let mouse = CGEvent(source: nil)?.location ?? .zero
             let x = (mouse.x-windowFrame.minX)/max(1,windowFrame.width)
             let y = (mouse.y-windowFrame.minY)/max(1,windowFrame.height)
             let request: [String: Any] = [
@@ -242,7 +242,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let type: CGEventType = code == 0 ? (down ? .leftMouseDown : .leftMouseUp) :
                 code == 1 ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .otherMouseDown : .otherMouseUp)
             if let event = CGEvent(mouseEventSource: source, mouseType: type,
-                                   mouseCursorPosition: NSEvent.mouseLocation, mouseButton: button) {
+                                   mouseCursorPosition: CGEvent(source: nil)?.location ?? .zero, mouseButton: button) {
                 event.post(tap: .cghidEventTap)
                 if down { heldButtons.insert(code) } else { heldButtons.remove(code) }
                 history.append(("b\(code)",down,ProcessInfo.processInfo.systemUptime))
