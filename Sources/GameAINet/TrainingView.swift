@@ -95,6 +95,17 @@ struct TrainingView: View {
                     Picker("Batch size", selection: $trainer.batchSize) {
                         ForEach([1,2,4,8,16,32], id: \.self) { Text(String($0)).tag($0) }
                     }
+                    Stepper("Video-only streams per batch: \(trainer.videoStreams)", value: $trainer.videoStreams, in: 0...max(0, trainer.batchSize - 1))
+                    Text("Remaining streams prioritize sessions with recorded controls. Video-only sessions require future-frame prediction enabled.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Picker("Recurrent backpropagation", selection: $trainer.tbpttFrames) {
+                        Text("Detached (1 frame)").tag(1)
+                        Text("4 frames").tag(4)
+                        Text("8 frames").tag(8)
+                        Text("16 frames").tag(16)
+                    }
+                    Text("Backpropagates through consecutive recurrent states, then detaches at each window boundary. Longer windows use more memory.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Stepper("Prefetch steps: \(trainer.prefetchSteps)", value: $trainer.prefetchSteps, in: 0...32)
                     Text("Prepares upcoming batched training steps in background CPU memory. Zero disables prefetching.")
                         .font(.caption).foregroundStyle(.secondary)
