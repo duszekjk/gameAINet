@@ -1,0 +1,118 @@
+#!/usr/bin/env python3
+"""Persistent GameAINet inference worker. JSON lines stdin/stdout.
+
+Request: {"image": "/absolute/path.jpg", "held_keys":[...], "held_buttons":[...],
+          "cursor":[x,y], "history":[{"code":"k13","down":true,"age":0.1}]}
+Response: {"actions":[{"kind":"key","code":13,"down":true,"delay":0.1}, ...]}
+"""
+import argparse
+import json
+import sys
+import time
+from collections import deque
+from pathlib import Path
+
+import numpy as np
+import torch
+from PIL import Image
+from train import Model
+
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--checkpoint",required=True)
+    args=parser.parse_args()
+    device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    checkpoint=torch.load(args.checkpoint,map_location="cpu",weights_only=False)
+    vocab=checkpoint["vocab"]
+    model=Model(checkpoint["backbone"],len(vocab)).to(device)
+    model.load_state_dict(checkpoint["model"])
+    model.state_clip=checkpoint.get("state_clip",1.0)
+    model.future_enabled=False
+    model.eval()
+    state=torch.zeros(1,8192,device=device)
+    memory=deque(maxlen=40)
+    frames=deque(maxlen=1000)
+    times=deque(maxlen=1000)
+    vocab_index={key:i for i,key in enumerate(vocab)}
+    mouse_mode=checkpoint.get("mouse_mode","cursor")
+
+    def tensor(image,size):
+        pixels=np.asarray(image.resize((size,size),Image.Resampling.BILINEAR),dtype=np.float32)/255
+        return torch.from_numpy(pixels.transpose(2,0,1).copy()).unsqueeze(0).to(device)
+
+    print(json.dumps({"kind":"ready","mouse_mode":mouse_mode}),flush=True)
+    for line in sys.stdin:
+        try:
+            request=json.loads(line)
+            if request.get("kind")=="reset":
+                state=torch.zeros_like(state)
+                memory.clear()
+                frames.clear()
+                times.clear()
+                print(json.dumps({"kind":"reset"}),flush=True)
+                continue
+            with Image.open(request["image"]) as source:
+                image=source.convert("RGB")
+            now=time.monotonic()
+            current=tensor(image,224)
+            previous=frames[-1] if frames else current
+            older2=frames[-2] if len(frames)>=2 else previous
+            older3=frames[-3] if len(frames)>=3 else previous
+            long=[]
+            for k in range(1,21):
+                target=now-180.0*k*(k+1)/(20*21)
+                index=next((i for i in range(len(times)-1,-1,-1) if times[i]<=target),None)
+                long.append(tensor(image,56) if index is None and not frames else
+                            torch.zeros(1,3,56,56,device=device) if index is None else
+                            torch.nn.functional.interpolate(frames[index],size=(56,56),mode="bilinear",align_corners=False))
+            history=np.zeros((20,4),dtype=np.float32)
+            for i,event in enumerate(request.get("history",[])[-20:]):
+                history[i]=[vocab_index.get(event.get("code"),1)/max(1,len(vocab)),
+                            float(event.get("down",False)),max(-1.,-float(event.get("age",0))/10),1.]
+            held=torch.zeros(1,len(vocab),device=device)
+            for code in request.get("held_keys",[]):
+                held[0,vocab_index.get("k"+str(code),1)]=1
+            for code in request.get("held_buttons",[]):
+                held[0,vocab_index.get("b"+str(code),1)]=1
+            cursor=request.get("cursor",[0.5,0.5])
+            delayed=[memory[-lag] if len(memory)>=lag else torch.zeros_like(state) for lag in (10,20,40)]
+            with torch.inference_mode():
+                k,m,next_state,_=model(previous,current,
+                    torch.nn.functional.interpolate(older2,size=(112,112),mode="bilinear",align_corners=False),
+                    torch.nn.functional.interpolate(older3,size=(112,112),mode="bilinear",align_corners=False),
+                    torch.stack([x[0] for x in long]).unsqueeze(0),
+                    torch.from_numpy(history.flatten()).unsqueeze(0).to(device),
+                    held,torch.tensor([cursor],dtype=torch.float32,device=device),
+                    state,delayed)
+            state=next_state.detach()
+            memory.append(state)
+            frames.append(current)
+            times.append(now)
+            actions=[]
+            elapsed=0.0
+            key_predictions=k[0].detach().cpu()
+            for row in key_predictions:
+                typ=int(row[:3].argmax().item())
+                if typ==0: break
+                identity=int(row[3:3+len(vocab)].argmax().item())
+                code=vocab[identity]
+                if (typ==1 and not code.startswith("k")) or (typ==2 and not code.startswith("b")):
+                    continue
+                elapsed+=min(10.0,max(0.0,float(torch.sigmoid(row[3+len(vocab)]).item())*10))
+                actions.append({"kind":"key" if typ==1 else "button",
+                                "code":int(code[1:]),"down":bool(torch.sigmoid(row[4+len(vocab)]).item()>=0.5),
+                                "delay":elapsed})
+            elapsed=0.0
+            for row in m[0].detach().cpu():
+                if float(torch.sigmoid(row[3]).item())<0.5: break
+                elapsed+=min(10.0,max(0.0,float(torch.sigmoid(row[0]).item())*10))
+                actions.append({"kind":"move","dx":float(torch.tanh(row[1]).item()),
+                                "dy":float(torch.tanh(row[2]).item()),"delay":elapsed})
+            print(json.dumps({"kind":"prediction","actions":actions}),flush=True)
+        except Exception as error:
+            print(json.dumps({"kind":"error","message":str(error)}),flush=True)
+
+
+if __name__=="__main__":
+    main()
