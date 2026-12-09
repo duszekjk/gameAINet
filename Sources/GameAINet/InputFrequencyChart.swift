@@ -43,10 +43,8 @@ private enum InputFrequencyReader {
                     guard let code = Int(cells[keyIndex]) else { continue }
                     label = keyName(code)
                     down = type == "key_down"
-                } else if type == "left_mouse_down" || type == "left_mouse_up" ||
-                          type == "right_mouse_down" || type == "right_mouse_up" ||
-                          type == "other_mouse_down" || type == "other_mouse_up" {
-                    let code = Int(cells[buttonIndex]) ?? (type.hasPrefix("left") ? 0 : type.hasPrefix("right") ? 1 : 2)
+                } else if type == "mouse_down" || type == "mouse_up" {
+                    let code = Int(cells[buttonIndex]) ?? 0
                     label = code == 0 ? "Mouse left" : code == 1 ? "Mouse right" : "Mouse \(code)"
                     down = type.hasSuffix("_down")
                 } else { continue }
