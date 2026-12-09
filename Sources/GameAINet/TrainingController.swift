@@ -34,6 +34,8 @@ final class TrainingController: ObservableObject {
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
     @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
     @Published var prefetchSteps = UserDefaults.standard.object(forKey: "GameAINet.training.prefetchSteps") as? Int ?? 4
+    @Published var videoStreams = UserDefaults.standard.object(forKey: "GameAINet.training.videoStreams") as? Int ?? 2
+    @Published var tbpttFrames = UserDefaults.standard.object(forKey: "GameAINet.training.tbpttFrames") as? Int ?? 4
     @Published var profileSteps = UserDefaults.standard.object(forKey: "GameAINet.training.profileSteps") as? Int ?? 8
     @Published var sequenceLength = UserDefaults.standard.object(forKey: "GameAINet.training.sequenceLength") as? Int ?? 8
     @Published var learningRate = UserDefaults.standard.object(forKey: "GameAINet.training.learningRate") as? Double ?? 0.0001
@@ -79,6 +81,8 @@ final class TrainingController: ObservableObject {
             ("epochs", $epochs.map { $0 as Any }.eraseToAnyPublisher()),
             ("batchSize", $batchSize.map { $0 as Any }.eraseToAnyPublisher()),
             ("prefetchSteps", $prefetchSteps.map { $0 as Any }.eraseToAnyPublisher()),
+            ("videoStreams", $videoStreams.map { $0 as Any }.eraseToAnyPublisher()),
+            ("tbpttFrames", $tbpttFrames.map { $0 as Any }.eraseToAnyPublisher()),
             ("profileSteps", $profileSteps.map { $0 as Any }.eraseToAnyPublisher()),
             ("sequenceLength", $sequenceLength.map { $0 as Any }.eraseToAnyPublisher()),
             ("learningRate", $learningRate.map { $0 as Any }.eraseToAnyPublisher())
@@ -92,6 +96,10 @@ final class TrainingController: ObservableObject {
 
     func start() {
         guard !running else { return }
+        guard videoStreams >= 0 && videoStreams < batchSize && tbpttFrames >= 1 else {
+            status = "Video-only streams must be fewer than batch size; TBPTT must be positive."
+            return
+        }
         guard prefetchSteps >= 0 && profileSteps >= 0 else {
             status = "Prefetch and profiling steps cannot be negative."
             return
@@ -126,7 +134,9 @@ final class TrainingController: ObservableObject {
                              "--lr", String(learningRate), "--sequence", String(sequenceLength),
                              "--loss", lossMode, "--state-clip", String(stateClip),
                              "--prefetch-steps", String(prefetchSteps),
-                             "--profile-steps", String(profileSteps)]
+                             "--profile-steps", String(profileSteps),
+                             "--video-streams", String(videoStreams),
+                             "--tbptt-frames", String(tbpttFrames)]
         if predictFutureFrames { process.arguments?.append("--future-frames") }
         process.standardOutput = pipe
         process.standardError = pipe
