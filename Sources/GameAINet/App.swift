@@ -5,6 +5,7 @@ import AppKit
 struct GameAINetApp: App {
     @StateObject private var recorder = Recorder()
     @StateObject private var trainer = TrainingController()
+    @StateObject private var player = PlayController()
     @StateObject private var projects = ProjectStore()
 
     init() {
@@ -19,13 +20,18 @@ struct GameAINetApp: App {
                     .tabItem { Label("Recording", systemImage: "record.circle") }
                 TrainingView(trainer: trainer, projects: projects)
                     .tabItem { Label("Training", systemImage: "chart.xyaxis.line") }
+                PlayView(player: player, trainer: trainer, projects: projects)
+                    .tabItem { Label("Play", systemImage: "gamecontroller") }
             }
             .frame(minWidth: 700, minHeight: 680)
             .onAppear {
                 NSApplication.shared.setActivationPolicy(.regular)
                 NSApplication.shared.activate(ignoringOtherApps: true)
             }
-            .background(WindowCloseObserver { trainer.stopForWindowClose() })
+            .background(WindowCloseObserver {
+                trainer.stopForWindowClose()
+                Task { await player.stop() }
+            })
         }
         .windowResizability(.contentSize)
     }
