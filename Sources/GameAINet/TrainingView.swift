@@ -150,7 +150,9 @@ struct TrainingView: View {
                                 .foregroundStyle(by: .value("Series","Validation"))
                         }
                     }
-                    .frame(height: 190)
+                    .chartXAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                    .chartYAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                    .frame(height: 380)
                     Chart {
                         ForEach(trainer.points) { p in
                             LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.keyboard))
@@ -159,7 +161,9 @@ struct TrainingView: View {
                                 .foregroundStyle(by: .value("Head","Mouse"))
                         }
                     }
-                    .frame(height: 150)
+                    .chartXAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                    .chartYAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                    .frame(height: 300)
                     if let p = trainer.points.last {
                         Text("Epoch \(p.epoch) · train \(p.train.formatted(.number.precision(.fractionLength(4)))) · validation \(p.validation.formatted(.number.precision(.fractionLength(4))))")
                             .font(.caption).monospacedDigit()
