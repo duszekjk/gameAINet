@@ -89,7 +89,8 @@ struct PlayView: View {
     }
 
     private func chooseCheckpoint(_ name: String) {
-        let folder = trainer.output
+        let folder = projectID.isEmpty ? trainer.output :
+            (UserDefaults.standard.string(forKey: "GameAINet.projectOutput." + projectID) ?? trainer.output)
         guard !folder.isEmpty else { return }
         let candidate = URL(fileURLWithPath: folder).appendingPathComponent(name).path
         if FileManager.default.fileExists(atPath: candidate) {
