@@ -48,6 +48,7 @@ class Sessions(Dataset):
         self.image_size = image_size
         self.horizon = horizon
         self.future_targets = {}
+        self.context_frames = {}
         for root, events, frames in sessions:
             events.sort(key=lambda e:num(e,"t"))
             frames.sort(key=lambda e:num(e,"t"))
@@ -67,6 +68,17 @@ class Sessions(Dataset):
                     # +3,+6,+9,+12 relative to the CURRENT screenshot, within this session.
                     # Store the paths now, but load thumbnails only when requested.
                     i=frame_positions[pos]
+                    # Two adjacent older frames and two timestamp-based long-range frames.
+                    # Never use a future screenshot as historical context.
+                    def older(seconds):
+                        target=num(frames[i],"t")-seconds
+                        candidates=[j for j in range(i+1) if num(frames[j],"t")<=target and frames[j].get("file") and (root/frames[j]["file"]).is_file()]
+                        return root/frames[max(candidates,key=lambda j:num(frames[j],"t"))]["file"] if candidates else root/frames[0]["file"]
+                    def adjacent(back):
+                        j=max(0,i-back)
+                        while j>0 and (not frames[j].get("file") or not (root/frames[j]["file"]).is_file()): j-=1
+                        return root/frames[j]["file"] if frames[j].get("file") and (root/frames[j]["file"]).is_file() else root/frames[i-1]["file"]
+                    self.context_frames[index]=(adjacent(2),adjacent(3),older(2),older(4))
                     self.future_targets[index]=[root / frames[i+step]["file"] if i+step<len(frames) and frames[i+step].get("file") else None
                         for step in (3,6,9,12)]
     def future_grid(self,index):
@@ -82,11 +94,12 @@ class Sessions(Dataset):
     def __len__(self): return len(self.items)
     def __getitem__(self, index):
         root, previous, current, keyboard, mouse, keyboard_times, mouse_times = self.items[index]
-        def image(row):
-            with Image.open(root / row["file"]) as im:
-                im = im.convert("RGB").resize((self.image_size,self.image_size))
+        def image_path(path,size):
+            with Image.open(path) as im:
+                im = im.convert("RGB").resize((size,size))
                 a = np.asarray(im, dtype=np.float32).copy()/255.
             return torch.from_numpy(a.transpose(2,0,1))
+        context=[image_path(path,self.image_size//(2 if j<2 else 4)) for j,path in enumerate(self.context_frames[index])]
         t = num(current,"t")
         ki = bisect_right(keyboard_times,t)
         mi = bisect_right(mouse_times,t)
@@ -122,7 +135,7 @@ class Sessions(Dataset):
             prefix="normalized_raw" if self.mouse_mode=="raw" else "normalized"
             mt[j]=[min(10.,max(0.,num(e,"t")-previous_time)),num(e,prefix+"_dx"),num(e,prefix+"_dy")]
             previous_time=num(e,"t"); mmask[j]=1
-        return (image(previous),image(current),torch.from_numpy(history_vector.flatten()),
+        return (image_path(root / previous["file"],self.image_size),image_path(root / current["file"],self.image_size),*context,torch.from_numpy(history_vector.flatten()),
                 torch.from_numpy(held),torch.tensor([num(current_mouse,"normalized_x",0.5),num(current_mouse,"normalized_y",0.5)],dtype=torch.float32),
                 torch.from_numpy(kt),torch.from_numpy(kid),torch.from_numpy(kup),torch.from_numpy(kd),torch.from_numpy(kmask),
                 torch.from_numpy(mt),torch.from_numpy(mmask))
@@ -155,9 +168,11 @@ class Model(nn.Module):
             net=efficientnet_b0(weights=None); dim=net.classifier[1].in_features; net.classifier=nn.Identity()
         self.encoder=net
         self.frame=nn.Sequential(nn.Linear(dim,1024),nn.ReLU())
+        self.frame_half=nn.Sequential(nn.Linear(dim,512),nn.ReLU())
+        self.frame_quarter=nn.Sequential(nn.Linear(dim,256),nn.ReLU())
         self.history=nn.Sequential(nn.Linear(80,100),nn.ReLU())
-        self.fusion=nn.Sequential(nn.Linear(2048+100+vocab_size+2+4096,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
-        self.state=nn.Linear(1024,4096)
+        self.fusion=nn.Sequential(nn.Linear(3584+100+vocab_size+2+8192,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
+        self.state=nn.Linear(1024,8192)
         self.future_head=nn.Sequential(nn.Linear(1024,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
         self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
         self.keyboard_cell=nn.GRUCell(3+vocab_size+2,1024)
@@ -167,11 +182,13 @@ class Model(nn.Module):
         self.vocab_size=vocab_size; self.horizon=horizon
         self.state_clip=1.0
         self.future_enabled=False
-    def forward(self,previous,current,history,held,dimensions,state):
+    def forward(self,previous,current,older2,older3,seconds2,seconds4,history,held,dimensions,state):
         # Bound only the recurrent INPUT; keep the state output unrestricted.
         state=state.clamp(-self.state_clip,self.state_clip)
         a=self.frame(self.encoder(previous)); b=self.frame(self.encoder(current))
-        fused=self.fusion(torch.cat([a,b,self.history(history),held,dimensions,state],dim=-1))
+        c=self.frame_half(self.encoder(older2)); d=self.frame_half(self.encoder(older3))
+        e=self.frame_quarter(self.encoder(seconds2)); f=self.frame_quarter(self.encoder(seconds4))
+        fused=self.fusion(torch.cat([a,b,c,d,e,f,self.history(history),held,dimensions,state],dim=-1))
         kh=fused
         mh=fused
         kp=torch.zeros(fused.size(0),3+self.vocab_size+2,device=fused.device)
@@ -194,7 +211,7 @@ class Model(nn.Module):
         return torch.stack(keyboard_steps,dim=1),torch.stack(mouse_steps,dim=1),self.state(fused),future
 
 def loss_fn(k,m,batch,vocab_size):
-    _,_,_,_,_,kt,kid,kup,kd,kmask,mt,mmask=batch
+    *_,kt,kid,kup,kd,kmask,mt,mmask=batch
     typ=k[:,:,:3]; identity=k[:,:,3:3+vocab_size]; delay=k[:,:,3+vocab_size]; down=k[:,:,4+vocab_size]
     # End-of-sequence is type 0; padded slots are supervised as END.
     ce=nn.functional.cross_entropy(typ.transpose(1,2),kt)
@@ -210,7 +227,7 @@ def loss_fn(k,m,batch,vocab_size):
 
 def mse_loss(k,m,batch,vocab_size):
     """Masked one-hot classification and normalized continuous regression."""
-    _,_,_,_,_,kt,kid,kup,kd,kmask,mt,mmask=batch
+    *_,kt,kid,kup,kd,kmask,mt,mmask=batch
     # Match the existing head layout. Type 0 means END for padded slots.
     type_target=nn.functional.one_hot(kt,3).to(k.dtype)
     identity_target=nn.functional.one_hot(kid,vocab_size).to(k.dtype)
@@ -286,6 +303,7 @@ def main():
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
         "backbone":args.backbone,"tbptt_length":args.sequence,"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
+        "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,
         "validation_inherits_training_state":True
     },indent=2))
     emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation})")
@@ -313,7 +331,7 @@ def main():
         for offset in range(0,len(streams),max_streams):
             group=streams[offset:offset+max_streams]
             positions=[0]*len(group)
-            states=[(initial_states.get(offset+slot).detach().clone() if initial_states is not None and offset+slot in initial_states else torch.zeros(1,4096,device=device)) for slot in range(len(group))]
+            states=[(initial_states.get(offset+slot).detach().clone() if initial_states is not None and offset+slot in initial_states else torch.zeros(1,8192,device=device)) for slot in range(len(group))]
             while any(pos<len(indices) for pos,indices in zip(positions,group)):
                 chunk_losses=[]
                 chunk_parts=[]
@@ -336,7 +354,7 @@ def main():
                             if not all(torch.isfinite(x).all().item() for x in row):
                                 raise ValueError("non-finite input tensor")
                             with torch.set_grad_enabled(training):
-                                k,m,next_state,future_pred=model(*row[:5],states[slot])
+                                k,m,next_state,future_pred=model(*row[:9],states[slot])
                                 loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,row,len(vocab))
                                 future_loss=torch.zeros((),device=device)
                                 if future_target is not None:
@@ -418,7 +436,7 @@ def main():
             csv.writer(f).writerow([epoch,train_result[0],*val_result])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,
-                    "mouse_mode":mode,"tbptt_length":args.sequence,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip}
+                    "mouse_mode":mode,"tbptt_length":args.sequence,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
         torch.save(checkpoint,out/"latest.pt")
         if val_result[0]<best:
             best=val_result[0]
