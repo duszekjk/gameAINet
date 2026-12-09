@@ -3,6 +3,7 @@
 import argparse, csv, json, math, random, sys, time
 from pathlib import Path
 from bisect import bisect_right
+from collections import OrderedDict
 import numpy as np
 from PIL import Image
 import torch
@@ -49,6 +50,10 @@ class Sessions(Dataset):
         self.horizon = horizon
         self.future_targets = {}
         self.context_frames = {}
+        self.image_cache = OrderedDict()
+        self.image_cache_limit = 256
+        self.image_cache_hits = 0
+        self.image_cache_misses = 0
         for root, events, frames in sessions:
             events.sort(key=lambda e:num(e,"t"))
             frames.sort(key=lambda e:num(e,"t"))
@@ -81,25 +86,46 @@ class Sessions(Dataset):
                     self.context_frames[index]=(adjacent(2),adjacent(3),older(2),older(4))
                     self.future_targets[index]=[valid_paths[i+step] if i+step<len(frames) else None
                         for step in (3,6,9,12)]
+    def image_pyramid(self,path):
+        key=str(path)
+        cached=self.image_cache.get(key)
+        if cached is not None:
+            self.image_cache.move_to_end(key)
+            self.image_cache_hits+=1
+            return cached
+        with Image.open(path) as im:
+            full=im.convert("RGB").resize((self.image_size,self.image_size),Image.Resampling.BILINEAR)
+            half=full.resize((self.image_size//2,self.image_size//2),Image.Resampling.BILINEAR)
+            quarter=half.resize((self.image_size//4,self.image_size//4),Image.Resampling.BILINEAR)
+            pyramid=tuple(np.asarray(x,dtype=np.uint8).copy() for x in (full,half,quarter))
+        self.image_cache[key]=pyramid
+        self.image_cache_misses+=1
+        if len(self.image_cache)>self.image_cache_limit:
+            self.image_cache.popitem(last=False)
+        return pyramid
+
+    def image_tensor(self,path,size):
+        level={self.image_size:0,self.image_size//2:1,self.image_size//4:2}[size]
+        pixels=self.image_pyramid(path)[level]
+        return torch.from_numpy(pixels.transpose(2,0,1).astype(np.float32)/255.)
+
+    def clear_image_cache(self):
+        self.image_cache.clear()
+
     def future_grid(self,index):
         images=[]
         for path in self.future_targets[index]:
             if path is None or not path.is_file():
                 return None
-            with Image.open(path) as im:
-                a=np.asarray(im.convert("RGB").resize((32,32)),dtype=np.float32).copy()/255.
-            images.append(a)
+            pixels=self.image_pyramid(path)[2]
+            small=Image.fromarray(pixels).resize((32,32),Image.Resampling.BILINEAR)
+            images.append(np.asarray(small,dtype=np.float32)/255.)
         grid=np.concatenate([np.concatenate(images[:2],axis=1),np.concatenate(images[2:],axis=1)],axis=0)
         return torch.from_numpy(grid.transpose(2,0,1))
     def __len__(self): return len(self.items)
     def __getitem__(self, index):
         root, previous, current, keyboard, mouse, keyboard_times, mouse_times = self.items[index]
-        def image_path(path,size):
-            with Image.open(path) as im:
-                im = im.convert("RGB").resize((size,size))
-                a = np.asarray(im, dtype=np.float32).copy()/255.
-            return torch.from_numpy(a.transpose(2,0,1))
-        context=[image_path(path,self.image_size//(2 if j<2 else 4)) for j,path in enumerate(self.context_frames[index])]
+        context=[self.image_tensor(path,self.image_size//(2 if j<2 else 4)) for j,path in enumerate(self.context_frames[index])]
         t = num(current,"t")
         ki = bisect_right(keyboard_times,t)
         mi = bisect_right(mouse_times,t)
@@ -135,7 +161,7 @@ class Sessions(Dataset):
             prefix="normalized_raw" if self.mouse_mode=="raw" else "normalized"
             mt[j]=[min(10.,max(0.,num(e,"t")-previous_time)),num(e,prefix+"_dx"),num(e,prefix+"_dy")]
             previous_time=num(e,"t"); mmask[j]=1
-        return (image_path(root / previous["file"],self.image_size),image_path(root / current["file"],self.image_size),*context,torch.from_numpy(history_vector.flatten()),
+        return (self.image_tensor(root / previous["file"],self.image_size),self.image_tensor(root / current["file"],self.image_size),*context,torch.from_numpy(history_vector.flatten()),
                 torch.from_numpy(held),torch.tensor([num(current_mouse,"normalized_x",0.5),num(current_mouse,"normalized_y",0.5)],dtype=torch.float32),
                 torch.from_numpy(kt),torch.from_numpy(kid),torch.from_numpy(kup),torch.from_numpy(kd),torch.from_numpy(kmask),
                 torch.from_numpy(mt),torch.from_numpy(mmask))
@@ -443,11 +469,13 @@ def main():
 
     for epoch in range(1,args.epochs+1):
         active_epoch=epoch
+        ds.clear_image_cache()
         train_result,training_states,train_preview=run_phase("train")
         # Prototype mode: validation inherits the final training memory for each session.
         # This deliberately leaks context across the split; do not treat it as an
         # independent estimate of generalization.
         with torch.no_grad():
+            ds.clear_image_cache()
             val_result,_,preview=run_phase("val",training_states)
         preview_dir=out/"previews"
         for split,sample in (("train",train_preview),("val",preview)):
@@ -463,6 +491,7 @@ def main():
                 Image.fromarray(pixels,"RGB").resize((size,size),Image.Resampling.LANCZOS).save(target)
                 paths[name]=str(target.resolve())
             emit(kind="preview",epoch=epoch,split=split,**paths)
+        emit(kind="info",message=f"Frame cache: {ds.image_cache_hits} hits, {ds.image_cache_misses} misses")
         latency=benchmark_inference()
         if latency is not None:
             emit(kind="inference_benchmark",epoch=epoch,**latency)
