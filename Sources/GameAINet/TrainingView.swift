@@ -177,10 +177,22 @@ struct TrainingView: View {
                 }
             }
             Section("Process output") {
-                Text(trainer.status).foregroundStyle(.secondary)
-                ForEach(Array(trainer.logLines.suffix(12).enumerated()),id: \.offset) { entry in
-                    Text(entry.element).font(.caption.monospaced()).textSelection(.enabled)
+                HStack {
+                    Text(trainer.status).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Copy all logs") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(trainer.logLines.joined(separator: "\n"), forType: .string)
+                    }
+                    .disabled(trainer.logLines.isEmpty)
                 }
+                ScrollView {
+                    Text(trainer.logLines.joined(separator: "\n"))
+                        .font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(minHeight: 160, maxHeight: 300)
             }
         }
         .formStyle(.grouped)
