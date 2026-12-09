@@ -50,7 +50,9 @@ struct TrainingView: View {
                     Picker("Batch size", selection: $trainer.batchSize) {
                         ForEach([1,2,4,8,16,32], id: \.self) { Text(String($0)).tag($0) }
                     }
-                    Stepper("Frames per recurrent sequence: \(trainer.sequenceLength)", value: $trainer.sequenceLength, in: 2...32)
+                    Stepper("Gradient history (TBPTT frames): \(trainer.sequenceLength)", value: $trainer.sequenceLength, in: 2...32)
+                    Text("The 4096-value memory persists across the full recording; this only controls how far gradients propagate.")
+                        .font(.caption).foregroundStyle(.secondary)
                     HStack {
                         Text("Learning rate")
                         TextField("Learning rate", value: $trainer.learningRate, format: .number)
@@ -96,8 +98,8 @@ struct TrainingView: View {
             }
             Section("Process output") {
                 Text(trainer.status).foregroundStyle(.secondary)
-                ForEach(Array(trainer.logLines.suffix(12).enumerated()),id: \.offset) { _,line in
-                    Text(line).font(.caption.monospaced()).textSelection(.enabled)
+                ForEach(Array(trainer.logLines.suffix(12).enumerated()),id: \.offset) { entry in
+                    Text(entry.element).font(.caption.monospaced()).textSelection(.enabled)
                 }
             }
         }

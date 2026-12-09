@@ -1,15 +1,17 @@
-# Training
+# Training environment (macOS)
 
-Install dependencies in a Python environment supported by PyTorch on macOS:
+From the repository root, run once:
 
 ```bash
-python3 -m pip install -r training/requirements.txt
+git pull
+bash training/setup.sh
+swift run GameAINet
 ```
 
-Open **Training** in GameAINet, choose a recording session directory (containing `frames.csv` and `events.csv`) or a directory of sessions, choose a checkpoint directory, and start training. Set the Python executable to the interpreter in your virtual environment if necessary.
+The setup creates a project-local `.venv`, installs PyTorch, torchvision, Pillow and NumPy, and prints whether Apple's MPS GPU backend is available. The Training tab defaults to `.venv/bin/python`; custom interpreters can still be selected.
 
-Training emits epoch metrics to the SwiftUI loss charts and saves `latest.pt`, `best.pt`, and `config.json`.
+Select either a session folder containing `frames.csv` and `events.csv`, or its parent folder containing one or two sessions. Choose an output folder for checkpoints and start training.
 
-The trainer now unrolls the 4096-dimensional recurrent state across configurable contiguous frame sequences (default 8), using truncated backpropagation through time. Both 30-event heads decode autoregressively. Validation holds out whole sessions when possible, or a chronological tail when there is only one session. MobileNet weights remain randomly initialized (no pretrained download). MPS memory requirements can be high: start with batch size 1 or 2 and reduce sequence length if needed. Loss metrics are also persisted in `metrics.csv`.
+The prototype uses the first 90% of each session for training and final 10% for validation, carrying forward the recurrent state. It is intentionally not an independent validation benchmark. The TBPTT setting limits **gradient history**, not the lifetime of the recurrent state, which continues through the full recording. Batch size limits concurrently active session streams; sessions currently execute sequentially inside each training chunk.
 
-The model is still an experimental baseline: it has not been validated against a real game session, and autoregressive decoding currently conditions on its previous predicted output rather than teacher forcing. Model checkpoints are not yet integrated with live game control.
+Outputs: `latest.pt`, `best.pt`, `metrics.csv`, `config.json`. Training has not yet been verified end-to-end on macOS hardware.

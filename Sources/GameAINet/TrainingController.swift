@@ -14,7 +14,7 @@ struct TrainingPoint: Identifiable {
 final class TrainingController: ObservableObject {
     @Published var dataset = ""
     @Published var output = ""
-    @Published var python = "python3"
+    @Published var python = ".venv/bin/python"
     @Published var backbone = "mobilenet"
     @Published var mouseMode = "auto"
     @Published var epochs = 20
@@ -46,7 +46,12 @@ final class TrainingController: ObservableObject {
         let process = Process()
         let pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = [python, "-u", script.path,
+        let interpreter = python == ".venv/bin/python" ? script.deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent(".venv/bin/python").path : python
+        guard python != ".venv/bin/python" || FileManager.default.isExecutableFile(atPath: interpreter) else {
+            status = "Python environment missing. Run: bash training/setup.sh"
+            return
+        }
+        process.arguments = [interpreter, "-u", script.path,
                              "--dataset", dataset, "--output", output,
                              "--backbone", backbone, "--mouse", mouseMode,
                              "--epochs", String(epochs), "--batch", String(batchSize),
