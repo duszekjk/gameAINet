@@ -163,6 +163,7 @@ class Model(nn.Module):
         self.mouse=nn.Linear(1024,4)
         self.vocab_size=vocab_size; self.horizon=horizon
         self.state_clip=1.0
+        self.future_enabled=False
     def forward(self,previous,current,history,held,dimensions,state):
         # Bound only the recurrent INPUT; keep the state output unrestricted.
         state=state.clamp(-self.state_clip,self.state_clip)
@@ -186,7 +187,7 @@ class Model(nn.Module):
             mouse_steps.append(mp)
             kp=kp_feedback
             mp=mp_feedback
-        future=self.future_refine(self.future_head(fused).reshape(-1,3,64,64)).sigmoid()
+        future=self.future_refine(self.future_head(fused).reshape(-1,3,64,64)).sigmoid() if self.future_enabled else None
         return torch.stack(keyboard_steps,dim=1),torch.stack(mouse_steps,dim=1),self.state(fused),future
 
 def loss_fn(k,m,batch,vocab_size):
@@ -264,6 +265,7 @@ def main():
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     model=Model(args.backbone,len(vocab)).to(device)
     model.state_clip=args.state_clip
+    model.future_enabled=args.future_frames
     if not args.future_frames:
         model.future_head.requires_grad_(False)
         model.future_refine.requires_grad_(False)
