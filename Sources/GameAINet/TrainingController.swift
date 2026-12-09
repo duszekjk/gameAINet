@@ -38,6 +38,14 @@ final class TrainingController: ObservableObject {
     @Published var inferenceP95Ms: Double?
     @Published var currentEpoch = 0
     @Published var phaseProgress = 0.0
+    @Published var overallProgress = 0.0
+    @Published var epochETA: TimeInterval?
+    @Published var totalETA: TimeInterval?
+    private var epochStart = Date()
+    private var phaseStart = Date()
+    private var previousPhase = "train"
+    private var trainDuration: TimeInterval?
+    private var completedEpochTimes: [TimeInterval] = []
     @Published var phase = "train"
     @Published var logLines: [String] = []
     private var process: Process?
@@ -154,8 +162,17 @@ final class TrainingController: ObservableObject {
                         validation: json["val_loss"] as? Double ?? 0,
                         keyboard: json["keyboard_loss"] as? Double ?? 0,
                         mouse: json["mouse_loss"] as? Double ?? 0)
+                    let now = Date()
+                    completedEpochTimes.append(now.timeIntervalSince(epochStart))
+                    epochStart = now
+                    phaseStart = now
+                    trainDuration = nil
+                    previousPhase = "train"
                     currentEpoch = point.epoch
                     phaseProgress = 1
+                    overallProgress = Double(point.epoch) / Double(max(1, epochs))
+                    epochETA = 0
+                    totalETA = completedEpochTimes.reduce(0,+) / Double(completedEpochTimes.count) * Double(max(0,epochs-point.epoch))
                     points.append(point)
                     status = "Epoch \(point.epoch)/\(epochs)"
                 case "preview":
@@ -175,9 +192,31 @@ final class TrainingController: ObservableObject {
                     inferenceMedianMs = json["median_ms"] as? Double
                     inferenceP95Ms = json["p95_ms"] as? Double
                 case "progress":
-                    phase = json["phase"] as? String ?? "train"
-                    currentEpoch = json["epoch"] as? Int ?? currentEpoch
-                    phaseProgress = (json["percent"] as? Double ?? 0) / 100
+                    let now = Date()
+                    let newPhase = json["phase"] as? String ?? "train"
+                    let newEpoch = json["epoch"] as? Int ?? currentEpoch
+                    if newEpoch != currentEpoch && currentEpoch > 0 {
+                        epochStart = now
+                        phaseStart = now
+                        trainDuration = nil
+                        previousPhase = "train"
+                    }
+                    if newPhase != previousPhase {
+                        if previousPhase == "train" { trainDuration = now.timeIntervalSince(phaseStart) }
+                        phaseStart = now
+                        previousPhase = newPhase
+                    }
+                    phase = newPhase
+                    currentEpoch = newEpoch
+                    phaseProgress = min(1,max(0,(json["percent"] as? Double ?? 0) / 100))
+                    let elapsed = now.timeIntervalSince(phaseStart)
+                    let remaining = phaseProgress > 0.01 ? elapsed * (1-phaseProgress)/phaseProgress : nil
+                    let trainEstimate = trainDuration ?? (newPhase == "train" && phaseProgress > 0.01 ? elapsed/phaseProgress : nil)
+                    epochETA = remaining.map { $0 + (newPhase == "train" ? (trainEstimate ?? 0) : 0) }
+                    let fraction = (newPhase == "train" ? 0.0 : 0.5) + 0.5*phaseProgress
+                    overallProgress = (Double(max(0,newEpoch-1))+fraction)/Double(max(1,epochs))
+                    let epochEstimate = completedEpochTimes.isEmpty ? 2*(trainEstimate ?? 0) : completedEpochTimes.reduce(0,+)/Double(completedEpochTimes.count)
+                    totalETA = epochETA.map { $0 + epochEstimate*Double(max(0,epochs-newEpoch)) }
                     status = "Epoch \(currentEpoch)/\(epochs) · \(phase == "train" ? "Training" : "Validation") · \(Int(phaseProgress * 100))%"
                 case "error", "info", "done":
                     logLines.append(json["message"] as? String ?? line)
