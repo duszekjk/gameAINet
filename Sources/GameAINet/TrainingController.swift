@@ -16,6 +16,7 @@ final class TrainingController: ObservableObject {
     @Published var output = UserDefaults.standard.string(forKey: "GameAINet.training.output") ?? ""
     @Published var python = UserDefaults.standard.string(forKey: "GameAINet.training.python") ?? ".venv/bin/python"
     @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
+    @Published var lossMode = UserDefaults.standard.string(forKey: "GameAINet.training.lossMode") ?? "mse"
     @Published var mouseMode = UserDefaults.standard.string(forKey: "GameAINet.training.mouseMode") ?? "auto"
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
     @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
@@ -39,6 +40,7 @@ final class TrainingController: ObservableObject {
             ("output", $output.map { $0 as Any }.eraseToAnyPublisher()),
             ("python", $python.map { $0 as Any }.eraseToAnyPublisher()),
             ("backbone", $backbone.map { $0 as Any }.eraseToAnyPublisher()),
+            ("lossMode", $lossMode.map { $0 as Any }.eraseToAnyPublisher()),
             ("mouseMode", $mouseMode.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochs", $epochs.map { $0 as Any }.eraseToAnyPublisher()),
             ("batchSize", $batchSize.map { $0 as Any }.eraseToAnyPublisher()),
@@ -77,7 +79,8 @@ final class TrainingController: ObservableObject {
                              "--dataset", dataset, "--output", output,
                              "--backbone", backbone, "--mouse", mouseMode,
                              "--epochs", String(epochs), "--batch", String(batchSize),
-                             "--lr", String(learningRate), "--sequence", String(sequenceLength)]
+                             "--lr", String(learningRate), "--sequence", String(sequenceLength),
+                             "--loss", lossMode]
         process.standardOutput = pipe
         process.standardError = pipe
         self.process = process

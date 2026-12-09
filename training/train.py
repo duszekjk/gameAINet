@@ -180,6 +180,26 @@ def loss_fn(k,m,batch,vocab_size):
     end=nn.functional.binary_cross_entropy_with_logits(m[:,:,3],mmask)
     return ce+md+end,ce.detach(),md.detach(),end.detach()
 
+def mse_loss(k,m,batch,vocab_size):
+    """Masked one-hot classification and normalized continuous regression."""
+    _,_,_,_,_,kt,kid,kup,kd,kmask,mt,mmask=batch
+    # Match the existing head layout. Type 0 means END for padded slots.
+    type_target=nn.functional.one_hot(kt,3).to(k.dtype)
+    identity_target=nn.functional.one_hot(kid,vocab_size).to(k.dtype)
+    type_loss=(k[:,:,:3].sigmoid()-type_target).square().mean()
+    denom=kmask.sum().clamp(min=1)
+    identity_loss=((k[:,:,3:3+vocab_size].sigmoid()-identity_target).square().mean(-1)*kmask).sum()/denom
+    down_loss=((k[:,:,4+vocab_size].sigmoid()-kup).square()*kmask).sum()/denom
+    # Delays are normalized to [0,1] (the recorder caps them at 10 seconds).
+    delay_loss=((torch.sigmoid(k[:,:,3+vocab_size])-kd/10).square()*kmask).sum()/denom
+    keyboard_loss=type_loss+identity_loss+down_loss+delay_loss
+    mdenom=mmask.sum().clamp(min=1)
+    mouse_delay=((torch.sigmoid(m[:,:,0])-mt[:,:,0]/10).square()*mmask).sum()/mdenom
+    mouse_delta=((torch.tanh(m[:,:,1:3])-mt[:,:,1:3].clamp(-1,1)).square().mean(-1)*mmask).sum()/mdenom
+    mouse_loss=mouse_delay+mouse_delta
+    end_loss=(torch.sigmoid(m[:,:,3])-mmask).square().mean()
+    return keyboard_loss+mouse_loss+end_loss,keyboard_loss.detach(),mouse_loss.detach(),end_loss.detach()
+
 def emit(**values):
     print(json.dumps(values,allow_nan=False),flush=True)
 
@@ -191,6 +211,7 @@ def main():
     p.add_argument("--sequence",type=int,default=8)
     p.add_argument("--backbone",choices=["mobilenet","resnet18","efficientnet"],default="mobilenet")
     p.add_argument("--mouse",choices=["auto","cursor","raw"],default="auto")
+    p.add_argument("--loss",choices=["mse","composite"],default="mse")
     args=p.parse_args()
     roots=[x for x in Path(args.dataset).iterdir() if x.is_dir() and (x/"frames.csv").exists()] if Path(args.dataset).is_dir() else []
     if (Path(args.dataset)/"frames.csv").exists(): roots=[Path(args.dataset)]
@@ -218,7 +239,7 @@ def main():
     out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
-        "backbone":args.backbone,"tbptt_length":args.sequence,
+        "backbone":args.backbone,"tbptt_length":args.sequence,"loss":args.loss,
         "validation_fraction":0.1,"session_count":len(partitions),
         "validation_inherits_training_state":True
     },indent=2))
@@ -266,7 +287,7 @@ def main():
                                 raise ValueError("non-finite input tensor")
                             with torch.set_grad_enabled(training):
                                 k,m,next_state=model(*row[:5],states[slot])
-                                loss,kl,ml,el=loss_fn(k,m,row,len(vocab))
+                                loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,row,len(vocab))
                                 if not torch.isfinite(loss).all().item() or not torch.isfinite(next_state).all().item():
                                     raise FloatingPointError("non-finite loss or recurrent state")
                             states[slot]=next_state
@@ -327,7 +348,7 @@ def main():
             csv.writer(f).writerow([epoch,train_result[0],*val_result])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,
-                    "mouse_mode":mode,"tbptt_length":args.sequence}
+                    "mouse_mode":mode,"tbptt_length":args.sequence,"loss":args.loss}
         torch.save(checkpoint,out/"latest.pt")
         if val_result[0]<best:
             best=val_result[0]

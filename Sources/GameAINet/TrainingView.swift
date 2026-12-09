@@ -58,6 +58,10 @@ struct TrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Optimization") {
+                    Picker("Loss function", selection: $trainer.lossMode) {
+                        Text("Mean squared error (one-hot)").tag("mse")
+                        Text("Composite (CE / BCE / Huber)").tag("composite")
+                    }
                     Stepper("Epochs: \(trainer.epochs)", value: $trainer.epochs, in: 1...1000)
                     Picker("Batch size", selection: $trainer.batchSize) {
                         ForEach([1,2,4,8,16,32], id: \.self) { Text(String($0)).tag($0) }
