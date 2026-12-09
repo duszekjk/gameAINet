@@ -8,9 +8,14 @@ final class GlobalHotkey {
     private var handlerRef: EventHandlerRef?
     private let action: () -> Void
     private static let signature: OSType = 0x4741494E // "GAIN"
-    private static let identifier: UInt32 = 1
+    private let identifier: UInt32
+    private let keyCode: UInt32
+    private let modifiers: UInt32
 
-    init(action: @escaping () -> Void) {
+    init(keyCode: UInt32 = 10, modifiers: UInt32 = 0, identifier: UInt32 = 1, action: @escaping () -> Void) {
+        self.keyCode = keyCode
+        self.modifiers = modifiers
+        self.identifier = identifier
         self.action = action
     }
 
@@ -28,7 +33,7 @@ final class GlobalHotkey {
                                                MemoryLayout<EventHotKeyID>.size, nil, &identifier)
                 guard result == noErr,
                       identifier.signature == GlobalHotkey.signature,
-                      identifier.id == GlobalHotkey.identifier else {
+                      identifier.id == hotkey.identifier else {
                     return OSStatus(eventNotHandledErr)
                 }
                 let hotkey = Unmanaged<GlobalHotkey>.fromOpaque(userData).takeUnretainedValue()
@@ -40,9 +45,9 @@ final class GlobalHotkey {
         guard status == noErr else {
             throw HotkeyError.registration(status)
         }
-        let id = EventHotKeyID(signature: Self.signature, id: Self.identifier)
+        let id = EventHotKeyID(signature: Self.signature, id: identifier)
         let registration = RegisterEventHotKey(
-            10, 0, id,
+            keyCode, modifiers, id,
             GetApplicationEventTarget(), 0, &hotkeyRef
         )
         guard registration == noErr else {
