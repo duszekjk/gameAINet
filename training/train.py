@@ -73,7 +73,7 @@ class Sessions(Dataset):
                     def older(seconds):
                         target=num(frames[i],"t")-seconds
                         candidates=[j for j in range(i+1) if num(frames[j],"t")<=target and frames[j].get("file") and (root/frames[j]["file"]).is_file()]
-                        return root/frames[max(candidates,key=lambda j:num(frames[j],"t"))]["file"] if candidates else root/frames[0]["file"]
+                        return root/frames[max(candidates,key=lambda j:num(frames[j],"t"))]["file"] if candidates else root/frames[i-1]["file"]
                     def adjacent(back):
                         j=max(0,i-back)
                         while j>0 and (not frames[j].get("file") or not (root/frames[j]["file"]).is_file()): j-=1
