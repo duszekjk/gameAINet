@@ -25,6 +25,8 @@ final class TrainingController: ObservableObject {
     @Published var status = "Ready"
     @Published var points: [TrainingPoint] = []
     @Published var currentEpoch = 0
+    @Published var phaseProgress = 0.0
+    @Published var phase = "train"
     @Published var logLines: [String] = []
     private var process: Process?
     private var pipe: Pipe?
@@ -64,6 +66,7 @@ final class TrainingController: ObservableObject {
         points = []
         logLines = []
         currentEpoch = 0
+        phaseProgress = 0
         do {
             try process.run()
             running = true
@@ -103,8 +106,14 @@ final class TrainingController: ObservableObject {
                         keyboard: json["keyboard_loss"] as? Double ?? 0,
                         mouse: json["mouse_loss"] as? Double ?? 0)
                     currentEpoch = point.epoch
+                    phaseProgress = 1
                     points.append(point)
                     status = "Epoch \(point.epoch)/\(epochs)"
+                case "progress":
+                    phase = json["phase"] as? String ?? "train"
+                    currentEpoch = json["epoch"] as? Int ?? currentEpoch
+                    phaseProgress = (json["percent"] as? Double ?? 0) / 100
+                    status = "Epoch \(currentEpoch)/\(epochs) · \(phase == "train" ? "Training" : "Validation") · \(Int(phaseProgress * 100))%"
                 case "error", "info", "done":
                     logLines.append(json["message"] as? String ?? line)
                 default: logLines.append(line)

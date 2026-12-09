@@ -14,7 +14,9 @@ struct TrainingView: View {
                         Spacer()
                         Button("Stop training") { trainer.stop() }
                     }
-                    ProgressView(value: Double(trainer.currentEpoch), total: Double(max(1,trainer.epochs)))
+                    ProgressView(value: trainer.phaseProgress)
+                    Text("Epoch \(trainer.currentEpoch) of \(trainer.epochs) · \(trainer.phase == "train" ? "Training" : "Validation") · \(Int(trainer.phaseProgress * 100))%")
+                        .font(.caption).monospacedDigit()
                 }
             } else {
                 Section("Dataset and checkpoints") {

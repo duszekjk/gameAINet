@@ -153,8 +153,13 @@ class Model(nn.Module):
             mh=self.mouse_cell(mp,mh)
             kp=self.keyboard(kh)
             mp=self.mouse(mh)
+            # Bound decoder feedback to prevent runaway autoregressive activations.
+            kp_feedback=torch.tanh(kp)
+            mp_feedback=torch.tanh(mp)
             keyboard_steps.append(kp)
             mouse_steps.append(mp)
+            kp=kp_feedback
+            mp=mp_feedback
         return torch.stack(keyboard_steps,dim=1),torch.stack(mouse_steps,dim=1),self.state(fused)
 
 def loss_fn(k,m,batch,vocab_size):
@@ -173,7 +178,7 @@ def loss_fn(k,m,batch,vocab_size):
     return ce+md+end,ce.detach(),md.detach(),end.detach()
 
 def emit(**values):
-    print(json.dumps(values),flush=True)
+    print(json.dumps(values,allow_nan=False),flush=True)
 
 def main():
     p=argparse.ArgumentParser()
@@ -220,11 +225,14 @@ def main():
     with metrics_path.open("w",newline="") as f:
         csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss"])
 
+    active_epoch=0
     def run_phase(phase, initial_states=None):
         training=phase=="train"
         model.train(training)
         totals=np.zeros(4,dtype=np.float64)
         total_frames=0
+        phase_total=sum(len(part[0 if training else 1]) for part in partitions)
+        last_report=0
         final_states={}
         # Each stream keeps its own state for the entire session partition.
         # State is detached only at TBPTT boundaries; its values are retained.
@@ -248,6 +256,8 @@ def main():
                         with torch.set_grad_enabled(training):
                             k,m,states[slot]=model(*row[:5],states[slot])
                             loss,kl,ml,el=loss_fn(k,m,row,len(vocab))
+                            if not torch.isfinite(loss).all():
+                                raise FloatingPointError(f"Non-finite {phase} loss at epoch {active_epoch}, session {offset+slot+1}, frame {positions[slot]+len(losses)+1}. Check input data and model stability.")
                         losses.append(loss)
                         parts.append(torch.stack([loss.detach(),kl,ml,el]))
                     positions[slot]=end
@@ -264,11 +274,15 @@ def main():
                     optimizer.step()
                 totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
                 total_frames+=count
+                if total_frames-last_report>=max(1,phase_total//100) or total_frames==phase_total:
+                    emit(kind="progress",epoch=active_epoch,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
+                    last_report=total_frames
             for slot,state in enumerate(states):
                 final_states[offset+slot]=state.detach().clone()
         return (totals/max(1,total_frames)).tolist(),final_states
 
     for epoch in range(1,args.epochs+1):
+        active_epoch=epoch
         train_result,training_states=run_phase("train")
         # Prototype mode: validation inherits the final training memory for each session.
         # This deliberately leaks context across the split; do not treat it as an
