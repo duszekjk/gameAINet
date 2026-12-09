@@ -171,7 +171,8 @@ class Model(nn.Module):
         self.frame_half=nn.Sequential(nn.Linear(dim,512),nn.ReLU())
         self.frame_quarter=nn.Sequential(nn.Linear(dim,256),nn.ReLU())
         self.history=nn.Sequential(nn.Linear(80,100),nn.ReLU())
-        self.fusion=nn.Sequential(nn.Linear(3584+100+vocab_size+2+8192,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
+        self.delayed_memory=nn.Sequential(nn.Linear(8192,1024),nn.ReLU())
+        self.fusion=nn.Sequential(nn.Linear(3584+100+vocab_size+2+8192+1024,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
         self.state=nn.Linear(1024,8192)
         self.future_head=nn.Sequential(nn.Linear(1024,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
         self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
@@ -182,13 +183,13 @@ class Model(nn.Module):
         self.vocab_size=vocab_size; self.horizon=horizon
         self.state_clip=1.0
         self.future_enabled=False
-    def forward(self,previous,current,older2,older3,seconds2,seconds4,history,held,dimensions,state):
+    def forward(self,previous,current,older2,older3,seconds2,seconds4,history,held,dimensions,state,older_state):
         # Bound only the recurrent INPUT; keep the state output unrestricted.
         state=state.clamp(-self.state_clip,self.state_clip)
         a=self.frame(self.encoder(previous)); b=self.frame(self.encoder(current))
         c=self.frame_half(self.encoder(older2)); d=self.frame_half(self.encoder(older3))
         e=self.frame_quarter(self.encoder(seconds2)); f=self.frame_quarter(self.encoder(seconds4))
-        fused=self.fusion(torch.cat([a,b,c,d,e,f,self.history(history),held,dimensions,state],dim=-1))
+        fused=self.fusion(torch.cat([a,b,c,d,e,f,self.history(history),held,dimensions,state,self.delayed_memory(older_state.clamp(-self.state_clip,self.state_clip))],dim=-1))
         kh=fused
         mh=fused
         kp=torch.zeros(fused.size(0),3+self.vocab_size+2,device=fused.device)
@@ -303,7 +304,7 @@ def main():
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
         "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
-        "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,
+        "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":10,"delayed_memory_features":1024,
         "validation_inherits_training_state":True
     },indent=2))
     emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation})")
@@ -331,7 +332,8 @@ def main():
         for offset in range(0,len(streams),max_streams):
             group=streams[offset:offset+max_streams]
             positions=[0]*len(group)
-            states=[(initial_states.get(offset+slot).detach().clone() if initial_states is not None and offset+slot in initial_states else torch.zeros(1,8192,device=device)) for slot in range(len(group))]
+            states=[(initial_states[offset+slot][0].detach().clone() if initial_states is not None and offset+slot in initial_states else torch.zeros(1,8192,device=device)) for slot in range(len(group))]
+            memories=[([x.detach().clone() for x in initial_states[offset+slot][1]] if initial_states is not None and offset+slot in initial_states else []) for slot in range(len(group))]
             while any(pos<len(indices) for pos,indices in zip(positions,group)):
                 chunk_losses=[]
                 chunk_parts=[]
@@ -343,6 +345,7 @@ def main():
                     losses=[]
                     parts=[]
                     original_state=states[slot].detach().clone()
+                    original_memory=list(memories[slot])
                     failed=False
                     for index in indices[positions[slot]:end]:
                         try:
@@ -354,7 +357,7 @@ def main():
                             if not all(torch.isfinite(x).all().item() for x in row):
                                 raise ValueError("non-finite input tensor")
                             with torch.set_grad_enabled(training):
-                                k,m,next_state,future_pred=model(*row[:9],states[slot].detach())
+                                k,m,next_state,future_pred=model(*row[:9],states[slot].detach(),memories[slot][-10] if len(memories[slot])>=10 else torch.zeros_like(states[slot]))
                                 loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,row,len(vocab))
                                 future_loss=torch.zeros((),device=device)
                                 if future_target is not None:
@@ -365,6 +368,8 @@ def main():
                             if args.future_frames and future_target is not None and index==preview_indices.get(phase):
                                 preview=(row[1].detach().cpu(),future_pred.detach().cpu(),future_target.detach().cpu())
                             states[slot]=next_state.detach()
+                            memories[slot].append(states[slot])
+                            if len(memories[slot])>10: memories[slot].pop(0)
                             losses.append(loss)
                             parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()]))
                         except (OSError, ValueError, FloatingPointError) as error:
@@ -375,10 +380,11 @@ def main():
                     if failed:
                         # Discard this optimization batch if a frame fails.
                         states[slot]=original_state
+                        memories[slot]=original_memory
                         positions[slot]=end
                         continue
                     positions[slot]=end
-                    valid_slots.append((slot,original_state))
+                    valid_slots.append((slot,original_state,original_memory))
                     chunk_losses.append(torch.stack(losses).sum())
                     chunk_parts.append(torch.stack(parts).sum(dim=0))
                     chunk_counts.append(len(losses))
@@ -393,7 +399,9 @@ def main():
                     else:
                         skipped+=count
                         emit(kind="info",message=f"Skipping {phase} update at epoch {active_epoch}: non-finite gradient norm")
-                        for slot,old_state in valid_slots: states[slot]=old_state
+                        for slot,old_state,old_memory in valid_slots:
+                            states[slot]=old_state
+                            memories[slot]=old_memory
                         optimizer.zero_grad(set_to_none=True)
                         continue
                 totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
@@ -402,7 +410,7 @@ def main():
                     emit(kind="progress",epoch=active_epoch,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
                     last_report=total_frames
             for slot,state in enumerate(states):
-                final_states[offset+slot]=state.detach().clone()
+                final_states[offset+slot]=(state.detach().clone(),[x.detach().clone() for x in memories[slot]])
         return (totals/max(1,total_frames)).tolist(),final_states,preview
 
     for epoch in range(1,args.epochs+1):
