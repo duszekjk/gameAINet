@@ -58,6 +58,11 @@ struct TrainingView: View {
                         Button("Choose output…") { chooseFolder { trainer.output = $0.path } }
                     }
                 }
+                if !trainer.dataset.isEmpty {
+                    Section("Dataset input distribution") {
+                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset))
+                    }
+                }
                 Section("Network") {
                     Picker("Image encoder", selection: $trainer.backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
