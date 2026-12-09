@@ -367,14 +367,17 @@ def main():
         cut=max(2,min(len(group)-2,int(len(group)*.9)))
         partitions.append((group[:cut],group[cut:]))
     if not partitions: raise ValueError("Need at least 5 usable frames per session")
-    # Stable preview indices, nearest to each partition midpoint with four valid future frames.
-    preview_indices={}
-    for phase,part_index in (("train",0),("val",1)):
-        candidates=[index for train,val in partitions for index in (train,val)[part_index]]
-        if candidates:
-            middle=candidates[len(candidates)//2]
-            eligible=[index for index in candidates if all(path is not None and path.is_file() for path in ds.future_targets[index])]
-            if eligible: preview_indices[phase]=min(eligible,key=lambda index:abs(index-middle))
+    # Two stable preview samples per session and phase.
+    preview_indices={"train":set(),"val":set()}
+    preview_metadata={}
+    for session_number,(train_indices,val_indices) in enumerate(partitions,1):
+        for phase,indices in (("train",train_indices),("val",val_indices)):
+            eligible=[index for index in indices if all(path is not None and path.is_file() for path in ds.future_targets[index])]
+            for fraction in (1/3,2/3):
+                if not eligible: break
+                chosen=eligible[min(len(eligible)-1,int(fraction*len(eligible)))]
+                preview_indices[phase].add(chosen)
+                preview_metadata[(phase,chosen)]=(session_number,1 if fraction<0.5 else 2)
     if args.batch < len(partitions):
         emit(kind="info",message="Batch size is limited by the number of sessions; sessions are processed in groups.")
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
@@ -429,7 +432,7 @@ def main():
         phase_total=sum(len(part[0 if training else 1]) for part in partitions)
         last_report=0
         final_states={}
-        preview=None
+        previews=[]
         profile={key:0.0 for key in ("prefetch_wait","transfer","forward_and_loss","backward","optimizer")}
         profile_batches=0
         profiled_optimizer_updates=0
@@ -515,8 +518,8 @@ def main():
                             states[slot]=next_states[j:j+1].detach()
                             memories[slot].append(states[slot])
                             if len(memories[slot])>10: memories[slot].pop(0)
-                            if args.future_frames and targets[j] is not None and index==preview_indices.get(phase):
-                                preview=(batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0))
+                            if args.future_frames and targets[j] is not None and index in preview_indices[phase]:
+                                previews.append((index,batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0)))
                         if training:
                             # Scale each step by its actual active stream count.
                             if profiling:
@@ -560,7 +563,7 @@ def main():
         if profile_batches:
             measured={key:round(value*1000,1) for key,value in profile.items()}
             emit(kind="info",message=f"{phase} profiler ({profile_batches} batched steps, synchronized): {measured} ms")
-        return (totals/max(1,total_frames)).tolist(),final_states,preview
+        return (totals/max(1,total_frames)).tolist(),final_states,previews
 
     def benchmark_inference():
         # Model-only, batch=1, no image decoding or input capture.
@@ -604,19 +607,18 @@ def main():
             model.feature_cache.clear()
             val_result,_,preview=run_phase("val",training_states)
         preview_dir=out/"previews"
-        for split,sample in (("train",train_preview),("val",preview)):
-            if sample is None:
-                continue
+        for split,samples in (("train",train_preview),("val",preview)):
+          for index,input_image,predicted_grid,target_grid in samples:
             preview_dir.mkdir(exist_ok=True)
-            input_image,predicted_grid,target_grid=sample
+            session_number,sample_number=preview_metadata[(split,index)]
             difference=(predicted_grid-target_grid).abs().mul(2).clamp(0,1)
             paths={}
             for name,tensor,size in (("input",input_image,224),("predicted",predicted_grid,448),("difference",difference,448)):
                 pixels=(tensor.squeeze(0).permute(1,2,0).numpy().clip(0,1)*255).astype(np.uint8)
-                target=preview_dir/f"epoch_{epoch:04d}_{split}_{name}.png"
+                target=preview_dir/f"epoch_{epoch:04d}_{split}_session_{session_number:03d}_sample_{sample_number}_{name}.png"
                 Image.fromarray(pixels,"RGB").resize((size,size),Image.Resampling.LANCZOS).save(target)
                 paths[name]=str(target.resolve())
-            emit(kind="preview",epoch=epoch,split=split,**paths)
+            emit(kind="preview",epoch=epoch,split=split,session=session_number,sample=sample_number,**paths)
         emit(kind="info",message=f"Frame cache (25 per session): {ds.image_cache_hits} hits, {ds.image_cache_misses} misses")
         emit(kind="info",message=f"Encoder feature cache: {model.feature_cache_hits} hits, {model.feature_cache_misses} misses")
         latency=benchmark_inference()
