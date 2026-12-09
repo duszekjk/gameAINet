@@ -12,15 +12,15 @@ struct TrainingPoint: Identifiable {
 
 @MainActor
 final class TrainingController: ObservableObject {
-    @Published var dataset = ""
-    @Published var output = ""
-    @Published var python = ".venv/bin/python"
-    @Published var backbone = "mobilenet"
-    @Published var mouseMode = "auto"
-    @Published var epochs = 20
-    @Published var batchSize = 2
-    @Published var sequenceLength = 8
-    @Published var learningRate = 0.0001
+    @Published var dataset = UserDefaults.standard.string(forKey: "GameAINet.training.dataset") ?? ""
+    @Published var output = UserDefaults.standard.string(forKey: "GameAINet.training.output") ?? ""
+    @Published var python = UserDefaults.standard.string(forKey: "GameAINet.training.python") ?? ".venv/bin/python"
+    @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
+    @Published var mouseMode = UserDefaults.standard.string(forKey: "GameAINet.training.mouseMode") ?? "auto"
+    @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
+    @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
+    @Published var sequenceLength = UserDefaults.standard.object(forKey: "GameAINet.training.sequenceLength") as? Int ?? 8
+    @Published var learningRate = UserDefaults.standard.object(forKey: "GameAINet.training.learningRate") as? Double ?? 0.0001
     @Published var running = false
     @Published var status = "Ready"
     @Published var points: [TrainingPoint] = []
@@ -31,6 +31,26 @@ final class TrainingController: ObservableObject {
     private var process: Process?
     private var pipe: Pipe?
     private var pending = Data()
+    private var settingsSubscriptions = Set<AnyCancellable>()
+
+    init() {
+        let values: [(String, AnyPublisher<Any, Never>)] = [
+            ("dataset", $dataset.map { $0 as Any }.eraseToAnyPublisher()),
+            ("output", $output.map { $0 as Any }.eraseToAnyPublisher()),
+            ("python", $python.map { $0 as Any }.eraseToAnyPublisher()),
+            ("backbone", $backbone.map { $0 as Any }.eraseToAnyPublisher()),
+            ("mouseMode", $mouseMode.map { $0 as Any }.eraseToAnyPublisher()),
+            ("epochs", $epochs.map { $0 as Any }.eraseToAnyPublisher()),
+            ("batchSize", $batchSize.map { $0 as Any }.eraseToAnyPublisher()),
+            ("sequenceLength", $sequenceLength.map { $0 as Any }.eraseToAnyPublisher()),
+            ("learningRate", $learningRate.map { $0 as Any }.eraseToAnyPublisher())
+        ]
+        for (key, publisher) in values {
+            publisher.dropFirst().sink { value in
+                UserDefaults.standard.set(value, forKey: "GameAINet.training." + key)
+            }.store(in: &settingsSubscriptions)
+        }
+    }
 
     func start() {
         guard !running else { return }

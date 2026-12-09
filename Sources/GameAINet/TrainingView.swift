@@ -4,6 +4,8 @@ import AppKit
 
 struct TrainingView: View {
     @ObservedObject var trainer: TrainingController
+    @ObservedObject var projects: ProjectStore
+    @State private var selectedProjectID = ""
 
     var body: some View {
         Form {
@@ -19,6 +21,14 @@ struct TrainingView: View {
                         .font(.caption).monospacedDigit()
                 }
             } else {
+                Section("Project") {
+                    Picker("Project", selection: $selectedProjectID) {
+                        Text("Manual selection").tag("")
+                        ForEach(projects.projects) { project in
+                            Text(project.name).tag(project.id)
+                        }
+                    }
+                }
                 Section("Dataset and checkpoints") {
                     HStack {
                         Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
@@ -106,6 +116,10 @@ struct TrainingView: View {
             }
         }
         .formStyle(.grouped)
+        .onChange(of: selectedProjectID) { id in
+            guard let project = projects.project(id: id) else { return }
+            trainer.dataset = project.destinationPath
+        }
     }
 
     private func chooseFolder(_ update: (URL) -> Void) {

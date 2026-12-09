@@ -5,13 +5,14 @@ import AppKit
 struct GameAINetApp: App {
     @StateObject private var recorder = Recorder()
     @StateObject private var trainer = TrainingController()
+    @StateObject private var projects = ProjectStore()
 
     var body: some Scene {
         WindowGroup("Game AI Recorder") {
             TabView {
-                RecorderView(recorder: recorder)
+                RecorderView(recorder: recorder, projects: projects)
                     .tabItem { Label("Recording", systemImage: "record.circle") }
-                TrainingView(trainer: trainer)
+                TrainingView(trainer: trainer, projects: projects)
                     .tabItem { Label("Training", systemImage: "chart.xyaxis.line") }
             }
             .frame(minWidth: 700, minHeight: 680)

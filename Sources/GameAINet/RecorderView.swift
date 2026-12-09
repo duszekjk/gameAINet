@@ -4,11 +4,11 @@ import Charts
 
 struct RecorderView: View {
     @ObservedObject var recorder: Recorder
+    @ObservedObject var projects: ProjectStore
     @State private var destination: URL = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("GameAINet", isDirectory: true)
 
 
-    @StateObject private var projects = ProjectStore()
     @State private var selectedProjectID = ""
     @State private var restoringProject = false
     @State private var hotkey: GlobalHotkey?
