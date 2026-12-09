@@ -94,21 +94,18 @@ struct TrainingView: View {
                         .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty)
                 }
             }
+            if let trainInput = trainer.trainingPreviewInput, let trainPredicted = trainer.trainingPreviewPredicted {
+                Section("Training future-frame preview") {
+                    Text("Training sample · current input and predicted +3, +6, +9, +12.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    futurePreview(input: trainInput, predicted: trainPredicted)
+                }
+            }
             if let input = trainer.previewInput, let predicted = trainer.previewPredicted {
                 Section("Validation future-frame preview") {
-                    Text("Current input (left) and predicted frames +3, +6, +9, +12 (right). Each predicted frame is displayed at the same size as the input.")
+                    Text("Validation sample · current input and predicted +3, +6, +9, +12.")
                         .font(.caption).foregroundStyle(.secondary)
-                    GeometryReader { geometry in
-                        let tile = min((geometry.size.width - 12) / 3, geometry.size.height / 2)
-                        HStack(alignment: .center, spacing: 12) {
-                            Image(nsImage: input).resizable().interpolation(.high)
-                                .frame(width: tile, height: tile)
-                            Image(nsImage: predicted).resizable().interpolation(.high)
-                                .frame(width: tile * 2, height: tile * 2)
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    .frame(height: 270)
+                    futurePreview(input: input, predicted: predicted)
                 }
             }
             Section("Loss curves") {
@@ -152,6 +149,20 @@ struct TrainingView: View {
             guard let project = projects.project(id: id) else { return }
             trainer.dataset = project.destinationPath
         }
+    }
+
+    private func futurePreview(input: NSImage, predicted: NSImage) -> some View {
+        GeometryReader { geometry in
+            let tile = min((geometry.size.width - 12) / 3, geometry.size.height / 2)
+            HStack(alignment: .center, spacing: 12) {
+                Image(nsImage: input).resizable().interpolation(.high)
+                    .frame(width: tile, height: tile)
+                Image(nsImage: predicted).resizable().interpolation(.high)
+                    .frame(width: tile * 2, height: tile * 2)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(height: 270)
     }
 
     private func chooseFolder(_ update: (URL) -> Void) {

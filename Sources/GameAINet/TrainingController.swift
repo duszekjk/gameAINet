@@ -28,6 +28,8 @@ final class TrainingController: ObservableObject {
     @Published var running = false
     @Published var status = "Ready"
     @Published var points: [TrainingPoint] = []
+    @Published var trainingPreviewInput: NSImage?
+    @Published var trainingPreviewPredicted: NSImage?
     @Published var previewInput: NSImage?
     @Published var previewPredicted: NSImage?
     @Published var currentEpoch = 0
@@ -99,6 +101,8 @@ final class TrainingController: ObservableObject {
         self.pipe = pipe
         pending = Data()
         points = []
+        trainingPreviewInput = nil
+        trainingPreviewPredicted = nil
         previewInput = nil
         previewPredicted = nil
         logLines = []
@@ -148,8 +152,13 @@ final class TrainingController: ObservableObject {
                     status = "Epoch \(point.epoch)/\(epochs)"
                 case "preview":
                     if let input = json["input"] as? String, let predicted = json["predicted"] as? String {
-                        previewInput = NSImage(contentsOfFile: input)
-                        previewPredicted = NSImage(contentsOfFile: predicted)
+                        if json["split"] as? String == "train" {
+                            trainingPreviewInput = NSImage(contentsOfFile: input)
+                            trainingPreviewPredicted = NSImage(contentsOfFile: predicted)
+                        } else {
+                            previewInput = NSImage(contentsOfFile: input)
+                            previewPredicted = NSImage(contentsOfFile: predicted)
+                        }
                     }
                 case "progress":
                     phase = json["phase"] as? String ?? "train"

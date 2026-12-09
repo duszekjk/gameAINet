@@ -333,7 +333,7 @@ def main():
                                     loss=loss+future_loss
                                 if not torch.isfinite(loss).all().item() or not torch.isfinite(next_state).all().item():
                                     raise FloatingPointError("non-finite loss or recurrent state")
-                            if not training and args.future_frames and future_target is not None and preview is None:
+                            if args.future_frames and future_target is not None and preview is None:
                                 preview=(row[1].detach().cpu(),future_pred.detach().cpu())
                             states[slot]=next_state
                             losses.append(loss)
@@ -380,20 +380,25 @@ def main():
 
     for epoch in range(1,args.epochs+1):
         active_epoch=epoch
-        train_result,training_states,_=run_phase("train")
+        train_result,training_states,train_preview=run_phase("train")
         # Prototype mode: validation inherits the final training memory for each session.
         # This deliberately leaks context across the split; do not treat it as an
         # independent estimate of generalization.
         with torch.no_grad():
             val_result,_,preview=run_phase("val",training_states)
-        if preview is not None:
-            preview_dir=out/"previews"
+        preview_dir=out/"previews"
+        for split,sample in (("train",train_preview),("val",preview)):
+            if sample is None:
+                continue
             preview_dir.mkdir(exist_ok=True)
-            input_image,predicted_grid=preview
+            input_image,predicted_grid=sample
+            paths={}
             for name,tensor,size in (("input",input_image,224),("predicted",predicted_grid,448)):
                 pixels=(tensor.squeeze(0).permute(1,2,0).numpy().clip(0,1)*255).astype(np.uint8)
-                Image.fromarray(pixels,"RGB").resize((size,size),Image.Resampling.LANCZOS).save(preview_dir/f"epoch_{epoch:04d}_{name}.png")
-            emit(kind="preview",epoch=epoch,input=str((preview_dir/f"epoch_{epoch:04d}_input.png").resolve()),predicted=str((preview_dir/f"epoch_{epoch:04d}_predicted.png").resolve()))
+                target=preview_dir/f"epoch_{epoch:04d}_{split}_{name}.png"
+                Image.fromarray(pixels,"RGB").resize((size,size),Image.Resampling.LANCZOS).save(target)
+                paths[name]=str(target.resolve())
+            emit(kind="preview",epoch=epoch,split=split,**paths)
         emit(kind="epoch",epoch=epoch,epochs=args.epochs,
              train_loss=train_result[0],val_loss=val_result[0],
              keyboard_loss=val_result[1],mouse_loss=val_result[2],end_loss=val_result[3],future_loss=val_result[4])
