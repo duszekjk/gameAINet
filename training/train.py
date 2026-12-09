@@ -84,7 +84,14 @@ class Sessions(Dataset):
                     def adjacent(back):
                         position=bisect_right(valid_indices,i)-1-back
                         return valid_paths[valid_indices[position]] if position>=0 else valid_paths[i-1]
-                    self.context_frames[index]=(adjacent(2),adjacent(3),older(2),older(4))
+                    # Twenty long-term samples, with linearly increasing gaps.
+                    # Last sample is 180 seconds old; missing history is black.
+                    long_paths=[]
+                    for k in range(1,21):
+                        target=num(frames[i],"t")-180.0*k*(k+1)/(20*21)
+                        position=bisect_right(valid_times,target)-1
+                        long_paths.append(valid_paths[valid_indices[position]] if position>=0 else None)
+                    self.context_frames[index]=(adjacent(2),adjacent(3),tuple(long_paths))
                     self.future_targets[index]=[valid_paths[i+step] if i+step<len(frames) else None
                         for step in (3,6,9,12)]
     def image_pyramid(self,path):
@@ -128,7 +135,10 @@ class Sessions(Dataset):
     def __len__(self): return len(self.items)
     def __getitem__(self, index):
         root, previous, current, keyboard, mouse, keyboard_times, mouse_times = self.items[index]
-        context=[self.image_tensor(path,self.image_size//(2 if j<2 else 4)) for j,path in enumerate(self.context_frames[index])]
+        half2,half3,long_paths=self.context_frames[index]
+        context=[self.image_tensor(half2,self.image_size//2),self.image_tensor(half3,self.image_size//2)]
+        context.append(torch.stack([self.image_tensor(path,self.image_size//4) if path is not None
+                                    else torch.zeros(3,self.image_size//4,self.image_size//4) for path in long_paths]))
         t = num(current,"t")
         ki = bisect_right(keyboard_times,t)
         mi = bisect_right(mouse_times,t)
@@ -199,9 +209,10 @@ class Model(nn.Module):
         self.frame=nn.Sequential(nn.Linear(dim,1024),nn.ReLU())
         self.frame_half=nn.Sequential(nn.Linear(dim,512),nn.ReLU())
         self.frame_quarter=nn.Sequential(nn.Linear(dim,256),nn.ReLU())
+        self.long_summary=nn.Sequential(nn.Linear(20*256,1024),nn.ReLU())
         self.history=nn.Sequential(nn.Linear(80,100),nn.ReLU())
         self.delayed_memory=nn.Sequential(nn.Linear(8192,1024),nn.ReLU())
-        self.fusion=nn.Sequential(nn.Linear(3584+100+vocab_size+2+8192+1024,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
+        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+100+vocab_size+2+8192+1024,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
         self.state=nn.Linear(1024,8192)
         self.future_head=nn.Sequential(nn.Linear(1024,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
         self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
@@ -216,62 +227,70 @@ class Model(nn.Module):
         self.feature_cache_limit = 25
         self.feature_cache_hits = 0
         self.feature_cache_misses = 0
-    def forward(self,previous,current,older2,older3,seconds2,seconds4,history,held,dimensions,state,older_state,frame_keys=None):
-        # Bound only the recurrent INPUT; keep the state output unrestricted.
+    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_state,frame_keys=None):
         state=state.clamp(-self.state_clip,self.state_clip)
-        # Reuse detached encoder features for historical frames. The current frame
-        # is always encoded with gradients, so the shared backbone remains trainable.
-        images=(previous,current,older2,older3,seconds2,seconds4)
-        resolutions=(224,224,112,112,56,56)
-        encoded=[]
+        # Current frames train the shared encoder exactly once per step.
+        # All historical encodings are detached and cached per session/path/size.
         if frame_keys is None:
-            for left,right in ((0,1),(2,3),(4,5)):
-                x=self.encoder(torch.cat((images[left],images[right]),dim=0))
-                encoded.extend(x.chunk(2,dim=0))
+            current_feature=self.encoder(current)
+            with torch.no_grad():
+                previous_feature=self.encoder(previous)
+                half_features=self.encoder(torch.cat((older2,older3),dim=0))
+                long_features=self.encoder(long_images.flatten(0,1))
+            half2_feature,half3_feature=half_features.chunk(2,dim=0)
+            long_features=long_features.reshape(current.size(0),20,-1)
         else:
-            # frame_keys is six lists of (session_id, image_path) pairs,
-            # one per image position. Only historical features are reusable.
-            encoded=[None]*6
-            for left,right in ((0,1),(2,3),(4,5)):
+            current_feature=self.encoder(current)
+            historical=[(previous,frame_keys[0],224),(older2,frame_keys[2],112),(older3,frame_keys[3],112)]
+            # Flatten all long-term images into a single historical batch.
+            long_keys=[key for sample in frame_keys[4] for key in sample]
+            historical.append((long_images.flatten(0,1),long_keys,56))
+            outputs=[]
+            for images,keys,resolution in historical:
+                found=[None]*len(keys)
                 missing=[]
-                for j in (left,right):
-                    features=[None]*images[j].size(0)
-                    for n,key in enumerate(frame_keys[j]):
-                        cache_key=(key[0],key[1],resolutions[j])
-                        cache=self.feature_cache.setdefault(key[0],OrderedDict())
-                        if j!=1 and cache_key in cache:
-                            features[n]=cache[cache_key]
-                            cache.move_to_end(cache_key)
-                            self.feature_cache_hits+=1
-                        else:
-                            missing.append((j,n,cache_key))
-                            self.feature_cache_misses+=1
-                    encoded[j]=features
+                for n,key in enumerate(keys):
+                    if key is None:
+                        found[n]=torch.zeros_like(current_feature[:1]).detach()
+                        continue
+                    cache=self.feature_cache.setdefault(key[0],OrderedDict())
+                    cache_key=(key[1],resolution)
+                    if cache_key in cache:
+                        found[n]=cache[cache_key]
+                        cache.move_to_end(cache_key)
+                        self.feature_cache_hits+=1
+                    else:
+                        missing.append((n,key,cache_key))
+                        self.feature_cache_misses+=1
                 if missing:
-                    # Train the backbone only on the current (224px) frame.
-                    # Historical images are detached, even on their first use.
-                    # Keep one encoder batch for current images and one
-                    # inference-only batch for uncached historical images.
-                    for group in (
-                        [item for item in missing if item[0]==1],
-                        [item for item in missing if item[0]!=1],
-                    ):
-                        if not group: continue
-                        with torch.set_grad_enabled(self.training and group[0][0]==1):
-                            result=self.encoder(torch.stack([images[j][n] for j,n,_ in group]))
-                        for (j,n,cache_key),feature in zip(group,result.split(1,dim=0)):
-                            encoded[j][n]=feature
-                            cache=self.feature_cache[cache_key[0]]
-                            cache[cache_key]=feature.detach()
-                            cache.move_to_end(cache_key)
-                            while len(cache)>self.feature_cache_limit:
-                                cache.popitem(last=False)
-                for j in (left,right):
-                    encoded[j]=torch.cat(encoded[j],dim=0)
-        a,b=(self.frame(encoded[j]) for j in (0,1))
-        c,d=(self.frame_half(encoded[j]) for j in (2,3))
-        e,f=(self.frame_quarter(encoded[j]) for j in (4,5))
-        fused=self.fusion(torch.cat([a,b,c,d,e,f,self.history(history),held,dimensions,state,self.delayed_memory(older_state.clamp(-self.state_clip,self.state_clip))],dim=-1))
+                    with torch.no_grad():
+                        encoded=self.encoder(torch.stack([images[n] for n,_,_ in missing]))
+                    for (n,key,cache_key),feature in zip(missing,encoded.split(1,dim=0)):
+                        found[n]=feature.detach()
+                        cache=self.feature_cache[key[0]]
+                        cache[cache_key]=feature.detach()
+                        cache.move_to_end(cache_key)
+                        while len(cache)>self.feature_cache_limit:
+                            cache.popitem(last=False)
+                outputs.append(torch.cat(found,dim=0))
+            previous_feature,half2_feature,half3_feature,long_features=outputs
+            long_features=long_features.reshape(current.size(0),20,-1)
+            # Store the fresh current features for reuse at the next step.
+            for n,key in enumerate(frame_keys[1]):
+                cache=self.feature_cache.setdefault(key[0],OrderedDict())
+                cache_key=(key[1],224)
+                cache[cache_key]=current_feature[n:n+1].detach()
+                cache.move_to_end(cache_key)
+                while len(cache)>self.feature_cache_limit:
+                    cache.popitem(last=False)
+        a=self.frame(previous_feature)
+        b=self.frame(current_feature)
+        c=self.frame_half(half2_feature)
+        d=self.frame_half(half3_feature)
+        long_projected=self.frame_quarter(long_features)
+        long_summary=self.long_summary(long_projected.flatten(1))
+        fused=self.fusion(torch.cat([a,b,c,d,long_summary,self.history(history),held,dimensions,state,
+                                    self.delayed_memory(older_state.clamp(-self.state_clip,self.state_clip))],dim=-1))
         kh=fused
         mh=fused
         kp=torch.zeros(fused.size(0),3+self.vocab_size+2,device=fused.device)
@@ -496,13 +515,15 @@ def main():
                             # 2*N images per resolution instead of one session at a time.
                             # Pass per-image identities so the shared encoder can
                             # reuse detached historical features across batched steps.
-                            keys=[[] for _ in range(6)]
+                            keys=[[] for _ in range(5)]
                             for slot,index in usable:
                                 root,previous_frame,current_frame,*_=ds.items[index]
-                                paths=(root / previous_frame["file"],root / current_frame["file"],*ds.context_frames[index])
+                                half2,half3,long_paths=ds.context_frames[index]
+                                paths=(root / previous_frame["file"],root / current_frame["file"],half2,half3)
                                 for j,path in enumerate(paths):
                                     keys[j].append((offset+slot,str(path)))
-                            k,m,next_states,future_preds=model(*batch[:9],current,delayed,frame_keys=keys)
+                                keys[4].append([(offset+slot,str(path)) if path is not None else None for path in long_paths])
+                            k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys)
                             loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,batch,len(vocab))
                             future_loss=torch.zeros((),device=device)
                             if args.future_frames and future_preds is not None:
@@ -584,7 +605,7 @@ def main():
                 for iteration in range(15):
                     sync()
                     start=time.perf_counter()
-                    _,_,next_memory,_=model(*row[:9],memory,older_memory)
+                    _,_,next_memory,_=model(*row[:8],memory,older_memory)
                     sync()
                     if iteration>=3: durations.append((time.perf_counter()-start)*1000)
                     memory=next_memory.detach()
