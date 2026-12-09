@@ -211,7 +211,8 @@ def main():
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
         "backbone":args.backbone,"tbptt_length":args.sequence,
-        "validation_fraction":0.1,"session_count":len(partitions)
+        "validation_fraction":0.1,"session_count":len(partitions),
+        "validation_inherits_training_state":True
     },indent=2))
     emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation})")
     best=float("inf")
@@ -219,11 +220,12 @@ def main():
     with metrics_path.open("w",newline="") as f:
         csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss"])
 
-    def run_phase(phase):
+    def run_phase(phase, initial_states=None):
         training=phase=="train"
         model.train(training)
         totals=np.zeros(4,dtype=np.float64)
         total_frames=0
+        final_states={}
         # Each stream keeps its own state for the entire session partition.
         # State is detached only at TBPTT boundaries; its values are retained.
         streams=[part[0 if training else 1] for part in partitions]
@@ -231,7 +233,7 @@ def main():
         for offset in range(0,len(streams),max_streams):
             group=streams[offset:offset+max_streams]
             positions=[0]*len(group)
-            states=[torch.zeros(1,4096,device=device) for _ in group]
+            states=[(initial_states.get(offset+slot).detach().clone() if initial_states is not None and offset+slot in initial_states else torch.zeros(1,4096,device=device)) for slot in range(len(group))]
             while any(pos<len(indices) for pos,indices in zip(positions,group)):
                 chunk_losses=[]
                 chunk_parts=[]
@@ -262,12 +264,17 @@ def main():
                     optimizer.step()
                 totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
                 total_frames+=count
-        return (totals/max(1,total_frames)).tolist()
+            for slot,state in enumerate(states):
+                final_states[offset+slot]=state.detach().clone()
+        return (totals/max(1,total_frames)).tolist(),final_states
 
     for epoch in range(1,args.epochs+1):
-        train_result=run_phase("train")
+        train_result,training_states=run_phase("train")
+        # Prototype mode: validation inherits the final training memory for each session.
+        # This deliberately leaks context across the split; do not treat it as an
+        # independent estimate of generalization.
         with torch.no_grad():
-            val_result=run_phase("val")
+            val_result,_=run_phase("val",training_states)
         emit(kind="epoch",epoch=epoch,epochs=args.epochs,
              train_loss=train_result[0],val_loss=val_result[0],
              keyboard_loss=val_result[1],mouse_loss=val_result[2],end_loss=val_result[3])
