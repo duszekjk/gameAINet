@@ -8,6 +8,8 @@ struct TrainingView: View {
     @State private var selectedProjectID = ""
     @State private var learningRateText = ""
     @State private var stateClipText = ""
+    @State private var showGallery = false
+    @State private var galleryPhase = "train"
 
     var body: some View {
         Form {
@@ -119,6 +121,13 @@ struct TrainingView: View {
                         .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty)
                 }
             }
+            if !trainer.galleryPreviews.isEmpty {
+                Section("Preview gallery") {
+                    Button("Open full-screen gallery (\(trainer.galleryPreviews.count) samples)") {
+                        showGallery = true
+                    }
+                }
+            }
             if let trainInput = trainer.trainingPreviewInput, let trainPredicted = trainer.trainingPreviewPredicted, let trainDifference = trainer.trainingPreviewDifference {
                 Section("Training future-frame preview") {
                     Text("Training sample · input, predicted future frames, and 2× absolute RGB difference.")
@@ -196,6 +205,7 @@ struct TrainingView: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $showGallery) { previewGallery }
         .onAppear {
             learningRateText = String(trainer.learningRate)
             stateClipText = String(trainer.stateClip)
@@ -204,6 +214,46 @@ struct TrainingView: View {
             guard let project = projects.project(id: id) else { return }
             trainer.dataset = project.destinationPath
         }
+    }
+
+    private var previewGallery: some View {
+        VStack(spacing: 12) {
+            HStack {
+                Text("Training and validation gallery")
+                    .font(.title2).bold()
+                Spacer()
+                Button("Close") { showGallery = false }
+            }
+            Picker("Phase", selection: $galleryPhase) {
+                Text("Training").tag("train")
+                Text("Validation").tag("val")
+            }
+            .pickerStyle(.segmented)
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 440), spacing: 16)], spacing: 20) {
+                    ForEach(trainer.galleryPreviews.filter { $0.split == galleryPhase }) { sample in
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Session \(sample.session) · Sample \(sample.sample)")
+                                .font(.headline)
+                            HStack(spacing: 8) {
+                                Image(nsImage: sample.input).resizable().interpolation(.none)
+                                    .aspectRatio(contentMode: .fit)
+                                Image(nsImage: sample.predicted).resizable().interpolation(.none)
+                                    .aspectRatio(contentMode: .fit)
+                                Image(nsImage: sample.difference).resizable().interpolation(.none)
+                                    .aspectRatio(contentMode: .fit)
+                            }
+                            .frame(height: 220)
+                            Text("Input 224×224 · predicted 64×64 · RGB difference 64×64 (2×)")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .padding()
+            }
+        }
+        .padding()
+        .frame(minWidth: 1050, minHeight: 700)
     }
 
     private func etaText(_ seconds: TimeInterval?) -> String {
