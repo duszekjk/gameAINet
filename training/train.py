@@ -212,7 +212,7 @@ class Model(nn.Module):
         self.vocab_size=vocab_size; self.horizon=horizon
         self.state_clip=1.0
         self.future_enabled=False
-        self.feature_cache = OrderedDict()
+        self.feature_cache = {}
         self.feature_cache_limit = 25
         self.feature_cache_hits = 0
         self.feature_cache_misses = 0
@@ -229,29 +229,38 @@ class Model(nn.Module):
                 x=self.encoder(torch.cat((images[left],images[right]),dim=0))
                 encoded.extend(x.chunk(2,dim=0))
         else:
+            # frame_keys is six lists of (session_id, image_path) pairs,
+            # one per image position. Only historical features are reusable.
             encoded=[None]*6
-            missing=[]
-            for j,(im,res,key) in enumerate(zip(images,resolutions,frame_keys)):
-                cache_key=(key,res)
-                # Never reuse the current frame: it supplies fresh gradients.
-                if j!=1 and cache_key in self.feature_cache:
-                    encoded[j]=self.feature_cache[cache_key]
-                    self.feature_cache.move_to_end(cache_key)
-                    self.feature_cache_hits+=1
-                else:
-                    missing.append(j)
-                    self.feature_cache_misses+=1
             for left,right in ((0,1),(2,3),(4,5)):
-                pair=[j for j in (left,right) if j in missing]
-                if pair:
-                    result=self.encoder(torch.cat([images[j] for j in pair],dim=0))
-                    for j,feature in zip(pair,result.split(1,dim=0)):
-                        encoded[j]=feature
-                        cache_key=(frame_keys[j],resolutions[j])
-                        self.feature_cache[cache_key]=feature.detach()
-                        self.feature_cache.move_to_end(cache_key)
-                        while len(self.feature_cache)>self.feature_cache_limit:
-                            self.feature_cache.popitem(last=False)
+                missing=[]
+                for j in (left,right):
+                    features=[None]*images[j].size(0)
+                    for n,key in enumerate(frame_keys[j]):
+                        cache_key=(key[0],key[1],resolutions[j])
+                        cache=self.feature_cache.setdefault(key[0],OrderedDict())
+                        if j!=1 and cache_key in cache:
+                            features[n]=cache[cache_key]
+                            cache.move_to_end(cache_key)
+                            self.feature_cache_hits+=1
+                        else:
+                            missing.append((j,n,cache_key))
+                            self.feature_cache_misses+=1
+                    encoded[j]=features
+                if missing:
+                    # Batch uncached images at the same resolution into one
+                    # trainable encoder call, including all current frames.
+                    result=self.encoder(torch.stack([images[j][n] for j,n,_ in missing]))
+                    for (j,n,cache_key),feature in zip(missing,result.split(1,dim=0)):
+                        encoded[j][n]=feature
+                        session_id=cache_key[0]
+                        cache=self.feature_cache[session_id]
+                        cache[cache_key]=feature.detach()
+                        cache.move_to_end(cache_key)
+                        while len(cache)>self.feature_cache_limit:
+                            cache.popitem(last=False)
+                for j in (left,right):
+                    encoded[j]=torch.cat(encoded[j],dim=0)
         a,b=(self.frame(encoded[j]) for j in (0,1))
         c,d=(self.frame_half(encoded[j]) for j in (2,3))
         e,f=(self.frame_quarter(encoded[j]) for j in (4,5))
@@ -475,7 +484,15 @@ def main():
                         with torch.set_grad_enabled(training):
                             # Batch across sessions; the shared encoder now runs on
                             # 2*N images per resolution instead of one session at a time.
-                            k,m,next_states,future_preds=model(*batch[:9],current,delayed)
+                            # Pass per-image identities so the shared encoder can
+                            # reuse detached historical features across batched steps.
+                            keys=[[] for _ in range(6)]
+                            for slot,index in usable:
+                                root,previous_frame,current_frame,*_=ds.items[index]
+                                paths=(root / previous_frame["file"],root / current_frame["file"],*ds.context_frames[index])
+                                for j,path in enumerate(paths):
+                                    keys[j].append((offset+slot,str(path)))
+                            k,m,next_states,future_preds=model(*batch[:9],current,delayed,frame_keys=keys)
                             loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,batch,len(vocab))
                             future_loss=torch.zeros((),device=device)
                             if args.future_frames and future_preds is not None:
