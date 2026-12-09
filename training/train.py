@@ -416,6 +416,7 @@ def main():
         preview=None
         profile={key:0.0 for key in ("prefetch_wait","transfer","forward_and_loss","backward","optimizer")}
         profile_batches=0
+        profiled_optimizer_updates=0
         # Each stream keeps its own state for the entire session partition.
         # Memory is a numerical input at every frame: no gradients cross frame boundaries.
         streams=[part[0 if training else 1] for part in partitions]
@@ -441,11 +442,9 @@ def main():
                     # batch of independent streams, never consecutive frames of one stream.
                     optimizer.zero_grad(set_to_none=True) if training else None
                     accumulated=0
-                    pending=[]
                     chunk_parts=[]
                     for step in range(max(1,args.sequence)):
-                        active=[slot for slot,indices in enumerate(group) if positions[slot]<len(indices)]
-                        if not active: break
+                        if cursor>=len(schedule): break
                         tick=time.perf_counter()
                         if args.prefetch_steps:
                             rows,targets,usable,errors=futures.pop(cursor).result()
@@ -507,7 +506,7 @@ def main():
                         if profiling: profile_batches+=1
                         chunk_parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()])*len(usable))
                     if not accumulated: continue
-                    optimizer_profile=bool(args.profile_steps and profile_batches<=args.profile_steps)
+                    optimizer_profile=bool(training and args.profile_steps and profiled_optimizer_updates < max(1,(args.profile_steps+max(1,args.sequence)-1)//max(1,args.sequence)))
                     if optimizer_profile:
                         synchronize()
                         optimizer_start=time.perf_counter()
@@ -526,6 +525,7 @@ def main():
                     if optimizer_profile:
                         synchronize()
                         profile["optimizer"]+=time.perf_counter()-optimizer_start
+                        profiled_optimizer_updates+=1
                     totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
                     total_frames+=accumulated
                     if total_frames-last_report>=max(1,phase_total//100) or total_frames==phase_total:
