@@ -248,17 +248,24 @@ class Model(nn.Module):
                             self.feature_cache_misses+=1
                     encoded[j]=features
                 if missing:
-                    # Batch uncached images at the same resolution into one
-                    # trainable encoder call, including all current frames.
-                    result=self.encoder(torch.stack([images[j][n] for j,n,_ in missing]))
-                    for (j,n,cache_key),feature in zip(missing,result.split(1,dim=0)):
-                        encoded[j][n]=feature
-                        session_id=cache_key[0]
-                        cache=self.feature_cache[session_id]
-                        cache[cache_key]=feature.detach()
-                        cache.move_to_end(cache_key)
-                        while len(cache)>self.feature_cache_limit:
-                            cache.popitem(last=False)
+                    # Train the backbone only on the current (224px) frame.
+                    # Historical images are detached, even on their first use.
+                    # Keep one encoder batch for current images and one
+                    # inference-only batch for uncached historical images.
+                    for group in (
+                        [item for item in missing if item[0]==1],
+                        [item for item in missing if item[0]!=1],
+                    ):
+                        if not group: continue
+                        with torch.set_grad_enabled(self.training and group[0][0]==1):
+                            result=self.encoder(torch.stack([images[j][n] for j,n,_ in group]))
+                        for (j,n,cache_key),feature in zip(group,result.split(1,dim=0)):
+                            encoded[j][n]=feature
+                            cache=self.feature_cache[cache_key[0]]
+                            cache[cache_key]=feature.detach()
+                            cache.move_to_end(cache_key)
+                            while len(cache)>self.feature_cache_limit:
+                                cache.popitem(last=False)
                 for j in (left,right):
                     encoded[j]=torch.cat(encoded[j],dim=0)
         a,b=(self.frame(encoded[j]) for j in (0,1))
