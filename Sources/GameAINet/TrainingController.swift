@@ -11,6 +11,16 @@ struct TrainingPoint: Identifiable {
     let mouse: Double
 }
 
+struct TrainingPreview: Identifiable {
+    var id: String { "\(split)-\(session)-\(sample)" }
+    let split: String
+    let session: Int
+    let sample: Int
+    let input: NSImage
+    let predicted: NSImage
+    let difference: NSImage
+}
+
 @MainActor
 final class TrainingController: ObservableObject {
     @Published var dataset = UserDefaults.standard.string(forKey: "GameAINet.training.dataset") ?? ""
@@ -30,6 +40,7 @@ final class TrainingController: ObservableObject {
     @Published var running = false
     @Published var status = "Ready"
     @Published var points: [TrainingPoint] = []
+    @Published var galleryPreviews: [TrainingPreview] = []
     @Published var trainingPreviewInput: NSImage?
     @Published var trainingPreviewPredicted: NSImage?
     @Published var trainingPreviewDifference: NSImage?
@@ -123,6 +134,7 @@ final class TrainingController: ObservableObject {
         self.pipe = pipe
         pending = Data()
         points = []
+        galleryPreviews = []
         trainingPreviewInput = nil
         trainingPreviewPredicted = nil
         trainingPreviewDifference = nil
@@ -187,15 +199,28 @@ final class TrainingController: ObservableObject {
                     status = "Epoch \(point.epoch)/\(epochs)"
                 case "preview":
                     if let input = json["input"] as? String, let predicted = json["predicted"] as? String,
-                       let difference = json["difference"] as? String {
-                        if json["split"] as? String == "train" {
-                            trainingPreviewInput = NSImage(contentsOfFile: input)
-                            trainingPreviewPredicted = NSImage(contentsOfFile: predicted)
-                            trainingPreviewDifference = NSImage(contentsOfFile: difference)
-                        } else {
-                            previewInput = NSImage(contentsOfFile: input)
-                            previewPredicted = NSImage(contentsOfFile: predicted)
-                            previewDifference = NSImage(contentsOfFile: difference)
+                       let difference = json["difference"] as? String,
+                       let inputImage = NSImage(contentsOfFile: input),
+                       let predictedImage = NSImage(contentsOfFile: predicted),
+                       let differenceImage = NSImage(contentsOfFile: difference) {
+                        let split = json["split"] as? String ?? "val"
+                        let session = json["session"] as? Int ?? 1
+                        let sample = json["sample"] as? Int ?? 1
+                        let entry = TrainingPreview(split: split, session: session, sample: sample,
+                                                   input: inputImage, predicted: predictedImage, difference: differenceImage)
+                        galleryPreviews.removeAll { $0.id == entry.id }
+                        galleryPreviews.append(entry)
+                        galleryPreviews.sort {
+                            ($0.split, $0.session, $0.sample) < ($1.split, $1.session, $1.sample)
+                        }
+                        if split == "train" && session == 1 && sample == 1 {
+                            trainingPreviewInput = inputImage
+                            trainingPreviewPredicted = predictedImage
+                            trainingPreviewDifference = differenceImage
+                        } else if split == "val" && session == 1 && sample == 1 {
+                            previewInput = inputImage
+                            previewPredicted = predictedImage
+                            previewDifference = differenceImage
                         }
                     }
                 case "inference_benchmark":
