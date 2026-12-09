@@ -211,16 +211,49 @@ class Model(nn.Module):
         self.vocab_size=vocab_size; self.horizon=horizon
         self.state_clip=1.0
         self.future_enabled=False
-    def forward(self,previous,current,older2,older3,seconds2,seconds4,history,held,dimensions,state,older_state):
+        self.feature_cache = OrderedDict()
+        self.feature_cache_limit = 25
+        self.feature_cache_hits = 0
+        self.feature_cache_misses = 0
+    def forward(self,previous,current,older2,older3,seconds2,seconds4,history,held,dimensions,state,older_state,frame_keys=None):
         # Bound only the recurrent INPUT; keep the state output unrestricted.
         state=state.clamp(-self.state_clip,self.state_clip)
-        # Three encoder calls instead of six: paired images share one trainable backbone.
-        full_features=self.encoder(torch.cat((previous,current),dim=0))
-        half_features=self.encoder(torch.cat((older2,older3),dim=0))
-        quarter_features=self.encoder(torch.cat((seconds2,seconds4),dim=0))
-        a,b=self.frame(full_features).chunk(2,dim=0)
-        c,d=self.frame_half(half_features).chunk(2,dim=0)
-        e,f=self.frame_quarter(quarter_features).chunk(2,dim=0)
+        # Reuse detached encoder features for historical frames. The current frame
+        # is always encoded with gradients, so the shared backbone remains trainable.
+        images=(previous,current,older2,older3,seconds2,seconds4)
+        resolutions=(224,224,112,112,56,56)
+        encoded=[]
+        if frame_keys is None:
+            for left,right in ((0,1),(2,3),(4,5)):
+                x=self.encoder(torch.cat((images[left],images[right]),dim=0))
+                encoded.extend(x.chunk(2,dim=0))
+        else:
+            encoded=[None]*6
+            missing=[]
+            for j,(im,res,key) in enumerate(zip(images,resolutions,frame_keys)):
+                cache_key=(key,res)
+                # Never reuse the current frame: it supplies fresh gradients.
+                if j!=1 and cache_key in self.feature_cache:
+                    encoded[j]=self.feature_cache[cache_key]
+                    self.feature_cache.move_to_end(cache_key)
+                    self.feature_cache_hits+=1
+                else:
+                    missing.append(j)
+                    self.feature_cache_misses+=1
+            for left,right in ((0,1),(2,3),(4,5)):
+                pair=[j for j in (left,right) if j in missing]
+                if pair:
+                    result=self.encoder(torch.cat([images[j] for j in pair],dim=0))
+                    for j,feature in zip(pair,result.split(1,dim=0)):
+                        encoded[j]=feature
+                        cache_key=(frame_keys[j],resolutions[j])
+                        self.feature_cache[cache_key]=feature.detach()
+                        self.feature_cache.move_to_end(cache_key)
+                        while len(self.feature_cache)>self.feature_cache_limit:
+                            self.feature_cache.popitem(last=False)
+        a,b=(self.frame(encoded[j]) for j in (0,1))
+        c,d=(self.frame_half(encoded[j]) for j in (2,3))
+        e,f=(self.frame_quarter(encoded[j]) for j in (4,5))
         fused=self.fusion(torch.cat([a,b,c,d,e,f,self.history(history),held,dimensions,state,self.delayed_memory(older_state.clamp(-self.state_clip,self.state_clip))],dim=-1))
         kh=fused
         mh=fused
@@ -390,7 +423,7 @@ def main():
                                 future_target=ds.future_grid(index)
                                 if future_target is not None: future_target=future_target.unsqueeze(0).to(device)
                             with torch.set_grad_enabled(training):
-                                k,m,next_state,future_pred=model(*row[:9],states[slot].detach(),memories[slot][-10] if len(memories[slot])>=10 else torch.zeros_like(states[slot]))
+                                k,m,next_state,future_pred=model(*row[:9],states[slot].detach(),memories[slot][-10] if len(memories[slot])>=10 else torch.zeros_like(states[slot]),frame_keys=(str(ds.items[index][0] / ds.items[index][1]["file"]),str(ds.items[index][0] / ds.items[index][2]["file"]),*(str(path) for path in ds.context_frames[index])))
                                 loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,row,len(vocab))
                                 future_loss=torch.zeros((),device=device)
                                 if future_target is not None:
@@ -476,12 +509,14 @@ def main():
     for epoch in range(1,args.epochs+1):
         active_epoch=epoch
         ds.clear_image_cache()
+        model.feature_cache.clear()
         train_result,training_states,train_preview=run_phase("train")
         # Prototype mode: validation inherits the final training memory for each session.
         # This deliberately leaks context across the split; do not treat it as an
         # independent estimate of generalization.
         with torch.no_grad():
             ds.clear_image_cache()
+            model.feature_cache.clear()
             val_result,_,preview=run_phase("val",training_states)
         preview_dir=out/"previews"
         for split,sample in (("train",train_preview),("val",preview)):
@@ -498,6 +533,7 @@ def main():
                 paths[name]=str(target.resolve())
             emit(kind="preview",epoch=epoch,split=split,**paths)
         emit(kind="info",message=f"Frame cache (25 per session): {ds.image_cache_hits} hits, {ds.image_cache_misses} misses")
+        emit(kind="info",message=f"Encoder feature cache: {model.feature_cache_hits} hits, {model.feature_cache_misses} misses")
         latency=benchmark_inference()
         if latency is not None:
             emit(kind="inference_benchmark",epoch=epoch,**latency)
