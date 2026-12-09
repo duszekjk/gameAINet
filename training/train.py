@@ -4,6 +4,7 @@ import argparse, csv, json, math, random, sys, time
 from pathlib import Path
 from bisect import bisect_right
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 from PIL import Image
 import torch
@@ -325,7 +326,11 @@ def main():
     p.add_argument("--loss",choices=["mse","composite"],default="mse")
     p.add_argument("--state-clip",type=float,default=1.0)
     p.add_argument("--future-frames",action="store_true")
+    p.add_argument("--prefetch-steps",type=int,default=4)
+    p.add_argument("--profile-steps",type=int,default=8)
     args=p.parse_args()
+    if args.prefetch_steps < 0 or args.profile_steps < 0:
+        p.error("--prefetch-steps and --profile-steps must be nonnegative")
     if not math.isfinite(args.state_clip) or args.state_clip<=0:
         p.error("--state-clip must be a positive finite number")
     roots=[x for x in Path(args.dataset).iterdir() if x.is_dir() and (x/"frames.csv").exists()] if Path(args.dataset).is_dir() else []
@@ -370,7 +375,8 @@ def main():
         "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
         "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":10,"delayed_memory_features":1024,
-        "validation_inherits_training_state":True,"parallel_session_batching":True
+        "validation_inherits_training_state":True,"parallel_session_batching":True,
+        "prefetch_steps":args.prefetch_steps,"profile_steps":args.profile_steps
     },indent=2))
     emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation})")
     best=float("inf")
@@ -380,6 +386,24 @@ def main():
 
     active_epoch=0
     skipped=0
+    def prepare_step(indices):
+        rows,targets,usable,errors=[],[],[],[]
+        for slot,index in indices:
+            try:
+                cpu_row=ds[index]
+                if not all(torch.isfinite(x).all().item() for x in cpu_row if x.is_floating_point()):
+                    raise ValueError("non-finite input tensor")
+                rows.append(cpu_row)
+                targets.append(ds.future_grid(index) if args.future_frames else None)
+                usable.append((slot,index))
+            except (OSError,ValueError,FloatingPointError) as error:
+                errors.append((slot,index,str(error)))
+        return rows,targets,usable,errors
+
+    def synchronize():
+        if device.type=="mps": torch.mps.synchronize()
+        elif device.type=="cuda": torch.cuda.synchronize()
+
     def run_phase(phase, initial_states=None):
         nonlocal skipped
         training=phase=="train"
@@ -390,6 +414,8 @@ def main():
         last_report=0
         final_states={}
         preview=None
+        profile={key:0.0 for key in ("prefetch_wait","transfer","forward_and_loss","backward","optimizer")}
+        profile_batches=0
         # Each stream keeps its own state for the entire session partition.
         # Memory is a numerical input at every frame: no gradients cross frame boundaries.
         streams=[part[0 if training else 1] for part in partitions]
@@ -400,79 +426,116 @@ def main():
             positions=[0]*len(group)
             states=[(initial_states[offset+slot][0].detach().clone() if initial_states is not None and offset+slot in initial_states else torch.zeros(1,8192,device=device)) for slot in range(len(group))]
             memories=[([x.detach().clone() for x in initial_states[offset+slot][1]] if initial_states is not None and offset+slot in initial_states else []) for slot in range(len(group))]
-            while any(pos<len(indices) for pos,indices in zip(positions,group)):
-                # Advance all active sessions together. Each GPU forward sees a
-                # batch of independent streams, never consecutive frames of one stream.
-                optimizer.zero_grad(set_to_none=True) if training else None
-                accumulated=0
-                pending=[]
-                chunk_parts=[]
-                for step in range(max(1,args.sequence)):
-                    active=[slot for slot,indices in enumerate(group) if positions[slot]<len(indices)]
-                    if not active: break
-                    rows=[]
-                    targets=[]
-                    usable=[]
-                    for slot in active:
-                        index=group[slot][positions[slot]]
-                        positions[slot]+=1
-                        try:
-                            cpu_row=ds[index]
-                            if not all(torch.isfinite(x).all().item() for x in cpu_row if x.is_floating_point()):
-                                raise ValueError("non-finite input tensor")
-                            rows.append(cpu_row)
-                            targets.append(ds.future_grid(index) if args.future_frames else None)
-                            usable.append((slot,index))
-                        except (OSError,ValueError,FloatingPointError) as error:
+            schedule=[[(slot,indices[step]) for slot,indices in enumerate(group) if step<len(indices)]
+                      for step in range(max(len(indices) for indices in group))]
+            with ThreadPoolExecutor(max_workers=1,thread_name_prefix="gameainet-prefetch") as executor:
+                futures={}
+                def submit_ahead(cursor):
+                    for step in range(cursor,min(len(schedule),cursor+args.prefetch_steps)):
+                        if step not in futures:
+                            futures[step]=executor.submit(prepare_step,schedule[step])
+                cursor=0
+                submit_ahead(cursor)
+                while cursor<len(schedule):
+                    # Advance all active sessions together. Each GPU forward sees a
+                    # batch of independent streams, never consecutive frames of one stream.
+                    optimizer.zero_grad(set_to_none=True) if training else None
+                    accumulated=0
+                    pending=[]
+                    chunk_parts=[]
+                    for step in range(max(1,args.sequence)):
+                        active=[slot for slot,indices in enumerate(group) if positions[slot]<len(indices)]
+                        if not active: break
+                        tick=time.perf_counter()
+                        if args.prefetch_steps:
+                            rows,targets,usable,errors=futures.pop(cursor).result()
+                        else:
+                            rows,targets,usable,errors=prepare_step(schedule[cursor])
+                        cursor+=1
+                        submit_ahead(cursor)
+                        for slot,index in schedule[cursor-1]: positions[slot]+=1
+                        for slot,index,error in errors:
                             skipped+=1
                             emit(kind="info",message=f"Skipping {phase} session {offset+slot+1}, frame {index}: {error}")
-                    if not usable: continue
-                    batch=[torch.stack([row[j] for row in rows]).to(device) for j in range(len(rows[0]))]
-                    current=torch.cat([states[slot].detach() for slot,_ in usable],dim=0)
-                    delayed=torch.cat([memories[slot][-10] if len(memories[slot])>=10 else torch.zeros_like(states[slot]) for slot,_ in usable],dim=0)
-                    with torch.set_grad_enabled(training):
-                        # Batch across sessions; the shared encoder now runs on
-                        # 2*N images per resolution instead of one session at a time.
-                        k,m,next_states,future_preds=model(*batch[:9],current,delayed)
-                        loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,batch,len(vocab))
-                        future_loss=torch.zeros((),device=device)
-                        if args.future_frames and future_preds is not None:
-                            valid=[j for j,t in enumerate(targets) if t is not None]
-                            if valid:
-                                expected=torch.stack([targets[j] for j in valid]).to(device)
-                                future_loss=nn.functional.mse_loss(future_preds[valid],expected)
-                                loss=loss+future_loss
-                    for j,(slot,index) in enumerate(usable):
-                        states[slot]=next_states[j:j+1].detach()
-                        memories[slot].append(states[slot])
-                        if len(memories[slot])>10: memories[slot].pop(0)
-                        if args.future_frames and targets[j] is not None and index==preview_indices.get(phase):
-                            preview=(batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0))
+                        profiling=profile_batches<args.profile_steps
+                        if profiling:
+                            profile["prefetch_wait"]+=time.perf_counter()-tick
+                            synchronize()
+                            tick=time.perf_counter()
+                        if not usable: continue
+                        batch=[torch.stack([row[j] for row in rows]).to(device) for j in range(len(rows[0]))]
+                        if profiling:
+                            synchronize()
+                            profile["transfer"]+=time.perf_counter()-tick
+                            tick=time.perf_counter()
+                        current=torch.cat([states[slot].detach() for slot,_ in usable],dim=0)
+                        delayed=torch.cat([memories[slot][-10] if len(memories[slot])>=10 else torch.zeros_like(states[slot]) for slot,_ in usable],dim=0)
+                        if profiling:
+                            synchronize()
+                            tick=time.perf_counter()
+                        with torch.set_grad_enabled(training):
+                            # Batch across sessions; the shared encoder now runs on
+                            # 2*N images per resolution instead of one session at a time.
+                            k,m,next_states,future_preds=model(*batch[:9],current,delayed)
+                            loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,batch,len(vocab))
+                            future_loss=torch.zeros((),device=device)
+                            if args.future_frames and future_preds is not None:
+                                valid=[j for j,t in enumerate(targets) if t is not None]
+                                if valid:
+                                    expected=torch.stack([targets[j] for j in valid]).to(device)
+                                    future_loss=nn.functional.mse_loss(future_preds[valid],expected)
+                                    loss=loss+future_loss
+                        if profiling:
+                            synchronize()
+                            profile["forward_and_loss"]+=time.perf_counter()-tick
+                        for j,(slot,index) in enumerate(usable):
+                            states[slot]=next_states[j:j+1].detach()
+                            memories[slot].append(states[slot])
+                            if len(memories[slot])>10: memories[slot].pop(0)
+                            if args.future_frames and targets[j] is not None and index==preview_indices.get(phase):
+                                preview=(batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0))
+                        if training:
+                            # Scale each step by its actual active stream count.
+                            if profiling:
+                                synchronize()
+                                tick=time.perf_counter()
+                            (loss * len(usable)).backward()
+                            if profiling:
+                                synchronize()
+                                profile["backward"]+=time.perf_counter()-tick
+                        accumulated+=len(usable)
+                        if profiling: profile_batches+=1
+                        chunk_parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()])*len(usable))
+                    if not accumulated: continue
+                    optimizer_profile=bool(args.profile_steps and profile_batches<=args.profile_steps)
+                    if optimizer_profile:
+                        synchronize()
+                        optimizer_start=time.perf_counter()
                     if training:
-                        # Scale each step by its actual active stream count.
-                        (loss * len(usable)).backward()
-                    accumulated+=len(usable)
-                    chunk_parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()])*len(usable))
-                if not accumulated: continue
-                if training:
-                    # Accumulated gradients are sums of per-step batch means.
-                    for parameter in model.parameters():
-                        if parameter.grad is not None: parameter.grad.div_(accumulated)
-                    norm=nn.utils.clip_grad_norm_(model.parameters(),1.,error_if_nonfinite=False)
-                    if torch.isfinite(norm).item():
-                        optimizer.step()
-                    else:
-                        skipped+=accumulated
-                        emit(kind="info",message=f"Skipping {phase} update at epoch {active_epoch}: non-finite gradient norm")
-                        optimizer.zero_grad(set_to_none=True)
-                        continue
-                totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
-                total_frames+=accumulated
-                if total_frames-last_report>=max(1,phase_total//100) or total_frames==phase_total:
-                    emit(kind="progress",epoch=active_epoch,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
-                    last_report=total_frames
+                        # Accumulated gradients are sums of per-step batch means.
+                        for parameter in model.parameters():
+                            if parameter.grad is not None: parameter.grad.div_(accumulated)
+                        norm=nn.utils.clip_grad_norm_(model.parameters(),1.,error_if_nonfinite=False)
+                        if torch.isfinite(norm).item():
+                            optimizer.step()
+                        else:
+                            skipped+=accumulated
+                            emit(kind="info",message=f"Skipping {phase} update at epoch {active_epoch}: non-finite gradient norm")
+                            optimizer.zero_grad(set_to_none=True)
+                            continue
+                    if optimizer_profile:
+                        synchronize()
+                        profile["optimizer"]+=time.perf_counter()-optimizer_start
+                    totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
+                    total_frames+=accumulated
+                    if total_frames-last_report>=max(1,phase_total//100) or total_frames==phase_total:
+                        emit(kind="progress",epoch=active_epoch,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
+                        last_report=total_frames
             for slot,state in enumerate(states):
                 final_states[offset+slot]=(state.detach().clone(),[x.detach().clone() for x in memories[slot]])
+        if profile_batches:
+            measured={key:round(value*1000,1) for key,value in profile.items()}
+            emit(kind="info",message=f"{phase} profiler ({profile_batches} batched steps, synchronized): {measured} ms")
         return (totals/max(1,total_frames)).tolist(),final_states,preview
 
     def benchmark_inference():
