@@ -370,7 +370,7 @@ def main():
         "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
         "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":10,"delayed_memory_features":1024,
-        "validation_inherits_training_state":True
+        "validation_inherits_training_state":True,"parallel_session_batching":True
     },indent=2))
     emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation})")
     best=float("inf")
@@ -394,82 +394,80 @@ def main():
         # Memory is a numerical input at every frame: no gradients cross frame boundaries.
         streams=[part[0 if training else 1] for part in partitions]
         max_streams=max(1,min(args.batch,len(streams)))
+        emit(kind="info",message=f"{phase}: parallel recurrent streams={max_streams} (batch size={args.batch}, sessions={len(streams)})")
         for offset in range(0,len(streams),max_streams):
             group=streams[offset:offset+max_streams]
             positions=[0]*len(group)
             states=[(initial_states[offset+slot][0].detach().clone() if initial_states is not None and offset+slot in initial_states else torch.zeros(1,8192,device=device)) for slot in range(len(group))]
             memories=[([x.detach().clone() for x in initial_states[offset+slot][1]] if initial_states is not None and offset+slot in initial_states else []) for slot in range(len(group))]
             while any(pos<len(indices) for pos,indices in zip(positions,group)):
-                chunk_losses=[]
+                # Advance all active sessions together. Each GPU forward sees a
+                # batch of independent streams, never consecutive frames of one stream.
+                optimizer.zero_grad(set_to_none=True) if training else None
+                accumulated=0
+                pending=[]
                 chunk_parts=[]
-                chunk_counts=[]
-                valid_slots=[]
-                for slot,indices in enumerate(group):
-                    end=min(len(indices),positions[slot]+max(1,args.sequence))
-                    if positions[slot]>=end: continue
-                    losses=[]
-                    parts=[]
-                    original_state=states[slot].detach().clone()
-                    original_memory=list(memories[slot])
-                    failed=False
-                    for index in indices[positions[slot]:end]:
+                for step in range(max(1,args.sequence)):
+                    active=[slot for slot,indices in enumerate(group) if positions[slot]<len(indices)]
+                    if not active: break
+                    rows=[]
+                    targets=[]
+                    usable=[]
+                    for slot in active:
+                        index=group[slot][positions[slot]]
+                        positions[slot]+=1
                         try:
                             cpu_row=ds[index]
                             if not all(torch.isfinite(x).all().item() for x in cpu_row if x.is_floating_point()):
                                 raise ValueError("non-finite input tensor")
-                            row=[x.unsqueeze(0).to(device) for x in cpu_row]
-                            future_target=None
-                            if args.future_frames:
-                                future_target=ds.future_grid(index)
-                                if future_target is not None: future_target=future_target.unsqueeze(0).to(device)
-                            with torch.set_grad_enabled(training):
-                                k,m,next_state,future_pred=model(*row[:9],states[slot].detach(),memories[slot][-10] if len(memories[slot])>=10 else torch.zeros_like(states[slot]),frame_keys=(str(ds.items[index][0] / ds.items[index][1]["file"]),str(ds.items[index][0] / ds.items[index][2]["file"]),*(str(path) for path in ds.context_frames[index])))
-                                loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,row,len(vocab))
-                                future_loss=torch.zeros((),device=device)
-                                if future_target is not None:
-                                    future_loss=nn.functional.mse_loss(future_pred,future_target)
-                                    loss=loss+future_loss
-                            if args.future_frames and future_target is not None and index==preview_indices.get(phase):
-                                preview=(row[1].detach().cpu(),future_pred.detach().cpu(),future_target.detach().cpu())
-                            states[slot]=next_state.detach()
-                            memories[slot].append(states[slot])
-                            if len(memories[slot])>10: memories[slot].pop(0)
-                            losses.append(loss)
-                            parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()]))
-                        except (OSError, ValueError, FloatingPointError) as error:
+                            rows.append(cpu_row)
+                            targets.append(ds.future_grid(index) if args.future_frames else None)
+                            usable.append((slot,index))
+                        except (OSError,ValueError,FloatingPointError) as error:
                             skipped+=1
                             emit(kind="info",message=f"Skipping {phase} session {offset+slot+1}, frame {index}: {error}")
-                            failed=True
-                            break
-                    if failed:
-                        # Discard this optimization batch if a frame fails.
-                        states[slot]=original_state
-                        memories[slot]=original_memory
-                        positions[slot]=end
-                        continue
-                    positions[slot]=end
-                    valid_slots.append((slot,original_state,original_memory))
-                    chunk_losses.append(torch.stack(losses).sum())
-                    chunk_parts.append(torch.stack(parts).sum(dim=0))
-                    chunk_counts.append(len(losses))
-                if not chunk_counts: continue
-                count=sum(chunk_counts)
+                    if not usable: continue
+                    batch=[torch.stack([row[j] for row in rows]).to(device) for j in range(len(rows[0]))]
+                    current=torch.cat([states[slot].detach() for slot,_ in usable],dim=0)
+                    delayed=torch.cat([memories[slot][-10] if len(memories[slot])>=10 else torch.zeros_like(states[slot]) for slot,_ in usable],dim=0)
+                    with torch.set_grad_enabled(training):
+                        # Batch across sessions; the shared encoder now runs on
+                        # 2*N images per resolution instead of one session at a time.
+                        k,m,next_states,future_preds=model(*batch[:9],current,delayed)
+                        loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(k,m,batch,len(vocab))
+                        future_loss=torch.zeros((),device=device)
+                        if args.future_frames and future_preds is not None:
+                            valid=[j for j,t in enumerate(targets) if t is not None]
+                            if valid:
+                                expected=torch.stack([targets[j] for j in valid]).to(device)
+                                future_loss=nn.functional.mse_loss(future_preds[valid],expected)
+                                loss=loss+future_loss
+                    for j,(slot,index) in enumerate(usable):
+                        states[slot]=next_states[j:j+1].detach()
+                        memories[slot].append(states[slot])
+                        if len(memories[slot])>10: memories[slot].pop(0)
+                        if args.future_frames and targets[j] is not None and index==preview_indices.get(phase):
+                            preview=(batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0))
+                    if training:
+                        # Scale each step by its actual active stream count.
+                        (loss * len(usable)).backward()
+                    accumulated+=len(usable)
+                    chunk_parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()])*len(usable))
+                if not accumulated: continue
                 if training:
-                    optimizer.zero_grad()
-                    (torch.stack(chunk_losses).sum()/count).backward()
+                    # Accumulated gradients are sums of per-step batch means.
+                    for parameter in model.parameters():
+                        if parameter.grad is not None: parameter.grad.div_(accumulated)
                     norm=nn.utils.clip_grad_norm_(model.parameters(),1.,error_if_nonfinite=False)
                     if torch.isfinite(norm).item():
                         optimizer.step()
                     else:
-                        skipped+=count
+                        skipped+=accumulated
                         emit(kind="info",message=f"Skipping {phase} update at epoch {active_epoch}: non-finite gradient norm")
-                        for slot,old_state,old_memory in valid_slots:
-                            states[slot]=old_state
-                            memories[slot]=old_memory
                         optimizer.zero_grad(set_to_none=True)
                         continue
                 totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
-                total_frames+=count
+                total_frames+=accumulated
                 if total_frames-last_report>=max(1,phase_total//100) or total_frames==phase_total:
                     emit(kind="progress",epoch=active_epoch,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
                     last_report=total_frames
