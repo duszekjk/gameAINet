@@ -42,6 +42,8 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private var history: [(code: String, down: Bool, time: TimeInterval)] = []
     private var frameURL: URL?
     private var windowID: CGWindowID = 0
+    private var gamePID: pid_t = 0
+    private var startedAt: TimeInterval = 0
     private var windowFrame = CGRect.zero
     private var mouseMode = "cursor"
     private var lastCapture: TimeInterval = 0
@@ -74,6 +76,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 status = "Game window is no longer available."; return
             }
             windowID = id
+            gamePID = window.owningApplication?.processID ?? 0
             windowFrame = window.frame
             let filter = SCContentFilter(desktopIndependentWindow: window)
             let config = SCStreamConfiguration()
@@ -112,6 +115,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             stream = capture
             try await capture.startCapture()
             running = true
+            startedAt = ProcessInfo.processInfo.systemUptime
             status = "Running — press Stop to release all inputs."
         } catch {
             status = "Cannot start: \(error.localizedDescription)"
@@ -218,6 +222,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
 
     private func execute(_ action: PlayAction) {
         guard running else { return }
+        if gamePID != 0 && NSWorkspace.shared.frontmostApplication?.processIdentifier != gamePID {
+            if ProcessInfo.processInfo.systemUptime - startedAt > 5 {
+                Task { await stop() }
+            }
+            return
+        }
         let source = CGEventSource(stateID: .hidSystemState)
         if action.kind == "key", let code = action.code, (0...127).contains(code), let down = action.down {
             if down == heldKeys.contains(code) { return }
