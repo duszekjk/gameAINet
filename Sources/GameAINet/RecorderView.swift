@@ -179,6 +179,11 @@ struct RecorderView: View {
             Section("Last recording") {
                 recordingDashboard
             }
+            if !recorder.isRecording, let session = recorder.lastSessionURL {
+                Section("Recorded input distribution") {
+                    InputFrequencyChart(directory: session)
+                }
+            }
             }
         }
         .formStyle(.grouped)
