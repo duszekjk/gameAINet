@@ -93,6 +93,12 @@ struct TrainingView: View {
                     Picker("Batch size", selection: $trainer.batchSize) {
                         ForEach([1,2,4,8,16,32], id: \.self) { Text(String($0)).tag($0) }
                     }
+                    Stepper("Prefetch steps: \(trainer.prefetchSteps)", value: $trainer.prefetchSteps, in: 0...32)
+                    Text("Prepares upcoming batched training steps in background CPU memory. Zero disables prefetching.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Stepper("Profiling steps: \(trainer.profileSteps)", value: $trainer.profileSteps, in: 0...64)
+                    Text("Synchronizes the first training steps to measure stage timings. Zero disables profiling.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Stepper("Gradient accumulation frames: \(trainer.sequenceLength)", value: $trainer.sequenceLength, in: 2...32)
                     Text("The 8192-value memory persists across the recording; gradients do not propagate between frames. This controls optimizer update frequency.")
                         .font(.caption).foregroundStyle(.secondary)

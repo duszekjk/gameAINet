@@ -23,6 +23,8 @@ final class TrainingController: ObservableObject {
     @Published var mouseMode = UserDefaults.standard.string(forKey: "GameAINet.training.mouseMode") ?? "auto"
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
     @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
+    @Published var prefetchSteps = UserDefaults.standard.object(forKey: "GameAINet.training.prefetchSteps") as? Int ?? 4
+    @Published var profileSteps = UserDefaults.standard.object(forKey: "GameAINet.training.profileSteps") as? Int ?? 8
     @Published var sequenceLength = UserDefaults.standard.object(forKey: "GameAINet.training.sequenceLength") as? Int ?? 8
     @Published var learningRate = UserDefaults.standard.object(forKey: "GameAINet.training.learningRate") as? Double ?? 0.0001
     @Published var running = false
@@ -65,6 +67,8 @@ final class TrainingController: ObservableObject {
             ("mouseMode", $mouseMode.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochs", $epochs.map { $0 as Any }.eraseToAnyPublisher()),
             ("batchSize", $batchSize.map { $0 as Any }.eraseToAnyPublisher()),
+            ("prefetchSteps", $prefetchSteps.map { $0 as Any }.eraseToAnyPublisher()),
+            ("profileSteps", $profileSteps.map { $0 as Any }.eraseToAnyPublisher()),
             ("sequenceLength", $sequenceLength.map { $0 as Any }.eraseToAnyPublisher()),
             ("learningRate", $learningRate.map { $0 as Any }.eraseToAnyPublisher())
         ]
@@ -77,6 +81,10 @@ final class TrainingController: ObservableObject {
 
     func start() {
         guard !running else { return }
+        guard prefetchSteps >= 0 && profileSteps >= 0 else {
+            status = "Prefetch and profiling steps cannot be negative."
+            return
+        }
         guard stateClip.isFinite && stateClip > 0 else {
             status = "Recurrent input clip must be positive and finite."
             return
@@ -105,7 +113,9 @@ final class TrainingController: ObservableObject {
                              "--backbone", backbone, "--mouse", mouseMode,
                              "--epochs", String(epochs), "--batch", String(batchSize),
                              "--lr", String(learningRate), "--sequence", String(sequenceLength),
-                             "--loss", lossMode, "--state-clip", String(stateClip)]
+                             "--loss", lossMode, "--state-clip", String(stateClip),
+                             "--prefetch-steps", String(prefetchSteps),
+                             "--profile-steps", String(profileSteps)]
         if predictFutureFrames { process.arguments?.append("--future-frames") }
         process.standardOutput = pipe
         process.standardError = pipe
