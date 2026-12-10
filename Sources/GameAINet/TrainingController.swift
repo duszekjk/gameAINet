@@ -33,6 +33,7 @@ final class TrainingController: ObservableObject {
     @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
     @Published var stateClip = UserDefaults.standard.object(forKey: "GameAINet.training.stateClip") as? Double ?? 1.0
     @Published var predictFutureFrames = UserDefaults.standard.bool(forKey: "GameAINet.training.predictFutureFrames")
+    @Published var actionLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.actionLossScale") as? Double ?? 100.0
     @Published var lossMode = UserDefaults.standard.string(forKey: "GameAINet.training.lossMode") ?? "mse"
     @Published var mouseMode = UserDefaults.standard.string(forKey: "GameAINet.training.mouseMode") ?? "auto"
     @Published var colorAugmentation = UserDefaults.standard.bool(forKey: "GameAINet.training.colorAugmentation")
@@ -47,6 +48,7 @@ final class TrainingController: ObservableObject {
     @Published var resumeTraining = false
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
     @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
+    @Published var prefetchWorkers = UserDefaults.standard.object(forKey: "GameAINet.training.prefetchWorkers") as? Int ?? 4
     @Published var prefetchSteps = UserDefaults.standard.object(forKey: "GameAINet.training.prefetchSteps") as? Int ?? 4
     @Published var videoStreams = UserDefaults.standard.object(forKey: "GameAINet.training.videoStreams") as? Int ?? 2
     @Published var tbpttFrames = UserDefaults.standard.object(forKey: "GameAINet.training.tbpttFrames") as? Int ?? 4
@@ -104,6 +106,8 @@ final class TrainingController: ObservableObject {
             ("backbone", $backbone.map { $0 as Any }.eraseToAnyPublisher()),
             ("stateClip", $stateClip.map { $0 as Any }.eraseToAnyPublisher()),
             ("predictFutureFrames", $predictFutureFrames.map { $0 as Any }.eraseToAnyPublisher()),
+            ("actionLossScale", $actionLossScale.map { $0 as Any }.eraseToAnyPublisher()),
+            ("prefetchWorkers", $prefetchWorkers.map { $0 as Any }.eraseToAnyPublisher()),
             ("lossMode", $lossMode.map { $0 as Any }.eraseToAnyPublisher()),
             ("mouseMode", $mouseMode.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochs", $epochs.map { $0 as Any }.eraseToAnyPublisher()),
@@ -184,6 +188,10 @@ final class TrainingController: ObservableObject {
             status = "Choose a dataset and output folder."
             return
         }
+        guard actionLossScale.isFinite && actionLossScale > 0 else {
+            status = "Action loss scale must be positive and finite"
+            return
+        }
         let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
             .appendingPathComponent("training/train.py")
@@ -204,10 +212,12 @@ final class TrainingController: ObservableObject {
                              "--backbone", backbone, "--mouse", mouseMode,
                              "--epochs", String(epochs), "--batch", String(batchSize),
                              "--lr", String(learningRate), "--sequence", String(sequenceLength),
-                             "--loss", lossMode, "--state-clip", String(stateClip),
+                             "--loss", lossMode, "--action-loss-scale", String(actionLossScale),
+                              "--state-clip", String(stateClip),
                              "--training-cache-gib", String(totalCacheGiB - validationCacheGiB),
                              "--validation-cache-gib", String(validationCacheGiB),
                               "--prefetch-steps", String(prefetchSteps),
+                              "--prefetch-workers", String(prefetchWorkers),
                              "--profile-steps", String(profileSteps),
                              "--video-streams", String(videoStreams),
                              "--tbptt-frames", String(tbpttFrames)]
