@@ -59,7 +59,9 @@ class Sessions(Dataset):
         for root, events, frames in sessions:
             events.sort(key=lambda e:num(e,"t"))
             frames.sort(key=lambda e:num(e,"t"))
-            keyboard = [e for e in events if e.get("type") in ("key_down","key_up","mouse_down","mouse_up")]
+            # Ignore key-repeat events from existing recordings: they are not transitions.
+            keyboard = [e for e in events if e.get("type") in ("key_down","key_up","mouse_down","mouse_up")
+                        and not (e.get("type") == "key_down" and num(e,"autorepeat") != 0)]
             mouse = [e for e in events if e.get("type")=="mouse_move"]
             first = len(self.items)
             controlled = any(e.get("type") in ("key_down","key_up","mouse_down","mouse_up","mouse_move") for e in events)
