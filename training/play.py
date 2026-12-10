@@ -26,7 +26,10 @@ def main():
     checkpoint=torch.load(args.checkpoint,map_location="cpu",weights_only=False)
     vocab=checkpoint["vocab"]
     model=Model(checkpoint["backbone"],len(vocab)).to(device)
-    model.load_state_dict(checkpoint["model"])
+    try:
+        model.load_state_dict(checkpoint["model"])
+    except RuntimeError as error:
+        raise RuntimeError("Checkpoint architecture is incompatible with action-history feedback; retrain the model.") from error
     model.state_clip=checkpoint.get("state_clip",1.0)
     model.future_enabled=False
     model.eval()
@@ -36,6 +39,8 @@ def main():
     times=deque(maxlen=1000)
     vocab_index={key:i for i,key in enumerate(vocab)}
     mouse_mode=checkpoint.get("mouse_mode","cursor")
+    previous_k=None
+    previous_m=None
 
     def tensor(image,size):
         pixels=np.asarray(image.resize((size,size),Image.Resampling.BILINEAR),dtype=np.float32)/255
@@ -50,6 +55,8 @@ def main():
                 memory.clear()
                 frames.clear()
                 times.clear()
+                previous_k=None
+                previous_m=None
                 print(json.dumps({"kind":"reset"}),flush=True)
                 continue
             with Image.open(request["image"]) as source:
@@ -70,6 +77,10 @@ def main():
             for i,event in enumerate(request.get("history",[])[-20:]):
                 history[i]=[vocab_index.get(event.get("code"),1)/max(1,len(vocab)),
                             float(event.get("down",False)),max(-1.,-float(event.get("age",0))/10),1.]
+            mouse_history=np.zeros((20,4),dtype=np.float32)
+            for i,event in enumerate(request.get("mouse_history",[])[-20:]):
+                mouse_history[i]=[float(event.get("dx",0)),float(event.get("dy",0)),
+                                  max(-1.,-float(event.get("age",0))/10),1.]
             held=torch.zeros(1,len(vocab),device=device)
             for code in request.get("held_keys",[]):
                 held[0,vocab_index.get("k"+str(code),1)]=1
@@ -84,7 +95,10 @@ def main():
                     torch.stack([x[0] for x in long]).unsqueeze(0),
                     torch.from_numpy(history.flatten()).unsqueeze(0).to(device),
                     held,torch.tensor([cursor],dtype=torch.float32,device=device),
-                    state,delayed)
+                    state,delayed,mouse_history=torch.from_numpy(mouse_history.flatten()).unsqueeze(0).to(device),
+                    previous_keyboard=previous_k,previous_mouse=previous_m)
+            previous_k=k.detach()
+            previous_m=m.detach()
             state=next_state.detach()
             memory.append(state)
             frames.append(current)
