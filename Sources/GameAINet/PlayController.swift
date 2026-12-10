@@ -74,6 +74,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private var heldKeys = Set<Int>()
     private var heldButtons = Set<Int>()
     private var history: [(code: String, down: Bool, time: TimeInterval)] = []
+    private var mouseHistory: [(dx: Double, dy: Double, time: TimeInterval)] = []
     private var frameURL: URL?
     private var windowID: CGWindowID = 0
     private var gamePID: pid_t = 0
@@ -253,6 +254,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let request: [String: Any] = [
                 "image": url.path, "held_keys": Array(heldKeys), "held_buttons": Array(heldButtons),
                 "cursor": [x,y],
+                "mouse_history": mouseHistory.suffix(20).map { ["dx": $0.dx, "dy": $0.dy, "age": max(0,now-$0.time)] },
                 "history": history.suffix(20).map {
                     ["code": $0.code, "down": $0.down, "age": max(0,now-$0.time)] as [String: Any]
                 }
@@ -367,6 +369,10 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                     mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
             executedActions += 1
             lastExecuted = String(format: "Mouse dx %.3f dy %.3f", Double(dx/max(1,windowFrame.width)), Double(dy/max(1,windowFrame.height)))
+            mouseHistory.append((dx: Double(dx/max(1,windowFrame.width)),
+                                 dy: Double(dy/max(1,windowFrame.height)),
+                                 time: ProcessInfo.processInfo.systemUptime))
+            if mouseHistory.count > 200 { mouseHistory.removeFirst(mouseHistory.count-200) }
             mouseSampleID += 1
             mouseSamples.append(PlayMouseSample(id: mouseSampleID,
                 dx: Double(dx/max(1,windowFrame.width)), dy: Double(dy/max(1,windowFrame.height))))
