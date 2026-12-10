@@ -230,10 +230,12 @@ class Model(nn.Module):
         self.state=nn.Linear(4096,8192)
         self.future_head=nn.Sequential(nn.Linear(4096,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
         self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
-        self.keyboard_cell=nn.GRUCell(3+vocab_size+2,4096)
-        self.mouse_cell=nn.GRUCell(4,4096)
-        self.keyboard=nn.Linear(4096,3+vocab_size+2)
-        self.mouse=nn.Linear(4096,4)
+        self.keyboard_initial=nn.Linear(4096,1024)
+        self.mouse_initial=nn.Linear(4096,1024)
+        self.keyboard_cell=nn.GRUCell(3+vocab_size+2,1024)
+        self.mouse_cell=nn.GRUCell(4,1024)
+        self.keyboard=nn.Linear(1024,3+vocab_size+2)
+        self.mouse=nn.Linear(1024,4)
         self.vocab_size=vocab_size; self.horizon=horizon
         self.state_clip=1.0
         self.future_enabled=False
@@ -314,8 +316,8 @@ class Model(nn.Module):
                                     self.previous_mouse(previous_mouse.flatten(1)),
                                     held,dimensions,control_available,state,
                                     *[layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)]],dim=-1))
-        kh=fused
-        mh=fused
+        kh=self.keyboard_initial(fused)
+        mh=self.mouse_initial(fused)
         kp=torch.zeros(fused.size(0),3+self.vocab_size+2,device=fused.device)
         mp=torch.zeros(fused.size(0),4,device=fused.device)
         keyboard_steps=[]
