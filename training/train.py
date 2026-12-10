@@ -195,7 +195,7 @@ class Sessions(Dataset):
             # PIL resize operates on the decoded uint8 buffer, then convert
             # directly into a torch tensor.
             small=Image.frombytes("RGB",(pixels.shape[2],pixels.shape[1]),
-                                  pixels.permute(1,2,0).contiguous().numpy().tobytes()).resize(
+                                  bytes(pixels.permute(1,2,0).contiguous().flatten().tolist())).resize(
                                       (32,32),Image.Resampling.BILINEAR)
             images.append(torch.tensor(bytearray(small.tobytes()),dtype=torch.uint8)
                           .reshape(32,32,3).permute(2,0,1).float().div_(255.))
@@ -216,22 +216,22 @@ class Sessions(Dataset):
         for i,e in enumerate(history):
             history_vector[i] = [self.vocab.get(("k" if e["type"].startswith("key") else "b")+str(int(num(e,"keycode" if e["type"].startswith("key") else "button"))),1)/max(1,len(self.vocab)),
                                  float(e["type"].endswith("down")), max(-1.,(num(e,"t")-t)/10),1.]
-        mouse_history=np.zeros((20,4),dtype=np.float32)
+        mouse_history=torch.zeros((20,4),dtype=torch.float32)
         for j,e in enumerate(mouse[max(0,mi-20):mi]):
             prefix="normalized_raw" if self.mouse_mode=="raw" else "normalized"
             mouse_history[j]=[num(e,prefix+"_dx"),num(e,prefix+"_dy"),max(-1.,(num(e,"t")-t)/10),1.]
-        held = np.zeros(len(self.vocab),dtype=np.float32)
+        held = torch.zeros(len(self.vocab),dtype=torch.float32)
         for code in ((current.get("held_keys") or "") if self.has_controls[index] else "").replace("|",";").split(";"):
             if code: held[self.vocab.get("k"+code,1)] = 1.
         for code in ((current.get("held_mouse_buttons") or "") if self.has_controls[index] else "").replace("|",";").split(";"):
             if code: held[self.vocab.get("b"+code,1)] = 1.
         future_keys = keyboard[ki:ki+self.horizon]
         future_mouse = mouse[mi:mi+self.horizon]
-        kt = np.zeros(self.horizon,dtype=torch.int64)
-        kup = np.zeros(self.horizon,dtype=np.float32)
-        kid = np.zeros(self.horizon,dtype=np.int64)
-        kd = np.zeros(self.horizon,dtype=np.float32)
-        kmask = np.zeros(self.horizon,dtype=np.float32)
+        kt = torch.zeros(self.horizon,dtype=torch.int64)
+        kup = torch.zeros(self.horizon,dtype=torch.float32)
+        kid = torch.zeros(self.horizon,dtype=torch.int64)
+        kd = torch.zeros(self.horizon,dtype=torch.float32)
+        kmask = torch.zeros(self.horizon,dtype=torch.float32)
         previous_time=t
         for j,e in enumerate(future_keys):
             typ=e["type"]; kt[j]=1 if typ.startswith("key") else 2
@@ -239,8 +239,8 @@ class Sessions(Dataset):
             kid[j]=self.vocab.get(("k" if typ.startswith("key") else "b")+str(int(num(e,"keycode" if typ.startswith("key") else "button"))),1)
             kd[j]=min(10.,max(0.,num(e,"t")-previous_time)); previous_time=num(e,"t")
             kmask[j]=1
-        mt=np.zeros((self.horizon,3),dtype=np.float32)
-        mmask=np.zeros(self.horizon,dtype=np.float32)
+        mt=torch.zeros((self.horizon,3),dtype=torch.float32)
+        mmask=torch.zeros(self.horizon,dtype=torch.float32)
         previous_time=t
         for j,e in enumerate(future_mouse):
             prefix="normalized_raw" if self.mouse_mode=="raw" else "normalized"
@@ -477,7 +477,7 @@ def main():
         p.error("Video FPS and aspect ratio dimensions must be positive")
     if args.video_streams < 0 or args.video_streams >= args.batch or args.tbptt_frames < 1:
         p.error("--video-streams must be between 0 and batch-1; --tbptt-frames must be positive")
-    if not math.isfinite(args.training_cache_gib) or args.training_cache_gib<0 or args.training_cache_gib+args.validation_cache_gib>20:
+    if not math.isfinite(args.training_cache_gib) or not math.isfinite(args.validation_cache_gib) or args.training_cache_gib<0 or args.training_cache_gib+args.validation_cache_gib>20:
         p.error("Combined training and validation image caches must be between 0 and 20 GiB")
     if not math.isfinite(args.validation_cache_gib) or args.validation_cache_gib<0:
         p.error("--validation-cache-gib must be a nonnegative finite number")
