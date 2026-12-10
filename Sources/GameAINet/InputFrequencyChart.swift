@@ -37,6 +37,9 @@ private enum InputFrequencyReader {
                 let cells = line.split(separator: ",", omittingEmptySubsequences: false)
                 guard cells.count > max(typeIndex, keyIndex, buttonIndex) else { continue }
                 let type = String(cells[typeIndex])
+                // Older recordings include repeated key-down events while a key is held.
+                if type == "key_down", let repeatIndex = header.firstIndex(of: "autorepeat"),
+                   cells.count > repeatIndex, (Double(cells[repeatIndex]) ?? 0) != 0 { continue }
                 let label: String
                 let down: Bool
                 if type == "key_down" || type == "key_up" {
@@ -111,7 +114,7 @@ struct InputFrequencyChart: View {
                 Text("No recorded keyboard or mouse-button events found.")
                     .foregroundStyle(.secondary)
             } else {
-                Text("\(sessions) recording(s) · Keyboard/button bars count transitions; movement and scrolling bars count recorded events, not time held.")
+                Text("\(sessions) recording(s) · Keyboard/button bars exclude OS key autorepeat; movement and scrolling bars count recorded events, not time held.")
                     .font(.caption).foregroundStyle(.secondary)
                 ScrollView(.horizontal) {
                     Chart(counts) { item in
