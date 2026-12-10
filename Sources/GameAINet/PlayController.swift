@@ -51,7 +51,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var focusState = "Not running"
     @Published var lastExecuted = "None"
     @Published var predictionAge = "Never"
+    @Published var stuckStatus = "Waiting for predictions"
+    @Published var recoveryActions = 0
     private var lastPredictionTime = 0.0
+    private var previousPredictionSignature: String?
+    private var unchangedSince = 0.0
+    private var lastRecoveryTime = 0.0
     private var lastRequestTime = 0.0
     private var mouseSampleID = 0
     private var monitorTask: Task<Void, Never>?
@@ -139,6 +144,11 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             pending = Data()
             waitingForPrediction = false
             predictions = 0
+            previousPredictionSignature = nil
+            unchangedSince = 0
+            lastRecoveryTime = 0
+            recoveryActions = 0
+            stuckStatus = "Waiting for predictions"
             capturedFrames = 0
             executedActions = 0
             suppressedActions = 0
@@ -189,6 +199,8 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         monitorTask = nil
         releaseAll()
         plannedActions = []
+        previousPredictionSignature = nil
+        stuckStatus = "Stopped"
         inferenceState = "Stopped"
         focusState = "Not running"
         waitingForPrediction = false
@@ -269,6 +281,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 lastPredictionTime = ProcessInfo.processInfo.systemUptime
                 predictionAge = "Just now"
                 plannedActions = actions
+                let signature = predictionSignature(actions)
+                if signature != previousPredictionSignature {
+                    previousPredictionSignature = signature
+                    unchangedSince = lastPredictionTime
+                    stuckStatus = "Predictions changing"
+                }
                 if let probability = response.mouse_probability, let delay = response.mouse_raw_delay {
                     mousePredictionStatus = String(format: "First movement probability %.1f%% · raw delay %.2f s · decoded movements %d", probability * 100, delay, response.mouse_count ?? 0)
                 }
@@ -294,6 +312,18 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 inferenceState = "Model error"
             }
         }
+    }
+
+    // Ignore predicted delays and insignificant numeric jitter when detecting repeated actions.
+    private func predictionSignature(_ actions: [PlayAction]) -> String {
+        actions.prefix(5).map { action in
+            if action.kind == "move" {
+                let x = Int(((action.dx ?? 0) * 100).rounded())
+                let y = Int(((action.dy ?? 0) * 100).rounded())
+                return "move:\\(x):\\(y)"
+            }
+            return "\\(action.kind):\\(action.code ?? -1):\\(action.down == true)"
+        }.joined(separator: "|")
     }
 
     private func execute(_ action: PlayAction) {
@@ -369,6 +399,23 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         focusState = focused ? "Game focused" : "Game not focused — input blocked"
         if lastPredictionTime > 0 {
             predictionAge = String(format: "%.1f s ago", now-lastPredictionTime)
+        }
+        if predictions > 0 && unchangedSince > 0 {
+            let duration = now-unchangedSince
+            stuckStatus = String(format: "Same predictions for %.1f s · %d recovery movements", duration, recoveryActions)
+            // Do not inject when the game is unfocused or inference has stopped.
+            // Limit recovery to one small cursor movement every two seconds.
+            if duration >= 2.0 && now-lastRecoveryTime >= 2.0 &&
+                now-lastPredictionTime < 1.0 && process?.isRunning == true && focused {
+                lastRecoveryTime = now
+                let direction = Bool.random() ? 1.0 : -1.0
+                let horizontal = Bool.random()
+                let action = PlayAction(kind: "move", code: nil, down: nil, delay: 0,
+                    dx: horizontal ? direction * 0.003 : 0,
+                    dy: horizontal ? 0 : direction * 0.003)
+                execute(action)
+                recoveryActions += 1
+            }
         }
         if waitingForPrediction {
             let age = now-lastRequestTime
