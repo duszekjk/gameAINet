@@ -9,7 +9,7 @@ struct RecorderView: View {
         .appendingPathComponent("GameAINet", isDirectory: true)
 
 
-    @State private var selectedProjectID = ""
+    private var selectedProjectID: String { projects.selectedProjectID }
     @State private var restoringProject = false
     @State private var hotkey: GlobalHotkey?
     @State private var hotkeyError: String?
@@ -32,7 +32,7 @@ struct RecorderView: View {
                 }
             } else {
             Section("Recent projects") {
-                Picker("Project", selection: $selectedProjectID) {
+                Picker("Project", selection: $projects.selectedProjectID) {
                     Text("New / current selection").tag("")
                     ForEach(projects.projects) { project in
                         Text(project.name).tag(project.id)
@@ -217,6 +217,7 @@ struct RecorderView: View {
             }
         }
         .onAppear {
+            restoreActiveProject()
             guard hotkey == nil else { return }
             let handler = GlobalHotkey { [recorder] in
                 Task { @MainActor in
@@ -263,15 +264,32 @@ struct RecorderView: View {
                   let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) else { return }
             let id = projectID(for: target)
             if let project = projects.project(id: id) {
-                selectedProjectID = id
+                projects.selectedProjectID = id
                 recorder.configuration = project.configuration
                 destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
             } else {
-                selectedProjectID = ""
+                projects.selectedProjectID = ""
             }
         }
         .onChange(of: recorder.configuration.area) { _ in
             Task { await recorder.refreshTargets() }
+        }
+    }
+
+    private func restoreActiveProject() {
+        guard !selectedProjectID.isEmpty, let project = projects.project(id: selectedProjectID),
+              !recorder.isRecording else { return }
+        restoringProject = true
+        recorder.configuration = project.configuration
+        destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
+        Task {
+            await recorder.refreshTargets()
+            if recorder.configuration.area == .window {
+                recorder.selectedTargetID = recorder.availableTargets.first(where: {
+                    projectID(for: $0) == selectedProjectID
+                })?.id ?? ""
+            }
+            restoringProject = false
         }
     }
 
