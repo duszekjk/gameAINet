@@ -39,7 +39,7 @@ final class TrainingController: ObservableObject {
     @Published var saturationAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.saturationAugmentation") as? Double ?? 0.2
     @Published var sharpnessAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.sharpnessAugmentation") as? Double ?? 0.25
     @Published var hueAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.hueAugmentation") as? Double ?? 0.02
-    @Published var validationCacheGiB = UserDefaults.standard.object(forKey: "GameAINet.training.validationCacheGiB") as? Double ?? 16
+    @Published var validationCacheGiB = UserDefaults.standard.object(forKey: "GameAINet.training.validationCacheGiB") as? Double ?? 4
     @Published var resumeTraining = false
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
     @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
@@ -160,7 +160,8 @@ final class TrainingController: ObservableObject {
                              "--epochs", String(epochs), "--batch", String(batchSize),
                              "--lr", String(learningRate), "--sequence", String(sequenceLength),
                              "--loss", lossMode, "--state-clip", String(stateClip),
-                             "--validation-cache-gib", String(validationCacheGiB),
+                             "--training-cache-gib", String(max(0, 20 - min(20, validationCacheGiB))),
+                             "--validation-cache-gib", String(min(20, validationCacheGiB)),
                               "--prefetch-steps", String(prefetchSteps),
                              "--profile-steps", String(profileSteps),
                              "--video-streams", String(videoStreams),
