@@ -143,9 +143,17 @@ struct TrainingView: View {
                     }
                     Text("Backpropagates through consecutive recurrent states, then detaches at each window boundary. Longer windows use more memory.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Slider(value: $trainer.validationCacheGiB, in: 0...40, step: 4) {\n                        Text("Validation RAM: \(Int(trainer.validationCacheGiB)) GiB")\n                    }
-                    Text("Training RAM: \(Int(max(0, 40 - trainer.validationCacheGiB))) GiB (40 GiB total image cache budget)")
-                    Text("Decoded images stay in RAM across epochs. Training uses an LRU cache; validation images remain cached. The combined budget is 40 GiB (default 36 GiB training + 4 GiB validation).")
+                    Slider(value: $trainer.totalCacheGiB, in: 0...TrainingController.maximumCacheGiB, step: 4) {
+                        Text("Total image RAM cache: \(Int(trainer.totalCacheGiB)) GiB")
+                    }
+                    Slider(value: $trainer.validationCacheGiB, in: 0...trainer.totalCacheGiB, step: 4) {
+                        Text("Validation RAM: \(Int(trainer.validationCacheGiB)) GiB")
+                    }
+                    .onChange(of: trainer.totalCacheGiB) { total in
+                        if trainer.validationCacheGiB > total { trainer.validationCacheGiB = total }
+                    }
+                    Text("Training RAM: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB")
+                    Text("Maximum \(Int(TrainingController.maximumCacheGiB)) GiB (80% of installed RAM, rounded down to a multiple of 4 GiB). Default total: 40 GiB. Cache allocations do not include model or temporary tensor memory.")
                         .font(.caption).foregroundStyle(.secondary)
                     Stepper("Prefetch steps: \(trainer.prefetchSteps)", value: $trainer.prefetchSteps, in: 0...32)
                     Text("Prepares upcoming batched training steps in background CPU memory. Zero disables prefetching.")
