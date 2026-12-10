@@ -490,7 +490,7 @@ def main():
     for index,features in frame_features.items():
         # Square-root inverse frequency, capped to prevent rare events dominating.
         bonuses=[min(4.0, math.sqrt(training_frames/max(1,activity[name]))) for name in features]
-        frame_weights[index]=1.0+(max(bonuses) if bonuses else 0.0)
+        frame_weights[index]=min(5.0,1.0+sum(bonuses)/math.sqrt(max(1,len(bonuses))))
     emit(kind="info",message="Action-aware training weights: idle=1.0, active=2.0–5.0; "+", ".join(
         f"{name}: {count}/{training_frames} frames" for name,count in activity.most_common()))
     if args.batch < len(partitions):
