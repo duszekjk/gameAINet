@@ -143,7 +143,7 @@ struct TrainingView: View {
                     }
                     Text("Backpropagates through consecutive recurrent states, then detaches at each window boundary. Longer windows use more memory.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Stepper("Validation RAM: \(Int(trainer.validationCacheGiB)) GiB", value: $trainer.validationCacheGiB, in: 0...40, step: 4)
+                    Slider(value: $trainer.validationCacheGiB, in: 0...40, step: 4) {\n                        Text("Validation RAM: \(Int(trainer.validationCacheGiB)) GiB")\n                    }
                     Text("Training RAM: \(Int(max(0, 40 - trainer.validationCacheGiB))) GiB (40 GiB total image cache budget)")
                     Text("Decoded images stay in RAM across epochs. Training uses an LRU cache; validation images remain cached. The combined budget is 40 GiB (default 36 GiB training + 4 GiB validation).")
                         .font(.caption).foregroundStyle(.secondary)
