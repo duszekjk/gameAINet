@@ -391,6 +391,11 @@ def main():
     p.add_argument("--loss",choices=["mse","composite"],default="mse")
     p.add_argument("--state-clip",type=float,default=1.0)
     p.add_argument("--future-frames",action="store_true")
+    p.add_argument("--color-augmentation",action="store_true",
+                   help="Apply consistent brightness, contrast and saturation jitter to every frame in each training stream")
+    p.add_argument("--brightness",type=float,default=0.2)
+    p.add_argument("--contrast",type=float,default=0.2)
+    p.add_argument("--saturation",type=float,default=0.2)
     p.add_argument("--prefetch-steps",type=int,default=4)
     p.add_argument("--profile-steps",type=int,default=8)
     p.add_argument("--video-fps",type=float,default=5.0)
@@ -407,6 +412,8 @@ def main():
         p.error("--prefetch-steps and --profile-steps must be nonnegative")
     if not math.isfinite(args.state_clip) or args.state_clip<=0:
         p.error("--state-clip must be a positive finite number")
+    if any(not math.isfinite(value) or value<0 or value>1 for value in (args.brightness,args.contrast,args.saturation)):
+        p.error("Color augmentation strengths must be finite values between 0 and 1")
     dataset_path=Path(args.dataset)
     # Import MP4 files once before training. Cached extracted frames are reused
     # in subsequent epochs and runs, with no decoding in the training hot path.
@@ -554,7 +561,9 @@ def main():
         "validation_fraction":0.1,"session_count":len(partitions),
         "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":[10,20,40],"delayed_memory_features":1024,
         "validation_inherits_training_state":True,"parallel_session_batching":True,
-        "prefetch_steps":args.prefetch_steps,"profile_steps":args.profile_steps
+        "prefetch_steps":args.prefetch_steps,"profile_steps":args.profile_steps,
+        "color_augmentation":args.color_augmentation,
+        "brightness":args.brightness,"contrast":args.contrast,"saturation":args.saturation
     },indent=2))
     emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation})")
     metrics_path=out/"metrics.csv"
@@ -582,6 +591,23 @@ def main():
         if device.type=="mps": torch.mps.synchronize()
         elif device.type=="cuda": torch.cuda.synchronize()
 
+    def apply_color_jitter(images, factors):
+        """Identical color transform for every image/resolution in a stream.
+
+        images: [B,3,H,W] or [B,20,3,H,W]; factors: [B,3].
+        The per-image contrast mean follows torchvision's contrast convention.
+        """
+        shape=[images.size(0)]+[1]*(images.ndim-1)
+        brightness=factors[:,0].view(shape)
+        contrast=factors[:,1].view(shape)
+        saturation=factors[:,2].view(shape)
+        gray=(images.select(-3,0)*0.2989+images.select(-3,1)*0.587+
+              images.select(-3,2)*0.114).unsqueeze(-3)
+        result=gray+(images-gray)*saturation
+        mean=gray.mean(dim=(-3,-2,-1),keepdim=True)
+        result=mean+(result-mean)*contrast
+        return (result*brightness).clamp(0,1)
+
     def run_phase(phase, initial_states=None):
         nonlocal skipped
         training=phase=="train"
@@ -598,6 +624,17 @@ def main():
         # Each stream keeps its own state for the entire session partition.
         # Recurrent gradients cross frames within each truncated window.
         streams=[part[0 if training else 1] for part in partitions]
+        # Draw once per session stream per epoch, not once per frame. Thus
+        # cached historical CNN features and the current frame see identical
+        # augmentation even when a frame is revisited later.
+        augmentation={}
+        if training and args.color_augmentation:
+            for stream_id in range(len(streams)):
+                augmentation[stream_id]=torch.tensor([
+                    random.uniform(1-args.brightness,1+args.brightness),
+                    random.uniform(1-args.contrast,1+args.contrast),
+                    random.uniform(1-args.saturation,1+args.saturation)
+                ],device=device,dtype=torch.float32)
         max_streams=max(1,min(args.batch,len(streams)))
         emit(kind="info",message=f"{phase}: parallel recurrent streams={max_streams} (batch size={args.batch}, sessions={len(streams)})")
         for offset in range(0,len(streams),max_streams):
@@ -646,6 +683,16 @@ def main():
                             tick=time.perf_counter()
                         if not usable: continue
                         batch=[torch.stack([row[j] for row in rows]).to(device) for j in range(len(rows[0]))]
+                        if augmentation:
+                            factors=torch.stack([augmentation[offset+slot] for slot,_ in usable])
+                            for image_index in (0,1,2,3,4):
+                                batch[image_index]=apply_color_jitter(batch[image_index],factors)
+                            # Missing long-term frames remain black (no additive
+                            # brightness offset). The same transform is used for
+                            # future-frame supervision when enabled.
+                            if args.future_frames:
+                                targets=[apply_color_jitter(target.unsqueeze(0).to(device),factors[j:j+1]).squeeze(0)
+                                         if target is not None else None for j,target in enumerate(targets)]
                         if profiling:
                             synchronize()
                             profile["transfer"]+=time.perf_counter()-tick
