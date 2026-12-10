@@ -64,6 +64,8 @@ struct PlayView: View {
                 LabeledContent("Game focus", value: player.focusState)
                 LabeledContent("Actions sent", value: String(player.executedActions))
                 LabeledContent("Blocked by focus", value: String(player.suppressedActions))
+                LabeledContent("Pending actions cancelled", value: String(player.cancelledActions))
+                LabeledContent("Already held/released", value: String(player.duplicateActions))
                 LabeledContent("Last action sent", value: player.lastExecuted)
                 HStack {
                     Text("Keys held")
