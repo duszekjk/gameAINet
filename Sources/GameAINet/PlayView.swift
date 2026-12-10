@@ -119,12 +119,12 @@ struct PlayView: View {
                         Button("Start AI control") { Task { await player.start() } }
                             .buttonStyle(.borderedProminent)
                     }
-                    Text("Emergency stop: ⌃⌥⇧ F12")
+                    Text("Emergency stop: F12 (Fn + F12 if needed)")
                         .font(.callout)
                         .fontWeight(.semibold)
                     Spacer()
                 }
-                Text("Control + Option + Shift + F12 stops AI control and releases its held keys/buttons. It does not close the game. New predictions replace pending actions.")
+                Text("F12 stops AI control and releases its held keys/buttons. It does not close the game. New predictions replace pending actions.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }
@@ -136,7 +136,7 @@ struct PlayView: View {
             Task { await player.refresh() }
             if hotkey == nil {
                 let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F12),
-                                           modifiers: UInt32(controlKey | optionKey | shiftKey),
+                                           modifiers: 0,
                                            identifier: 2) {
                     Task { @MainActor in await player.stop() }
                 }
