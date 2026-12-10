@@ -382,6 +382,7 @@ def emit(**values):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--dataset",required=True);p.add_argument("--output",required=True)
+    p.add_argument("--resume",action="store_true",help="Continue from output/latest.pt; --epochs specifies additional epochs")
     p.add_argument("--epochs",type=int,default=20);p.add_argument("--batch",type=int,default=2)
     p.add_argument("--lr",type=float,default=0.0001)
     p.add_argument("--sequence",type=int,default=8)
@@ -522,6 +523,31 @@ def main():
         model.future_refine.requires_grad_(False)
     optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr)
     out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
+    start_epoch=0
+    best=float("inf")
+    if args.resume:
+        checkpoint_path=out/"latest.pt"
+        if not checkpoint_path.is_file():
+            raise FileNotFoundError(f"Cannot resume: {checkpoint_path} does not exist")
+        checkpoint=torch.load(checkpoint_path,map_location=device,weights_only=False)
+        for key,expected in (("vocab",vocab),("backbone",args.backbone),
+                             ("mouse_mode",mode),("future_frames",args.future_frames),
+                             ("loss",args.loss)):
+            if checkpoint.get(key)!=expected:
+                raise ValueError(f"Cannot resume: checkpoint {key}={checkpoint.get(key)!r}, current={expected!r}")
+        model.load_state_dict(checkpoint["model"],strict=True)
+        optimizer.load_state_dict(checkpoint["optimizer"])
+        start_epoch=int(checkpoint["epoch"])
+        if start_epoch<1:
+            raise ValueError("Cannot resume: invalid checkpoint epoch")
+        if (out/"metrics.csv").exists():
+            with (out/"metrics.csv").open(newline="") as history:
+                for record in csv.DictReader(history):
+                    try:
+                        best=min(best,float(record["val_loss"]))
+                    except (ValueError,KeyError,TypeError):
+                        pass
+        emit(kind="info",message=f"Resuming after epoch {start_epoch}; training {args.epochs} additional epochs")
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
         "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
@@ -531,10 +557,10 @@ def main():
         "prefetch_steps":args.prefetch_steps,"profile_steps":args.profile_steps
     },indent=2))
     emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation})")
-    best=float("inf")
     metrics_path=out/"metrics.csv"
-    with metrics_path.open("w",newline="") as f:
-        csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss","future_loss","train_unweighted_mse","val_unweighted_mse"])
+    if not args.resume:
+        with metrics_path.open("w",newline="") as f:
+            csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss","future_loss","train_unweighted_mse","val_unweighted_mse"])
 
     active_epoch=0
     skipped=0
@@ -765,7 +791,7 @@ def main():
                 "p95_ms":float(np.percentile(durations,95)),
                 "min_ms":float(min(durations))}
 
-    for epoch in range(1,args.epochs+1):
+    for epoch in range(start_epoch+1,start_epoch+args.epochs+1):
         active_epoch=epoch
         ds.clear_image_cache()
         model.feature_cache.clear()
@@ -799,7 +825,7 @@ def main():
                 writer=csv.writer(f)
                 if f.tell()==0: writer.writerow(["epoch","median_ms","p95_ms","min_ms"])
                 writer.writerow([epoch,latency["median_ms"],latency["p95_ms"],latency["min_ms"]])
-        emit(kind="epoch",epoch=epoch,epochs=args.epochs,
+        emit(kind="epoch",epoch=epoch,epochs=start_epoch+args.epochs,
              train_loss=train_result[0],val_loss=val_result[0],
              keyboard_loss=val_result[1],mouse_loss=val_result[2],end_loss=val_result[3],future_loss=val_result[4],
              train_unweighted_mse=train_result[5],val_unweighted_mse=val_result[5])
