@@ -863,7 +863,7 @@ def main():
                             memories[slot].append(states[slot])
                             if len(memories[slot])>40: memories[slot].pop(0)
                             if args.future_frames and targets[j] is not None and index in preview_indices[phase]:
-                                previews.append((index,batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0)))
+                                previews.append((index,batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0).detach().cpu()))
                         if training:
                             # Accumulate the complete temporal graph and backpropagate
                             # once at the end of the truncated sequence.
@@ -1002,4 +1002,6 @@ def main():
 if __name__=="__main__":
     try: main()
     except Exception as e:
-        emit(kind="error",message=str(e));sys.exit(1)
+        import traceback
+        emit(kind="error",message=str(e),traceback=traceback.format_exc())
+        sys.exit(1)
