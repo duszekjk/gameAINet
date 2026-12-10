@@ -424,7 +424,7 @@ class Model(nn.Module):
         future=self.future_refine(self.future_head(fused).reshape(-1,3,64,64)).sigmoid() if self.future_enabled else None
         return torch.stack(keyboard_steps,dim=1),torch.stack(mouse_steps,dim=1),self.state(fused),future
 
-def loss_fn(k,m,batch,vocab_size):
+def loss_fn(k,m,batch,vocab_size,action_loss_scale=1.0):
     *_,kt,kid,kup,kd,kmask,mt,mmask=batch
     typ=k[:,:,:3]; identity=k[:,:,3:3+vocab_size]; delay=k[:,:,3+vocab_size]; down=k[:,:,4+vocab_size]
     # End-of-sequence is type 0; padded slots are supervised as END.
@@ -437,9 +437,9 @@ def loss_fn(k,m,batch,vocab_size):
     md=(nn.functional.smooth_l1_loss(mdelay,mt[:,:,0],reduction="none")*mmask).sum()/mmask.sum().clamp(min=1)
     md=md+(nn.functional.smooth_l1_loss(movement,mt[:,:,1:3],reduction="none").mean(-1)*mmask).sum()/mmask.sum().clamp(min=1)
     end=nn.functional.binary_cross_entropy_with_logits(m[:,:,3],mmask)
-    return ce+md+end,ce.detach(),md.detach(),end.detach()
+    return action_loss_scale*(ce+md)+end,(action_loss_scale*ce).detach(),(action_loss_scale*md).detach(),end.detach()
 
-def mse_loss(k,m,batch,vocab_size,frame_weights=None):
+def mse_loss(k,m,batch,vocab_size,frame_weights=None,action_loss_scale=1.0):
     """Masked one-hot regression with optional per-frame importance weighting."""
     *_,kt,kid,kup,kd,kmask,mt,mmask=batch
     weights = (torch.ones(k.size(0),device=k.device,dtype=k.dtype)
@@ -461,7 +461,7 @@ def mse_loss(k,m,batch,vocab_size,frame_weights=None):
     mouse_delta=((torch.tanh(m[:,:,1:3])-mt[:,:,1:3].clamp(-1,1)).square().mean(-1)*mouse_mask).sum()/mdenom
     mouse_loss=mouse_delay+mouse_delta
     end_loss=(((torch.sigmoid(m[:,:,3])-mmask).square().mean(dim=1))*weights).mean()
-    return keyboard_loss+mouse_loss+end_loss,keyboard_loss.detach(),mouse_loss.detach(),end_loss.detach()
+    return action_loss_scale*(keyboard_loss+mouse_loss)+end_loss,(action_loss_scale*keyboard_loss).detach(),(action_loss_scale*mouse_loss).detach(),end_loss.detach()
 
 def emit(**values):
     print(json.dumps(values,allow_nan=False),flush=True)
@@ -924,17 +924,12 @@ def main():
                                 controlled_batch=[part[controlled_indices] for part in batch[:15]]
                                 if args.loss=="mse":
                                     importance=torch.tensor([frame_weights.get(usable[j][1],1.0) if training else 1.0 for j in controlled_indices],device=device)
-                                    loss,kl,ml,el=mse_loss(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),importance)
+                                    loss,kl,ml,el=mse_loss(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),importance,action_loss_scale=args.action_loss_scale)
                                 else:
-                                    loss,kl,ml,el=loss_fn(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab))
+                                    loss,kl,ml,el=loss_fn(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),action_loss_scale=args.action_loss_scale)
                             else:
                                 loss=torch.zeros((),device=device)
                                 kl=ml=el=loss.detach()
-                            # Scale action objectives without changing output ranges or inference decoding.
-                            # For MSE, a 100x loss weight equals multiplying errors by 10 before squaring.
-                            loss=loss+(args.action_loss_scale-1.0)*(kl+ml)
-                            kl=kl*args.action_loss_scale
-                            ml=ml*args.action_loss_scale
                             # Comparable diagnostic: unweighted MSE on identical predictions/targets.
                             with torch.no_grad():
                                 raw_mse=(mse_loss(k[controlled_indices].detach(),m[controlled_indices].detach(),controlled_batch,len(vocab))[0]
