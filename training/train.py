@@ -586,8 +586,6 @@ def main():
     if args.resume and manifest_path.exists():
         missing=set(original)-{str(ds.items[g[0]][0].resolve()) for g in ds.session_ranges if g}
         if missing: raise ValueError(f"Original recordings missing: {sorted(missing)}")
-    if not manifest_path.exists() or not args.resume:
-        manifest_path.write_text(json.dumps({"version":1,"sessions":manifest_sessions},indent=2))
     if args.resume:
         emit(kind="info",message=f"Frozen validation: {len(manifest_sessions)} original recordings; {added_sessions} new recordings added to training only")
     ds.configure_training_cache(
@@ -692,6 +690,8 @@ def main():
                     except (ValueError,KeyError,TypeError):
                         pass
         emit(kind="info",message=f"Resuming after epoch {start_epoch}; training {args.epochs} additional epochs")
+    if not manifest_path.exists() or not args.resume:
+        manifest_path.write_text(json.dumps({"version":1,"sessions":manifest_sessions},indent=2))
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
         "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
