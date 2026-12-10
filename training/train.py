@@ -153,6 +153,10 @@ class Sessions(Dataset):
         for i,e in enumerate(history):
             history_vector[i] = [self.vocab.get(("k" if e["type"].startswith("key") else "b")+str(int(num(e,"keycode" if e["type"].startswith("key") else "button"))),1)/max(1,len(self.vocab)),
                                  float(e["type"].endswith("down")), max(-1.,(num(e,"t")-t)/10),1.]
+        mouse_history=np.zeros((20,4),dtype=np.float32)
+        for j,e in enumerate(mouse[max(0,mi-20):mi]):
+            prefix="normalized_raw" if self.mouse_mode=="raw" else "normalized"
+            mouse_history[j]=[num(e,prefix+"_dx"),num(e,prefix+"_dy"),max(-1.,(num(e,"t")-t)/10),1.]
         held = np.zeros(len(self.vocab),dtype=np.float32)
         for code in ((current.get("held_keys") or "") if self.has_controls[index] else "").replace("|",";").split(";"):
             if code: held[self.vocab.get("k"+code,1)] = 1.
@@ -182,7 +186,7 @@ class Sessions(Dataset):
         return (self.image_tensor(root / previous["file"],self.image_size),self.image_tensor(root / current["file"],self.image_size),*context,torch.from_numpy(history_vector.flatten()),
                 torch.from_numpy(held),torch.tensor([num(current_mouse,"normalized_x",0.5),num(current_mouse,"normalized_y",0.5)],dtype=torch.float32),
                 torch.from_numpy(kt),torch.from_numpy(kid),torch.from_numpy(kup),torch.from_numpy(kd),torch.from_numpy(kmask),
-                torch.from_numpy(mt),torch.from_numpy(mmask))
+                torch.from_numpy(mt),torch.from_numpy(mmask),torch.from_numpy(mouse_history.flatten()))
 
 class SequenceDataset(Dataset):
     """Contiguous within-session windows; never cross recording boundaries."""
@@ -216,10 +220,13 @@ class Model(nn.Module):
         self.frame_quarter=nn.Sequential(nn.Linear(dim,256),nn.ReLU())
         self.long_summary=nn.Sequential(nn.Linear(20*256,1024),nn.ReLU())
         self.history=nn.Sequential(nn.Linear(80,100),nn.ReLU())
+        self.mouse_history=nn.Sequential(nn.Linear(80,100),nn.ReLU())
+        self.previous_keyboard=nn.Sequential(nn.Linear(horizon*(3+vocab_size+2),256),nn.ReLU())
+        self.previous_mouse=nn.Sequential(nn.Linear(horizon*4,128),nn.ReLU())
         self.delayed_memory=nn.ModuleList([
             nn.Sequential(nn.Linear(8192,1024),nn.ReLU()) for _ in range(3)
         ])
-        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+100+vocab_size+2+1+8192+3*1024,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
+        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+100+100+256+128+vocab_size+2+1+8192+3*1024,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
         self.state=nn.Linear(1024,8192)
         self.future_head=nn.Sequential(nn.Linear(1024,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
         self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
@@ -234,7 +241,7 @@ class Model(nn.Module):
         self.feature_cache_limit = 512
         self.feature_cache_hits = 0
         self.feature_cache_misses = 0
-    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None):
+    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None):
         state=state.clamp(-self.state_clip,self.state_clip)
         # Current frames train the shared encoder exactly once per step.
         # All historical encodings are detached and cached per session/path/size.
@@ -298,7 +305,14 @@ class Model(nn.Module):
         long_summary=self.long_summary(long_projected.flatten(1))
         if control_available is None:
             control_available=torch.ones(current.size(0),1,device=current.device)
-        fused=self.fusion(torch.cat([a,b,c,d,long_summary,self.history(history),held,dimensions,control_available,state,
+        if mouse_history is None: mouse_history=history.new_zeros(history.size(0),80)
+        if previous_keyboard is None: previous_keyboard=history.new_zeros(history.size(0),self.horizon*(3+self.vocab_size+2))
+        if previous_mouse is None: previous_mouse=history.new_zeros(history.size(0),self.horizon*4)
+        fused=self.fusion(torch.cat([a,b,c,d,long_summary,self.history(history),
+                                    self.mouse_history(mouse_history),
+                                    self.previous_keyboard(previous_keyboard.flatten(1)),
+                                    self.previous_mouse(previous_mouse.flatten(1)),
+                                    held,dimensions,control_available,state,
                                     *[layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)]],dim=-1))
         kh=fused
         mh=fused
@@ -563,6 +577,10 @@ def main():
             positions=[0]*len(group)
             states=[(initial_states[offset+slot][0].detach().clone() if initial_states is not None and offset+slot in initial_states else torch.zeros(1,8192,device=device)) for slot in range(len(group))]
             memories=[([x.detach().clone() for x in initial_states[offset+slot][1]] if initial_states is not None and offset+slot in initial_states else []) for slot in range(len(group))]
+            previous_predictions=[(initial_states[offset+slot][2].detach().clone(),initial_states[offset+slot][3].detach().clone())
+                if initial_states is not None and offset+slot in initial_states and len(initial_states[offset+slot])>=4
+                else (torch.zeros(1,model.horizon,3+len(vocab)+2,device=device),
+                      torch.zeros(1,model.horizon,4,device=device)) for slot in range(len(group))]
             schedule=[[(slot,indices[step]) for slot,indices in enumerate(group) if step<len(indices)]
                       for step in range(max(len(indices) for indices in group))]
             with ThreadPoolExecutor(max_workers=1,thread_name_prefix="gameainet-prefetch") as executor:
@@ -624,10 +642,14 @@ def main():
                                     keys[j].append((offset+slot,str(path)))
                                 keys[4].append([(offset+slot,str(path)) if path is not None else None for path in long_paths])
                             availability=torch.tensor([[float(ds.has_controls[index])] for _,index in usable],device=device)
-                            k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys,control_available=availability)
+                            prior_k=torch.cat([previous_predictions[slot][0] for slot,_ in usable],dim=0)
+                            prior_m=torch.cat([previous_predictions[slot][1] for slot,_ in usable],dim=0)
+                            k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys,
+                                control_available=availability,mouse_history=batch[15],
+                                previous_keyboard=prior_k,previous_mouse=prior_m)
                             controlled_indices=[j for j,(_,index) in enumerate(usable) if ds.has_controls[index]]
                             if controlled_indices:
-                                controlled_batch=[part[controlled_indices] for part in batch]
+                                controlled_batch=[part[controlled_indices] for part in batch[:15]]
                                 if args.loss=="mse":
                                     importance=torch.tensor([frame_weights.get(usable[j][1],1.0) if training else 1.0 for j in controlled_indices],device=device)
                                     loss,kl,ml,el=mse_loss(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),importance)
@@ -652,6 +674,7 @@ def main():
                             profile["forward_and_loss"]+=time.perf_counter()-tick
                         for j,(slot,index) in enumerate(usable):
                             states[slot]=next_states[j:j+1] if training and args.tbptt_frames>1 else next_states[j:j+1].detach()
+                            previous_predictions[slot]=(k[j:j+1].detach(),m[j:j+1].detach())
                             memories[slot].append(states[slot])
                             if len(memories[slot])>40: memories[slot].pop(0)
                             if args.future_frames and targets[j] is not None and index in preview_indices[phase]:
@@ -704,7 +727,8 @@ def main():
                         emit(kind="progress",epoch=active_epoch,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
                         last_report=total_frames
             for slot,state in enumerate(states):
-                final_states[offset+slot]=(state.detach().clone(),[x.detach().clone() for x in memories[slot]])
+                final_states[offset+slot]=(state.detach().clone(),[x.detach().clone() for x in memories[slot]],
+                    previous_predictions[slot][0].detach().clone(),previous_predictions[slot][1].detach().clone())
         if profile_batches:
             measured={key:round(value*1000,1) for key,value in profile.items()}
             emit(kind="info",message=f"{phase} profiler ({profile_batches} batched steps, synchronized): {measured} ms")
