@@ -75,7 +75,7 @@ struct PlayView: View {
                     Text("No predicted actions. This can mean an END prediction or no inference result yet.")
                         .foregroundStyle(.secondary)
                 } else {
-                    ForEach(Array(player.plannedActions.prefix(16).enumerated()), id: \.offset) { entry in
+                    ForEach(Array(player.plannedActions.prefix(5).enumerated()), id: \.offset) { entry in
                         HStack {
                             Text(String(format: "+%.2f s", entry.element.delay))
                                 .monospacedDigit()
@@ -83,8 +83,8 @@ struct PlayView: View {
                             Text(actionLabel(entry.element))
                         }.font(.caption)
                     }
-                    if player.plannedActions.count > 16 {
-                        Text("+\(player.plannedActions.count-16) additional planned actions")
+                    if player.plannedActions.count > 5 {
+                        Text("+\(player.plannedActions.count-5) additional planned actions")
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
@@ -110,16 +110,21 @@ struct PlayView: View {
             }
             Section("Control") {
                 Text(player.status)
-                Text("Predictions: \(player.predictions)")
-                if player.running {
-                    Button("Stop and release all inputs") { Task { await player.stop() } }
-                        .buttonStyle(.borderedProminent)
-                        .tint(.red)
-                } else {
-                    Button("Start AI control") { Task { await player.start() } }
-                        .buttonStyle(.borderedProminent)
+                HStack(spacing: 12) {
+                    if player.running {
+                        Button("Stop AI control") { Task { await player.stop() } }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.red)
+                    } else {
+                        Button("Start AI control") { Task { await player.start() } }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    Text("Emergency stop: ⌃⌥⇧ F12")
+                        .font(.callout)
+                        .fontWeight(.semibold)
+                    Spacer()
                 }
-                Text("Emergency stop: Control + Option + Command + Escape. Each new prediction cancels all remaining scheduled actions. Keys and buttons already held remain pressed until released or playback stops.")
+                Text("Control + Option + Shift + F12 stops AI control and releases its held keys/buttons. It does not close the game. New predictions replace pending actions.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }
@@ -130,8 +135,8 @@ struct PlayView: View {
             if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
             Task { await player.refresh() }
             if hotkey == nil {
-                let shortcut = GlobalHotkey(keyCode: UInt32(kVK_Escape),
-                                           modifiers: UInt32(controlKey | optionKey | cmdKey),
+                let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F12),
+                                           modifiers: UInt32(controlKey | optionKey | shiftKey),
                                            identifier: 2) {
                     Task { @MainActor in await player.stop() }
                 }
