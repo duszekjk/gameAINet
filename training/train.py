@@ -519,22 +519,72 @@ def main():
     if (Path(args.dataset)/"frames.csv").exists(): roots=[Path(args.dataset)]
     sessions=[(r,read_csv(r/"events.csv") if (r/"events.csv").exists() else [],read_csv(r/"frames.csv")) for r in roots]
     if not sessions: raise ValueError("No sessions with frames.csv found")
+    out=Path(args.output); out.mkdir(parents=True,exist_ok=True)
+    checkpoint=None
+    if args.resume:
+        checkpoint_path=out/"latest.pt"
+        if not checkpoint_path.is_file():
+            raise FileNotFoundError(f"Cannot resume: {checkpoint_path} does not exist")
+        checkpoint=torch.load(checkpoint_path,map_location="cpu",weights_only=False)
     recommendation=mouse_diagnostic([e for _,events,_ in sessions for e in events])
-    mode=("raw" if recommendation.startswith("raw") else "cursor") if args.mouse=="auto" else args.mouse
-    vocab=vocab_for(sessions); ds=Sessions(sessions,vocab,mode)
+    detected_mode=("raw" if recommendation.startswith("raw") else "cursor") if args.mouse=="auto" else args.mouse
+    # Freeze output dimensions and mouse interpretation on resume. Unknown actions
+    # map to UNK, preserving the existing model and AdamW optimizer shapes.
+    vocab=checkpoint["vocab"] if checkpoint is not None else vocab_for(sessions)
+    mode=checkpoint["mouse_mode"] if checkpoint is not None and args.mouse=="auto" else detected_mode
+    if checkpoint is not None:
+        new_actions=sorted(set(vocab_for(sessions))-set(vocab))
+        if new_actions:
+            emit(kind="info",message=f"Ignoring {len(new_actions)} new action classes (mapped to UNK): "+", ".join(new_actions))
+    ds=Sessions(sessions,vocab,mode)
     if len(ds)<2: raise ValueError("Need at least 3 usable frames")
     random.seed(42); torch.manual_seed(42)
-    # One independent recurrent stream per session. A session is never shuffled.
-    # Split each session chronologically, reserving its last 10% for validation.
+    # Freeze original per-session validation boundaries in a durable manifest.
+    # Older checkpoints predate the manifest: reconstruct their 90/10 split
+    # from unchanged recordings, then persist it before continuing.
+    manifest_path=out/"validation_split.json"
+    if args.resume and manifest_path.exists():
+        manifest=json.loads(manifest_path.read_text())
+        if manifest.get("version")!=1:
+            raise ValueError("Unsupported validation split manifest version")
+        original=manifest["sessions"]
+    else:
+        original={}
     partitions=[]
     partition_controlled=[]
+    manifest_sessions=dict(original)
+    added_sessions=0
     for group in ds.session_ranges:
         if len(group)<4:
             continue
-        cut=max(2,min(len(group)-2,int(len(group)*.9)))
-        partitions.append((group[:cut],group[cut:]))
+        root=ds.items[group[0]][0]
+        identity=str(root.resolve())
+        if args.resume and identity not in original and manifest_path.exists():
+            train_indices,val_indices=group,[]
+            added_sessions+=1
+        else:
+            if identity in original:
+                saved=original[identity]
+                if len(group)!=saved["frames"] or ds.items[group[0]][2]["file"]!=saved["first_frame"] or ds.items[group[-1]][2]["file"]!=saved["last_frame"]:
+                    raise ValueError(f"Original recording changed: {identity}. Validation split must remain fixed.")
+                cut=saved["training_frames"]
+            else:
+                cut=max(2,min(len(group)-2,int(len(group)*.9)))
+                manifest_sessions[identity]={
+                    "frames":len(group),"training_frames":cut,
+                    "first_frame":ds.items[group[0]][2]["file"],
+                    "last_frame":ds.items[group[-1]][2]["file"]}
+            train_indices,val_indices=group[:cut],group[cut:]
+        partitions.append((train_indices,val_indices))
         partition_controlled.append(ds.has_controls[group[0]])
     if not partitions: raise ValueError("Need at least 5 usable frames per session")
+    if args.resume and manifest_path.exists():
+        missing=set(original)-{str(ds.items[g[0]][0].resolve()) for g in ds.session_ranges if g}
+        if missing: raise ValueError(f"Original recordings missing: {sorted(missing)}")
+    if not manifest_path.exists() or not args.resume:
+        manifest_path.write_text(json.dumps({"version":1,"sessions":manifest_sessions},indent=2))
+    if args.resume:
+        emit(kind="info",message=f"Frozen validation: {len(manifest_sessions)} original recordings; {added_sessions} new recordings added to training only")
     ds.configure_training_cache(
         (index for train_indices,_ in partitions for index in train_indices),
         args.training_cache_gib)
@@ -616,14 +666,9 @@ def main():
         model.future_head.requires_grad_(False)
         model.future_refine.requires_grad_(False)
     optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr)
-    out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
     start_epoch=0
     best=float("inf")
     if args.resume:
-        checkpoint_path=out/"latest.pt"
-        if not checkpoint_path.is_file():
-            raise FileNotFoundError(f"Cannot resume: {checkpoint_path} does not exist")
-        checkpoint=torch.load(checkpoint_path,map_location=device,weights_only=False)
         for key,expected in (("vocab",vocab),("backbone",args.backbone),
                              ("mouse_mode",mode),("future_frames",args.future_frames),
                              ("loss",args.loss)):
