@@ -936,7 +936,7 @@ def main():
                     memory=next_memory.detach()
         finally:
             model.train(was_training)
-        return {"median_ms":float(torch.tensor(durations).median()),
+        return {"median_ms":float(torch.quantile(torch.tensor(durations),0.5)),
                 "p95_ms":float(torch.quantile(torch.tensor(durations),0.95)),
                 "min_ms":float(min(durations))}
 
