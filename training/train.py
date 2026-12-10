@@ -824,6 +824,8 @@ def main():
                     accumulated=0
                     chunk_parts=[]
                     window_losses=[]
+                    diagnostic_samples=[]
+                    diagnostic_tensors=[]
                     for step in range(max(1,args.tbptt_frames if training else args.sequence)):
                         if cursor>=len(schedule): break
                         tick=time.perf_counter()
@@ -916,6 +918,8 @@ def main():
                             if args.future_frames and targets[j] is not None and index in preview_indices[phase]:
                                 previews.append((index,batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0).detach().cpu()))
                         if training:
+                            diagnostic_samples.extend((str(ds.items[index][0]), str(ds.items[index][2].get("file")), index) for _,index in usable)
+                            diagnostic_tensors.append((loss.detach(), k.detach(), m.detach(), next_states.detach()))
                             # Accumulate the complete temporal graph and backpropagate
                             # once at the end of the truncated sequence.
                             window_losses.append(loss * len(usable))
@@ -955,6 +959,15 @@ def main():
                                     invalid.append(name)
                                     if len(invalid)>=8: break
                             diagnostic=", ".join(invalid) if invalid else "no individually non-finite gradient (norm overflow)"
+                            samples=diagnostic_samples[:6]
+                            finite_status=[]
+                            for name,position in (("loss",0),("keyboard_output",1),("mouse_output",2),("recurrent_state",3)):
+                                finite_status.append(f"{name}={all(torch.isfinite(row[position]).all().item() for row in diagnostic_tensors)}")
+                            emit(kind="info",message=(
+                                f"Gradient failure context: epoch={active_epoch}, batch_frames={accumulated}, "
+                                f"samples={samples}, tensors=[{', '.join(finite_status)}], "
+                                f"lr={optimizer.param_groups[0]['lr']}, tbptt={args.tbptt_frames}"))
+
                             emit(kind="info",message=f"Skipping {phase} update at epoch {active_epoch}: non-finite gradient norm ({float(norm.detach().cpu())}); affected: {diagnostic}; consecutive={consecutive_nonfinite_updates}")
                             optimizer.zero_grad(set_to_none=True)
                             if consecutive_nonfinite_updates>=5:
