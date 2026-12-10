@@ -1,48 +1,131 @@
-# GameAINet — macOS interaction recorder
+# GameAINet
 
-A native **SwiftUI macOS app** to record game screenshots and independently timestamped keyboard/mouse events for future imitation-learning experiments. This is the first milestone: **capture only**; no model training or inference yet.
+**GameAINet** is an experimental macOS application for learning to play games from recorded human gameplay. It combines a native **SwiftUI** interface with **ScreenCaptureKit**, system input-event capture, and a **PyTorch** recurrent imitation-learning model. Its workflow is **Record → Train → Play**.
 
-## Build and launch
+This is a research prototype, not a general-purpose game-playing agent. Successful autonomous gameplay is not guaranteed; behavior depends heavily on recording quality, action distribution, model training and the game's input handling.
 
-Requires **macOS 13+** and Xcode with the macOS SDK.
+## Requirements and installation
+
+- macOS 13 or later; Xcode / Swift toolchain for the macOS SDK.
+- Python environment with PyTorch, torchvision, Pillow and NumPy; Apple Silicon uses the MPS backend when available.
+- Screen Recording and Input Monitoring permissions for recording; Accessibility permission for synthetic inputs during Play.
+- Optional: `ffmpeg` for importing gameplay MP4 videos (`brew install ffmpeg`).
 
 ```bash
 git clone https://github.com/duszekjk/gameAINet.git
 cd gameAINet
+bash training/setup.sh
 swift run GameAINet
 ```
 
-Alternatively open `Package.swift` in Xcode and run the `GameAINet` executable scheme. The repository's old Python scripts are historical experiments and are not part of this app.
+Open `Package.swift` in Xcode as an alternative to `swift run`. The setup script creates a repository-local `.venv`. The Training and Play tabs normally use `.venv/bin/python`. If permissions change, macOS may require restarting the app. Some games—especially exclusive-fullscreen or raw-HID-input games—may not accept synthetic input.
 
-In **System Settings → Privacy & Security**, grant the app **Screen & System Audio Recording** and **Input Monitoring**. Restart the executable if macOS asks. Some games block system-level input monitoring or capture; exclusive fullscreen games may behave differently from windowed/borderless mode.
+## Shared projects
 
-## Recorder features
+Recording, Training and Play use the **same selected project** across tabs. A project remembers recording configuration and dataset destination. The training output directory is associated with that project in local app preferences; it must be selected at least once, and should not be assumed to exist at a guessed path. A missing game window is not silently replaced by another window.
 
-- Capture an entire display, its center crop, or one selected window.
-- Output original, half, quarter, or custom resolution.
-- 1–20 FPS and JPEG/PNG output.
-- Every keyboard down/up and modifier transition, physical keycodes, mouse move/drag/down/up and scroll event, with timestamps independent from screenshots.
-- Mouse absolute, capture-relative, and normalized coordinates.
-- One session directory per recording; no network uploads.
+## 1. Record: collect demonstrations
 
-Recording is started/stopped from the SwiftUI window (Cmd-R to start, Cmd-. to stop while the window has focus). Hotkeys are **not global**, so use the window controls to stop; a global emergency hotkey is future work.
+Choose the game window (or display/crop), screenshot resolution, frame rate and JPEG/PNG encoding. Optional game audio capture records low-quality system audio, not microphone audio. Input monitoring records independently timestamped physical keyboard transitions, mouse-button transitions, mouse movement and optionally scrolling. Frame-rate settings do not limit the input-event timestamp frequency.
 
-## Session layout
+Each recording creates a session directory similar to:
 
 ```text
 session_.../
   metadata.json
-  frames.jsonl
-  events.jsonl
+  frames.csv
+  events.csv
   frames/
-    000000.jpg
-    000001.jpg
+    ...
 ```
 
-Time values `t` in both JSONL logs are seconds from the same monotonic session clock. Screenshot frame entries have a path and dimensions. Key events are discrete (including transient presses between screenshots). For later training, reconstruct key/button state by replaying the input-event stream and pairing it with the frame timeline.
+`frames.csv` describes captured screenshots and timing; `events.csv` describes input transitions and mouse movement. Metadata stores capture settings. The training dataset can be one session or a parent directory containing several sessions.
 
-## Known limitations and next validation
+The dataset input-distribution visualization in the app helps identify dominant and rare controls. **Time spent holding W is not the same as the number of W-down transitions**: the model predicts transitions, so this distinction matters when interpreting class imbalance.
 
-This initial code has **not yet been compiled or run on macOS hardware**. First validate permission prompts, output timestamps, frame dimensions, source/window selection, and input completeness on your Mac Studio. Window movement, switching displays during recording, secure text entry, key states already held at start, and dropped-frame reporting still require additional handling. Screenshot timing is recorded when the frame is processed rather than the sample's presentation timestamp; that should be refined during timing validation.
+## 2. Train: recurrent imitation learning
 
-The older Python scripts use PlaidML and dated Keras interfaces. They are intentionally untouched and not needed for capture.
+The Python trainer is `training/train.py`. It reads recorded frames and events and learns to predict up to **30 future keyboard/mouse-button events** and **30 future mouse movements**, including action timing. Its architecture includes:
+
+- A selectable visual encoder: MobileNetV3 Small, ResNet18 or EfficientNet-B0.
+- Multi-resolution visual context, input history, held-button/key state and a recurrent state with delayed memory taps.
+- Separate autoregressive keyboard/button and mouse prediction heads.
+- Optional future-frame prediction, which also allows training with video-only demonstrations.
+
+Training preserves chronological order **within each recording** and maintains independent recurrent state per session. The truncated-backpropagation (TBPTT) setting determines how many consecutive frames gradients traverse; it does not reset recurrent state after every window.
+
+The first 90% of each session is used for training and the last 10% for validation. Validation inherits the preceding recurrent context, so it is **not a fully independent generalization benchmark**.
+
+### Action-frequency weighting
+
+The default `mse` mode uses **frequency-weighted MSE**, rather than plain MSE as its optimization objective:
+
+1. Count keyboard down/up, mouse-button down/up and mouse-movement activity across **training frames only**.
+2. Estimate each action's frequency from the number of frames in which it appears.
+3. Give ordinary frames baseline weight **1×** and increase importance for frames with uncommon activity, using bounded inverse-square-root rarity.
+4. Combine importance when several actions occur in a frame, capped at **5×**.
+5. Normalize weights within a training batch before computing the loss.
+
+This changes **how strongly a frame affects learning**, not its position in the recurrent sequence. Idle and common-action frames still contribute. The weighting is calculated from observed event transitions, not key-held duration.
+
+The alternative `composite` (cross-entropy / BCE / Huber) objective remains available, but this frequency weighting currently applies to **MSE mode only**. The composite delay formulation differs from the current inference decoder; treat composite-trained checkpoints as experimental until decoding is aligned.
+
+### Training plots and outputs
+
+The Training tab displays:
+
+- **Weighted training objective:** train/validation curves for the optimization loss.
+- **Unweighted MSE:** a separate diagnostic plot calculated on the same outputs without frequency weights, for comparison.
+- Keyboard and mouse loss components, training progress, ETA, inference latency, optional future-frame previews, and process logs.
+
+The trainer writes `best.pt`, `latest.pt`, `config.json`, and `metrics.csv` to the chosen output directory. New training runs record unweighted-MSE columns; older runs cannot reconstruct them from previous metrics. More epochs can improve learning, but low loss alone does not establish reliable gameplay. Inspect prediction diversity and false positives as well.
+
+### Gameplay videos without recorded inputs
+
+Install `ffmpeg` and place MP4 files directly in the dataset directory for automatic frame extraction, or import manually:
+
+```bash
+python training/import_video.py /path/to/gameplay.mp4 /path/to/dataset/video_session_01 --fps 5
+```
+
+Enable **Predict four future RGB frames** for video-only sessions: they have no keyboard/mouse labels and therefore cannot directly supervise input prediction. The trainer can mix labeled recordings and video-only streams while keeping session memory separate.
+
+See [training/README.md](training/README.md) for additional setup and training details.
+
+## 3. Play: autonomous inference
+
+In the **Play** tab, choose the shared project, select `best.pt` or `latest.pt` (or browse for a checkpoint), select the **specific game window**, and start control. The app captures the selected window at approximately **5 FPS**, sends frames and input history to a persistent Python worker (`training/play.py`), and maintains recurrent inference state.
+
+Predicted keyboard/button transitions and mouse movements are scheduled with delays. **Each new prediction replaces pending actions**; already executed actions remain in effect. Repeated key-down commands for keys already held are ignored. Game focus is checked before sending an action; actions are blocked when another application is in front. Stop releases all AI-held keys and mouse buttons.
+
+**Shortcuts:** **F1** starts AI control; **F12** is the emergency stop. On some keyboards the Fn/Globe modifier is necessary, and macOS may reserve function keys.
+
+### Stuck-prediction recovery
+
+Play compares consecutive predictions, ignoring delay differences and small mouse-delta fluctuations. If effectively identical predictions persist for **2 seconds**, it may inject one **tiny random mouse movement** (about 0.3% of the window dimension). Further recovery movements are rate-limited to at most one every two seconds. Recovery runs only while predictions are fresh, the worker is running and the game is focused.
+
+This is a simple exploration heuristic, **not** a detector of whether the game world is actually stuck. Legitimately constant predictions can also trigger it. It does not randomly press game keys.
+
+### Live diagnostics
+
+The Play tab shows captured frames, prediction count and age, model state, game focus, planned actions, executed and focus-blocked actions, cancelled pending actions, redundant key/button commands, currently held inputs, mouse-prediction diagnostics, executed mouse movements, and stuck/recovery status.
+
+## Safety and limitations
+
+- Test on a disposable/offline game state before allowing automated control. The agent can press unintended controls.
+- System-wide synthetic input is not guaranteed to be recognized by every game; games using raw mouse input may behave differently.
+- The controller checks **frontmost application identity**, not a guarantee that every input reaches only the intended window.
+- Recovery is based on repeated **predictions**, not screen-motion analysis.
+- Class weighting reduces frequency bias but does not ensure calibration, diverse predictions or good decisions. The default objective remains MSE-based.
+- Training and inference require native macOS testing for the particular game, hardware and permissions. This README describes the current implementation; it does not claim successful end-to-end gameplay validation.
+
+## Repository layout
+
+| Path | Purpose |
+| --- | --- |
+| `Sources/GameAINet/` | SwiftUI application, recorder, project state, training and Play controllers |
+| `training/train.py` | Dataset construction, model, loss functions, recurrent training and metrics |
+| `training/play.py` | Persistent PyTorch inference worker and action decoding |
+| `training/import_video.py` | Gameplay MP4 import |
+| `training/setup.sh` | Local Python environment setup |
+| `training/README.md` | Additional training documentation |
