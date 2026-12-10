@@ -376,7 +376,13 @@ final class TrainingController: ObservableObject {
                     phase = newPhase
                     currentEpoch = newEpoch
                     phaseProgress = min(1,max(0,Double(frames)/Double(total)))
-                    let phaseRemaining = secondsPerFrame.map { $0 * Double(max(0,total-frames)) }
+                    // Progress already gives a measurable fraction of the current
+                    // phase. Estimate from elapsed time even when individual progress
+                    // updates are sparse or no epoch-completion event was received.
+                    let elapsedPhase = max(0, now.timeIntervalSince(phaseStart))
+                    let phaseRateEstimate: TimeInterval? = phaseProgress > 0 && elapsedPhase > 0
+                        ? elapsedPhase * (1 - phaseProgress) / phaseProgress : nil
+                    let phaseRemaining = secondsPerFrame.map { $0 * Double(max(0,total-frames)) } ?? phaseRateEstimate
                     let trainEstimate = trainDuration ?? observedTrainDuration
                     let validationEstimate = observedValidationDuration
                     if newPhase == "train" {
@@ -393,13 +399,19 @@ final class TrainingController: ObservableObject {
                         overallProgress = Double(max(0,newEpoch-1))/Double(max(1,targetEpoch))
                     }
                     let epochEstimate: TimeInterval? = completedEpochTimes.isEmpty
-                        ? (trainEstimate.flatMap { train in validationEstimate.map { train + $0 } })
+                        ? (trainEstimate.flatMap { train in validationEstimate.map { train + $0 } }
+                           ?? (phaseProgress > 0 && elapsedPhase > 0
+                               ? elapsedPhase / phaseProgress + (newPhase == "train" ? (validationEstimate ?? 0) : (trainEstimate ?? 0))
+                               : nil))
                         : completedEpochTimes.suffix(3).reduce(0,+)/Double(min(3,completedEpochTimes.count))
                     // Progress reports may be too sparse to estimate seconds/frame.
                     // Completed epochs still provide a usable ETA independently.
                     if epochETA == nil, let epochEstimate {
                         epochETA = max(0, epochEstimate - now.timeIntervalSince(epochStart))
                     }
+                    // If the phase is measurable, ETA must not remain nil merely
+                    // because a previous phase's duration was never observed.
+                    if epochETA == nil { epochETA = phaseRemaining }
                     totalETA = epochEstimate.map { average in
                         (epochETA ?? max(0, average - now.timeIntervalSince(epochStart)))
                             + average * Double(max(0, targetEpoch - newEpoch))
