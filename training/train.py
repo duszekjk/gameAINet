@@ -752,7 +752,7 @@ def main():
                     totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
                     total_frames+=accumulated
                     if total_frames-last_report>=max(1,phase_total//100) or total_frames==phase_total:
-                        emit(kind="progress",epoch=active_epoch,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
+                        emit(kind="progress",epoch=active_epoch,epochs=start_epoch+args.epochs,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
                         last_report=total_frames
             for slot,state in enumerate(states):
                 final_states[offset+slot]=(state.detach().clone(),[x.detach().clone() for x in memories[slot]],
