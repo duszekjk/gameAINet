@@ -123,6 +123,15 @@ struct TrainingView: View {
                         Text("Frequency-weighted MSE (one-hot)").tag("mse")
                         Text("Composite (CE / BCE / Huber)").tag("composite")
                     }
+                    Picker("Keyboard + mouse loss multiplier", selection: $trainer.actionLossScale) {
+                        Text("1×").tag(1.0)
+                        Text("10×").tag(10.0)
+                        Text("25×").tag(25.0)
+                        Text("100× (default)").tag(100.0)
+                        Text("200×").tag(200.0)
+                    }
+                    Text("Weights both keyboard and mouse errors relative to end-of-sequence and future-frame losses. 100× MSE loss equals scaling prediction errors by 10 before squaring.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Resume from latest.pt", isOn: $trainer.resumeTraining)
                     Text(trainer.resumeTraining
                          ? "Epochs specifies additional epochs. Loads model and AdamW optimizer from the selected output folder; keeps existing metrics and previews."
@@ -154,6 +163,9 @@ struct TrainingView: View {
                     }
                     Text("Training RAM: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB")
                     Text("Maximum \(Int(TrainingController.maximumCacheGiB)) GiB (80% of installed RAM, rounded down to a multiple of 4 GiB). Default total: 40 GiB. Cache allocations do not include model or temporary tensor memory.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Stepper("Prefetch workers: \(trainer.prefetchWorkers)", value: $trainer.prefetchWorkers, in: 1...32)
+                    Text("Parallel CPU workers for image loading and preparation. Start with 4 and compare profiler timings.")
                         .font(.caption).foregroundStyle(.secondary)
                     Stepper("Prefetch steps: \(trainer.prefetchSteps)", value: $trainer.prefetchSteps, in: 0...32)
                     Text("Prepares upcoming batched training steps in background CPU memory. Zero disables prefetching.")
