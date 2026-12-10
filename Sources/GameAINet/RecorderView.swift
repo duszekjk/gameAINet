@@ -46,12 +46,21 @@ struct RecorderView: View {
                     ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
                 }
                 Picker("Source", selection: $recorder.selectedTargetID) {
+                    Text("Choose a source").tag("")
                     ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
                 }
                 if let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) {
                     Text("Selected source: " + target.name)
                         .font(.caption).foregroundStyle(.secondary)
                         .textSelection(.enabled)
+                }
+                if !selectedProjectID.isEmpty,
+                   let project = projects.project(id: selectedProjectID),
+                   project.configuration.area == .window,
+                   !recorder.availableTargets.contains(where: { projectID(for: $0) == selectedProjectID }) {
+                    Label("Waiting for \(project.name) window — no other source will be selected.",
+                          systemImage: "hourglass")
+                        .foregroundStyle(.secondary)
                 }
                 HStack {
                     Button("Refresh sources") { Task { await recorder.refreshTargets() } }
@@ -229,9 +238,11 @@ struct RecorderView: View {
             destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
             Task {
                 await recorder.refreshTargets()
-                if recorder.configuration.area == .window,
-                   let target = recorder.availableTargets.first(where: { projectID(for: $0) == id }) {
-                    recorder.selectedTargetID = target.id
+                if recorder.configuration.area == .window {
+                    // A missing game's window must not be replaced with a different project.
+                    recorder.selectedTargetID = recorder.availableTargets.first(where: {
+                        projectID(for: $0) == id
+                    })?.id ?? ""
                 }
                 restoringProject = false
             }
