@@ -1043,6 +1043,19 @@ def main():
             ds.clear_image_cache()
             model.feature_cache.clear()
             val_result,_,preview=run_phase("val",training_states)
+        # Never publish an invalid epoch or overwrite the last good checkpoint.
+        metric_names=("total_loss","keyboard_loss","mouse_loss","end_loss","future_loss","unweighted_mse")
+        invalid_metrics=[
+            f"{phase}.{name}={value!r}"
+            for phase,values in (("train",train_result),("val",val_result))
+            for name,value in zip(metric_names,values)
+            if not math.isfinite(value)
+        ]
+        if invalid_metrics:
+            emit(kind="info",message=f"Epoch {epoch} invalid metrics: "+", ".join(invalid_metrics))
+            raise FloatingPointError(
+                f"Epoch {epoch} produced non-finite metrics; checkpoint and metrics.csv not updated. "
+                + ", ".join(invalid_metrics))
         preview_dir=out/"previews"
         for split,samples in (("train",train_preview),("val",preview)):
           for index,input_image,predicted_grid,target_grid in samples:
