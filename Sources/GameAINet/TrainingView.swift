@@ -292,8 +292,10 @@ struct TrainingView: View {
             learningRateText = String(trainer.learningRate)
             stateClipText = String(trainer.stateClip)
             applyActiveProject()
+            trainer.restoreMetrics()
         }
         .onChange(of: trainer.output) { path in
+            trainer.restoreMetrics()
             if !selectedProjectID.isEmpty && !path.isEmpty {
                 UserDefaults.standard.set(path, forKey: "GameAINet.projectOutput." + selectedProjectID)
             }
