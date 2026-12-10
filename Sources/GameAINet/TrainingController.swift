@@ -9,6 +9,8 @@ struct TrainingPoint: Identifiable {
     let validation: Double
     let keyboard: Double
     let mouse: Double
+    let trainMSE: Double?
+    let validationMSE: Double?
 }
 
 struct TrainingPreview: Identifiable {
@@ -193,7 +195,9 @@ final class TrainingController: ObservableObject {
                         train: json["train_loss"] as? Double ?? 0,
                         validation: json["val_loss"] as? Double ?? 0,
                         keyboard: json["keyboard_loss"] as? Double ?? 0,
-                        mouse: json["mouse_loss"] as? Double ?? 0)
+                        mouse: json["mouse_loss"] as? Double ?? 0,
+                        trainMSE: json["train_unweighted_mse"] as? Double,
+                        validationMSE: json["val_unweighted_mse"] as? Double)
                     let now = Date()
                     completedEpochTimes.append(now.timeIntervalSince(epochStart))
                     epochStart = now
