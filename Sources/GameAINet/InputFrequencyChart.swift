@@ -53,8 +53,17 @@ private enum InputFrequencyReader {
                 counts[label] = value
             }
         }
-        let result = counts.map { InputCount(label: $0.key, presses: $0.value.0, releases: $0.value.1) }
-            .sorted { $0.total == $1.total ? $0.label < $1.label : $0.total > $1.total }
+        var result: [InputCount] = []
+        result.reserveCapacity(counts.count)
+        for (label, values) in counts {
+            result.append(InputCount(label: label, presses: values.0, releases: values.1))
+        }
+        result.sort { left, right in
+            if left.total == right.total {
+                return left.label < right.label
+            }
+            return left.total > right.total
+        }
         return (result, sessions)
     }
 
