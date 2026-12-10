@@ -363,7 +363,10 @@ final class TrainingController: ObservableObject {
                         epochEstimate.map { remaining + $0*Double(max(0,targetEpoch-newEpoch)) }
                     }
                     status = "Epoch \(currentEpoch)/\(targetEpoch) · \(phase == "train" ? "Training" : "Validation") · \(Int(phaseProgress * 100))%"
-                case "error", "info", "done":
+                case "error":
+                    logLines.append(json["message"] as? String ?? line)
+                    if let traceback = json["traceback"] as? String { logLines.append(traceback) }
+                case "info", "done":
                     logLines.append(json["message"] as? String ?? line)
                 default: logLines.append(line)
                 }
