@@ -398,6 +398,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         activeKeys = []
         activeButtons = []
         history.removeAll()
+        mouseHistory.removeAll()
     }
     private func updateDiagnostics() {
         let now = ProcessInfo.processInfo.systemUptime
