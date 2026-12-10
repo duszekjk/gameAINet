@@ -54,6 +54,7 @@ final class TrainingController: ObservableObject {
     @Published var previewDifference: NSImage?
     @Published var inferenceMedianMs: Double?
     @Published var inferenceP95Ms: Double?
+    @Published var targetEpoch = 0
     @Published var currentEpoch = 0
     @Published var phaseProgress = 0.0
     @Published var overallProgress = 0.0
@@ -166,6 +167,7 @@ final class TrainingController: ObservableObject {
         previewDifference = nil
         logLines = []
         currentEpoch = 0
+        targetEpoch = epochs
         inferenceMedianMs = nil
         inferenceP95Ms = nil
         phaseProgress = 0
@@ -223,6 +225,7 @@ final class TrainingController: ObservableObject {
                         mouse: json["mouse_loss"] as? Double ?? 0,
                         trainMSE: json["train_unweighted_mse"] as? Double,
                         validationMSE: json["val_unweighted_mse"] as? Double)
+                    targetEpoch = json["epochs"] as? Int ?? targetEpoch
                     let now = Date()
                     completedEpochTimes.append(now.timeIntervalSince(epochStart))
                     epochStart = now
@@ -231,11 +234,11 @@ final class TrainingController: ObservableObject {
                     previousPhase = "train"
                     currentEpoch = point.epoch
                     phaseProgress = 1
-                    overallProgress = Double(point.epoch) / Double(max(1, epochs))
+                    overallProgress = Double(point.epoch) / Double(max(1, targetEpoch))
                     epochETA = 0
-                    totalETA = completedEpochTimes.reduce(0,+) / Double(completedEpochTimes.count) * Double(max(0,epochs-point.epoch))
+                    totalETA = completedEpochTimes.reduce(0,+) / Double(completedEpochTimes.count) * Double(max(0,targetEpoch-point.epoch))
                     points.append(point)
-                    status = "Epoch \(point.epoch)/\(epochs)"
+                    status = "Epoch \(point.epoch)/\(targetEpoch)"
                 case "preview":
                     if let input = json["input"] as? String, let predicted = json["predicted"] as? String,
                        let difference = json["difference"] as? String,
@@ -269,6 +272,7 @@ final class TrainingController: ObservableObject {
                     let now = Date()
                     let newPhase = json["phase"] as? String ?? "train"
                     let newEpoch = json["epoch"] as? Int ?? currentEpoch
+                    targetEpoch = json["epochs"] as? Int ?? targetEpoch
                     let frames = json["frames"] as? Int ?? 0
                     let total = max(1,json["total"] as? Int ?? 1)
                     if newEpoch != currentEpoch && currentEpoch > 0 {
@@ -325,9 +329,9 @@ final class TrainingController: ObservableObject {
                         ? (trainEstimate.flatMap { train in validationEstimate.map { train + $0 } })
                         : completedEpochTimes.suffix(3).reduce(0,+)/Double(min(3,completedEpochTimes.count))
                     totalETA = epochETA.flatMap { remaining in
-                        epochEstimate.map { remaining + $0*Double(max(0,epochs-newEpoch)) }
+                        epochEstimate.map { remaining + $0*Double(max(0,targetEpoch-newEpoch)) }
                     }
-                    status = "Epoch \(currentEpoch)/\(epochs) · \(phase == "train" ? "Training" : "Validation") · \(Int(phaseProgress * 100))%"
+                    status = "Epoch \(currentEpoch)/\(targetEpoch) · \(phase == "train" ? "Training" : "Validation") · \(Int(phaseProgress * 100))%"
                 case "error", "info", "done":
                     logLines.append(json["message"] as? String ?? line)
                 default: logLines.append(line)
