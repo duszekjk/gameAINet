@@ -491,9 +491,9 @@ def main():
     frame_weights={}
     for index,features in frame_features.items():
         # Square-root inverse frequency, capped to prevent rare events dominating.
-        bonuses=[min(4.0, math.sqrt(training_frames/max(1,activity[name]))) for name in features]
-        frame_weights[index]=min(5.0,1.0+sum(bonuses)/math.sqrt(max(1,len(bonuses))))
-    emit(kind="info",message="Action-aware training weights: idle=1.0, active=2.0–5.0; "+", ".join(
+        bonuses=[min(9.0, math.sqrt(training_frames/max(1,activity[name]))) for name in features]
+        frame_weights[index]=min(10.0,1.0+sum(bonuses)/math.sqrt(max(1,len(bonuses))))
+    emit(kind="info",message="Action-aware training weights: idle=1.0, active=2.0–10.0; "+", ".join(
         f"{name}: {count}/{training_frames} frames" for name,count in activity.most_common()))
     if args.batch < len(partitions):
         emit(kind="info",message="Batch size is limited by the number of sessions; sessions are processed in groups.")
