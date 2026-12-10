@@ -40,6 +40,8 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var capturedFrames = 0
     @Published var executedActions = 0
     @Published var suppressedActions = 0
+    @Published var cancelledActions = 0
+    @Published var duplicateActions = 0
     @Published var plannedActions: [PlayAction] = []
     @Published var activeKeys: [Int] = []
     @Published var activeButtons: [Int] = []
@@ -63,6 +65,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private var waitingForPrediction = false
     private var generation = 0
     private var scheduled: Task<Void, Never>?
+    private var scheduledPendingCount = 0
     private var heldKeys = Set<Int>()
     private var heldButtons = Set<Int>()
     private var history: [(code: String, down: Bool, time: TimeInterval)] = []
@@ -139,6 +142,8 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             capturedFrames = 0
             executedActions = 0
             suppressedActions = 0
+            cancelledActions = 0
+            duplicateActions = 0
             plannedActions = []
             mouseSamples = []
             mousePredictionStatus = "Waiting for model"
@@ -179,6 +184,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         running = false
         scheduled?.cancel()
         scheduled = nil
+        scheduledPendingCount = 0
         monitorTask?.cancel()
         monitorTask = nil
         releaseAll()
@@ -266,7 +272,9 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 if let probability = response.mouse_probability, let delay = response.mouse_raw_delay {
                     mousePredictionStatus = String(format: "First movement probability %.1f%% · raw delay %.2f s · decoded movements %d", probability * 100, delay, response.mouse_count ?? 0)
                 }
+                if scheduled != nil { cancelledActions += scheduledPendingCount }
                 scheduled?.cancel()
+                scheduledPendingCount = actions.count
                 let sequence = generation
                 let ordered = actions.sorted { $0.delay < $1.delay }
                 scheduled = Task { @MainActor [weak self] in
@@ -276,6 +284,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                         let wait = origin + max(0,action.delay) - ProcessInfo.processInfo.systemUptime
                         if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait*1_000_000_000)) }
                         guard self.running, self.generation == sequence, !Task.isCancelled else { return }
+                        self.scheduledPendingCount = max(0, self.scheduledPendingCount - 1)
                         self.execute(action)
                     }
                 }
@@ -296,7 +305,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         }
         let source = CGEventSource(stateID: .hidSystemState)
         if action.kind == "key", let code = action.code, (0...127).contains(code), let down = action.down {
-            if down == heldKeys.contains(code) { return }
+            if down == heldKeys.contains(code) { duplicateActions += 1; return }
             if let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down) {
                 event.post(tap: .cghidEventTap)
                 executedActions += 1
@@ -306,7 +315,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 history.append(("k\(code)",down,ProcessInfo.processInfo.systemUptime))
             }
         } else if action.kind == "button", let code = action.code, (0...2).contains(code), let down = action.down {
-            if down == heldButtons.contains(code) { return }
+            if down == heldButtons.contains(code) { duplicateActions += 1; return }
             let button = CGMouseButton(rawValue: UInt32(code)) ?? .left
             let type: CGEventType = code == 0 ? (down ? .leftMouseDown : .leftMouseUp) :
                 code == 1 ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .otherMouseDown : .otherMouseUp)
