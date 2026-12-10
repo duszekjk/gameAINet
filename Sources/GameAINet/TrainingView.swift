@@ -240,8 +240,12 @@ struct TrainingView: View {
     private func applyActiveProject() {
         guard !trainer.running, let project = projects.project(id: selectedProjectID) else { return }
         trainer.dataset = project.destinationPath
-        trainer.output = UserDefaults.standard.string(forKey: "GameAINet.projectOutput." + selectedProjectID)
-            ?? URL(fileURLWithPath: project.destinationPath).appendingPathComponent("checkpoints").path
+        if let saved = UserDefaults.standard.string(forKey: "GameAINet.projectOutput." + selectedProjectID), !saved.isEmpty {
+            trainer.output = saved
+        } else {
+            // Legacy projects may not have an output path saved yet. Do not invent one.
+            trainer.output = ""
+        }
     }
 
     private var previewGallery: some View {
