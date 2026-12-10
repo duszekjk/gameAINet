@@ -9,7 +9,8 @@ struct PlayView: View {
     @ObservedObject var trainer: TrainingController
     @ObservedObject var projects: ProjectStore
     private var projectID: String { projects.selectedProjectID }
-    @State private var hotkey: GlobalHotkey?
+    @State private var startHotkey: GlobalHotkey?
+    @State private var stopHotkey: GlobalHotkey?
     @State private var hotkeyError: String?
 
     var body: some View {
@@ -123,15 +124,15 @@ struct PlayView: View {
                             .buttonStyle(.borderedProminent)
                             .tint(.red)
                     } else {
-                        Button("Start AI control") { Task { await player.start() } }
+                        Button("Start AI control") { Task { await startControl() } }
                             .buttonStyle(.borderedProminent)
                     }
-                    Text("Emergency stop: F12 (Fn + F12 if needed)")
+                    Text("Start: F11 · Emergency stop: F12 (Fn if needed)")
                         .font(.callout)
                         .fontWeight(.semibold)
                     Spacer()
                 }
-                Text("F12 stops AI control and releases its held keys/buttons. It does not close the game. New predictions replace pending actions.")
+                Text("F11 starts AI control. F12 stops it and releases held keys/buttons without closing the game.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }
@@ -141,14 +142,19 @@ struct PlayView: View {
             player.python = trainer.python
             if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
             Task { await refreshProjectWindow() }
-            if hotkey == nil {
-                let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F12),
-                                           modifiers: 0,
-                                           identifier: 2) {
+            if startHotkey == nil {
+                let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F11), modifiers: 0, identifier: 3) {
+                    Task { @MainActor in await startControl() }
+                }
+                do { try shortcut.start(); startHotkey = shortcut }
+                catch { hotkeyError = "F11: " + error.localizedDescription }
+            }
+            if stopHotkey == nil {
+                let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F12), modifiers: 0, identifier: 2) {
                     Task { @MainActor in await player.stop() }
                 }
-                do { try shortcut.start(); hotkey = shortcut }
-                catch { hotkeyError = error.localizedDescription }
+                do { try shortcut.start(); stopHotkey = shortcut }
+                catch { hotkeyError = "F12: " + error.localizedDescription }
             }
         }
         .onChange(of: player.selectedTargetID) { id in
@@ -176,6 +182,14 @@ struct PlayView: View {
         }
     }
 
+    private func startControl() async {
+        guard !player.running else { return }
+        player.python = trainer.python
+        if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
+        if player.selectedTargetID.isEmpty { await refreshProjectWindow() }
+        await player.start()
+    }
+
     private func projectID(for target: CaptureTarget) -> String {
         "window-app:" + (target.name.components(separatedBy: " — ").first ?? target.name)
     }
@@ -183,7 +197,11 @@ struct PlayView: View {
     private func refreshProjectWindow() async {
         await player.refresh()
         guard !projectID.isEmpty else { return }
-        player.selectedTargetID = player.targets.first(where: { projectID(for: $0) == projectID })?.id ?? ""
+        if let match = player.targets.first(where: { projectID(for: $0) == projectID }) {
+            player.selectedTargetID = match.id
+        } else {
+            player.selectedTargetID = ""
+        }
     }
 
     private func keyLabel(_ code: Int) -> String {
@@ -213,7 +231,10 @@ struct PlayView: View {
         } else {
             folder = ""
         }
-        guard !folder.isEmpty else { return }
+        guard !folder.isEmpty else {
+            player.checkpoint = ""
+            return
+        }
         let candidate = URL(fileURLWithPath: folder).appendingPathComponent(name).path
         player.checkpoint = candidate
     }
