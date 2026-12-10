@@ -104,12 +104,20 @@ def main():
                                 "code":int(code[1:]),"down":bool(torch.sigmoid(row[4+len(vocab)]).item()>=0.5),
                                 "delay":elapsed})
             elapsed=0.0
-            for row in m[0].detach().cpu():
+            mouse_rows=m[0].detach().cpu()
+            mouse_first_probability=float(torch.sigmoid(mouse_rows[0,3]).item())
+            mouse_first_delay=float(torch.sigmoid(mouse_rows[0,0]).item())*10
+            mouse_count=0
+            for row in mouse_rows:
                 if float(torch.sigmoid(row[3]).item())<0.5: break
-                elapsed+=min(10.0,max(0.0,float(torch.sigmoid(row[0]).item())*10))
+                # The worker is queried repeatedly. Multi-second raw delays are
+                # cancelled before execution by the latest-prediction scheduler.
+                # Execute the first predicted movement in the current control tick.
+                elapsed = 0.0 if mouse_count == 0 else elapsed + min(0.2,max(0.0,float(torch.sigmoid(row[0]).item())*10))
+                mouse_count+=1
                 actions.append({"kind":"move","dx":float(torch.tanh(row[1]).item()),
                                 "dy":float(torch.tanh(row[2]).item()),"delay":elapsed})
-            print(json.dumps({"kind":"prediction","actions":actions}),flush=True)
+            print(json.dumps({"kind":"prediction","actions":actions,"mouse_probability":mouse_first_probability,"mouse_raw_delay":mouse_first_delay,"mouse_count":mouse_count}),flush=True)
         except Exception as error:
             print(json.dumps({"kind":"error","message":str(error)}),flush=True)
 
