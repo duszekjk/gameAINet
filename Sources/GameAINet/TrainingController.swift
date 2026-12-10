@@ -62,6 +62,11 @@ final class TrainingController: ObservableObject {
     private var phaseStart = Date()
     private var previousPhase = "train"
     private var trainDuration: TimeInterval?
+    private var observedTrainDuration: TimeInterval?
+    private var observedValidationDuration: TimeInterval?
+    private var lastFrames = 0
+    private var lastSample = Date()
+    private var secondsPerFrame: Double?
     private var completedEpochTimes: [TimeInterval] = []
     @Published var phase = "train"
     @Published var logLines: [String] = []
@@ -158,6 +163,20 @@ final class TrainingController: ObservableObject {
         inferenceMedianMs = nil
         inferenceP95Ms = nil
         phaseProgress = 0
+        overallProgress = 0
+        epochETA = nil
+        totalETA = nil
+        completedEpochTimes.removeAll()
+        trainDuration = nil
+        observedTrainDuration = nil
+        observedValidationDuration = nil
+        secondsPerFrame = nil
+        lastFrames = 0
+        epochStart = Date()
+        phaseStart = epochStart
+        lastSample = epochStart
+        previousPhase = "train"
+        phase = "train"
         do {
             try process.run()
             running = true
@@ -244,28 +263,64 @@ final class TrainingController: ObservableObject {
                     let now = Date()
                     let newPhase = json["phase"] as? String ?? "train"
                     let newEpoch = json["epoch"] as? Int ?? currentEpoch
+                    let frames = json["frames"] as? Int ?? 0
+                    let total = max(1,json["total"] as? Int ?? 1)
                     if newEpoch != currentEpoch && currentEpoch > 0 {
                         epochStart = now
-                        phaseStart = now
                         trainDuration = nil
-                        previousPhase = "train"
                     }
-                    if newPhase != previousPhase {
-                        if previousPhase == "train" { trainDuration = now.timeIntervalSince(phaseStart) }
+                    if newPhase != previousPhase || newEpoch != currentEpoch {
+                        if newPhase != previousPhase {
+                            let duration = now.timeIntervalSince(phaseStart)
+                            if previousPhase == "train" {
+                                trainDuration = duration
+                                observedTrainDuration = duration
+                            } else {
+                                observedValidationDuration = duration
+                            }
+                        }
                         phaseStart = now
+                        secondsPerFrame = nil
+                        lastFrames = frames
+                        lastSample = now
                         previousPhase = newPhase
+                    } else {
+                        let deltaFrames = frames - lastFrames
+                        let deltaTime = now.timeIntervalSince(lastSample)
+                        if deltaFrames > 0 && deltaTime > 0 {
+                            let sample = deltaTime / Double(deltaFrames)
+                            if sample.isFinite && sample > 0 {
+                                secondsPerFrame = secondsPerFrame.map { 0.7*$0 + 0.3*sample } ?? sample
+                            }
+                        }
+                        lastFrames = frames
+                        lastSample = now
                     }
                     phase = newPhase
                     currentEpoch = newEpoch
-                    phaseProgress = min(1,max(0,(json["percent"] as? Double ?? 0) / 100))
-                    let elapsed = now.timeIntervalSince(phaseStart)
-                    let remaining = phaseProgress > 0.01 ? elapsed * (1-phaseProgress)/phaseProgress : nil
-                    let trainEstimate = trainDuration ?? (newPhase == "train" && phaseProgress > 0.01 ? elapsed/phaseProgress : nil)
-                    epochETA = remaining.map { $0 + (newPhase == "train" ? (trainEstimate ?? 0) : 0) }
-                    let fraction = (newPhase == "train" ? 0.0 : 0.5) + 0.5*phaseProgress
-                    overallProgress = (Double(max(0,newEpoch-1))+fraction)/Double(max(1,epochs))
-                    let epochEstimate = completedEpochTimes.isEmpty ? 2*(trainEstimate ?? 0) : completedEpochTimes.reduce(0,+)/Double(completedEpochTimes.count)
-                    totalETA = epochETA.map { $0 + epochEstimate*Double(max(0,epochs-newEpoch)) }
+                    phaseProgress = min(1,max(0,Double(frames)/Double(total)))
+                    let phaseRemaining = secondsPerFrame.map { $0 * Double(max(0,total-frames)) }
+                    let trainEstimate = trainDuration ?? observedTrainDuration
+                    let validationEstimate = observedValidationDuration
+                    if newPhase == "train" {
+                        epochETA = phaseRemaining.flatMap { remaining in validationEstimate.map { remaining + $0 } }
+                    } else {
+                        epochETA = phaseRemaining
+                    }
+                    if let trainEstimate, let validationEstimate, trainEstimate + validationEstimate > 0 {
+                        let fraction = newPhase == "train"
+                            ? phaseProgress * trainEstimate / (trainEstimate + validationEstimate)
+                            : (trainEstimate + phaseProgress*validationEstimate)/(trainEstimate + validationEstimate)
+                        overallProgress = (Double(max(0,newEpoch-1))+fraction)/Double(max(1,epochs))
+                    } else {
+                        overallProgress = Double(max(0,newEpoch-1))/Double(max(1,epochs))
+                    }
+                    let epochEstimate: TimeInterval? = completedEpochTimes.isEmpty
+                        ? (trainEstimate.flatMap { train in validationEstimate.map { train + $0 } })
+                        : completedEpochTimes.suffix(3).reduce(0,+)/Double(min(3,completedEpochTimes.count))
+                    totalETA = epochETA.flatMap { remaining in
+                        epochEstimate.map { remaining + $0*Double(max(0,epochs-newEpoch)) }
+                    }
                     status = "Epoch \(currentEpoch)/\(epochs) · \(phase == "train" ? "Training" : "Validation") · \(Int(phaseProgress * 100))%"
                 case "error", "info", "done":
                     logLines.append(json["message"] as? String ?? line)
