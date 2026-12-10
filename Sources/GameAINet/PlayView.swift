@@ -149,6 +149,14 @@ struct PlayView: View {
                 catch { hotkeyError = error.localizedDescription }
             }
         }
+        .onChange(of: player.selectedTargetID) { id in
+            guard !player.running, !id.isEmpty,
+                  let target = player.targets.first(where: { $0.id == id }) else { return }
+            let idForWindow = projectID(for: target)
+            if projects.project(id: idForWindow) != nil && projectID != idForWindow {
+                projects.selectedProjectID = idForWindow
+            }
+        }
         .onChange(of: projectID) { _ in
             chooseCheckpoint("best.pt")
             Task { await refreshProjectWindow() }
