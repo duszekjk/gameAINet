@@ -334,24 +334,28 @@ def loss_fn(k,m,batch,vocab_size):
     end=nn.functional.binary_cross_entropy_with_logits(m[:,:,3],mmask)
     return ce+md+end,ce.detach(),md.detach(),end.detach()
 
-def mse_loss(k,m,batch,vocab_size):
-    """Masked one-hot classification and normalized continuous regression."""
+def mse_loss(k,m,batch,vocab_size,frame_weights=None):
+    """Masked one-hot regression with optional per-frame importance weighting."""
     *_,kt,kid,kup,kd,kmask,mt,mmask=batch
-    # Match the existing head layout. Type 0 means END for padded slots.
+    weights = (torch.ones(k.size(0),device=k.device,dtype=k.dtype)
+               if frame_weights is None else frame_weights.to(device=k.device,dtype=k.dtype))
+    weights = weights / weights.mean().clamp(min=1e-6)
+    w = weights[:,None]
     type_target=nn.functional.one_hot(kt,3).to(k.dtype)
     identity_target=nn.functional.one_hot(kid,vocab_size).to(k.dtype)
-    type_loss=(k[:,:,:3].sigmoid()-type_target).square().mean()
-    denom=kmask.sum().clamp(min=1)
-    identity_loss=((k[:,:,3:3+vocab_size].sigmoid()-identity_target).square().mean(-1)*kmask).sum()/denom
-    down_loss=((k[:,:,4+vocab_size].sigmoid()-kup).square()*kmask).sum()/denom
-    # Delays are normalized to [0,1] (the recorder caps them at 10 seconds).
-    delay_loss=((torch.sigmoid(k[:,:,3+vocab_size])-kd/10).square()*kmask).sum()/denom
+    type_loss=(((k[:,:,:3].sigmoid()-type_target).square().mean(dim=(1,2)))*weights).mean()
+    key_mask=kmask*w
+    denom=key_mask.sum().clamp(min=1)
+    identity_loss=((k[:,:,3:3+vocab_size].sigmoid()-identity_target).square().mean(-1)*key_mask).sum()/denom
+    down_loss=((k[:,:,4+vocab_size].sigmoid()-kup).square()*key_mask).sum()/denom
+    delay_loss=((torch.sigmoid(k[:,:,3+vocab_size])-kd/10).square()*key_mask).sum()/denom
     keyboard_loss=type_loss+identity_loss+down_loss+delay_loss
-    mdenom=mmask.sum().clamp(min=1)
-    mouse_delay=((torch.sigmoid(m[:,:,0])-mt[:,:,0]/10).square()*mmask).sum()/mdenom
-    mouse_delta=((torch.tanh(m[:,:,1:3])-mt[:,:,1:3].clamp(-1,1)).square().mean(-1)*mmask).sum()/mdenom
+    mouse_mask=mmask*w
+    mdenom=mouse_mask.sum().clamp(min=1)
+    mouse_delay=((torch.sigmoid(m[:,:,0])-mt[:,:,0]/10).square()*mouse_mask).sum()/mdenom
+    mouse_delta=((torch.tanh(m[:,:,1:3])-mt[:,:,1:3].clamp(-1,1)).square().mean(-1)*mouse_mask).sum()/mdenom
     mouse_loss=mouse_delay+mouse_delta
-    end_loss=(torch.sigmoid(m[:,:,3])-mmask).square().mean()
+    end_loss=(((torch.sigmoid(m[:,:,3])-mmask).square().mean(dim=1))*weights).mean()
     return keyboard_loss+mouse_loss+end_loss,keyboard_loss.detach(),mouse_loss.detach(),end_loss.detach()
 
 def emit(**values):
@@ -458,6 +462,37 @@ def main():
                 chosen=eligible[min(len(eligible)-1,int(fraction*len(eligible)))]
                 preview_indices[phase].add(chosen)
                 preview_metadata[(phase,chosen)]=(session_number,1 if fraction<0.5 else 2)
+    # Estimate action rarity exclusively on training frames to avoid validation leakage.
+    # Preserve chronological recurrent streams; weight their losses, not their sampling order.
+    from collections import Counter
+    activity=Counter()
+    frame_features={}
+    for train_indices,_ in partitions:
+        for index in train_indices:
+            root,previous,current,keyboard,mouse,keyboard_times,mouse_times=ds.items[index]
+            t=num(current,"t")
+            prev_t=num(previous,"t")
+            ki0=bisect_right(keyboard_times,prev_t)
+            ki1=bisect_right(keyboard_times,t)
+            mi0=bisect_right(mouse_times,prev_t)
+            mi1=bisect_right(mouse_times,t)
+            features=set()
+            for event in keyboard[ki0:ki1]:
+                prefix="key" if event["type"].startswith("key") else "button"
+                code=int(num(event,"keycode" if prefix=="key" else "button"))
+                features.add(prefix+":"+str(code)+":"+("down" if event["type"].endswith("down") else "up"))
+            if mi1>mi0:
+                features.add("mouse_move")
+            frame_features[index]=features
+            activity.update(features)
+    training_frames=max(1,len(frame_features))
+    frame_weights={}
+    for index,features in frame_features.items():
+        # Square-root inverse frequency, capped to prevent rare events dominating.
+        bonuses=[min(4.0, math.sqrt(training_frames/max(1,activity[name]))) for name in features]
+        frame_weights[index]=1.0+(max(bonuses) if bonuses else 0.0)
+    emit(kind="info",message="Action-aware training weights: idle=1.0, active=2.0–5.0; "+", ".join(
+        f"{name}: {count}/{training_frames} frames" for name,count in activity.most_common()))
     if args.batch < len(partitions):
         emit(kind="info",message="Batch size is limited by the number of sessions; sessions are processed in groups.")
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
@@ -591,8 +626,11 @@ def main():
                             controlled_indices=[j for j,(_,index) in enumerate(usable) if ds.has_controls[index]]
                             if controlled_indices:
                                 controlled_batch=[part[controlled_indices] for part in batch]
-                                loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(
-                                    k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab))
+                                if args.loss=="mse":
+                                    importance=torch.tensor([frame_weights.get(usable[j][1],1.0) if training else 1.0 for j in controlled_indices],device=device)
+                                    loss,kl,ml,el=mse_loss(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),importance)
+                                else:
+                                    loss,kl,ml,el=loss_fn(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab))
                             else:
                                 loss=torch.zeros((),device=device)
                                 kl=ml=el=loss.detach()
