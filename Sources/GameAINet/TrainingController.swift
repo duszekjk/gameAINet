@@ -37,6 +37,8 @@ final class TrainingController: ObservableObject {
     @Published var brightnessAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.brightnessAugmentation") as? Double ?? 0.2
     @Published var contrastAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.contrastAugmentation") as? Double ?? 0.2
     @Published var saturationAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.saturationAugmentation") as? Double ?? 0.2
+    @Published var sharpnessAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.sharpnessAugmentation") as? Double ?? 0.25
+    @Published var hueAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.hueAugmentation") as? Double ?? 0.02
     @Published var resumeTraining = false
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
     @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
@@ -87,6 +89,8 @@ final class TrainingController: ObservableObject {
             ("brightnessAugmentation", $brightnessAugmentation.map { $0 as Any }.eraseToAnyPublisher()),
             ("contrastAugmentation", $contrastAugmentation.map { $0 as Any }.eraseToAnyPublisher()),
             ("saturationAugmentation", $saturationAugmentation.map { $0 as Any }.eraseToAnyPublisher()),
+            ("sharpnessAugmentation", $sharpnessAugmentation.map { $0 as Any }.eraseToAnyPublisher()),
+            ("hueAugmentation", $hueAugmentation.map { $0 as Any }.eraseToAnyPublisher()),
             ("dataset", $dataset.map { $0 as Any }.eraseToAnyPublisher()),
             ("output", $output.map { $0 as Any }.eraseToAnyPublisher()),
             ("python", $python.map { $0 as Any }.eraseToAnyPublisher()),
@@ -162,7 +166,9 @@ final class TrainingController: ObservableObject {
             process.arguments?.append(contentsOf: ["--color-augmentation",
                 "--brightness",String(brightnessAugmentation),
                 "--contrast",String(contrastAugmentation),
-                "--saturation",String(saturationAugmentation)])
+                "--saturation",String(saturationAugmentation),
+                "--sharpness",String(sharpnessAugmentation),
+                "--hue",String(hueAugmentation)])
         }
         if predictFutureFrames { process.arguments?.append("--future-frames") }
         if resumeTraining { process.arguments?.append("--resume") }
