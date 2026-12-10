@@ -93,6 +93,8 @@ struct PlayView: View {
                             .font(.caption).foregroundStyle(.secondary)
                     }
                 }
+                Text("Mouse model output: " + player.mousePredictionStatus)
+                    .font(.caption).foregroundStyle(.secondary)
                 Text("Executed mouse movement — normalized dx/dy").font(.headline)
                 if player.mouseSamples.isEmpty {
                     Text("No mouse movement sent yet.").foregroundStyle(.secondary)
