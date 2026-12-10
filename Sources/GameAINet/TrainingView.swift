@@ -228,12 +228,22 @@ struct TrainingView: View {
                     .chartXAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
                     .chartYAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
                     .frame(height: 380)
+                    Text("Keyboard and mouse loss · training vs validation")
+                        .font(.subheadline)
                     Chart {
                         ForEach(trainer.points) { p in
+                            if let value = p.trainKeyboard {
+                                LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",value))
+                                    .foregroundStyle(by: .value("Series","Keyboard · Train"))
+                            }
                             LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.keyboard))
-                                .foregroundStyle(by: .value("Head","Keyboard"))
+                                .foregroundStyle(by: .value("Series","Keyboard · Validation"))
+                            if let value = p.trainMouse {
+                                LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",value))
+                                    .foregroundStyle(by: .value("Series","Mouse · Train"))
+                            }
                             LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.mouse))
-                                .foregroundStyle(by: .value("Head","Mouse"))
+                                .foregroundStyle(by: .value("Series","Mouse · Validation"))
                         }
                     }
                     .chartXAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
