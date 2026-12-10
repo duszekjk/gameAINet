@@ -484,6 +484,7 @@ def main():
     p.add_argument("--backbone",choices=["mobilenet","resnet18","efficientnet"],default="mobilenet")
     p.add_argument("--mouse",choices=["auto","cursor","raw"],default="auto")
     p.add_argument("--loss",choices=["mse","composite"],default="mse")
+    p.add_argument("--action-loss-scale",type=float,default=100.0,help="Multiply keyboard and mouse loss by this factor (100 equals 10x prediction error before squaring for MSE)")
     p.add_argument("--state-clip",type=float,default=1.0)
     p.add_argument("--future-frames",action="store_true")
     p.add_argument("--color-augmentation",action="store_true",
@@ -514,6 +515,8 @@ def main():
         p.error("Combined training and validation image caches must not exceed 80% of installed RAM (rounded down to 4 GiB)")
     if not math.isfinite(args.validation_cache_gib) or args.validation_cache_gib<0:
         p.error("--validation-cache-gib must be a nonnegative finite number")
+    if not math.isfinite(args.action_loss_scale) or args.action_loss_scale <= 0:
+        p.error("--action-loss-scale must be positive and finite")
     if args.prefetch_workers < 1 or args.prefetch_workers > 32:
         p.error("--prefetch-workers must be between 1 and 32")
     if args.prefetch_steps < 0 or args.profile_steps < 0:
@@ -716,7 +719,7 @@ def main():
         manifest_path.write_text(json.dumps({"version":1,"sessions":manifest_sessions},indent=2))
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
-        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
+        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"action_loss_scale":args.action_loss_scale,"state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
         "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":[10,20,40],"delayed_memory_features":1024,
         "validation_inherits_training_state":True,"parallel_session_batching":True,
@@ -727,11 +730,11 @@ def main():
         "brightness":args.brightness,"contrast":args.contrast,"saturation":args.saturation,
         "sharpness":args.sharpness,"hue":args.hue
     },indent=2))
-    emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation})")
+    emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation}); action loss scale={args.action_loss_scale:g}")
     metrics_path=out/"metrics.csv"
     if not args.resume:
         with metrics_path.open("w",newline="") as f:
-            csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss","future_loss","train_unweighted_mse","val_unweighted_mse"])
+            csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss","future_loss","train_unweighted_mse","val_unweighted_mse","train_keyboard_loss","train_mouse_loss"])
 
     active_epoch=0
     skipped=0
@@ -927,6 +930,11 @@ def main():
                             else:
                                 loss=torch.zeros((),device=device)
                                 kl=ml=el=loss.detach()
+                            # Scale action objectives without changing output ranges or inference decoding.
+                            # For MSE, a 100x loss weight equals multiplying errors by 10 before squaring.
+                            loss=loss+(args.action_loss_scale-1.0)*(kl+ml)
+                            kl=kl*args.action_loss_scale
+                            ml=ml*args.action_loss_scale
                             # Comparable diagnostic: unweighted MSE on identical predictions/targets.
                             with torch.no_grad():
                                 raw_mse=(mse_loss(k[controlled_indices].detach(),m[controlled_indices].detach(),controlled_batch,len(vocab))[0]
@@ -1113,10 +1121,12 @@ def main():
                 writer.writerow([epoch,latency["median_ms"],latency["p95_ms"],latency["min_ms"]])
         emit(kind="epoch",epoch=epoch,epochs=start_epoch+args.epochs,
              train_loss=train_result[0],val_loss=val_result[0],
-             keyboard_loss=val_result[1],mouse_loss=val_result[2],end_loss=val_result[3],future_loss=val_result[4],
+             keyboard_loss=val_result[1],mouse_loss=val_result[2],
+             train_keyboard_loss=train_result[1],train_mouse_loss=train_result[2],
+             end_loss=val_result[3],future_loss=val_result[4],
              train_unweighted_mse=train_result[5],val_unweighted_mse=val_result[5])
         with metrics_path.open("a",newline="") as f:
-            csv.writer(f).writerow([epoch,train_result[0],*val_result[:5],train_result[5],val_result[5]])
+            csv.writer(f).writerow([epoch,train_result[0],*val_result[:5],train_result[5],val_result[5],train_result[1],train_result[2]])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,
                     "mouse_mode":mode,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
