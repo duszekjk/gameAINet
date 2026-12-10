@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """GameAINet sequence imitation trainer. Requires torch, torchvision, pillow."""
-import argparse, csv, json, math, random, sys, time
+import argparse, csv, json, math, random, sys, time, threading
 from pathlib import Path
 from bisect import bisect_right
 from collections import OrderedDict
@@ -52,6 +52,7 @@ class Sessions(Dataset):
         self.context_frames = {}
         self.has_controls = {}
         self.image_caches = {}
+        self._cache_lock = threading.RLock()
         self.image_cache_limit = 25
         self.training_cache = OrderedDict()
         self.training_cache_bytes = 0
@@ -116,49 +117,67 @@ class Sessions(Dataset):
                         for step in (3,6,9,12)]
     def image_pyramid(self,path):
         key=str(path)
-        if key in self.training_cache:
-            self.training_cache.move_to_end(key)
-            self.image_cache_hits+=1
-            return self.training_cache[key]
-        if key in self.validation_cache:
-            self.image_cache_hits+=1
-            return self.validation_cache[key]
-        session_key=str(path.parent.parent)
-        cache=self.image_caches.setdefault(session_key,OrderedDict())
-        cached=cache.get(key)
-        if cached is not None:
-            cache.move_to_end(key)
-            self.image_cache_hits+=1
-            return cached
-        with Image.open(path) as im:
-            full=im.convert("RGB").resize((self.image_size,self.image_size),Image.Resampling.BILINEAR)
-            half=full.resize((self.image_size//2,self.image_size//2),Image.Resampling.BILINEAR)
-            quarter=half.resize((self.image_size//4,self.image_size//4),Image.Resampling.BILINEAR)
-            # Keep compact uint8 CHW tensors in CPU RAM. No NumPy arrays,
-            # repeated image decoding, or float32 cache copies.
-            pyramid=tuple(torch.tensor(bytearray(x.tobytes()),dtype=torch.uint8)
-                          .reshape(x.height,x.width,3).permute(2,0,1).contiguous()
-                          for x in (full,half,quarter))
-        if key in self.validation_paths and not self.validation_cache_full:
-            size=sum(level.numel()*level.element_size() for level in pyramid)
-            if self.validation_cache_bytes+size<=self.validation_cache_limit:
-                self.validation_cache[key]=pyramid
-                self.validation_cache_bytes+=size
-            else:
-                self.validation_cache_full=True
-        if key in self.training_paths and self.training_cache_limit:
-            size=sum(level.numel()*level.element_size() for level in pyramid)
-            if size<=self.training_cache_limit:
-                while self.training_cache and self.training_cache_bytes+size>self.training_cache_limit:
-                    _,evicted=self.training_cache.popitem(last=False)
-                    self.training_cache_bytes-=sum(level.numel()*level.element_size() for level in evicted)
-                self.training_cache[key]=pyramid
-                self.training_cache_bytes+=size
-        cache[key]=pyramid
-        self.image_cache_misses+=1
-        if len(cache)>self.image_cache_limit:
-            cache.popitem(last=False)
-        return pyramid
+        # Shared LRU and byte accounting must remain consistent across workers.
+        with self._cache_lock:
+            key=str(path)
+            if key in self.training_cache:
+                self.training_cache.move_to_end(key)
+                self.image_cache_hits+=1
+                return self.training_cache[key]
+            if key in self.validation_cache:
+                self.image_cache_hits+=1
+                return self.validation_cache[key]
+            session_key=str(path.parent.parent)
+            cache=self.image_caches.setdefault(session_key,OrderedDict())
+            cached=cache.get(key)
+            if cached is not None:
+                cache.move_to_end(key)
+                self.image_cache_hits+=1
+                return cached
+        # JPEG decoding and resizing run outside the shared cache lock.
+            with Image.open(path) as im:
+                full=im.convert("RGB").resize((self.image_size,self.image_size),Image.Resampling.BILINEAR)
+                half=full.resize((self.image_size//2,self.image_size//2),Image.Resampling.BILINEAR)
+                quarter=half.resize((self.image_size//4,self.image_size//4),Image.Resampling.BILINEAR)
+                # Keep compact uint8 CHW tensors in CPU RAM. No NumPy arrays,
+                # repeated image decoding, or float32 cache copies.
+                pyramid=tuple(torch.tensor(bytearray(x.tobytes()),dtype=torch.uint8)
+                              .reshape(x.height,x.width,3).permute(2,0,1).contiguous()
+                              for x in (full,half,quarter))
+        with self._cache_lock:
+            # Another worker may have populated the same path while decoding.
+            if key in self.training_cache:
+                self.training_cache.move_to_end(key)
+                self.image_cache_hits+=1
+                return self.training_cache[key]
+            if key in self.validation_cache:
+                self.image_cache_hits+=1
+                return self.validation_cache[key]
+            cache=self.image_caches.setdefault(session_key,OrderedDict())
+            if key in cache:
+                cache.move_to_end(key)
+                self.image_cache_hits+=1
+                return cache[key]
+            if key in self.validation_paths and not self.validation_cache_full:
+                size=sum(level.numel()*level.element_size() for level in pyramid)
+                if self.validation_cache_bytes+size<=self.validation_cache_limit:
+                    self.validation_cache[key]=pyramid
+                    self.validation_cache_bytes+=size
+                else:
+                    self.validation_cache_full=True
+            if key in self.training_paths and self.training_cache_limit:
+                size=sum(level.numel()*level.element_size() for level in pyramid)
+                if size<=self.training_cache_limit:
+                    while self.training_cache and self.training_cache_bytes+size>self.training_cache_limit:
+                        _,evicted=self.training_cache.popitem(last=False)
+                        self.training_cache_bytes-=sum(level.numel()*level.element_size() for level in evicted)
+                    self.training_cache[key]=pyramid
+                    self.training_cache_bytes+=size
+            cache[key]=pyramid
+            self.image_cache_misses+=1
+            if len(cache)>self.image_cache_limit:
+                cache.popitem(last=False)
+            return pyramid
 
     def image_tensor(self,path,size):
         level={self.image_size:0,self.image_size//2:1,self.image_size//4:2}[size]
@@ -478,7 +497,8 @@ def main():
                    help="Maximum GiB for decoded training image tensors")
     p.add_argument("--validation-cache-gib",type=float,default=4.0,
                    help="Maximum RAM GiB for persistent validation image pyramids; 0 disables")
-    p.add_argument("--prefetch-steps",type=int,default=4)
+    p.add_argument("--prefetch-steps",type=int,default=8)
+    p.add_argument("--prefetch-workers",type=int,default=4,help="Parallel CPU batch preparation workers; 1 disables parallel preparation")
     p.add_argument("--profile-steps",type=int,default=8)
     p.add_argument("--video-fps",type=float,default=5.0)
     p.add_argument("--video-aspect-width",type=float,default=4.0)
@@ -494,6 +514,8 @@ def main():
         p.error("Combined training and validation image caches must not exceed 80% of installed RAM (rounded down to 4 GiB)")
     if not math.isfinite(args.validation_cache_gib) or args.validation_cache_gib<0:
         p.error("--validation-cache-gib must be a nonnegative finite number")
+    if args.prefetch_workers < 1 or args.prefetch_workers > 32:
+        p.error("--prefetch-workers must be between 1 and 32")
     if args.prefetch_steps < 0 or args.profile_steps < 0:
         p.error("--prefetch-steps and --profile-steps must be nonnegative")
     if not math.isfinite(args.state_clip) or args.state_clip<=0:
@@ -698,7 +720,7 @@ def main():
         "validation_fraction":0.1,"session_count":len(partitions),
         "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":[10,20,40],"delayed_memory_features":1024,
         "validation_inherits_training_state":True,"parallel_session_batching":True,
-        "prefetch_steps":args.prefetch_steps,"profile_steps":args.profile_steps,
+        "prefetch_steps":args.prefetch_steps,"prefetch_workers":args.prefetch_workers,"profile_steps":args.profile_steps,
         "validation_cache_gib":args.validation_cache_gib,
         "training_cache_gib":args.training_cache_gib,
         "color_augmentation":args.color_augmentation,
@@ -809,7 +831,7 @@ def main():
                       torch.zeros(1,model.horizon,4,device=device)) for slot in range(len(group))]
             schedule=[[(slot,indices[step]) for slot,indices in enumerate(group) if step<len(indices)]
                       for step in range(max(len(indices) for indices in group))]
-            with ThreadPoolExecutor(max_workers=1,thread_name_prefix="gameainet-prefetch") as executor:
+            with ThreadPoolExecutor(max_workers=args.prefetch_workers,thread_name_prefix="gameainet-prefetch") as executor:
                 futures={}
                 def submit_ahead(cursor):
                     for step in range(cursor,min(len(schedule),cursor+args.prefetch_steps)):
