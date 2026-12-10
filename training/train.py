@@ -516,7 +516,7 @@ def main():
     best=float("inf")
     metrics_path=out/"metrics.csv"
     with metrics_path.open("w",newline="") as f:
-        csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss","future_loss"])
+        csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss","future_loss","train_unweighted_mse","val_unweighted_mse"])
 
     active_epoch=0
     skipped=0
@@ -542,7 +542,7 @@ def main():
         nonlocal skipped
         training=phase=="train"
         model.train(training)
-        totals=np.zeros(5,dtype=np.float64)
+        totals=np.zeros(6,dtype=np.float64)
         total_frames=0
         phase_total=sum(len(part[0 if training else 1]) for part in partitions)
         last_report=0
@@ -634,6 +634,10 @@ def main():
                             else:
                                 loss=torch.zeros((),device=device)
                                 kl=ml=el=loss.detach()
+                            # Comparable diagnostic: unweighted MSE on identical predictions/targets.
+                            with torch.no_grad():
+                                raw_mse=(mse_loss(k[controlled_indices].detach(),m[controlled_indices].detach(),controlled_batch,len(vocab))[0]
+                                         if controlled_indices else torch.zeros((),device=device))
                             future_loss=torch.zeros((),device=device)
                             if args.future_frames and future_preds is not None:
                                 valid=[j for j,t in enumerate(targets) if t is not None]
@@ -656,7 +660,7 @@ def main():
                             window_losses.append(loss * len(usable))
                         accumulated+=len(usable)
                         if profiling: profile_batches+=1
-                        chunk_parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()])*len(usable))
+                        chunk_parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach(),raw_mse.detach()])*len(usable))
                     if not accumulated: continue
                     if training and not any(value.requires_grad for value in window_losses):
                         states=[state.detach() for state in states]
@@ -769,9 +773,10 @@ def main():
                 writer.writerow([epoch,latency["median_ms"],latency["p95_ms"],latency["min_ms"]])
         emit(kind="epoch",epoch=epoch,epochs=args.epochs,
              train_loss=train_result[0],val_loss=val_result[0],
-             keyboard_loss=val_result[1],mouse_loss=val_result[2],end_loss=val_result[3],future_loss=val_result[4])
+             keyboard_loss=val_result[1],mouse_loss=val_result[2],end_loss=val_result[3],future_loss=val_result[4],
+             train_unweighted_mse=train_result[5],val_unweighted_mse=val_result[5])
         with metrics_path.open("a",newline="") as f:
-            csv.writer(f).writerow([epoch,train_result[0],*val_result])
+            csv.writer(f).writerow([epoch,train_result[0],*val_result[:5],train_result[5],val_result[5]])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,
                     "mouse_mode":mode,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
