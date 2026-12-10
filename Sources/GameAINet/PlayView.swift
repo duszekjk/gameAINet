@@ -208,17 +208,11 @@ struct PlayView: View {
             folder = trainer.output
         } else if let saved = UserDefaults.standard.string(forKey: "GameAINet.projectOutput." + projectID) {
             folder = saved
-        } else if let project = projects.project(id: projectID) {
-            folder = URL(fileURLWithPath: project.destinationPath).appendingPathComponent("checkpoints").path
         } else {
             folder = ""
         }
         guard !folder.isEmpty else { return }
         let candidate = URL(fileURLWithPath: folder).appendingPathComponent(name).path
-        if FileManager.default.fileExists(atPath: candidate) {
-            player.checkpoint = candidate
-        } else {
-            player.checkpoint = candidate
-        }
+        player.checkpoint = candidate
     }
 }
