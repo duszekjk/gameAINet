@@ -477,8 +477,8 @@ def main():
         p.error("Video FPS and aspect ratio dimensions must be positive")
     if args.video_streams < 0 or args.video_streams >= args.batch or args.tbptt_frames < 1:
         p.error("--video-streams must be between 0 and batch-1; --tbptt-frames must be positive")
-    if not math.isfinite(args.training_cache_gib) or not math.isfinite(args.validation_cache_gib) or args.training_cache_gib<0 or args.training_cache_gib+args.validation_cache_gib>20:
-        p.error("Combined training and validation image caches must be between 0 and 20 GiB")
+    if not math.isfinite(args.training_cache_gib) or not math.isfinite(args.validation_cache_gib) or args.training_cache_gib<0 or args.training_cache_gib+args.validation_cache_gib>40:
+        p.error("Combined training and validation image caches must be between 0 and 40 GiB")
     if not math.isfinite(args.validation_cache_gib) or args.validation_cache_gib<0:
         p.error("--validation-cache-gib must be a nonnegative finite number")
     if args.prefetch_steps < 0 or args.profile_steps < 0:
