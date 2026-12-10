@@ -9,6 +9,8 @@ struct TrainingPoint: Identifiable {
     let validation: Double
     let keyboard: Double
     let mouse: Double
+    let trainKeyboard: Double?
+    let trainMouse: Double?
     let trainMSE: Double?
     let validationMSE: Double?
 }
@@ -148,6 +150,8 @@ final class TrainingController: ObservableObject {
                 epoch: epoch, train: train, validation: validation,
                 keyboard: number("keyboard_loss") ?? 0,
                 mouse: number("mouse_loss") ?? 0,
+                trainKeyboard: number("train_keyboard_loss"),
+                trainMouse: number("train_mouse_loss"),
                 trainMSE: number("train_unweighted_mse"),
                 validationMSE: number("val_unweighted_mse"))
         }
@@ -288,6 +292,8 @@ final class TrainingController: ObservableObject {
                         validation: json["val_loss"] as? Double ?? 0,
                         keyboard: json["keyboard_loss"] as? Double ?? 0,
                         mouse: json["mouse_loss"] as? Double ?? 0,
+                        trainKeyboard: json["train_keyboard_loss"] as? Double,
+                        trainMouse: json["train_mouse_loss"] as? Double,
                         trainMSE: json["train_unweighted_mse"] as? Double,
                         validationMSE: json["val_unweighted_mse"] as? Double)
                     targetEpoch = json["epochs"] as? Int ?? targetEpoch
