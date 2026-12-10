@@ -17,6 +17,9 @@ private struct PlayResponse: Decodable {
     let mouse_mode: String?
     let actions: [PlayAction]?
     let message: String?
+    let mouse_probability: Double?
+    let mouse_raw_delay: Double?
+    let mouse_count: Int?
 }
 
 struct PlayMouseSample: Identifiable {
@@ -41,6 +44,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var activeKeys: [Int] = []
     @Published var activeButtons: [Int] = []
     @Published var mouseSamples: [PlayMouseSample] = []
+    @Published var mousePredictionStatus = "No mouse prediction yet"
     @Published var inferenceState = "Idle"
     @Published var focusState = "Not running"
     @Published var lastExecuted = "None"
@@ -137,6 +141,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             suppressedActions = 0
             plannedActions = []
             mouseSamples = []
+            mousePredictionStatus = "Waiting for model"
             lastExecuted = "None"
             lastPredictionTime = 0
             workerError = ""
@@ -258,6 +263,9 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 lastPredictionTime = ProcessInfo.processInfo.systemUptime
                 predictionAge = "Just now"
                 plannedActions = actions
+                if let probability = response.mouse_probability, let delay = response.mouse_raw_delay {
+                    mousePredictionStatus = String(format: "First movement probability %.1f%% · raw delay %.2f s · decoded movements %d", probability * 100, delay, response.mouse_count ?? 0)
+                }
                 scheduled?.cancel()
                 let sequence = generation
                 let ordered = actions.sorted { $0.delay < $1.delay }
