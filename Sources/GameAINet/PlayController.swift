@@ -4,7 +4,7 @@ import CoreImage
 import Foundation
 import ScreenCaptureKit
 
-private struct PlayAction: Decodable {
+struct PlayAction: Decodable {
     let kind: String
     let code: Int?
     let down: Bool?
@@ -19,6 +19,12 @@ private struct PlayResponse: Decodable {
     let message: String?
 }
 
+struct PlayMouseSample: Identifiable {
+    let id: Int
+    let dx: Double
+    let dy: Double
+}
+
 @MainActor
 final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStreamDelegate {
     @Published var targets: [CaptureTarget] = []
@@ -28,6 +34,22 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var status = "Select a game window and a trained checkpoint."
     @Published var running = false
     @Published var predictions = 0
+    @Published var capturedFrames = 0
+    @Published var executedActions = 0
+    @Published var suppressedActions = 0
+    @Published var plannedActions: [PlayAction] = []
+    @Published var activeKeys: [Int] = []
+    @Published var activeButtons: [Int] = []
+    @Published var mouseSamples: [PlayMouseSample] = []
+    @Published var inferenceState = "Idle"
+    @Published var focusState = "Not running"
+    @Published var lastExecuted = "None"
+    @Published var predictionAge = "Never"
+    private var lastPredictionTime = 0.0
+    private var lastRequestTime = 0.0
+    private var mouseSampleID = 0
+    private var monitorTask: Task<Void, Never>?
+    private var workerError = ""
 
     private var stream: SCStream?
     private var process: Process?
@@ -95,7 +117,14 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let toWorker = Pipe(), fromWorker = Pipe()
             worker.standardInput = toWorker
             worker.standardOutput = fromWorker
-            worker.standardError = Pipe()
+            let errors = Pipe()
+            worker.standardError = errors
+            errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                let bytes = handle.availableData
+                guard !bytes.isEmpty else { return }
+                let message = String(decoding: bytes, as: UTF8.self)
+                Task { @MainActor in self?.workerError = String(message.suffix(600)) }
+            }
             try worker.run()
             process = worker
             input = toWorker.fileHandleForWriting
@@ -103,6 +132,15 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             pending = Data()
             waitingForPrediction = false
             predictions = 0
+            capturedFrames = 0
+            executedActions = 0
+            suppressedActions = 0
+            plannedActions = []
+            mouseSamples = []
+            lastExecuted = "None"
+            lastPredictionTime = 0
+            workerError = ""
+            inferenceState = "Loading model"
             generation += 1
             let token = generation
             fromWorker.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -117,6 +155,14 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             running = true
             startedAt = ProcessInfo.processInfo.systemUptime
             status = "Running — press Stop to release all inputs."
+            monitorTask?.cancel()
+            monitorTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    guard let self, self.running else { break }
+                    self.updateDiagnostics()
+                }
+            }
         } catch {
             status = "Cannot start: \(error.localizedDescription)"
             await stop()
@@ -128,7 +174,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         running = false
         scheduled?.cancel()
         scheduled = nil
+        monitorTask?.cancel()
+        monitorTask = nil
         releaseAll()
+        plannedActions = []
+        inferenceState = "Stopped"
+        focusState = "Not running"
         waitingForPrediction = false
         let oldStream = stream
         stream = nil
@@ -159,7 +210,10 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         let now = ProcessInfo.processInfo.systemUptime
         guard now-lastCapture >= 0.19 else { return }
         lastCapture = now
+        capturedFrames += 1
         waitingForPrediction = true
+        lastRequestTime = now
+        inferenceState = "Waiting for model"
         do {
             let image = CIImage(cvPixelBuffer: buffer)
             guard let cg = imageContext.createCGImage(image, from: image.extent),
@@ -197,9 +251,13 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             guard let response = try? JSONDecoder().decode(PlayResponse.self, from: line) else { continue }
             if response.kind == "ready" {
                 mouseMode = response.mouse_mode ?? "cursor"
+                inferenceState = "Model ready"
             } else if response.kind == "prediction", let actions = response.actions {
                 waitingForPrediction = false
                 predictions += 1
+                lastPredictionTime = ProcessInfo.processInfo.systemUptime
+                predictionAge = "Just now"
+                plannedActions = actions
                 scheduled?.cancel()
                 let sequence = generation
                 let ordered = actions.sorted { $0.delay < $1.delay }
@@ -216,6 +274,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             } else if response.kind == "error" {
                 waitingForPrediction = false
                 status = response.message ?? "Inference error"
+                inferenceState = "Model error"
             }
         }
     }
@@ -223,9 +282,8 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private func execute(_ action: PlayAction) {
         guard running else { return }
         if gamePID != 0 && NSWorkspace.shared.frontmostApplication?.processIdentifier != gamePID {
-            if ProcessInfo.processInfo.systemUptime - startedAt > 5 {
-                Task { await stop() }
-            }
+            suppressedActions += 1
+            focusState = "Game not focused — input blocked"
             return
         }
         let source = CGEventSource(stateID: .hidSystemState)
@@ -233,7 +291,10 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             if down == heldKeys.contains(code) { return }
             if let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down) {
                 event.post(tap: .cghidEventTap)
+                executedActions += 1
+                lastExecuted = "Key \(code) \(down ? "down" : "up")"
                 if down { heldKeys.insert(code) } else { heldKeys.remove(code) }
+                activeKeys = heldKeys.sorted()
                 history.append(("k\(code)",down,ProcessInfo.processInfo.systemUptime))
             }
         } else if action.kind == "button", let code = action.code, (0...2).contains(code), let down = action.down {
@@ -244,7 +305,10 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             if let event = CGEvent(mouseEventSource: source, mouseType: type,
                                    mouseCursorPosition: CGEvent(source: nil)?.location ?? .zero, mouseButton: button) {
                 event.post(tap: .cghidEventTap)
+                executedActions += 1
+                lastExecuted = "Mouse button \(code) \(down ? "down" : "up")"
                 if down { heldButtons.insert(code) } else { heldButtons.remove(code) }
+                activeButtons = heldButtons.sorted()
                 history.append(("b\(code)",down,ProcessInfo.processInfo.systemUptime))
             }
         } else if action.kind == "move" {
@@ -254,6 +318,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let point = CGPoint(x: location.x+dx,y: location.y+dy)
             CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
                     mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+            executedActions += 1
+            lastExecuted = String(format: "Mouse dx %.3f dy %.3f", Double(dx/max(1,windowFrame.width)), Double(dy/max(1,windowFrame.height)))
+            mouseSampleID += 1
+            mouseSamples.append(PlayMouseSample(id: mouseSampleID,
+                dx: Double(dx/max(1,windowFrame.width)), dy: Double(dy/max(1,windowFrame.height))))
+            if mouseSamples.count > 120 { mouseSamples.removeFirst(mouseSamples.count-120) }
         }
         if history.count > 200 { history.removeFirst(history.count-200) }
     }
@@ -272,6 +342,31 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         }
         heldKeys.removeAll()
         heldButtons.removeAll()
+        activeKeys = []
+        activeButtons = []
         history.removeAll()
     }
+    private func updateDiagnostics() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let focused = gamePID == 0 || NSWorkspace.shared.frontmostApplication?.processIdentifier == gamePID
+        focusState = focused ? "Game focused" : "Game not focused — input blocked"
+        if lastPredictionTime > 0 {
+            predictionAge = String(format: "%.1f s ago", now-lastPredictionTime)
+        }
+        if waitingForPrediction {
+            let age = now-lastRequestTime
+            if age > 5 {
+                inferenceState = String(format: "Model stalled (%.1f s)", age)
+                if !workerError.isEmpty { inferenceState += " — " + workerError }
+            } else {
+                inferenceState = String(format: "Inference in progress (%.1f s)", age)
+            }
+        } else if process?.isRunning != true {
+            inferenceState = "Python worker exited"
+            if !workerError.isEmpty { inferenceState += " — " + workerError }
+        } else {
+            inferenceState = "Ready for next frame"
+        }
+    }
+
 }
