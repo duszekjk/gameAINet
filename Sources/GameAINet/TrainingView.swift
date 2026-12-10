@@ -96,7 +96,12 @@ struct TrainingView: View {
                         Text("Frequency-weighted MSE (one-hot)").tag("mse")
                         Text("Composite (CE / BCE / Huber)").tag("composite")
                     }
-                    Stepper("Epochs: \(trainer.epochs)", value: $trainer.epochs, in: 1...1000)
+                    Toggle("Resume from latest.pt", isOn: $trainer.resumeTraining)
+                    Text(trainer.resumeTraining
+                         ? "Epochs specifies additional epochs. Loads model and AdamW optimizer from the selected output folder; keeps existing metrics and previews."
+                         : "Starts a new model. Existing checkpoints in the selected output folder will be overwritten.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Stepper(trainer.resumeTraining ? "Additional epochs: \(trainer.epochs)" : "Epochs: \(trainer.epochs)", value: $trainer.epochs, in: 1...1000)
                     Picker("Batch size", selection: $trainer.batchSize) {
                         ForEach([1,2,4,8,16,32], id: \.self) { Text(String($0)).tag($0) }
                     }
