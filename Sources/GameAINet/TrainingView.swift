@@ -22,7 +22,7 @@ struct TrainingView: View {
                     }
                     ProgressView(value: trainer.phaseProgress)
                     HStack {
-                        Text("Epoch \(trainer.currentEpoch)/\(trainer.epochs) · \(trainer.phase == "train" ? "Training" : "Validation") · \(Int(trainer.phaseProgress * 100))%")
+                        Text("Epoch \(trainer.currentEpoch)/\(trainer.targetEpoch) · \(trainer.phase == "train" ? "Training" : "Validation") · \(Int(trainer.phaseProgress * 100))%")
                         Spacer()
                         Text("ETA: \(etaText(trainer.epochETA))")
                     }
