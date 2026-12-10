@@ -80,6 +80,25 @@ struct TrainingView: View {
                     Text("Six multi-scale frames · shared image encoder · 8192 recurrent features · 30 keyboard/button events + 30 mouse movements")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Section("Image augmentation") {
+                    Toggle("Brightness, contrast and saturation", isOn: $trainer.colorAugmentation)
+                    if trainer.colorAugmentation {
+                        HStack {
+                            Text("Brightness ±\(Int(trainer.brightnessAugmentation * 100))%")
+                            Slider(value: $trainer.brightnessAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Contrast ±\(Int(trainer.contrastAugmentation * 100))%")
+                            Slider(value: $trainer.contrastAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Saturation ±\(Int(trainer.saturationAugmentation * 100))%")
+                            Slider(value: $trainer.saturationAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                    }
+                    Text("One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Optimization") {
                     HStack {
                         Text("Recurrent input clip (±)")
