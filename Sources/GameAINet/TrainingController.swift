@@ -33,6 +33,7 @@ final class TrainingController: ObservableObject {
     @Published var predictFutureFrames = UserDefaults.standard.bool(forKey: "GameAINet.training.predictFutureFrames")
     @Published var lossMode = UserDefaults.standard.string(forKey: "GameAINet.training.lossMode") ?? "mse"
     @Published var mouseMode = UserDefaults.standard.string(forKey: "GameAINet.training.mouseMode") ?? "auto"
+    @Published var resumeTraining = false
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
     @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
     @Published var prefetchSteps = UserDefaults.standard.object(forKey: "GameAINet.training.prefetchSteps") as? Int ?? 4
@@ -115,6 +116,10 @@ final class TrainingController: ObservableObject {
             status = "Recurrent input clip must be positive and finite."
             return
         }
+        if resumeTraining && !FileManager.default.fileExists(atPath: URL(fileURLWithPath: output).appendingPathComponent("latest.pt").path) {
+            status = "Cannot resume: latest.pt is missing from the output directory."
+            return
+        }
         guard !dataset.isEmpty, !output.isEmpty else {
             status = "Choose a dataset and output folder."
             return
@@ -145,6 +150,7 @@ final class TrainingController: ObservableObject {
                              "--video-streams", String(videoStreams),
                              "--tbptt-frames", String(tbpttFrames)]
         if predictFutureFrames { process.arguments?.append("--future-frames") }
+        if resumeTraining { process.arguments?.append("--resume") }
         process.standardOutput = pipe
         process.standardError = pipe
         self.process = process
