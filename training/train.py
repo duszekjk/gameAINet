@@ -54,6 +54,13 @@ class Sessions(Dataset):
         self.has_controls = {}
         self.image_caches = {}
         self.image_cache_limit = 25
+        # Permanent, unaugmented uint8 pyramids for validation. Never evicted
+        # between epochs; bounded independently from the training LRU.
+        self.validation_paths = set()
+        self.validation_cache = {}
+        self.validation_cache_bytes = 0
+        self.validation_cache_limit = 0
+        self.validation_cache_full = False
         self.image_cache_hits = 0
         self.image_cache_misses = 0
         for root, events, frames in sessions:
@@ -100,9 +107,12 @@ class Sessions(Dataset):
                     self.future_targets[index]=[valid_paths[i+step] if i+step<len(frames) else None
                         for step in (3,6,9,12)]
     def image_pyramid(self,path):
+        key=str(path)
+        if key in self.validation_cache:
+            self.image_cache_hits+=1
+            return self.validation_cache[key]
         session_key=str(path.parent.parent)
         cache=self.image_caches.setdefault(session_key,OrderedDict())
-        key=str(path)
         cached=cache.get(key)
         if cached is not None:
             cache.move_to_end(key)
@@ -113,6 +123,13 @@ class Sessions(Dataset):
             half=full.resize((self.image_size//2,self.image_size//2),Image.Resampling.BILINEAR)
             quarter=half.resize((self.image_size//4,self.image_size//4),Image.Resampling.BILINEAR)
             pyramid=tuple(np.asarray(x,dtype=np.uint8).copy() for x in (full,half,quarter))
+        if key in self.validation_paths and not self.validation_cache_full:
+            size=sum(level.nbytes for level in pyramid)
+            if self.validation_cache_bytes+size<=self.validation_cache_limit:
+                self.validation_cache[key]=pyramid
+                self.validation_cache_bytes+=size
+            else:
+                self.validation_cache_full=True
         cache[key]=pyramid
         self.image_cache_misses+=1
         if len(cache)>self.image_cache_limit:
@@ -126,6 +143,18 @@ class Sessions(Dataset):
 
     def clear_image_cache(self):
         self.image_caches.clear()
+
+    def configure_validation_cache(self,indices,limit_gib):
+        self.validation_cache_limit=int(limit_gib*1024**3)
+        if not self.validation_cache_limit:
+            return
+        for index in indices:
+            root,previous,current,*_=self.items[index]
+            half2,half3,long_paths=self.context_frames[index]
+            paths=(root/previous["file"],root/current["file"],half2,half3,*long_paths)
+            if self.future_targets.get(index):
+                paths+=tuple(self.future_targets[index])
+            self.validation_paths.update(str(path) for path in paths if path is not None)
 
     def future_grid(self,index):
         images=[]
@@ -398,6 +427,8 @@ def main():
     p.add_argument("--saturation",type=float,default=0.2)
     p.add_argument("--sharpness",type=float,default=0.25,help="Maximum additional unsharp-mask strength (0-1)")
     p.add_argument("--hue",type=float,default=0.02,help="Maximum hue shift in fractions of a full turn (0-0.1)")
+    p.add_argument("--validation-cache-gib",type=float,default=16.0,
+                   help="Maximum RAM GiB for persistent validation image pyramids; 0 disables")
     p.add_argument("--prefetch-steps",type=int,default=4)
     p.add_argument("--profile-steps",type=int,default=8)
     p.add_argument("--video-fps",type=float,default=5.0)
@@ -410,6 +441,8 @@ def main():
         p.error("Video FPS and aspect ratio dimensions must be positive")
     if args.video_streams < 0 or args.video_streams >= args.batch or args.tbptt_frames < 1:
         p.error("--video-streams must be between 0 and batch-1; --tbptt-frames must be positive")
+    if not math.isfinite(args.validation_cache_gib) or args.validation_cache_gib<0:
+        p.error("--validation-cache-gib must be a nonnegative finite number")
     if args.prefetch_steps < 0 or args.profile_steps < 0:
         p.error("--prefetch-steps and --profile-steps must be nonnegative")
     if not math.isfinite(args.state_clip) or args.state_clip<=0:
@@ -456,6 +489,9 @@ def main():
         partitions.append((group[:cut],group[cut:]))
         partition_controlled.append(ds.has_controls[group[0]])
     if not partitions: raise ValueError("Need at least 5 usable frames per session")
+    ds.configure_validation_cache(
+        (index for _,val_indices in partitions for index in val_indices),
+        args.validation_cache_gib)
     # Prefer full recordings in every GPU batch, with video-only streams in
     # the remaining slots. A session is never mixed with another session's state.
     full=[i for i,controlled in enumerate(partition_controlled) if controlled]
@@ -564,6 +600,7 @@ def main():
         "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":[10,20,40],"delayed_memory_features":1024,
         "validation_inherits_training_state":True,"parallel_session_batching":True,
         "prefetch_steps":args.prefetch_steps,"profile_steps":args.profile_steps,
+        "validation_cache_gib":args.validation_cache_gib,
         "color_augmentation":args.color_augmentation,
         "brightness":args.brightness,"contrast":args.contrast,"saturation":args.saturation,
         "sharpness":args.sharpness,"hue":args.hue
@@ -887,6 +924,7 @@ def main():
                 paths[name]=str(target.resolve())
             emit(kind="preview",epoch=epoch,split=split,session=session_number,sample=sample_number,**paths)
         emit(kind="info",message=f"Frame cache (25 per session): {ds.image_cache_hits} hits, {ds.image_cache_misses} misses")
+        emit(kind="info",message=f"Persistent validation RAM cache: {len(ds.validation_cache)} images, {ds.validation_cache_bytes/1024**3:.2f} GiB / {args.validation_cache_gib:.2f} GiB cap")
         emit(kind="info",message=f"Encoder feature cache: {model.feature_cache_hits} hits, {model.feature_cache_misses} misses")
         latency=benchmark_inference()
         if latency is not None:
