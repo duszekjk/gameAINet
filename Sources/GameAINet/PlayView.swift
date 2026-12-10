@@ -60,6 +60,8 @@ struct PlayView: View {
                 LabeledContent("Capture frames", value: String(player.capturedFrames))
                 LabeledContent("Predictions", value: String(player.predictions))
                 LabeledContent("Last prediction", value: player.predictionAge)
+                LabeledContent("Stuck detection", value: player.stuckStatus)
+                LabeledContent("Recovery movements", value: String(player.recoveryActions))
                 LabeledContent("Inference", value: player.inferenceState)
                 LabeledContent("Game focus", value: player.focusState)
                 LabeledContent("Actions sent", value: String(player.executedActions))
