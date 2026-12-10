@@ -320,9 +320,9 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             if action.kind == "move" {
                 let x = Int(((action.dx ?? 0) * 100).rounded())
                 let y = Int(((action.dy ?? 0) * 100).rounded())
-                return "move:\\(x):\\(y)"
+                return "move:\(x):\(y)"
             }
-            return "\\(action.kind):\\(action.code ?? -1):\\(action.down == true)"
+            return "\(action.kind):\(action.code ?? -1):\(action.down == true)"
         }.joined(separator: "|")
     }
 
