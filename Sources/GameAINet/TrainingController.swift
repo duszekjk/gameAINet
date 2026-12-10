@@ -120,6 +120,40 @@ final class TrainingController: ObservableObject {
         }
     }
 
+    func restoreMetrics() {
+        guard !output.isEmpty else { points = []; return }
+        let url = URL(fileURLWithPath: output).appendingPathComponent("metrics.csv")
+        guard let content = try? String(contentsOf: url, encoding: .utf8) else {
+            points = []
+            return
+        }
+        let lines = content.split(whereSeparator: \.isNewline).map(String.init)
+        guard let header = lines.first?.split(separator: ",", omittingEmptySubsequences: false).map(String.init) else {
+            points = []
+            return
+        }
+        let columns = Dictionary(uniqueKeysWithValues: header.enumerated().map { ($0.element, $0.offset) })
+        var restored: [Int: TrainingPoint] = [:]
+        for line in lines.dropFirst() {
+            let fields = line.split(separator: ",", omittingEmptySubsequences: false).map(String.init)
+            func number(_ key: String) -> Double? {
+                guard let index = columns[key], index < fields.count else { return nil }
+                return Double(fields[index])
+            }
+            guard let epochValue = number("epoch"),
+                  let epoch = Int(exactly: epochValue),
+                  let train = number("train_loss"),
+                  let validation = number("val_loss") else { continue }
+            restored[epoch] = TrainingPoint(
+                epoch: epoch, train: train, validation: validation,
+                keyboard: number("keyboard_loss") ?? 0,
+                mouse: number("mouse_loss") ?? 0,
+                trainMSE: number("train_unweighted_mse"),
+                validationMSE: number("val_unweighted_mse"))
+        }
+        points = restored.values.sorted { $0.epoch < $1.epoch }
+    }
+
     func start() {
         guard !running else { return }
         guard videoStreams >= 0 && videoStreams < batchSize && tbpttFrames >= 1 else {
@@ -188,7 +222,7 @@ final class TrainingController: ObservableObject {
         self.process = process
         self.pipe = pipe
         pending = Data()
-        points = []
+        if resumeTraining { restoreMetrics() } else { points = [] }
         galleryPreviews = []
         trainingPreviewInput = nil
         trainingPreviewPredicted = nil
@@ -268,7 +302,9 @@ final class TrainingController: ObservableObject {
                     overallProgress = Double(point.epoch) / Double(max(1, targetEpoch))
                     epochETA = 0
                     totalETA = completedEpochTimes.reduce(0,+) / Double(completedEpochTimes.count) * Double(max(0,targetEpoch-point.epoch))
+                    points.removeAll { $0.epoch == point.epoch }
                     points.append(point)
+                    points.sort { $0.epoch < $1.epoch }
                     status = "Epoch \(point.epoch)/\(targetEpoch)"
                 case "preview":
                     if let input = json["input"] as? String, let predicted = json["predicted"] as? String,
