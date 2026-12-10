@@ -395,8 +395,14 @@ final class TrainingController: ObservableObject {
                     let epochEstimate: TimeInterval? = completedEpochTimes.isEmpty
                         ? (trainEstimate.flatMap { train in validationEstimate.map { train + $0 } })
                         : completedEpochTimes.suffix(3).reduce(0,+)/Double(min(3,completedEpochTimes.count))
-                    totalETA = epochETA.flatMap { remaining in
-                        epochEstimate.map { remaining + $0*Double(max(0,targetEpoch-newEpoch)) }
+                    // Progress reports may be too sparse to estimate seconds/frame.
+                    // Completed epochs still provide a usable ETA independently.
+                    if epochETA == nil, let epochEstimate {
+                        epochETA = max(0, epochEstimate - now.timeIntervalSince(epochStart))
+                    }
+                    totalETA = epochEstimate.map { average in
+                        (epochETA ?? max(0, average - now.timeIntervalSince(epochStart)))
+                            + average * Double(max(0, targetEpoch - newEpoch))
                     }
                     status = "Epoch \(currentEpoch)/\(targetEpoch) · \(phase == "train" ? "Training" : "Validation") · \(Int(phaseProgress * 100))%"
                 case "error":
