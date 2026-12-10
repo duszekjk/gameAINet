@@ -85,3 +85,9 @@ The initial runtime uses the existing 5 FPS screen-capture cadence and runs
 inference asynchronously without training. It has not been validated on
 native macOS/MPS; verify capture, cursor coordinates, permission handling,
 and action decoding in a safe test window before unattended gameplay.
+
+## Previous predictions and actual action context
+
+The recurrent model now receives the **last 20 actual keyboard/button transitions**, **last 20 actual mouse-movement samples** (deltas and relative ages), **current held keys/buttons**, and the **complete 30-slot keyboard/button and 30-slot mouse predictions from the preceding frame**. Previous predictions are detached from the preceding computation graph and carried separately per session, including into the chronological validation partition. The first step of a session starts with zero previous predictions. This is prediction feedback, not teacher forcing: actual actions and predicted actions remain distinct.
+
+The expanded fusion architecture requires **new checkpoints trained with the updated model**; older checkpoints are incompatible. Play passes its previous raw output tensors back to the worker, and supplies recent AI-executed mouse movements as an initial mouse-history source. It does not yet monitor physical human takeover during Play, so this runtime history is not fully equivalent to recorded training inputs. This limitation should be addressed before treating human-assisted Play as training-equivalent.
