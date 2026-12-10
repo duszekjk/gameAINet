@@ -129,12 +129,12 @@ struct PlayView: View {
                         Button("Start AI control") { Task { await startControl() } }
                             .buttonStyle(.borderedProminent)
                     }
-                    Text("Start: F11 · Emergency stop: F12 (Fn if needed)")
+                    Text("Start: F1 · Emergency stop: F12 (Fn if needed)")
                         .font(.callout)
                         .fontWeight(.semibold)
                     Spacer()
                 }
-                Text("F11 starts AI control. F12 stops it and releases held keys/buttons without closing the game.")
+                Text("F1 starts AI control. F12 stops it and releases held keys/buttons without closing the game.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }
@@ -145,11 +145,11 @@ struct PlayView: View {
             if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
             Task { await refreshProjectWindow() }
             if startHotkey == nil {
-                let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F11), modifiers: 0, identifier: 3) {
+                let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F1), modifiers: 0, identifier: 3) {
                     Task { @MainActor in await startControl() }
                 }
                 do { try shortcut.start(); startHotkey = shortcut }
-                catch { hotkeyError = "F11: " + error.localizedDescription }
+                catch { hotkeyError = "F1: " + error.localizedDescription }
             }
             if stopHotkey == nil {
                 let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F12), modifiers: 0, identifier: 2) {
