@@ -202,6 +202,17 @@ struct RecorderView: View {
             await recorder.refreshTargets()
             while !Task.isCancelled {
                 recorder.refreshStatistics()
+                if !recorder.isRecording && !recorder.isWaiting &&
+                   !selectedProjectID.isEmpty &&
+                   recorder.configuration.area == .window &&
+                   !recorder.availableTargets.contains(where: { projectID(for: $0) == selectedProjectID }) {
+                    await recorder.refreshTargets()
+                    if let target = recorder.availableTargets.first(where: {
+                        projectID(for: $0) == selectedProjectID
+                    }) {
+                        recorder.selectedTargetID = target.id
+                    }
+                }
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
             }
         }
