@@ -396,6 +396,8 @@ def main():
     p.add_argument("--brightness",type=float,default=0.2)
     p.add_argument("--contrast",type=float,default=0.2)
     p.add_argument("--saturation",type=float,default=0.2)
+    p.add_argument("--sharpness",type=float,default=0.25,help="Maximum additional unsharp-mask strength (0-1)")
+    p.add_argument("--hue",type=float,default=0.02,help="Maximum hue shift in fractions of a full turn (0-0.1)")
     p.add_argument("--prefetch-steps",type=int,default=4)
     p.add_argument("--profile-steps",type=int,default=8)
     p.add_argument("--video-fps",type=float,default=5.0)
@@ -412,8 +414,8 @@ def main():
         p.error("--prefetch-steps and --profile-steps must be nonnegative")
     if not math.isfinite(args.state_clip) or args.state_clip<=0:
         p.error("--state-clip must be a positive finite number")
-    if any(not math.isfinite(value) or value<0 or value>1 for value in (args.brightness,args.contrast,args.saturation)):
-        p.error("Color augmentation strengths must be finite values between 0 and 1")
+    if any(not math.isfinite(value) or value<0 or value>1 for value in (args.brightness,args.contrast,args.saturation,args.sharpness)) or not math.isfinite(args.hue) or not 0<=args.hue<=0.1:
+        p.error("Brightness, contrast, saturation and sharpness must be 0..1; hue must be 0..0.1")
     dataset_path=Path(args.dataset)
     # Import MP4 files once before training. Cached extracted frames are reused
     # in subsequent epochs and runs, with no decoding in the training hot path.
@@ -563,7 +565,8 @@ def main():
         "validation_inherits_training_state":True,"parallel_session_batching":True,
         "prefetch_steps":args.prefetch_steps,"profile_steps":args.profile_steps,
         "color_augmentation":args.color_augmentation,
-        "brightness":args.brightness,"contrast":args.contrast,"saturation":args.saturation
+        "brightness":args.brightness,"contrast":args.contrast,"saturation":args.saturation,
+        "sharpness":args.sharpness,"hue":args.hue
     },indent=2))
     emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation})")
     metrics_path=out/"metrics.csv"
@@ -592,21 +595,39 @@ def main():
         elif device.type=="cuda": torch.cuda.synchronize()
 
     def apply_color_jitter(images, factors):
-        """Identical color transform for every image/resolution in a stream.
+        """One transform per stream, shared across every temporal image and resolution.
 
-        images: [B,3,H,W] or [B,20,3,H,W]; factors: [B,3].
-        The per-image contrast mean follows torchvision's contrast convention.
+        factors: [batch, 5] = brightness, contrast, saturation, sharpening,
+        hue rotation in radians. Sharpness is never reduced.
         """
-        shape=[images.size(0)]+[1]*(images.ndim-1)
-        brightness=factors[:,0].view(shape)
-        contrast=factors[:,1].view(shape)
-        saturation=factors[:,2].view(shape)
-        gray=(images.select(-3,0)*0.2989+images.select(-3,1)*0.587+
-              images.select(-3,2)*0.114).unsqueeze(-3)
+        original_shape=images.shape
+        images=images.reshape(-1,3,*images.shape[-2:])
+        repeats=images.size(0)//factors.size(0)
+        factors=factors.repeat_interleave(repeats,dim=0)
+        brightness,contrast,saturation,sharpness,hue=[
+            factors[:,j].view(-1,1,1,1) for j in range(5)]
+        gray=(images[:,0:1]*0.2989+images[:,1:2]*0.587+
+              images[:,2:3]*0.114)
         result=gray+(images-gray)*saturation
         mean=gray.mean(dim=(-3,-2,-1),keepdim=True)
-        result=mean+(result-mean)*contrast
-        return (result*brightness).clamp(0,1)
+        result=(mean+(result-mean)*contrast)*brightness
+        # Rotate chrominance in YIQ space; keep luminance fixed.
+        y=0.299*result[:,0:1]+0.587*result[:,1:2]+0.114*result[:,2:3]
+        i=0.596*result[:,0:1]-0.274*result[:,1:2]-0.322*result[:,2:3]
+        q=0.211*result[:,0:1]-0.523*result[:,1:2]+0.312*result[:,2:3]
+        ci=torch.cos(hue);si=torch.sin(hue)
+        ir=i*ci-q*si
+        qr=i*si+q*ci
+        result=torch.cat((y+0.956*ir+0.621*qr,
+                          y-0.272*ir-0.647*qr,
+                          y-1.106*ir+1.703*qr),dim=1).clamp(0,1)
+        # 3x3 replicate-padded blur for unsharp masking. Applied after
+        # resizing so each resolution gets a matching spatial operation.
+        if torch.any(sharpness>0):
+            blurred=nn.functional.avg_pool2d(
+                nn.functional.pad(result,(1,1,1,1),mode="replicate"),3,stride=1)
+            result=result+sharpness*(result-blurred)
+        return result.clamp(0,1).reshape(original_shape)
 
     def run_phase(phase, initial_states=None):
         nonlocal skipped
@@ -633,7 +654,9 @@ def main():
                 augmentation[stream_id]=torch.tensor([
                     random.uniform(1-args.brightness,1+args.brightness),
                     random.uniform(1-args.contrast,1+args.contrast),
-                    random.uniform(1-args.saturation,1+args.saturation)
+                    random.uniform(1-args.saturation,1+args.saturation),
+                    random.uniform(0,args.sharpness),
+                    random.uniform(-args.hue,args.hue)*2*math.pi
                 ],device=device,dtype=torch.float32)
         max_streams=max(1,min(args.batch,len(streams)))
         emit(kind="info",message=f"{phase}: parallel recurrent streams={max_streams} (batch size={args.batch}, sessions={len(streams)})")
