@@ -143,8 +143,9 @@ struct TrainingView: View {
                     }
                     Text("Backpropagates through consecutive recurrent states, then detaches at each window boundary. Longer windows use more memory.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Stepper("Validation RAM cache: \(Int(trainer.validationCacheGiB)) GiB", value: $trainer.validationCacheGiB, in: 0...64, step: 4)
-                    Text("Keeps validation image pyramids in RAM across epochs (16 GiB default). Zero disables. If the limit is reached, remaining images use the disk cache.")
+                    Stepper("Validation RAM: \(Int(trainer.validationCacheGiB)) GiB", value: $trainer.validationCacheGiB, in: 0...20, step: 4)
+                    Text("Training RAM: \(Int(max(0, 20 - trainer.validationCacheGiB))) GiB (20 GiB total image cache budget)")
+                    Text("Decoded images stay in RAM across epochs. Training uses an LRU cache; validation images remain cached. The combined budget is 20 GiB (default 16 GiB training + 4 GiB validation).")
                         .font(.caption).foregroundStyle(.secondary)
                     Stepper("Prefetch steps: \(trainer.prefetchSteps)", value: $trainer.prefetchSteps, in: 0...32)
                     Text("Prepares upcoming batched training steps in background CPU memory. Zero disables prefetching.")
