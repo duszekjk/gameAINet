@@ -40,13 +40,19 @@ private enum InputFrequencyReader {
                 let label: String
                 let down: Bool
                 if type == "key_down" || type == "key_up" {
-                    guard let code = Int(cells[keyIndex]) else { continue }
+                    guard let code = numericCode(cells[keyIndex]) else { continue }
                     label = keyName(code)
                     down = type == "key_down"
                 } else if type == "mouse_down" || type == "mouse_up" {
-                    let code = Int(cells[buttonIndex]) ?? 0
+                    guard let code = numericCode(cells[buttonIndex]) else { continue }
                     label = code == 0 ? "Mouse left" : code == 1 ? "Mouse right" : "Mouse \(code)"
                     down = type.hasSuffix("_down")
+                } else if type == "mouse_move" {
+                    label = "Mouse movement"
+                    down = true
+                } else if type == "scroll" {
+                    label = "Mouse scroll"
+                    down = true
                 } else { continue }
                 var value = counts[label] ?? (0,0)
                 if down { value.0 += 1 } else { value.1 += 1 }
@@ -65,6 +71,13 @@ private enum InputFrequencyReader {
             return left.total > right.total
         }
         return (result, sessions)
+    }
+
+    private static func numericCode(_ value: Substring) -> Int? {
+        // EventLog writes numeric JSONValue values as e.g. "13.0", not "13".
+        guard let number = Double(value), number.isFinite,
+              number >= 0, number <= 65535, number.rounded() == number else { return nil }
+        return Int(number)
     }
 
     private static func keyName(_ code: Int) -> String {
@@ -98,7 +111,7 @@ struct InputFrequencyChart: View {
                 Text("No recorded keyboard or mouse-button events found.")
                     .foregroundStyle(.secondary)
             } else {
-                Text("\(sessions) recording(s) · Counts are actual key/button down and up events, not time held.")
+                Text("\(sessions) recording(s) · Keyboard/button bars count transitions; movement and scrolling bars count recorded events, not time held.")
                     .font(.caption).foregroundStyle(.secondary)
                 ScrollView(.horizontal) {
                     Chart(counts) { item in
@@ -116,7 +129,7 @@ struct InputFrequencyChart: View {
                     }
                 }
                 }
-                Text("Down / Up counts").font(.caption).foregroundStyle(.secondary)
+                Text("Down / Up counts (movement and scroll use the first column)").font(.caption).foregroundStyle(.secondary)
                 ForEach(counts) { item in
                     HStack {
                         Text(item.label)
