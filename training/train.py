@@ -442,6 +442,14 @@ def mse_loss(k,m,batch,vocab_size,frame_weights=None):
 def emit(**values):
     print(json.dumps(values,allow_nan=False),flush=True)
 
+def physical_memory_gib():
+    """Installed physical memory, not currently free memory."""
+    import os
+    if sys.platform == "darwin":
+        import subprocess
+        return int(subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"]).strip()) / 1024**3
+    return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 1024**3
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--dataset",required=True);p.add_argument("--output",required=True)
@@ -477,7 +485,7 @@ def main():
         p.error("Video FPS and aspect ratio dimensions must be positive")
     if args.video_streams < 0 or args.video_streams >= args.batch or args.tbptt_frames < 1:
         p.error("--video-streams must be between 0 and batch-1; --tbptt-frames must be positive")
-    if not math.isfinite(args.training_cache_gib) or not math.isfinite(args.validation_cache_gib) or args.training_cache_gib<0 or args.training_cache_gib+args.validation_cache_gib>max(4,math.floor((__import__("os").sysconf("SC_PHYS_PAGES")*__import__("os").sysconf("SC_PAGE_SIZE")/1024**3)*0.8/4)*4):
+    if not math.isfinite(args.training_cache_gib) or not math.isfinite(args.validation_cache_gib) or args.training_cache_gib<0 or args.training_cache_gib+args.validation_cache_gib>physical_memory_gib()*0.8//4*4:
         p.error("Combined training and validation image caches must not exceed 80% of installed RAM (rounded down to 4 GiB)")
     if not math.isfinite(args.validation_cache_gib) or args.validation_cache_gib<0:
         p.error("--validation-cache-gib must be a nonnegative finite number")
