@@ -214,12 +214,12 @@ class Sessions(Dataset):
         current_mouse = mouse[mi-1] if mi else {}
         history_vector = torch.zeros((20,4),dtype=torch.float32)
         for i,e in enumerate(history):
-            history_vector[i] = [self.vocab.get(("k" if e["type"].startswith("key") else "b")+str(int(num(e,"keycode" if e["type"].startswith("key") else "button"))),1)/max(1,len(self.vocab)),
-                                 float(e["type"].endswith("down")), max(-1.,(num(e,"t")-t)/10),1.]
+            history_vector[i] = torch.tensor([self.vocab.get(("k" if e["type"].startswith("key") else "b")+str(int(num(e,"keycode" if e["type"].startswith("key") else "button"))),1)/max(1,len(self.vocab)),
+                                 float(e["type"].endswith("down")), max(-1.,(num(e,"t")-t)/10),1.]))
         mouse_history=torch.zeros((20,4),dtype=torch.float32)
         for j,e in enumerate(mouse[max(0,mi-20):mi]):
             prefix="normalized_raw" if self.mouse_mode=="raw" else "normalized"
-            mouse_history[j]=[num(e,prefix+"_dx"),num(e,prefix+"_dy"),max(-1.,(num(e,"t")-t)/10),1.]
+            mouse_history[j]=torch.tensor([num(e,prefix+"_dx"),num(e,prefix+"_dy"),max(-1.,(num(e,"t")-t)/10),1.]
         held = torch.zeros(len(self.vocab),dtype=torch.float32)
         for code in ((current.get("held_keys") or "") if self.has_controls[index] else "").replace("|",";").split(";"):
             if code: held[self.vocab.get("k"+code,1)] = 1.
@@ -244,7 +244,7 @@ class Sessions(Dataset):
         previous_time=t
         for j,e in enumerate(future_mouse):
             prefix="normalized_raw" if self.mouse_mode=="raw" else "normalized"
-            mt[j]=[min(10.,max(0.,num(e,"t")-previous_time)),num(e,prefix+"_dx"),num(e,prefix+"_dy")]
+            mt[j]=torch.tensor([min(10.,max(0.,num(e,"t")-previous_time)),num(e,prefix+"_dx"),num(e,prefix+"_dy")])
             previous_time=num(e,"t"); mmask[j]=1
         return (self.image_tensor(root / previous["file"],self.image_size),self.image_tensor(root / current["file"],self.image_size),*context,history_vector.flatten(),
                 held,torch.tensor([num(current_mouse,"normalized_x",0.5),num(current_mouse,"normalized_y",0.5)],dtype=torch.float32),
