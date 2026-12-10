@@ -352,9 +352,9 @@ final class TrainingController: ObservableObject {
                         let fraction = newPhase == "train"
                             ? phaseProgress * trainEstimate / (trainEstimate + validationEstimate)
                             : (trainEstimate + phaseProgress*validationEstimate)/(trainEstimate + validationEstimate)
-                        overallProgress = (Double(max(0,newEpoch-1))+fraction)/Double(max(1,epochs))
+                        overallProgress = (Double(max(0,newEpoch-1))+fraction)/Double(max(1,targetEpoch))
                     } else {
-                        overallProgress = Double(max(0,newEpoch-1))/Double(max(1,epochs))
+                        overallProgress = Double(max(0,newEpoch-1))/Double(max(1,targetEpoch))
                     }
                     let epochEstimate: TimeInterval? = completedEpochTimes.isEmpty
                         ? (trainEstimate.flatMap { train in validationEstimate.map { train + $0 } })
