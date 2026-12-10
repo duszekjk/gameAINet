@@ -776,7 +776,7 @@ def main():
         last_report=0
         final_states={}
         previews=[]
-        profile={key:0.0 for key in ("prefetch_wait","transfer","forward_and_loss","backward","optimizer")}
+        profile={key:0.0 for key in ("prefetch_wait","cpu_stack","device_transfer","augmentation","recurrent_assembly","forward_and_loss","backward","optimizer")}
         profile_batches=0
         profiled_optimizer_updates=0
         consecutive_nonfinite_updates=0
@@ -845,7 +845,15 @@ def main():
                             synchronize()
                             tick=time.perf_counter()
                         if not usable: continue
-                        batch=[torch.stack([row[j] for row in rows]).to(device) for j in range(len(rows[0]))]
+                        stacked=[torch.stack([row[j] for row in rows]) for j in range(len(rows[0]))]
+                        if profiling:
+                            profile["cpu_stack"]+=time.perf_counter()-tick
+                            tick=time.perf_counter()
+                        batch=[tensor.to(device) for tensor in stacked]
+                        if profiling:
+                            synchronize()
+                            profile["device_transfer"]+=time.perf_counter()-tick
+                            tick=time.perf_counter()
                         if augmentation:
                             factors=torch.stack([augmentation[offset+slot] for slot,_ in usable])
                             for image_index in (0,1,2,3,4):
@@ -858,13 +866,14 @@ def main():
                                          if target is not None else None for j,target in enumerate(targets)]
                         if profiling:
                             synchronize()
-                            profile["transfer"]+=time.perf_counter()-tick
+                            profile["augmentation"]+=time.perf_counter()-tick
                             tick=time.perf_counter()
                         current=torch.cat([states[slot] for slot,_ in usable],dim=0)
                         delayed=[torch.cat([memories[slot][-lag] if len(memories[slot])>=lag else torch.zeros_like(states[slot])
                                            for slot,_ in usable],dim=0) for lag in (10,20,40)]
                         if profiling:
                             synchronize()
+                            profile["recurrent_assembly"]+=time.perf_counter()-tick
                             tick=time.perf_counter()
                         with torch.set_grad_enabled(training):
                             # Batch across sessions; the shared encoder now runs on
@@ -999,7 +1008,7 @@ def main():
                     previous_predictions[slot][0].detach().clone(),previous_predictions[slot][1].detach().clone())
         if profile_batches:
             measured={key:round(value*1000,1) for key,value in profile.items()}
-            emit(kind="info",message=f"{phase} profiler ({profile_batches} batched steps, synchronized): {measured} ms")
+            emit(kind="info",message=f"{phase} profiler ({profile_batches} batched steps, synchronized; diagnostic only): {measured} ms")
         return (totals/max(1,total_frames)).tolist(),final_states,previews
 
     def benchmark_inference():
