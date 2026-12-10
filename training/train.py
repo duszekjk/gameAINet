@@ -779,6 +779,7 @@ def main():
         profile={key:0.0 for key in ("prefetch_wait","transfer","forward_and_loss","backward","optimizer")}
         profile_batches=0
         profiled_optimizer_updates=0
+        consecutive_nonfinite_updates=0
         # Each stream keeps its own state for the entire session partition.
         # Recurrent gradients cross frames within each truncated window.
         streams=[part[0 if training else 1] for part in partitions]
@@ -941,13 +942,32 @@ def main():
                             if parameter.grad is not None: parameter.grad.div_(accumulated)
                         norm=nn.utils.clip_grad_norm_(model.parameters(),1.,error_if_nonfinite=False)
                         if torch.isfinite(norm).item():
+                            consecutive_nonfinite_updates=0
                             optimizer.step()
                         else:
                             skipped+=accumulated
-                            emit(kind="info",message=f"Skipping {phase} update at epoch {active_epoch}: non-finite gradient norm")
+                            consecutive_nonfinite_updates+=1
+                            # Inspect individual gradients only on failure; avoid a
+                            # full CPU synchronization for every successful update.
+                            invalid=[]
+                            for name,parameter in model.named_parameters():
+                                if parameter.grad is not None and not torch.isfinite(parameter.grad).all().item():
+                                    invalid.append(name)
+                                    if len(invalid)>=8: break
+                            diagnostic=", ".join(invalid) if invalid else "no individually non-finite gradient (norm overflow)"
+                            emit(kind="info",message=f"Skipping {phase} update at epoch {active_epoch}: non-finite gradient norm ({float(norm.detach().cpu())}); affected: {diagnostic}; consecutive={consecutive_nonfinite_updates}")
                             optimizer.zero_grad(set_to_none=True)
-                            states=[state.detach() for state in states]
-                            memories=[[value.detach() for value in history] for history in memories]
+                            if consecutive_nonfinite_updates>=5:
+                                raise FloatingPointError(
+                                    f"Aborting epoch {active_epoch} after 5 consecutive non-finite gradient updates. "
+                                    f"First affected parameters: {diagnostic}. Last completed checkpoint remains unchanged.")
+                            # Do not carry invalid recurrent activations or predictions
+                            # into subsequent steps after an unstable update.
+                            states=[torch.zeros_like(state) for state in states]
+                            memories=[[] for _ in memories]
+                            previous_predictions=[
+                                (torch.zeros_like(keyboard),torch.zeros_like(mouse))
+                                for keyboard,mouse in previous_predictions]
                             continue
                     if optimizer_profile:
                         synchronize()
