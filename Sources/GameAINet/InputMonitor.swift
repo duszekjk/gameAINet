@@ -90,6 +90,8 @@ final class InputMonitor {
            event.getIntegerValueField(.keyboardEventKeycode) == 10 {
             return
         }
+        // Key autorepeat is not a new press; it must not become a training transition.
+        if type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return }
         stateLock.lock()
         let key = Int(event.getIntegerValueField(.keyboardEventKeycode))
         let button = Int(event.getIntegerValueField(.mouseEventButtonNumber))
