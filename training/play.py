@@ -99,7 +99,9 @@ def main():
                 code=vocab[identity]
                 if (typ==1 and not code.startswith("k")) or (typ==2 and not code.startswith("b")):
                     continue
-                elapsed+=min(10.0,max(0.0,float(torch.sigmoid(row[3+len(vocab)]).item())*10))
+                # Repeated inference replaces the action queue. Execute the first
+                # key transition immediately or it may never reach the game.
+                elapsed = 0.0 if not any(a["kind"] in ("key","button") for a in actions) else elapsed + min(0.2,max(0.0,float(torch.sigmoid(row[3+len(vocab)]).item())*10))
                 actions.append({"kind":"key" if typ==1 else "button",
                                 "code":int(code[1:]),"down":bool(torch.sigmoid(row[4+len(vocab)]).item()>=0.5),
                                 "delay":elapsed})
