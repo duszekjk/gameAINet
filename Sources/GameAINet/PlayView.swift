@@ -1,5 +1,6 @@
 import AppKit
 import Carbon
+import Charts
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -49,6 +50,64 @@ struct PlayView: View {
                 Text("Only the selected window is captured. Keyboard and mouse events are system-level; keep the game focused.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Live AI diagnostics") {
+                LabeledContent("Capture frames", value: String(player.capturedFrames))
+                LabeledContent("Predictions", value: String(player.predictions))
+                LabeledContent("Last prediction", value: player.predictionAge)
+                LabeledContent("Inference", value: player.inferenceState)
+                LabeledContent("Game focus", value: player.focusState)
+                LabeledContent("Actions sent", value: String(player.executedActions))
+                LabeledContent("Blocked by focus", value: String(player.suppressedActions))
+                LabeledContent("Last action sent", value: player.lastExecuted)
+                HStack {
+                    Text("Keys held")
+                    Spacer()
+                    Text(player.activeKeys.isEmpty ? "None" : player.activeKeys.map(keyLabel).joined(separator: ", "))
+                        .monospacedDigit()
+                }
+                HStack {
+                    Text("Mouse buttons held")
+                    Spacer()
+                    Text(player.activeButtons.isEmpty ? "None" : player.activeButtons.map { "Button \($0)" }.joined(separator: ", "))
+                }
+                Text("Newest prediction — scheduled actions").font(.headline)
+                if player.plannedActions.isEmpty {
+                    Text("No predicted actions. This can mean an END prediction or no inference result yet.")
+                        .foregroundStyle(.secondary)
+                } else {
+                    ForEach(Array(player.plannedActions.prefix(16).enumerated()), id: \.offset) { entry in
+                        HStack {
+                            Text(String(format: "+%.2f s", entry.element.delay))
+                                .monospacedDigit()
+                            Spacer()
+                            Text(actionLabel(entry.element))
+                        }.font(.caption)
+                    }
+                    if player.plannedActions.count > 16 {
+                        Text("+\(player.plannedActions.count-16) additional planned actions")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                Text("Executed mouse movement — normalized dx/dy").font(.headline)
+                if player.mouseSamples.isEmpty {
+                    Text("No mouse movement sent yet.").foregroundStyle(.secondary)
+                } else {
+                    Chart {
+                        ForEach(player.mouseSamples) { sample in
+                            LineMark(x: .value("Action", sample.id),
+                                     y: .value("Delta", sample.dx))
+                                .foregroundStyle(by: .value("Axis", "X"))
+                            LineMark(x: .value("Action", sample.id),
+                                     y: .value("Delta", sample.dy))
+                                .foregroundStyle(by: .value("Axis", "Y"))
+                        }
+                    }
+                    .chartForegroundStyleScale(["X": Color.blue, "Y": Color.orange])
+                    .frame(height: 180)
+                }
+                Text("The chart shows movements actually posted to macOS, not merely predicted. If predictions rise but actions sent stays unchanged, inspect the planned actions, delays and game-focus status.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Control") {
                 Text(player.status)
                 Text("Predictions: \(player.predictions)")
@@ -85,6 +144,24 @@ struct PlayView: View {
         }
         .onChange(of: trainer.output) { _ in
             if projectID.isEmpty { chooseCheckpoint("best.pt") }
+        }
+    }
+
+    private func keyLabel(_ code: Int) -> String {
+        let known: [Int: String] = [0:"A",1:"S",2:"D",13:"W",49:"Space",123:"Left",124:"Right",125:"Down",126:"Up"]
+        return known[code] ?? "Key \(code)"
+    }
+
+    private func actionLabel(_ action: PlayAction) -> String {
+        switch action.kind {
+        case "key":
+            return "\(keyLabel(action.code ?? -1)) \((action.down ?? false) ? "down" : "up")"
+        case "button":
+            return "Mouse button \(action.code ?? -1) \((action.down ?? false) ? "down" : "up")"
+        case "move":
+            return String(format: "Mouse dx %.4f, dy %.4f", action.dx ?? 0, action.dy ?? 0)
+        default:
+            return action.kind
         }
     }
 
