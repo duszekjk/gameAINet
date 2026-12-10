@@ -72,6 +72,11 @@ class Sessions(Dataset):
             # Ignore key-repeat events from existing recordings: they are not transitions.
             keyboard = [e for e in events if e.get("type") in ("key_down","key_up","mouse_down","mouse_up")
                         and not (e.get("type") == "key_down" and num(e,"autorepeat") != 0)]
+            # Ignore newly observed keys/buttons absent from the checkpoint vocabulary.
+            # Mouse movement remains usable regardless of action classes.
+            keyboard = [e for e in keyboard if
+                        (("k" if e["type"].startswith("key") else "b") +
+                         str(int(num(e,"keycode" if e["type"].startswith("key") else "button")))) in self.vocab]
             mouse = [e for e in events if e.get("type")=="mouse_move"]
             first = len(self.items)
             controlled = any(e.get("type") in ("key_down","key_up","mouse_down","mouse_up","mouse_move") for e in events)
@@ -222,9 +227,9 @@ class Sessions(Dataset):
             mouse_history[j]=torch.tensor([num(e,prefix+"_dx"),num(e,prefix+"_dy"),max(-1.,(num(e,"t")-t)/10),1.])
         held = torch.zeros(len(self.vocab),dtype=torch.float32)
         for code in ((current.get("held_keys") or "") if self.has_controls[index] else "").replace("|",";").split(";"):
-            if code: held[self.vocab.get("k"+code,1)] = 1.
+            if code and "k"+code in self.vocab: held[self.vocab.get("k"+code,1)] = 1.
         for code in ((current.get("held_mouse_buttons") or "") if self.has_controls[index] else "").replace("|",";").split(";"):
-            if code: held[self.vocab.get("b"+code,1)] = 1.
+            if code and "b"+code in self.vocab: held[self.vocab.get("b"+code,1)] = 1.
         future_keys = keyboard[ki:ki+self.horizon]
         future_mouse = mouse[mi:mi+self.horizon]
         kt = torch.zeros(self.horizon,dtype=torch.int64)
