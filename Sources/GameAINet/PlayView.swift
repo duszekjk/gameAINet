@@ -8,14 +8,14 @@ struct PlayView: View {
     @ObservedObject var player: PlayController
     @ObservedObject var trainer: TrainingController
     @ObservedObject var projects: ProjectStore
-    @State private var projectID = ""
+    private var projectID: String { projects.selectedProjectID }
     @State private var hotkey: GlobalHotkey?
     @State private var hotkeyError: String?
 
     var body: some View {
         Form {
             Section("Project and model") {
-                Picker("Project", selection: $projectID) {
+                Picker("Project", selection: $projects.selectedProjectID) {
                     Text("Current training configuration").tag("")
                     ForEach(projects.projects) { project in
                         Text(project.name).tag(project.id)
@@ -46,7 +46,12 @@ struct PlayView: View {
                         Text(target.name).tag(target.id)
                     }
                 }
-                Button("Refresh game windows") { Task { await player.refresh() } }
+                Button("Refresh game windows") { Task { await refreshProjectWindow() } }
+                if !projectID.isEmpty, let project = projects.project(id: projectID),
+                   !player.targets.contains(where: { projectID(for: $0) == projectID }) {
+                    Text("Waiting for " + project.name + " window — no other window will be selected.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Text("Only the selected window is captured. Keyboard and mouse events are system-level; keep the game focused.")
                     .font(.caption).foregroundStyle(.secondary)
             }
@@ -133,7 +138,7 @@ struct PlayView: View {
         .onAppear {
             player.python = trainer.python
             if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
-            Task { await player.refresh() }
+            Task { await refreshProjectWindow() }
             if hotkey == nil {
                 let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F12),
                                            modifiers: 0,
@@ -146,10 +151,29 @@ struct PlayView: View {
         }
         .onChange(of: projectID) { _ in
             chooseCheckpoint("best.pt")
+            Task { await refreshProjectWindow() }
         }
         .onChange(of: trainer.output) { _ in
-            if projectID.isEmpty { chooseCheckpoint("best.pt") }
+            chooseCheckpoint("best.pt")
         }
+        .task(id: projectID) {
+            while !Task.isCancelled {
+                if !player.running && !projectID.isEmpty && !player.targets.contains(where: { projectID(for: $0) == projectID }) {
+                    await refreshProjectWindow()
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
+        }
+    }
+
+    private func projectID(for target: CaptureTarget) -> String {
+        "window-app:" + (target.name.components(separatedBy: " — ").first ?? target.name)
+    }
+
+    private func refreshProjectWindow() async {
+        await player.refresh()
+        guard !projectID.isEmpty else { return }
+        player.selectedTargetID = player.targets.first(where: { projectID(for: $0) == projectID })?.id ?? ""
     }
 
     private func keyLabel(_ code: Int) -> String {
