@@ -313,7 +313,7 @@ struct RecorderView: View {
         let id = projectID(for: target)
         let name = target.name.components(separatedBy: " — ").first ?? target.name
         projects.save(id: id, name: name, configuration: recorder.configuration, destination: destination)
-        selectedProjectID = id
+        projects.selectedProjectID = id
     }
 
     private var recordingDashboard: some View {
