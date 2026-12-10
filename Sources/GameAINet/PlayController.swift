@@ -323,7 +323,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             mouseSampleID += 1
             mouseSamples.append(PlayMouseSample(id: mouseSampleID,
                 dx: Double(dx/max(1,windowFrame.width)), dy: Double(dy/max(1,windowFrame.height))))
-            if mouseSamples.count > 120 { mouseSamples.removeFirst(mouseSamples.count-120) }
+            if mouseSamples.count > 30 { mouseSamples.removeFirst(mouseSamples.count-30) }
         }
         if history.count > 200 { history.removeFirst(history.count-200) }
     }
