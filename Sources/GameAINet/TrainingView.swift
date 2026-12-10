@@ -5,7 +5,7 @@ import AppKit
 struct TrainingView: View {
     @ObservedObject var trainer: TrainingController
     @ObservedObject var projects: ProjectStore
-    @State private var selectedProjectID = ""
+    private var selectedProjectID: String { projects.selectedProjectID }
     @State private var learningRateText = ""
     @State private var stateClipText = ""
     @State private var showGallery = false
@@ -37,7 +37,7 @@ struct TrainingView: View {
                 }
             } else {
                 Section("Project") {
-                    Picker("Project", selection: $selectedProjectID) {
+                    Picker("Project", selection: $projects.selectedProjectID) {
                         Text("Manual selection").tag("")
                         ForEach(projects.projects) { project in
                             Text(project.name).tag(project.id)
@@ -225,6 +225,7 @@ struct TrainingView: View {
         .onAppear {
             learningRateText = String(trainer.learningRate)
             stateClipText = String(trainer.stateClip)
+            applyActiveProject()
         }
         .onChange(of: trainer.output) { path in
             if !selectedProjectID.isEmpty && !path.isEmpty {
@@ -232,12 +233,15 @@ struct TrainingView: View {
             }
         }
         .onChange(of: selectedProjectID) { id in
-            guard let project = projects.project(id: id) else { return }
-            trainer.dataset = project.destinationPath
-            if let saved = UserDefaults.standard.string(forKey: "GameAINet.projectOutput." + id) {
-                trainer.output = saved
-            }
+            applyActiveProject()
         }
+    }
+
+    private func applyActiveProject() {
+        guard !trainer.running, let project = projects.project(id: selectedProjectID) else { return }
+        trainer.dataset = project.destinationPath
+        trainer.output = UserDefaults.standard.string(forKey: "GameAINet.projectOutput." + selectedProjectID)
+            ?? URL(fileURLWithPath: project.destinationPath).appendingPathComponent("checkpoints").path
     }
 
     private var previewGallery: some View {
