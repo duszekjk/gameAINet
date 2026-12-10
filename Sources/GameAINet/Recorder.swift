@@ -62,8 +62,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 .map { CaptureTarget(kind: .window($0.windowID),
                     name: "\($0.owningApplication?.applicationName ?? "App") — \($0.title ?? "Window") [\(Int($0.frame.width))×\(Int($0.frame.height)) pt]") }
             availableTargets = configuration.area == .window ? windows : displays
+            // Never silently switch to another window when the selected game disappears.
             if !availableTargets.contains(where: { $0.id == selectedTargetID }) {
-                selectedTargetID = availableTargets.first?.id ?? ""
+                selectedTargetID = ""
             }
             selectedSourceDimensions = availableTargets.first(where: { $0.id == selectedTargetID })?.name ?? ""
             errorText = nil
