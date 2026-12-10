@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""GameAINet sequence imitation trainer. Requires torch, torchvision, pillow, numpy."""
+"""GameAINet sequence imitation trainer. Requires torch, torchvision, pillow."""
 import argparse, csv, json, math, random, sys, time
 from pathlib import Path
 from bisect import bisect_right
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-import numpy as np
 from PIL import Image
 import torch
 from torch import nn
@@ -54,6 +53,10 @@ class Sessions(Dataset):
         self.has_controls = {}
         self.image_caches = {}
         self.image_cache_limit = 25
+        self.training_cache = OrderedDict()
+        self.training_cache_bytes = 0
+        self.training_cache_limit = 0
+        self.training_paths = set()
         # Permanent, unaugmented uint8 pyramids for validation. Never evicted
         # between epochs; bounded independently from the training LRU.
         self.validation_paths = set()
@@ -108,6 +111,10 @@ class Sessions(Dataset):
                         for step in (3,6,9,12)]
     def image_pyramid(self,path):
         key=str(path)
+        if key in self.training_cache:
+            self.training_cache.move_to_end(key)
+            self.image_cache_hits+=1
+            return self.training_cache[key]
         if key in self.validation_cache:
             self.image_cache_hits+=1
             return self.validation_cache[key]
@@ -122,14 +129,26 @@ class Sessions(Dataset):
             full=im.convert("RGB").resize((self.image_size,self.image_size),Image.Resampling.BILINEAR)
             half=full.resize((self.image_size//2,self.image_size//2),Image.Resampling.BILINEAR)
             quarter=half.resize((self.image_size//4,self.image_size//4),Image.Resampling.BILINEAR)
-            pyramid=tuple(np.asarray(x,dtype=np.uint8).copy() for x in (full,half,quarter))
+            # Keep compact uint8 CHW tensors in CPU RAM. No NumPy arrays,
+            # repeated image decoding, or float32 cache copies.
+            pyramid=tuple(torch.tensor(bytearray(x.tobytes()),dtype=torch.uint8)
+                          .reshape(x.height,x.width,3).permute(2,0,1).contiguous()
+                          for x in (full,half,quarter))
         if key in self.validation_paths and not self.validation_cache_full:
-            size=sum(level.nbytes for level in pyramid)
+            size=sum(level.numel()*level.element_size() for level in pyramid)
             if self.validation_cache_bytes+size<=self.validation_cache_limit:
                 self.validation_cache[key]=pyramid
                 self.validation_cache_bytes+=size
             else:
                 self.validation_cache_full=True
+        if key in self.training_paths and self.training_cache_limit:
+            size=sum(level.numel()*level.element_size() for level in pyramid)
+            if size<=self.training_cache_limit:
+                while self.training_cache and self.training_cache_bytes+size>self.training_cache_limit:
+                    _,evicted=self.training_cache.popitem(last=False)
+                    self.training_cache_bytes-=sum(level.numel()*level.element_size() for level in evicted)
+                self.training_cache[key]=pyramid
+                self.training_cache_bytes+=size
         cache[key]=pyramid
         self.image_cache_misses+=1
         if len(cache)>self.image_cache_limit:
@@ -139,10 +158,21 @@ class Sessions(Dataset):
     def image_tensor(self,path,size):
         level={self.image_size:0,self.image_size//2:1,self.image_size//4:2}[size]
         pixels=self.image_pyramid(path)[level]
-        return torch.from_numpy(pixels.transpose(2,0,1).astype(np.float32)/255.)
+        return pixels.to(dtype=torch.float32).div_(255.)
 
     def clear_image_cache(self):
         self.image_caches.clear()
+
+    def configure_training_cache(self,indices,limit_gib):
+        self.training_cache_limit=int(limit_gib*1024**3)
+        if not self.training_cache_limit: return
+        for index in indices:
+            root,previous,current,*_=self.items[index]
+            half2,half3,long_paths=self.context_frames[index]
+            paths=(root/previous["file"],root/current["file"],half2,half3,*long_paths)
+            if self.future_targets.get(index):
+                paths+=tuple(self.future_targets[index])
+            self.training_paths.update(str(path) for path in paths if path is not None)
 
     def configure_validation_cache(self,indices,limit_gib):
         self.validation_cache_limit=int(limit_gib*1024**3)
@@ -162,10 +192,14 @@ class Sessions(Dataset):
             if path is None or not path.is_file():
                 return None
             pixels=self.image_pyramid(path)[2]
-            small=Image.fromarray(pixels).resize((32,32),Image.Resampling.BILINEAR)
-            images.append(np.asarray(small,dtype=np.float32)/255.)
-        grid=np.concatenate([np.concatenate(images[:2],axis=1),np.concatenate(images[2:],axis=1)],axis=0)
-        return torch.from_numpy(grid.transpose(2,0,1))
+            # PIL resize operates on the decoded uint8 buffer, then convert
+            # directly into a torch tensor.
+            small=Image.frombytes("RGB",(pixels.shape[2],pixels.shape[1]),
+                                  pixels.permute(1,2,0).contiguous().numpy().tobytes()).resize(
+                                      (32,32),Image.Resampling.BILINEAR)
+            images.append(torch.tensor(bytearray(small.tobytes()),dtype=torch.uint8)
+                          .reshape(32,32,3).permute(2,0,1).float().div_(255.))
+        return torch.cat((torch.cat(images[:2],dim=2),torch.cat(images[2:],dim=2)),dim=1)
     def __len__(self): return len(self.items)
     def __getitem__(self, index):
         root, previous, current, keyboard, mouse, keyboard_times, mouse_times = self.items[index]
@@ -178,7 +212,7 @@ class Sessions(Dataset):
         mi = bisect_right(mouse_times,t)
         history = keyboard[max(0,ki-20):ki]
         current_mouse = mouse[mi-1] if mi else {}
-        history_vector = np.zeros((20,4),dtype=np.float32)
+        history_vector = torch.zeros((20,4),dtype=torch.float32)
         for i,e in enumerate(history):
             history_vector[i] = [self.vocab.get(("k" if e["type"].startswith("key") else "b")+str(int(num(e,"keycode" if e["type"].startswith("key") else "button"))),1)/max(1,len(self.vocab)),
                                  float(e["type"].endswith("down")), max(-1.,(num(e,"t")-t)/10),1.]
@@ -193,7 +227,7 @@ class Sessions(Dataset):
             if code: held[self.vocab.get("b"+code,1)] = 1.
         future_keys = keyboard[ki:ki+self.horizon]
         future_mouse = mouse[mi:mi+self.horizon]
-        kt = np.zeros(self.horizon,dtype=np.int64)
+        kt = np.zeros(self.horizon,dtype=torch.int64)
         kup = np.zeros(self.horizon,dtype=np.float32)
         kid = np.zeros(self.horizon,dtype=np.int64)
         kd = np.zeros(self.horizon,dtype=np.float32)
@@ -212,10 +246,10 @@ class Sessions(Dataset):
             prefix="normalized_raw" if self.mouse_mode=="raw" else "normalized"
             mt[j]=[min(10.,max(0.,num(e,"t")-previous_time)),num(e,prefix+"_dx"),num(e,prefix+"_dy")]
             previous_time=num(e,"t"); mmask[j]=1
-        return (self.image_tensor(root / previous["file"],self.image_size),self.image_tensor(root / current["file"],self.image_size),*context,torch.from_numpy(history_vector.flatten()),
-                torch.from_numpy(held),torch.tensor([num(current_mouse,"normalized_x",0.5),num(current_mouse,"normalized_y",0.5)],dtype=torch.float32),
-                torch.from_numpy(kt),torch.from_numpy(kid),torch.from_numpy(kup),torch.from_numpy(kd),torch.from_numpy(kmask),
-                torch.from_numpy(mt),torch.from_numpy(mmask),torch.from_numpy(mouse_history.flatten()))
+        return (self.image_tensor(root / previous["file"],self.image_size),self.image_tensor(root / current["file"],self.image_size),*context,history_vector.flatten(),
+                held,torch.tensor([num(current_mouse,"normalized_x",0.5),num(current_mouse,"normalized_y",0.5)],dtype=torch.float32),
+                kt,kid,kup,kd,kmask,
+                mt,mmask,mouse_history.flatten())
 
 class SequenceDataset(Dataset):
     """Contiguous within-session windows; never cross recording boundaries."""
@@ -427,7 +461,9 @@ def main():
     p.add_argument("--saturation",type=float,default=0.2)
     p.add_argument("--sharpness",type=float,default=0.25,help="Maximum additional unsharp-mask strength (0-1)")
     p.add_argument("--hue",type=float,default=0.02,help="Maximum hue shift in fractions of a full turn (0-0.1)")
-    p.add_argument("--validation-cache-gib",type=float,default=16.0,
+    p.add_argument("--training-cache-gib",type=float,default=16.0,
+                   help="Maximum GiB for decoded training image tensors")
+    p.add_argument("--validation-cache-gib",type=float,default=4.0,
                    help="Maximum RAM GiB for persistent validation image pyramids; 0 disables")
     p.add_argument("--prefetch-steps",type=int,default=4)
     p.add_argument("--profile-steps",type=int,default=8)
@@ -441,6 +477,8 @@ def main():
         p.error("Video FPS and aspect ratio dimensions must be positive")
     if args.video_streams < 0 or args.video_streams >= args.batch or args.tbptt_frames < 1:
         p.error("--video-streams must be between 0 and batch-1; --tbptt-frames must be positive")
+    if not math.isfinite(args.training_cache_gib) or args.training_cache_gib<0 or args.training_cache_gib+args.validation_cache_gib>20:
+        p.error("Combined training and validation image caches must be between 0 and 20 GiB")
     if not math.isfinite(args.validation_cache_gib) or args.validation_cache_gib<0:
         p.error("--validation-cache-gib must be a nonnegative finite number")
     if args.prefetch_steps < 0 or args.profile_steps < 0:
@@ -489,6 +527,9 @@ def main():
         partitions.append((group[:cut],group[cut:]))
         partition_controlled.append(ds.has_controls[group[0]])
     if not partitions: raise ValueError("Need at least 5 usable frames per session")
+    ds.configure_training_cache(
+        (index for train_indices,_ in partitions for index in train_indices),
+        args.training_cache_gib)
     ds.configure_validation_cache(
         (index for _,val_indices in partitions for index in val_indices),
         args.validation_cache_gib)
@@ -601,6 +642,7 @@ def main():
         "validation_inherits_training_state":True,"parallel_session_batching":True,
         "prefetch_steps":args.prefetch_steps,"profile_steps":args.profile_steps,
         "validation_cache_gib":args.validation_cache_gib,
+        "training_cache_gib":args.training_cache_gib,
         "color_augmentation":args.color_augmentation,
         "brightness":args.brightness,"contrast":args.contrast,"saturation":args.saturation,
         "sharpness":args.sharpness,"hue":args.hue
@@ -670,7 +712,7 @@ def main():
         nonlocal skipped
         training=phase=="train"
         model.train(training)
-        totals=np.zeros(6,dtype=np.float64)
+        totals=torch.zeros(6,dtype=torch.float64)
         total_frames=0
         phase_total=sum(len(part[0 if training else 1]) for part in partitions)
         last_report=0
@@ -856,7 +898,7 @@ def main():
                     # The next window must not reference the previous graph.
                     states=[state.detach() for state in states]
                     memories=[[value.detach() for value in history] for history in memories]
-                    totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
+                    totals+=torch.stack(chunk_parts).sum(dim=0).double().cpu()
                     total_frames+=accumulated
                     if total_frames-last_report>=max(1,phase_total//100) or total_frames==phase_total:
                         emit(kind="progress",epoch=active_epoch,epochs=start_epoch+args.epochs,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
@@ -894,8 +936,8 @@ def main():
                     memory=next_memory.detach()
         finally:
             model.train(was_training)
-        return {"median_ms":float(np.median(durations)),
-                "p95_ms":float(np.percentile(durations,95)),
+        return {"median_ms":float(torch.tensor(durations).median()),
+                "p95_ms":float(torch.quantile(torch.tensor(durations),0.95)),
                 "min_ms":float(min(durations))}
 
     for epoch in range(start_epoch+1,start_epoch+args.epochs+1):
@@ -918,12 +960,13 @@ def main():
             difference=(predicted_grid-target_grid).abs().mul(2).clamp(0,1)
             paths={}
             for name,tensor,size in (("input",input_image,224),("predicted",predicted_grid,448),("difference",difference,448)):
-                pixels=(tensor.squeeze(0).permute(1,2,0).numpy().clip(0,1)*255).astype(np.uint8)
+                pixels=tensor.squeeze(0).mul(255).clamp(0,255).byte().permute(1,2,0).contiguous()
                 target=preview_dir/f"epoch_{epoch:04d}_{split}_session_{session_number:03d}_sample_{sample_number}_{name}.png"
-                Image.fromarray(pixels,"RGB").resize((size,size),Image.Resampling.LANCZOS).save(target)
+                Image.frombytes("RGB",(pixels.shape[1],pixels.shape[0]),bytes(pixels.flatten().tolist())).resize((size,size),Image.Resampling.LANCZOS).save(target)
                 paths[name]=str(target.resolve())
             emit(kind="preview",epoch=epoch,split=split,session=session_number,sample=sample_number,**paths)
         emit(kind="info",message=f"Frame cache (25 per session): {ds.image_cache_hits} hits, {ds.image_cache_misses} misses")
+        emit(kind="info",message=f"Training RAM cache: {len(ds.training_cache)} images, {ds.training_cache_bytes/1024**3:.2f} GiB / {args.training_cache_gib:.2f} GiB cap")
         emit(kind="info",message=f"Persistent validation RAM cache: {len(ds.validation_cache)} images, {ds.validation_cache_bytes/1024**3:.2f} GiB / {args.validation_cache_gib:.2f} GiB cap")
         emit(kind="info",message=f"Encoder feature cache: {model.feature_cache_hits} hits, {model.feature_cache_misses} misses")
         latency=benchmark_inference()
