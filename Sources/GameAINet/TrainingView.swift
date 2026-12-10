@@ -93,7 +93,7 @@ struct TrainingView: View {
                     Text("Limits the 8192 state values only when reused as input; the state output remains unrestricted.")
                         .font(.caption).foregroundStyle(.secondary)
                     Picker("Loss function", selection: $trainer.lossMode) {
-                        Text("Mean squared error (one-hot)").tag("mse")
+                        Text("Frequency-weighted MSE (one-hot)").tag("mse")
                         Text("Composite (CE / BCE / Huber)").tag("composite")
                     }
                     Stepper("Epochs: \(trainer.epochs)", value: $trainer.epochs, in: 1...1000)
@@ -168,7 +168,7 @@ struct TrainingView: View {
                     Text("Measured after the first epoch.").foregroundStyle(.secondary)
                 }
             }
-            Section("Loss curves") {
+            Section("Training objective (weighted loss)") {
                 if trainer.points.isEmpty {
                     Text("Loss curves will appear after the first epoch.")
                         .foregroundStyle(.secondary)
@@ -199,6 +199,28 @@ struct TrainingView: View {
                         Text("Epoch \(p.epoch) · train \(p.train.formatted(.number.precision(.fractionLength(4)))) · validation \(p.validation.formatted(.number.precision(.fractionLength(4))))")
                             .font(.caption).monospacedDigit()
                     }
+                }
+            }
+            Section("Unweighted MSE (diagnostic)") {
+                Text("Measured on the same model outputs without action-frequency weights. This is not the optimization objective.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if trainer.points.contains(where: { $0.trainMSE != nil }) {
+                    Chart {
+                        ForEach(trainer.points) { point in
+                            if let value = point.trainMSE {
+                                LineMark(x: .value("Epoch", point.epoch), y: .value("MSE", value))
+                                    .foregroundStyle(by: .value("Series", "Train"))
+                            }
+                            if let value = point.validationMSE {
+                                LineMark(x: .value("Epoch", point.epoch), y: .value("MSE", value))
+                                    .foregroundStyle(by: .value("Series", "Validation"))
+                            }
+                        }
+                    }
+                    .frame(height: 300)
+                } else {
+                    Text("Available after the first epoch of a new training run.")
+                        .foregroundStyle(.secondary)
                 }
             }
             Section("Process output") {
