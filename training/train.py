@@ -898,7 +898,7 @@ def main():
                     # The next window must not reference the previous graph.
                     states=[state.detach() for state in states]
                     memories=[[value.detach() for value in history] for history in memories]
-                    totals+=torch.stack(chunk_parts).sum(dim=0).double().cpu()
+                    totals+=torch.stack(chunk_parts).sum(dim=0).detach().cpu().to(dtype=torch.float64)
                     total_frames+=accumulated
                     if total_frames-last_report>=max(1,phase_total//100) or total_frames==phase_total:
                         emit(kind="progress",epoch=active_epoch,epochs=start_epoch+args.epochs,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
