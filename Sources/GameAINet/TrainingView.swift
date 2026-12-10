@@ -81,7 +81,7 @@ struct TrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Image augmentation") {
-                    Toggle("Brightness, contrast and saturation", isOn: $trainer.colorAugmentation)
+                    Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
                     if trainer.colorAugmentation {
                         HStack {
                             Text("Brightness ±\(Int(trainer.brightnessAugmentation * 100))%")
@@ -94,6 +94,14 @@ struct TrainingView: View {
                         HStack {
                             Text("Saturation ±\(Int(trainer.saturationAugmentation * 100))%")
                             Slider(value: $trainer.saturationAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Sharpness +0–\(Int(trainer.sharpnessAugmentation * 100))%")
+                            Slider(value: $trainer.sharpnessAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Hue ±\(Int(trainer.hueAugmentation * 360))°")
+                            Slider(value: $trainer.hueAugmentation, in: 0...0.05, step: 0.005)
                         }
                     }
                     Text("One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.")
