@@ -37,6 +37,8 @@ final class TrainingController: ObservableObject {
     @Published var actionLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.actionLossScale") as? Double ?? 100.0
     @Published var lossMode = UserDefaults.standard.string(forKey: "GameAINet.training.lossMode") ?? "mse"
     @Published var mouseMode = UserDefaults.standard.string(forKey: "GameAINet.training.mouseMode") ?? "auto"
+    @Published var currentFrameDropout = UserDefaults.standard.object(forKey: "GameAINet.training.currentFrameDropout") as? Double ?? 0.005
+    @Published var controlHistoryDropout = UserDefaults.standard.object(forKey: "GameAINet.training.controlHistoryDropout") as? Double ?? 0.005
     @Published var colorAugmentation = UserDefaults.standard.bool(forKey: "GameAINet.training.colorAugmentation")
     @Published var brightnessAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.brightnessAugmentation") as? Double ?? 0.2
     @Published var contrastAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.contrastAugmentation") as? Double ?? 0.2
@@ -95,6 +97,8 @@ final class TrainingController: ObservableObject {
         let values: [(String, AnyPublisher<Any, Never>)] = [
             ("totalCacheGiB", $totalCacheGiB.map { $0 as Any }.eraseToAnyPublisher()),
             ("validationCacheGiB", $validationCacheGiB.map { $0 as Any }.eraseToAnyPublisher()),
+            ("currentFrameDropout", $currentFrameDropout.map { $0 as Any }.eraseToAnyPublisher()),
+            ("controlHistoryDropout", $controlHistoryDropout.map { $0 as Any }.eraseToAnyPublisher()),
             ("colorAugmentation", $colorAugmentation.map { $0 as Any }.eraseToAnyPublisher()),
             ("brightnessAugmentation", $brightnessAugmentation.map { $0 as Any }.eraseToAnyPublisher()),
             ("contrastAugmentation", $contrastAugmentation.map { $0 as Any }.eraseToAnyPublisher()),
@@ -190,6 +194,10 @@ final class TrainingController: ObservableObject {
             status = "Choose a dataset and output folder."
             return
         }
+        guard currentFrameDropout.isFinite && (0..<1).contains(currentFrameDropout) && controlHistoryDropout.isFinite && (0..<1).contains(controlHistoryDropout) else {
+            status = "Structured dropout probabilities must be between 0 and 1"
+            return
+        }
         guard mouseLossScale.isFinite && mouseLossScale > 0 else {
             status = "Mouse loss scale must be positive and finite"
             return
@@ -220,6 +228,8 @@ final class TrainingController: ObservableObject {
                              "--lr", String(learningRate), "--sequence", String(sequenceLength),
                              "--loss", lossMode, "--action-loss-scale", String(actionLossScale),
                               "--mouse-loss-scale", String(mouseLossScale),
+                              "--current-frame-dropout", String(currentFrameDropout),
+                              "--control-history-dropout", String(controlHistoryDropout),
                               "--state-clip", String(stateClip),
                              "--training-cache-gib", String(totalCacheGiB - validationCacheGiB),
                              "--validation-cache-gib", String(validationCacheGiB),
