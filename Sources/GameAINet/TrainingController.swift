@@ -16,7 +16,7 @@ struct TrainingPoint: Identifiable {
 }
 
 
-/// Forecast from the five most recent completed epochs. This is an extrapolation,
+/// Forecast from up to twenty recent completed epochs. This is an extrapolation,
 /// not a guarantee of convergence; a plateau or rising loss has no finite ETA.
 struct QualityForecast {
     enum Outcome {
@@ -52,8 +52,8 @@ enum QualityForecaster {
         }
         guard let last = history.last else { return result(.insufficient) }
         if last.1 <= target { return result(.reached, 0, last.0) }
-        let recent = Array(history.suffix(5))
-        guard recent.count >= 4 else { return result(.insufficient) }
+        let recent = Array(history.suffix(20))
+        guard recent.count >= 5 else { return result(.insufficient) }
         // Log-space improvements capture multiplicative decay; a robust median
         // suppresses single-epoch spikes. Recent acceleration/deceleration is
         // estimated from the two halves, without fitting the entire history.
@@ -61,7 +61,7 @@ enum QualityForecaster {
             let gap = second.0 - first.0
             return gap > 0 ? log(first.1 / second.1) / Double(gap) : nil
         }
-        guard slopes.count >= 3 else { return result(.insufficient) }
+        guard slopes.count >= 4 else { return result(.insufficient) }
         func median(_ values: [Double]) -> Double {
             let sorted = values.sorted()
             return sorted.count.isMultiple(of: 2)
@@ -69,10 +69,11 @@ enum QualityForecaster {
                 : sorted[sorted.count/2]
         }
         let rate = median(slopes)
-        let early = median(Array(slopes.prefix(2)))
-        let late = median(Array(slopes.suffix(2)))
-        // A non-positive robust rate or a recently reversed trend means that
-        // no defensible finite forecast can be made.
+        // Compare recent and older local trends, retaining responsiveness when
+        // the history grows to twenty epochs.
+        let segment = max(2, slopes.count / 3)
+        let early = median(Array(slopes.prefix(segment)))
+        let late = median(Array(slopes.suffix(segment)))
         guard rate > 0.000001, late > 0 else { return result(.stalled) }
         let deceleration = min(1.0, max(0.0, late / max(early, 0.000001)))
         let effectiveRate = min(rate, late)
