@@ -24,6 +24,10 @@ def main():
     args=parser.parse_args()
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     checkpoint=torch.load(args.checkpoint,map_location="cpu",weights_only=False)
+    if checkpoint.get("mode") == "mlp":
+        from mlp_pipeline import worker as mlp_worker
+        mlp_worker(args.checkpoint)
+        return
     vocab=checkpoint["vocab"]
     model=Model(checkpoint["backbone"],len(vocab),pretrained=checkpoint.get("pretrained",False)).to(device)
     try:
