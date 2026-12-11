@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Combine
+import Security
 
 struct TrainingPoint: Identifiable {
     var id: Int { epoch }
@@ -115,6 +116,7 @@ final class TrainingController: ObservableObject {
     @Published var output = UserDefaults.standard.string(forKey: "GameAINet.training.output") ?? ""
     @Published var python = UserDefaults.standard.string(forKey: "GameAINet.training.python") ?? ".venv/bin/python"
     @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
+    @Published var epochSignalToken = TrainingController.loadEpochSignalToken()
     @Published var epochSignalURL = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalURL") ?? "https://duszekjk.com"
     @Published var epochSignalProject = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalProject") ?? "gameainet"
     @Published var epochSignalVersion = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalVersion") ?? ""
@@ -269,6 +271,44 @@ final class TrainingController: ObservableObject {
         points = restored.values.sorted { $0.epoch < $1.epoch }
     }
 
+    private static let tokenService = "com.duszekjk.gameainet.epochsignal"
+    private static let tokenAccount = "upload-token"
+
+    private static func loadEpochSignalToken() -> String {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: tokenService,
+            kSecAttrAccount as String: tokenAccount,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        guard SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess else {
+            // SecItemCopyMatching requires a result pointer to retrieve the stored bytes.
+            var result: CFTypeRef?
+            guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+                  let data = result as? Data,
+                  let token = String(data: data, encoding: .utf8) else { return "" }
+            return token
+        }
+        var result: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+              let data = result as? Data else { return "" }
+        return String(data: data, encoding: .utf8) ?? ""
+    }
+
+    func saveEpochSignalToken() -> Bool {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.tokenService,
+            kSecAttrAccount as String: Self.tokenAccount
+        ]
+        SecItemDelete(query as CFDictionary)
+        guard !epochSignalToken.isEmpty else { return true }
+        var attributes = query
+        attributes[kSecValueData as String] = Data(epochSignalToken.utf8)
+        return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
+    }
+
     func start() {
         guard !running else { return }
         guard videoStreams >= 0 && videoStreams < batchSize && tbpttFrames >= 1 else {
@@ -388,6 +428,17 @@ final class TrainingController: ObservableObject {
         lastSample = epochStart
         previousPhase = "train"
         phase = "train"
+        if !epochSignalURL.isEmpty {
+            guard saveEpochSignalToken() else {
+                status = "Unable to save EpochSignal token to Keychain."
+                return
+            }
+            if !epochSignalToken.isEmpty {
+                var environment = ProcessInfo.processInfo.environment
+                environment["EPOCHSIGNAL_TOKEN"] = epochSignalToken
+                process.environment = environment
+            }
+        }
         do {
             try process.run()
             running = true
