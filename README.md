@@ -94,6 +94,39 @@ The Training tab displays:
 
 The trainer writes `best.pt`, `latest.pt`, `config.json`, and `metrics.csv` to the chosen output directory. New training runs record unweighted-MSE columns; older runs cannot reconstruct them from previous metrics. More epochs can improve learning, but low loss alone does not establish reliable gameplay. Inspect prediction diversity and false positives as well.
 
+### Performance profiling and optimization priorities
+
+The trainer includes a **synchronized diagnostic profiler**. By default, `--profile-steps 8` samples the first eight batched steps of each training/validation phase and emits a `train profiler (...): ... ms` or `val profiler (...): ... ms` message in the process logs. Use `--profile-steps 0` to disable this instrumentation. GPU/MPS synchronization makes these diagnostic timings more interpretable but introduces overhead: **do not treat them as normal end-to-end throughput**.
+
+| Profile field | What the measured time includes | What to investigate if it dominates |
+| --- | --- | --- |
+| `prefetch_wait` | Waiting for prefetched CPU data to become available | Frame decoding, disk access, cache hit rate, prefetch depth and worker count |
+| `cpu_stack` | Stacking prepared samples into a batch | Python-side tensor assembly, allocations and batch layout |
+| `device_transfer` | Transferring the prepared tensors to the compute device | Transfer volume, tensor dtypes, pinned/efficient transfers where supported |
+| `augmentation` | Image augmentation applied after transfer | Repeated image transformations and augmentation implementation |
+| `recurrent_assembly` | Building recurrent state and delayed-memory tensors | Per-step concatenation, memory handling and Python overhead |
+| `forward_and_loss` | Model forward pass and training/diagnostic loss calculations | Repeated visual encoding, autoregressive 30-step GRU loop, loss computations and redundant work |
+| `backward` | Gradient backpropagation | Model size, recurrent unrolling, TBPTT length and autograd graph cost |
+| `optimizer` | Optimizer update work | Update frequency, parameter count and optimizer overhead |
+
+**Measured results:** No machine-specific profiler log or benchmark numbers are committed to this repository. Therefore the exact milliseconds, percentages and ranking of bottlenecks are **not established here**. Populate a measured table from actual training logs rather than assuming a stage is slow:
+
+| Environment / configuration | Prefetch wait | CPU stack | Transfer | Augmentation | Recurrent assembly | Forward + loss | Backward | Optimizer |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Baseline — **not yet recorded** | — | — | — | — | — | — | — | — |
+
+**Optimization work already implemented:** bounded parallel CPU prefetching (default four workers and eight steps ahead), image-feature caching, and batching image-encoder work across independent recurrent streams. These are implemented optimizations, **not measured speedup claims**.
+
+**Next steps, in priority order of investigation (not a measured bottleneck ranking):**
+
+1. **Collect representative profiler output and epoch throughput** on the target Mac, with the same dataset, model, batch size, TBPTT settings and cache configuration. Repeat after warm-up; compare both per-stage timings and full-epoch wall time.
+2. **If `prefetch_wait` is high:** measure cache hit rate, decoding and disk throughput; vary `--prefetch-workers` and `--prefetch-steps`. Extra workers can increase memory pressure without improving throughput.
+3. **If `forward_and_loss` or `backward` dominates:** profile the CNN separately from the joint 30-step action GRU, then test model/decoder changes without compromising action quality. Inspect the cost of full-horizon autoregressive decoding and recurrent gradients.
+4. **If transfers, stacking or recurrent assembly dominate:** reduce avoidable copies and temporary tensors, and benchmark changes to batch/state assembly.
+5. **Validate changes with real gameplay**, not only lower training loss or faster epochs. Mouse movements, keyboard timing, and their coordination are primary quality metrics.
+
+The phase profiler covers selected initial steps and optimizer updates, so stage totals are **not necessarily normalized to identical operation counts**. Do not rank stages solely by the displayed cumulative milliseconds without accounting for sampling and execution frequency. The separate per-epoch inference-latency benchmark reports median and p95 prediction latency in `inference_latency.csv` when available; inference and training bottlenecks should be assessed separately.
+
 ### Gameplay videos without recorded inputs
 
 Install `ffmpeg` and place MP4 files directly in the dataset directory for automatic frame extraction, or import manually:
