@@ -145,6 +145,20 @@ struct TrainingView: View {
                     Text("One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Section("Target model quality") {
+                    Picker("Metric", selection: $trainer.qualityMetric) {
+                        Text("Validation unweighted MSE").tag("mse")
+                        Text("Validation weighted loss").tag("weighted")
+                    }
+                    HStack {
+                        Text("Good enough when loss ≤")
+                        TextField("Target loss", value: $trainer.qualityTarget, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 110)
+                    }
+                    Text("The target is evaluated against the selected validation metric. Lower is better. The forecast uses the latest five completed epochs and may report a plateau or insufficient data.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Optimization") {
                     HStack {
                         Text("Recurrent input clip (±)")
@@ -397,7 +411,9 @@ struct TrainingView: View {
                     }
                     .frame(maxHeight: .infinity)
                 }
-                logCard.frame(height: wide ? 170 : 190)
+                qualityCard
+                    .frame(height: wide ? 118 : 125)
+                logCard.frame(height: wide ? 140 : 160)
             }
             .padding(12)
             .frame(width: width, height: height)
@@ -524,6 +540,50 @@ struct TrainingView: View {
                 .font(.caption)
             }
         }
+    }
+
+    private var qualityCard: some View {
+        let forecast = trainer.qualityForecast
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Target quality").font(.headline)
+                Spacer()
+                Text(trainer.qualityMetric == "mse" ? "Validation MSE" : "Weighted validation loss")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Goal ≤ \(trainer.qualityTarget.formatted(.number.precision(.significantDigits(3))))")
+                .font(.callout).monospacedDigit()
+            switch forecast.outcome {
+            case .reached:
+                Label("Target reached", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            case .insufficient:
+                Text("Forecast pending · need 4 completed epochs")
+                    .foregroundStyle(.secondary)
+            case .stalled:
+                Text("No finite ETA · loss plateauing or worsening")
+                    .foregroundStyle(.orange)
+            case .uncertain:
+                Text("No reliable finite forecast")
+                    .foregroundStyle(.secondary)
+            case .predicted(let remaining):
+                Text("Estimated: \(remaining) more epochs")
+                    .font(.headline).monospacedDigit()
+                if let seconds = forecast.secondsRemaining {
+                    Text("Time to target: \(etaText(seconds))")
+                        .monospacedDigit()
+                } else {
+                    Text("Time estimate available after a completed epoch")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text("Recent trend estimate, not a guarantee")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .font(.callout)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var logCard: some View {
