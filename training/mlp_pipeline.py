@@ -350,6 +350,9 @@ def worker(checkpoint, threshold=0.5):
             with torch.no_grad():
                 tensor = torch.from_numpy(features).unsqueeze(0).to(device)
                 states = (torch.sigmoid(model(tensor))[0].cpu().numpy() >= threshold)
+            # Compare against what the macOS controller actually holds, not
+            # against the previous requested state (focus changes can suppress input).
+            held = {int(code) for code in request.get("held_keys", [])}
             actions = []
             for code, down in zip(metadata["keys"], states):
                 down = bool(down)
