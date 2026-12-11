@@ -85,6 +85,16 @@ struct TrainingView: View {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset))
                     }
                 }
+                Section("EpochSignal · remote training monitor") {
+                    TextField("Server URL (HTTPS)", text: $trainer.epochSignalURL)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Project slug", text: $trainer.epochSignalProject)
+                        .textFieldStyle(.roundedBorder)
+                    TextField("Version slug (blank = output folder name)", text: $trainer.epochSignalVersion)
+                        .textFieldStyle(.roundedBorder)
+                    Text("Set EPOCHSIGNAL_TOKEN in the training process environment. Uploads are optional and asynchronous; never enter the token in the repository.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Network") {
                     Picker("Image encoder", selection: $trainer.backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
