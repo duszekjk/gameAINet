@@ -9,6 +9,7 @@ from PIL import Image
 import torch
 from torch import nn
 from torch.utils.data import Dataset, DataLoader
+from torchvision.models import get_model_weights
 from torchvision.models import (mobilenet_v3_small, mobilenet_v3_large, resnet18, resnet34, resnet50, resnet101, efficientnet_b0, efficientnet_b2, efficientnet_b3, efficientnet_b4)
 
 def read_csv(path):
@@ -334,7 +335,7 @@ class SequenceDataset(Dataset):
 
 
 class Model(nn.Module):
-    def __init__(self, backbone, vocab_size, horizon=30):
+    def __init__(self, backbone, vocab_size, horizon=30, pretrained=False, load_pretrained=False):
         super().__init__()
         encoders = {
             "mobilenet": mobilenet_v3_small,
@@ -350,7 +351,9 @@ class Model(nn.Module):
         }
         if backbone not in encoders:
             raise ValueError(f"Unknown image encoder: {backbone}")
-        net = encoders[backbone](weights=None)
+        weights = get_model_weights(encoders[backbone]).DEFAULT if load_pretrained else None
+        net = encoders[backbone](weights=weights)
+        self.pretrained = pretrained
         if backbone.startswith("resnet"):
             dim = net.fc.in_features
             net.fc = nn.Identity()
@@ -384,6 +387,13 @@ class Model(nn.Module):
         self.feature_cache_limit = 512
         self.feature_cache_hits = 0
         self.feature_cache_misses = 0
+    def encode_image(self, image):
+        if self.pretrained:
+            mean = image.new_tensor((0.485, 0.456, 0.406)).view(1, 3, 1, 1)
+            std = image.new_tensor((0.229, 0.224, 0.225)).view(1, 3, 1, 1)
+            image = (image - mean) / std
+        return self.encoder(image)
+
     def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None,current_frame_keep=None,control_history_keep=None,profile_timing=None):
         def mark(name, start):
             if profile_timing is not None:
@@ -397,15 +407,15 @@ class Model(nn.Module):
         # Current frames train the shared encoder exactly once per step.
         # All historical encodings are detached and cached per session/path/size.
         if frame_keys is None:
-            current_feature=self.encoder(current)
+            current_feature=self.encode_image(current)
             with torch.no_grad():
-                previous_feature=self.encoder(previous)
-                half_features=self.encoder(torch.cat((older2,older3),dim=0))
-                long_features=self.encoder(long_images.flatten(0,1))
+                previous_feature=self.encode_image(previous)
+                half_features=self.encode_image(torch.cat((older2,older3),dim=0))
+                long_features=self.encode_image(long_images.flatten(0,1))
             half2_feature,half3_feature=half_features.chunk(2,dim=0)
             long_features=long_features.reshape(current.size(0),20,-1)
         else:
-            current_feature=self.encoder(current)
+            current_feature=self.encode_image(current)
             historical=[(previous,frame_keys[0],224),(older2,frame_keys[2],112),(older3,frame_keys[3],112)]
             # Flatten all long-term images into a single historical batch.
             long_keys=[key for sample in frame_keys[4] for key in sample]
@@ -429,7 +439,7 @@ class Model(nn.Module):
                         self.feature_cache_misses+=1
                 if missing:
                     with torch.no_grad():
-                        encoded=self.encoder(torch.stack([images[n] for n,_,_ in missing]))
+                        encoded=self.encode_image(torch.stack([images[n] for n,_,_ in missing]))
                     for (n,key,cache_key),feature in zip(missing,encoded.split(1,dim=0)):
                         found[n]=feature.detach()
                         cache=self.feature_cache[key[0]]
@@ -548,6 +558,7 @@ def main():
     p.add_argument("--lr",type=float,default=0.0001)
     p.add_argument("--sequence",type=int,default=8)
     p.add_argument("--backbone",choices=["mobilenet","mobilenet_large","resnet18","resnet34","resnet50","resnet101","efficientnet","efficientnet_b2","efficientnet_b3","efficientnet_b4"],default="mobilenet")
+    p.add_argument("--pretrained",action="store_true",help="Initialize image encoder with TorchVision ImageNet weights (downloads on first use)")
     p.add_argument("--mouse",choices=["auto","cursor","raw"],default="auto")
     p.add_argument("--loss",choices=["mse","composite"],default="mse")
     p.add_argument("--action-loss-scale",type=float,default=100.0,help="Keyboard loss multiplier (default 100)")
@@ -763,7 +774,9 @@ def main():
     if args.batch < len(partitions):
         emit(kind="info",message="Batch size is limited by the number of sessions; sessions are processed in groups.")
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-    model=Model(args.backbone,len(vocab)).to(device)
+    pretrained = checkpoint.get("pretrained", False) if checkpoint is not None else args.pretrained
+    model=Model(args.backbone,len(vocab),pretrained=pretrained,
+                load_pretrained=pretrained and checkpoint is None).to(device)
     model.state_clip=args.state_clip
     model.future_enabled=args.future_frames
     if not args.future_frames:
@@ -778,6 +791,8 @@ def main():
                              ("loss",args.loss)):
             if checkpoint.get(key)!=expected:
                 raise ValueError(f"Cannot resume: checkpoint {key}={checkpoint.get(key)!r}, current={expected!r}")
+        if args.pretrained != pretrained:
+            emit(kind="info",message="Resume uses the checkpoint's original pretrained setting.")
         if checkpoint.get("action_decoder")!="joint_gru_v1" or checkpoint.get("control_history_encoder")!="joint_512_v1":
             raise ValueError("Cannot resume: checkpoint architecture differs from the joint decoder + joint control history encoder; start a fresh training run")
         model.load_state_dict(checkpoint["model"],strict=True)
@@ -1246,7 +1261,7 @@ def main():
         with metrics_path.open("a",newline="") as f:
             csv.writer(f).writerow([epoch,train_result[0],*val_result[:5],train_result[5],val_result[5],train_result[1],train_result[2]])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
-                    "epoch":epoch,"vocab":vocab,"backbone":args.backbone,
+                    "epoch":epoch,"vocab":vocab,"backbone":args.backbone,"pretrained":pretrained,
                     "mouse_mode":mode,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
         torch.save(checkpoint,out/"latest.pt")
         if val_result[0]<best:
