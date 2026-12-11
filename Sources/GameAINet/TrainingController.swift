@@ -115,6 +115,9 @@ final class TrainingController: ObservableObject {
     @Published var output = UserDefaults.standard.string(forKey: "GameAINet.training.output") ?? ""
     @Published var python = UserDefaults.standard.string(forKey: "GameAINet.training.python") ?? ".venv/bin/python"
     @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
+    @Published var epochSignalURL = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalURL") ?? ""
+    @Published var epochSignalProject = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalProject") ?? "gameainet"
+    @Published var epochSignalVersion = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalVersion") ?? ""
     @Published var usePretrainedWeights = UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true
     @Published var stateClip = UserDefaults.standard.object(forKey: "GameAINet.training.stateClip") as? Double ?? 1.0
     @Published var predictFutureFrames = UserDefaults.standard.bool(forKey: "GameAINet.training.predictFutureFrames")
@@ -333,6 +336,11 @@ final class TrainingController: ObservableObject {
                              "--profile-steps", String(profileSteps),
                              "--video-streams", String(videoStreams),
                              "--tbptt-frames", String(tbpttFrames)]
+        if !epochSignalURL.isEmpty {
+            process.arguments?.append(contentsOf: ["--epochsignal-url", epochSignalURL,
+                "--epochsignal-project", epochSignalProject,
+                "--epochsignal-version", epochSignalVersion])
+        }
         if usePretrainedWeights { process.arguments?.append("--pretrained") }
         if colorAugmentation {
             process.arguments?.append(contentsOf: ["--color-augmentation",
