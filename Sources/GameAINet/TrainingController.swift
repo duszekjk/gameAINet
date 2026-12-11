@@ -282,9 +282,7 @@ final class TrainingController: ObservableObject {
             kSecReturnData as String: true,
             kSecMatchLimit as String: kSecMatchLimitOne
         ]
-        guard SecItemCopyMatching(query as CFDictionary, nil) == errSecSuccess else {
-            // SecItemCopyMatching requires a result pointer to retrieve the stored bytes.
-            var result: CFTypeRef?
+        var result: CFTypeRef?
             guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
                   let data = result as? Data,
                   let token = String(data: data, encoding: .utf8) else { return "" }
