@@ -1217,6 +1217,10 @@ def main():
                 emit(kind="info",message="EpochSignal disabled: HTTPS URL required")
             else:
                 monitor = EpochSignalUploader(args.epochsignal_url, project, version, token, start_epoch + args.epochs)
+                # Register the run before the first epoch completes. Heartbeats alone
+                # update liveness but cannot populate target epochs or run status.
+                # Do not reset history here: resumed runs must preserve prior epochs.
+                monitor.update(start_epoch, {}, status="running")
                 emit(kind="info",message=f"EpochSignal enabled: {project}/{version}")
 
     for epoch in range(start_epoch+1,start_epoch+args.epochs+1):
