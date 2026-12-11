@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """GameAINet sequence imitation trainer. Requires torch, torchvision, pillow."""
-import argparse, csv, json, math, random, sys, time, threading
+import argparse, csv, json, math, random, sys, time, threading, os, uuid
 from pathlib import Path
 from bisect import bisect_right
 from collections import OrderedDict
@@ -67,6 +67,12 @@ class Sessions(Dataset):
         self.validation_cache_full = False
         self.image_cache_hits = 0
         self.image_cache_misses = 0
+        self.disk_cache_enabled = True
+        self.disk_cache_hits = 0
+        self.disk_cache_misses = 0
+        self.disk_cache_errors = 0
+        self.disk_cache_decode_seconds = 0.0
+        self.disk_cache_build_seconds = 0.0
         for root, events, frames in sessions:
             events.sort(key=lambda e:num(e,"t"))
             frames.sort(key=lambda e:num(e,"t"))
@@ -134,16 +140,51 @@ class Sessions(Dataset):
                 cache.move_to_end(key)
                 self.image_cache_hits+=1
                 return cached
-        # JPEG decoding and resizing run outside the shared cache lock.
+        # Only the 224px master is stored on disk; smaller levels remain derived
+        # from that master with the same bilinear filter as the original pipeline.
+        # Versioned cache directory allows future resize changes without stale data.
+        cache_path = path.parent.parent / ".gameainet-cache" / "224-bilinear-v1" / path.parent.name / (path.name + ".png")
+        full = None
+        if self.disk_cache_enabled:
+            t0 = time.perf_counter()
+            try:
+                if cache_path.is_file() and cache_path.stat().st_mtime_ns >= path.stat().st_mtime_ns:
+                    with Image.open(cache_path) as cached_image:
+                        if cached_image.size == (self.image_size, self.image_size):
+                            full = cached_image.convert("RGB")
+                with self._cache_lock:
+                    if full is None:
+                        self.disk_cache_misses += 1
+                    else:
+                        self.disk_cache_hits += 1
+                    self.disk_cache_decode_seconds += time.perf_counter() - t0
+            except (OSError, ValueError):
+                with self._cache_lock:
+                    self.disk_cache_errors += 1
+        if full is None:
+            t0 = time.perf_counter()
             with Image.open(path) as im:
-                full=im.convert("RGB").resize((self.image_size,self.image_size),Image.Resampling.BILINEAR)
-                half=full.resize((self.image_size//2,self.image_size//2),Image.Resampling.BILINEAR)
-                quarter=half.resize((self.image_size//4,self.image_size//4),Image.Resampling.BILINEAR)
-                # Keep compact uint8 CHW tensors in CPU RAM. No NumPy arrays,
-                # repeated image decoding, or float32 cache copies.
-                pyramid=tuple(torch.tensor(bytearray(x.tobytes()),dtype=torch.uint8)
-                              .reshape(x.height,x.width,3).permute(2,0,1).contiguous()
-                              for x in (full,half,quarter))
+                full = im.convert("RGB").resize((self.image_size,self.image_size),Image.Resampling.BILINEAR)
+            if self.disk_cache_enabled:
+                temporary = None
+                try:
+                    cache_path.parent.mkdir(parents=True, exist_ok=True)
+                    temporary = cache_path.with_name(cache_path.name + "." + uuid.uuid4().hex + ".tmp")
+                    full.save(temporary, format="PNG")
+                    os.replace(temporary, cache_path)
+                except OSError:
+                    with self._cache_lock:
+                        self.disk_cache_errors += 1
+                finally:
+                    if temporary is not None:
+                        temporary.unlink(missing_ok=True)
+                with self._cache_lock:
+                    self.disk_cache_build_seconds += time.perf_counter() - t0
+        half=full.resize((self.image_size//2,self.image_size//2),Image.Resampling.BILINEAR)
+        quarter=half.resize((self.image_size//4,self.image_size//4),Image.Resampling.BILINEAR)
+        pyramid=tuple(torch.tensor(bytearray(x.tobytes()),dtype=torch.uint8)
+                      .reshape(x.height,x.width,3).permute(2,0,1).contiguous()
+                      for x in (full,half,quarter))
         with self._cache_lock:
             # Another worker may have populated the same path while decoding.
             if key in self.training_cache:
@@ -502,6 +543,7 @@ def main():
     p.add_argument("--prefetch-steps",type=int,default=8)
     p.add_argument("--prefetch-workers",type=int,default=4,help="Parallel CPU batch preparation workers; 1 disables parallel preparation")
     p.add_argument("--profile-steps",type=int,default=8)
+    p.add_argument("--no-disk-image-cache",action="store_true",help="Disable persistent lossless 224px resized-frame cache")
     p.add_argument("--video-fps",type=float,default=5.0)
     p.add_argument("--video-aspect-width",type=float,default=4.0)
     p.add_argument("--video-aspect-height",type=float,default=3.0)
@@ -619,6 +661,7 @@ def main():
         if missing: raise ValueError(f"Original recordings missing: {sorted(missing)}")
     if args.resume:
         emit(kind="info",message=f"Frozen validation: {len(manifest_sessions)} original recordings; {added_sessions} new recordings added to training only")
+    ds.disk_cache_enabled = not args.no_disk_image_cache
     ds.configure_training_cache(
         (index for train_indices,_ in partitions for index in train_indices),
         args.training_cache_gib)
@@ -1080,6 +1123,8 @@ def main():
                 "min_ms":float(min(durations))}
 
     for epoch in range(start_epoch+1,start_epoch+args.epochs+1):
+        epoch_wall_start=time.perf_counter()
+        disk_before=(ds.disk_cache_hits,ds.disk_cache_misses,ds.disk_cache_errors,ds.disk_cache_decode_seconds,ds.disk_cache_build_seconds)
         active_epoch=epoch
         ds.clear_image_cache()
         model.feature_cache.clear()
@@ -1117,6 +1162,9 @@ def main():
                 Image.frombytes("RGB",(pixels.shape[1],pixels.shape[0]),bytes(pixels.flatten().tolist())).resize((size,size),Image.Resampling.LANCZOS).save(target)
                 paths[name]=str(target.resolve())
             emit(kind="preview",epoch=epoch,split=split,session=session_number,sample=sample_number,**paths)
+        disk_after=(ds.disk_cache_hits,ds.disk_cache_misses,ds.disk_cache_errors,ds.disk_cache_decode_seconds,ds.disk_cache_build_seconds)
+        disk_delta=[after-before for after,before in zip(disk_after,disk_before)]
+        emit(kind="info",message=f"Epoch {epoch} wall time (train + val + previews): {time.perf_counter()-epoch_wall_start:.1f}s; disk image cache hits={disk_delta[0]}, misses={disk_delta[1]}, errors={disk_delta[2]}, lookup/decode={disk_delta[3]:.2f}s, original decode/resize/write={disk_delta[4]:.2f}s")
         emit(kind="info",message=f"Frame cache (25 per session): {ds.image_cache_hits} hits, {ds.image_cache_misses} misses")
         emit(kind="info",message=f"Training RAM cache: {len(ds.training_cache)} images, {ds.training_cache_bytes/1024**3:.2f} GiB / {args.training_cache_gib:.2f} GiB cap")
         emit(kind="info",message=f"Persistent validation RAM cache: {len(ds.validation_cache)} images, {ds.validation_cache_bytes/1024**3:.2f} GiB / {args.validation_cache_gib:.2f} GiB cap")
