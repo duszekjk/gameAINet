@@ -8,6 +8,7 @@ struct PlayView: View {
     @ObservedObject var player: PlayController
     @ObservedObject var trainer: TrainingController
     @ObservedObject var projects: ProjectStore
+    @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     private var projectID: String { projects.selectedProjectID }
     @State private var startHotkey: GlobalHotkey?
     @State private var stopHotkey: GlobalHotkey?
@@ -47,6 +48,9 @@ struct PlayView: View {
         .onChange(of: projectID) { _ in
             chooseCheckpoint("best.pt")
             Task { await refreshProjectWindow() }
+        }
+        .onChange(of: modelMode) { _ in
+            chooseCheckpoint("best.pt")
         }
         .onChange(of: trainer.output) { _ in
             chooseCheckpoint("best.pt")
@@ -356,7 +360,8 @@ struct PlayView: View {
             player.checkpoint = ""
             return
         }
-        let candidate = URL(fileURLWithPath: folder).appendingPathComponent(name).path
+        let filename = modelMode == "mlp" ? "mlp/" + name : name
+        let candidate = URL(fileURLWithPath: folder).appendingPathComponent(filename).path
         player.checkpoint = candidate
     }
 }
