@@ -801,7 +801,10 @@ final class MLPTrainingController: ObservableObject {
             return
         }
         guard !hidden.split(separator: ",").isEmpty,
-              hidden.split(separator: ",").allSatisfy({ Int($0.trimmingCharacters(in: .whitespaces)) .map { (1...2048).contains($0) } ?? false }),
+              hidden.split(separator: ",").allSatisfy({ part in
+                  guard let size = Int(part.trimmingCharacters(in: .whitespaces)) else { return false }
+                  return (1...2048).contains(size)
+              }),
               (0..<1).contains(dropout), learningRate > 0 else {
             status = "Invalid MLP hidden layer sizes, dropout, or learning rate."
             return
@@ -992,11 +995,11 @@ private struct MLPTrainingView: View {
                         controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python)
                     }
                     .buttonStyle(.borderedProminent)
-                    if controller.running {
-                        Button("Stop") { controller.stop() }
-                    }
                 }
                 .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running)
+                if controller.running {
+                    Button("Stop preprocessing/training") { controller.stop() }
+                }
                 if controller.running { ProgressView(value: controller.progress) }
                 Text(controller.status).font(.caption)
                 if let loss = controller.validationLoss, let train = controller.trainLoss {
