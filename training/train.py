@@ -9,7 +9,7 @@ from PIL import Image
 import torch
 from torch import nn
 from torch.utils.data import Dataset, DataLoader
-from torchvision.models import mobilenet_v3_small, resnet18, efficientnet_b0
+from torchvision.models import (mobilenet_v3_small, mobilenet_v3_large, resnet18, resnet34, resnet50, resnet101, efficientnet_b0, efficientnet_b2, efficientnet_b3, efficientnet_b4)
 
 def read_csv(path):
     with path.open(newline="") as f:
@@ -336,12 +336,27 @@ class SequenceDataset(Dataset):
 class Model(nn.Module):
     def __init__(self, backbone, vocab_size, horizon=30):
         super().__init__()
-        if backbone=="mobilenet":
-            net=mobilenet_v3_small(weights=None); dim=net.classifier[0].in_features; net.classifier=nn.Identity()
-        elif backbone=="resnet18":
-            net=resnet18(weights=None); dim=net.fc.in_features; net.fc=nn.Identity()
+        encoders = {
+            "mobilenet": mobilenet_v3_small,
+            "mobilenet_large": mobilenet_v3_large,
+            "resnet18": resnet18,
+            "resnet34": resnet34,
+            "resnet50": resnet50,
+            "resnet101": resnet101,
+            "efficientnet": efficientnet_b0,
+            "efficientnet_b2": efficientnet_b2,
+            "efficientnet_b3": efficientnet_b3,
+            "efficientnet_b4": efficientnet_b4,
+        }
+        if backbone not in encoders:
+            raise ValueError(f"Unknown image encoder: {backbone}")
+        net = encoders[backbone](weights=None)
+        if backbone.startswith("resnet"):
+            dim = net.fc.in_features
+            net.fc = nn.Identity()
         else:
-            net=efficientnet_b0(weights=None); dim=net.classifier[1].in_features; net.classifier=nn.Identity()
+            dim = net.classifier[0].in_features if backbone == "mobilenet" else net.classifier[-1].in_features
+            net.classifier = nn.Identity()
         self.encoder=net
         self.frame=nn.Sequential(nn.Linear(dim,1024),nn.ReLU())
         self.frame_half=nn.Sequential(nn.Linear(dim,512),nn.ReLU())
@@ -532,7 +547,7 @@ def main():
     p.add_argument("--epochs",type=int,default=20);p.add_argument("--batch",type=int,default=2)
     p.add_argument("--lr",type=float,default=0.0001)
     p.add_argument("--sequence",type=int,default=8)
-    p.add_argument("--backbone",choices=["mobilenet","resnet18","efficientnet"],default="mobilenet")
+    p.add_argument("--backbone",choices=["mobilenet","mobilenet_large","resnet18","resnet34","resnet50","resnet101","efficientnet","efficientnet_b2","efficientnet_b3","efficientnet_b4"],default="mobilenet")
     p.add_argument("--mouse",choices=["auto","cursor","raw"],default="auto")
     p.add_argument("--loss",choices=["mse","composite"],default="mse")
     p.add_argument("--action-loss-scale",type=float,default=100.0,help="Keyboard loss multiplier (default 100)")
