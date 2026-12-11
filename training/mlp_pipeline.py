@@ -290,6 +290,11 @@ def recording_data(root: Path, keys: list[int]):
     result.sort(key=lambda x: (x[0], x[1]))
     if len(result) < 10:
         raise ValueError("At least ten labeled frames are required (frames.csv + events.csv).")
+    if not any(target.any() for _, _, _, target in result):
+        raise ValueError(
+            "No held driving keys found. Verify keyboard capture and the selected macOS "
+            "keycodes (default arrows: 126,125,123,124)."
+        )
     return result
 
 
