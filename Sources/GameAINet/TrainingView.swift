@@ -92,7 +92,10 @@ struct TrainingView: View {
                         .textFieldStyle(.roundedBorder)
                     TextField("Version slug (blank = output folder name)", text: $trainer.epochSignalVersion)
                         .textFieldStyle(.roundedBorder)
-                    Text("Set EPOCHSIGNAL_TOKEN in the training process environment. Uploads are optional and asynchronous; never enter the token in the repository.")
+                    SecureField("Upload token", text: $trainer.epochSignalToken)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { _ = trainer.saveEpochSignalToken() }
+                    Text("The token is stored in macOS Keychain and passed only to the training process. Uploads are asynchronous and optional.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Network") {
