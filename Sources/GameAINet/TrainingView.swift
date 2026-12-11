@@ -123,14 +123,22 @@ struct TrainingView: View {
                         Text("Frequency-weighted MSE (one-hot)").tag("mse")
                         Text("Composite (CE / BCE / Huber)").tag("composite")
                     }
-                    Picker("Keyboard + mouse loss multiplier", selection: $trainer.actionLossScale) {
+                    Picker("Keyboard loss multiplier", selection: $trainer.actionLossScale) {
                         Text("1×").tag(1.0)
                         Text("10×").tag(10.0)
                         Text("25×").tag(25.0)
                         Text("100× (default)").tag(100.0)
                         Text("200×").tag(200.0)
                     }
-                    Text("Weights both keyboard and mouse errors relative to end-of-sequence and future-frame losses. 100× MSE loss equals scaling prediction errors by 10 before squaring.")
+                    Picker("Mouse loss multiplier", selection: $trainer.mouseLossScale) {
+                        Text("1×").tag(1.0)
+                        Text("10×").tag(10.0)
+                        Text("100×").tag(100.0)
+                        Text("250×").tag(250.0)
+                        Text("500× (default)").tag(500.0)
+                        Text("1000×").tag(1000.0)
+                    }
+                    Text("The shared action GRU predicts keyboard and mouse jointly. Default loss weights: keyboard 100×, mouse 500×. Requires fresh training; previous separate-decoder checkpoints cannot be resumed.")
                         .font(.caption).foregroundStyle(.secondary)
                     Toggle("Resume from latest.pt", isOn: $trainer.resumeTraining)
                     Text(trainer.resumeTraining
