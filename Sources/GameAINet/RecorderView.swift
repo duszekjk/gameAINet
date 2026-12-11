@@ -285,16 +285,13 @@ struct RecorderView: View {
     private var liveDashboard: some View {
         GeometryReader { area in
             let wide = area.size.width > area.size.height * 1.15
-            let width: CGFloat = wide ? 1080 : 680
-            let height: CGFloat = wide ? 650 : 1000
-            let factor = min(area.size.width / width, area.size.height / height)
             let stats = recorder.statistics
             VStack(spacing: 14) {
                 HStack {
                     Label(recorder.isWaiting ? "Waiting for game" : "Recording", systemImage: "record.circle")
                         .font(.title2.bold())
                         .foregroundStyle(recorder.isRecording ? .red : .primary)
-                    Text(recorder.status).lineLimit(1).foregroundStyle(.secondary)
+                    Text(recorder.status).lineLimit(2).font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     if recorder.isWaiting {
                         Button("Cancel waiting") { recorder.cancelWaiting() }
@@ -303,6 +300,8 @@ struct RecorderView: View {
                             .buttonStyle(.borderedProminent).tint(.red)
                     }
                 }
+                Text("Detected source: " + (recorder.selectedSourceDimensions.isEmpty ? "Unknown" : recorder.selectedSourceDimensions))
+                    .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 10) {
                     liveMetric("Frames", String(stats.frames))
                     liveMetric("Elapsed", "\(Int(stats.elapsed)) s")
@@ -332,10 +331,8 @@ struct RecorderView: View {
                 }
                 .font(.caption).foregroundStyle(.secondary)
             }
-            .padding(14)
-            .frame(width: width, height: height)
-            .scaleEffect(factor, anchor: .topLeading)
-            .frame(width: area.size.width, height: area.size.height, alignment: .center)
+            .padding(area.size.width < 600 ? 8 : 14)
+            .frame(width: area.size.width, height: area.size.height)
         }
     }
 
