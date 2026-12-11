@@ -939,6 +939,7 @@ private struct MLPTrainingView: View {
             }
             Section("Frozen pretrained YOLO (feature preprocessing)") {
                 Picker("Detector", selection: $controller.detector) {
+                    Text("Driving: YOLOPv2 (objects + road + lanes)").tag("yolopv2")
                     Text("Driving: BDD100K YOLO11 Nano").tag("bdd11n")
                     Text("Driving: BDD100K YOLO11 Small").tag("bdd11s")
                     Text("Driving: CARLA YOLO11 Small").tag("carla11s")
@@ -959,7 +960,7 @@ private struct MLPTrainingView: View {
                 }
                 Text("15 boxes per frame, sorted by confidence; each box includes a one-hot class, normalized center/size, confidence, and a presence mask. Missing boxes are zero. Only pretrained weights are used, never YOLO training.")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("Driving presets detect traffic objects but do not output explicit lane or drivable-area geometry. YOLOPv2 has a different multi-head format and is not yet a compatible custom .pt model.")
+                Text("YOLOPv2 extracts road and lane masks as additional approximate bounding boxes. Other driving detectors identify traffic objects, not lane geometry. YOLOPv2 uses a dedicated TorchScript adapter and may fall back to CPU on macOS.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Dense MLP") {
@@ -1014,8 +1015,8 @@ private struct MLPTrainingView: View {
             }
             if !controller.lines.isEmpty {
                 Section("Process output") {
-                    ForEach(Array(controller.lines.enumerated()), id: \.offset) { _, line in
-                        Text(line).font(.system(.caption, design: .monospaced))
+                    ForEach(controller.lines.indices, id: \.self) { index in
+                        Text(controller.lines[index]).font(.system(.caption, design: .monospaced))
                             .textSelection(.enabled)
                     }
                 }
