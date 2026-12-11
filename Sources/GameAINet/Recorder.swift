@@ -95,6 +95,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             let selectedName = availableTargets.first(where: { $0.id == selectedID })?.name
             let applicationName = selectedName?.components(separatedBy: " — ").first
             waitingApplicationName = applicationName
+            if config.area == .window && (selectedID.isEmpty || applicationName == nil) {
+                throw RecorderError.configuration("Select a game window before starting recording; the selected source is no longer available.")
+            }
             var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: config.area == .window)
             if config.area == .window {
                 isWaiting = true
