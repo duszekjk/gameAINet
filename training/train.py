@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """GameAINet sequence imitation trainer. Requires torch, torchvision, pillow."""
-import argparse, csv, json, math, random, sys, time, threading, os, uuid
+import argparse, csv, json, math, random, sys, time, threading, os, uuid, statistics
 from pathlib import Path
 from bisect import bisect_right
 from collections import OrderedDict
@@ -369,7 +369,15 @@ class Model(nn.Module):
         self.feature_cache_limit = 512
         self.feature_cache_hits = 0
         self.feature_cache_misses = 0
-    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None,current_frame_keep=None,control_history_keep=None):
+    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None,current_frame_keep=None,control_history_keep=None,profile_timing=None):
+        def mark(name, start):
+            if profile_timing is not None:
+                if current.device.type == 'mps': torch.mps.synchronize()
+                elif current.device.type == 'cuda': torch.cuda.synchronize()
+                profile_timing[name] = profile_timing.get(name, 0.0) + time.perf_counter() - start
+                return time.perf_counter()
+            return start
+        clock=time.perf_counter() if profile_timing is not None else 0.0
         state=state.clamp(-self.state_clip,self.state_clip)
         # Current frames train the shared encoder exactly once per step.
         # All historical encodings are detached and cached per session/path/size.
@@ -425,6 +433,7 @@ class Model(nn.Module):
                 cache.move_to_end(cache_key)
                 while len(cache)>self.feature_cache_limit:
                     cache.popitem(last=False)
+        clock=mark('encoder_and_feature_cache',clock)
         a=self.frame(previous_feature)
         b=self.frame(current_feature)
         c=self.frame_half(half2_feature)
@@ -446,6 +455,7 @@ class Model(nn.Module):
         fused=self.fusion(torch.cat([a,b,c,d,long_summary,controls,
                                     held,dimensions,control_available,state,
                                     *[layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)]],dim=-1))
+        clock=mark('feature_fusion',clock)
         action_state=self.action_initial(fused)
         feedback=fused.new_zeros(fused.size(0),3+self.vocab_size+2+4)
         keyboard_steps=[]
@@ -458,7 +468,9 @@ class Model(nn.Module):
             mouse_steps.append(mp)
             # Both predictions feed the SAME GRU at the next step.
             feedback=torch.cat((torch.tanh(kp),torch.tanh(mp)),dim=-1)
+        clock=mark('autoregressive_actions',clock)
         future=self.future_refine(self.future_head(fused).reshape(-1,3,64,64)).sigmoid() if self.future_enabled else None
+        mark('future_frame_head',clock)
         return torch.stack(keyboard_steps,dim=1),torch.stack(mouse_steps,dim=1),self.state(fused),future
 
 def loss_fn(k,m,batch,vocab_size,action_loss_scale=1.0,mouse_loss_scale=None):
@@ -854,9 +866,24 @@ def main():
         last_report=0
         final_states={}
         previews=[]
-        profile={key:0.0 for key in ("prefetch_wait","cpu_stack","device_transfer","augmentation","recurrent_assembly","forward_and_loss","backward","optimizer")}
+        stage_names=("prefetch_wait","cpu_stack","device_transfer","augmentation","recurrent_assembly",
+                     "encoder_and_feature_cache","feature_fusion","autoregressive_actions",
+                     "future_frame_head","loss_and_diagnostics","forward_and_loss","backward","optimizer")
+        profile_samples={name:[] for name in stage_names}
         profile_batches=0
         profiled_optimizer_updates=0
+        def add_sample(name, duration):
+            profile_samples[name].append(duration*1000)
+        def summary(values):
+            values=sorted(values)
+            if not values: return None
+            return {"count":len(values),"mean_ms":round(statistics.mean(values),2),
+                    "median_ms":round(statistics.median(values),2),
+                    "p95_ms":round(values[min(len(values)-1,math.ceil(.95*len(values))-1)],2),
+                    "max_ms":round(values[-1],2)}
+        # Spread synchronized samples throughout each phase instead of profiling
+        # only the initial warm-up batches.
+        profiled_steps=set()
         consecutive_nonfinite_updates=0
         # Each stream keeps its own state for the entire session partition.
         # Recurrent gradients cross frames within each truncated window.
@@ -887,6 +914,7 @@ def main():
                       torch.zeros(1,model.horizon,4,device=device)) for slot in range(len(group))]
             schedule=[[(slot,indices[step]) for slot,indices in enumerate(group) if step<len(indices)]
                       for step in range(max(len(indices) for indices in group))]
+            sample_indices={min(len(schedule)-1, int((i+.5)*len(schedule)/args.profile_steps)) for i in range(args.profile_steps)} if args.profile_steps else set()
             with ThreadPoolExecutor(max_workers=args.prefetch_workers,thread_name_prefix="gameainet-prefetch") as executor:
                 futures={}
                 def submit_ahead(cursor):
@@ -906,6 +934,8 @@ def main():
                     diagnostic_tensors=[]
                     for step in range(max(1,args.tbptt_frames if training else args.sequence)):
                         if cursor>=len(schedule): break
+                        step_index=cursor
+                        profiling=step_index in sample_indices
                         tick=time.perf_counter()
                         if args.prefetch_steps:
                             rows,targets,usable,errors=futures.pop(cursor).result()
@@ -917,20 +947,19 @@ def main():
                         for slot,index,error in errors:
                             skipped+=1
                             emit(kind="info",message=f"Skipping {phase} session {offset+slot+1}, frame {index}: {error}")
-                        profiling=profile_batches<args.profile_steps
                         if profiling:
-                            profile["prefetch_wait"]+=time.perf_counter()-tick
+                            add_sample('prefetch_wait',time.perf_counter()-tick)
                             synchronize()
                             tick=time.perf_counter()
                         if not usable: continue
                         stacked=[torch.stack([row[j] for row in rows]) for j in range(len(rows[0]))]
                         if profiling:
-                            profile["cpu_stack"]+=time.perf_counter()-tick
+                            add_sample("cpu_stack",time.perf_counter()-tick)
                             tick=time.perf_counter()
                         batch=[tensor.to(device) for tensor in stacked]
                         if profiling:
                             synchronize()
-                            profile["device_transfer"]+=time.perf_counter()-tick
+                            add_sample("device_transfer",time.perf_counter()-tick)
                             tick=time.perf_counter()
                         if augmentation:
                             factors=torch.stack([augmentation[offset+slot] for slot,_ in usable])
@@ -944,14 +973,14 @@ def main():
                                          if target is not None else None for j,target in enumerate(targets)]
                         if profiling:
                             synchronize()
-                            profile["augmentation"]+=time.perf_counter()-tick
+                            add_sample("augmentation",time.perf_counter()-tick)
                             tick=time.perf_counter()
                         current=torch.cat([states[slot] for slot,_ in usable],dim=0)
                         delayed=[torch.cat([memories[slot][-lag] if len(memories[slot])>=lag else torch.zeros_like(states[slot])
                                            for slot,_ in usable],dim=0) for lag in (10,20,40)]
                         if profiling:
                             synchronize()
-                            profile["recurrent_assembly"]+=time.perf_counter()-tick
+                            add_sample("recurrent_assembly",time.perf_counter()-tick)
                             tick=time.perf_counter()
                         with torch.set_grad_enabled(training):
                             # Batch across sessions; the shared encoder now runs on
@@ -973,10 +1002,15 @@ def main():
                             # missing observations never poison cached historical features.
                             current_keep=(torch.rand(len(usable),1,device=device)>=args.current_frame_dropout).to(batch[0].dtype) if training and args.current_frame_dropout else None
                             control_keep=(torch.rand(len(usable),1,device=device)>=args.control_history_dropout).to(batch[0].dtype) if training and args.control_history_dropout else None
+                            model_profile={} if profiling else None
                             k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys,
                                 control_available=availability,mouse_history=batch[15],
                                 previous_keyboard=prior_k,previous_mouse=prior_m,
-                                current_frame_keep=current_keep,control_history_keep=control_keep)
+                                current_frame_keep=current_keep,control_history_keep=control_keep,
+                                profile_timing=model_profile)
+                            if profiling:
+                                synchronize()
+                                loss_start=time.perf_counter()
                             controlled_indices=[j for j,(_,index) in enumerate(usable) if ds.has_controls[index]]
                             if controlled_indices:
                                 controlled_batch=[part[controlled_indices] for part in batch[:15]]
@@ -1001,7 +1035,9 @@ def main():
                                     loss=loss+future_loss
                         if profiling:
                             synchronize()
-                            profile["forward_and_loss"]+=time.perf_counter()-tick
+                            add_sample("forward_and_loss",time.perf_counter()-tick)
+                            add_sample("loss_and_diagnostics",time.perf_counter()-loss_start)
+                            for name,duration in model_profile.items(): add_sample(name,duration)
                         for j,(slot,index) in enumerate(usable):
                             states[slot]=next_states[j:j+1] if training and args.tbptt_frames>1 else next_states[j:j+1].detach()
                             previous_predictions[slot]=(k[j:j+1].detach(),m[j:j+1].detach())
@@ -1023,16 +1059,17 @@ def main():
                         states=[state.detach() for state in states]
                         memories=[[value.detach() for value in history] for history in memories]
                         continue
-                    optimizer_profile=bool(training and args.profile_steps and profiled_optimizer_updates < max(1,(args.profile_steps+max(1,args.sequence)-1)//max(1,args.sequence)))
+                    optimizer_profile=bool(training and any(step in sample_indices for step in range(max(0,cursor-max(1,args.tbptt_frames)),cursor)))
                     if optimizer_profile:
                         synchronize()
                         optimizer_start=time.perf_counter()
                     if training:
-                        backward_start=time.perf_counter() if args.profile_steps and profiled_optimizer_updates==0 else None
+                        backward_start=time.perf_counter() if optimizer_profile else None
                         torch.stack(window_losses).sum().backward()
                         if backward_start is not None:
                             synchronize()
-                            profile["backward"]+=time.perf_counter()-backward_start
+                            add_sample("backward",time.perf_counter()-backward_start)
+                            optimizer_start=time.perf_counter()
                         # Accumulated gradients are sums of per-step batch means.
                         for parameter in model.parameters():
                             if parameter.grad is not None: parameter.grad.div_(accumulated)
@@ -1076,7 +1113,7 @@ def main():
                             continue
                     if optimizer_profile:
                         synchronize()
-                        profile["optimizer"]+=time.perf_counter()-optimizer_start
+                        add_sample("optimizer",time.perf_counter()-optimizer_start)
                         profiled_optimizer_updates+=1
                     # The next window must not reference the previous graph.
                     states=[state.detach() for state in states]
@@ -1092,8 +1129,9 @@ def main():
         elapsed=time.perf_counter()-phase_wall_start
         emit(kind="info",message=f"{phase} epoch {active_epoch}: {total_frames} frames in {elapsed:.2f}s ({total_frames/max(elapsed,1e-9):.2f} frames/s), profiler sampled {profile_batches} batched steps")
         if profile_batches:
-            measured={key:round(value*1000,1) for key,value in profile.items()}
-            emit(kind="info",message=f"{phase} profiler ({profile_batches} batched steps, synchronized; diagnostic only): {measured} ms")
+            measured={key:summary(values) for key,values in profile_samples.items() if values}
+            emit(kind="info",message=f"{phase} profiler distributed samples (synchronized; diagnostic only, milliseconds): {measured}")
+            emit(kind="profile",epoch=active_epoch,phase=phase,sampled_batches=profile_batches,stages=measured)
         return (totals/max(1,total_frames)).tolist(),final_states,previews
 
     def benchmark_inference():
