@@ -328,7 +328,7 @@ class Model(nn.Module):
         self.feature_cache_limit = 512
         self.feature_cache_hits = 0
         self.feature_cache_misses = 0
-    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None):
+    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None,current_frame_keep=None,control_history_keep=None):
         state=state.clamp(-self.state_clip,self.state_clip)
         # Current frames train the shared encoder exactly once per step.
         # All historical encodings are detached and cached per session/path/size.
@@ -395,8 +395,13 @@ class Model(nn.Module):
         if mouse_history is None: mouse_history=history.new_zeros(history.size(0),80)
         if previous_keyboard is None: previous_keyboard=history.new_zeros(history.size(0),self.horizon*(3+self.vocab_size+2))
         if previous_mouse is None: previous_mouse=history.new_zeros(history.size(0),self.horizon*4)
+        if control_history_keep is not None:
+            history=history*control_history_keep
+            mouse_history=mouse_history*control_history_keep
         controls=self.control_history(torch.cat((history,mouse_history,
             previous_keyboard.flatten(1),previous_mouse.flatten(1)),dim=-1))
+        if current_frame_keep is not None:
+            b=b*current_frame_keep
         fused=self.fusion(torch.cat([a,b,c,d,long_summary,controls,
                                     held,dimensions,control_available,state,
                                     *[layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)]],dim=-1))
@@ -481,6 +486,8 @@ def main():
     p.add_argument("--mouse-loss-scale",type=float,default=500.0,help="Mouse loss multiplier (default 500)")
     p.add_argument("--state-clip",type=float,default=1.0)
     p.add_argument("--future-frames",action="store_true")
+    p.add_argument("--current-frame-dropout",type=float,default=0.005,help="Training-only probability of masking the current frame features (default 0.5%%)")
+    p.add_argument("--control-history-dropout",type=float,default=0.005,help="Training-only probability of jointly masking keyboard and mouse history (default 0.5%%)")
     p.add_argument("--color-augmentation",action="store_true",
                    help="Apply consistent brightness, contrast and saturation jitter to every frame in each training stream")
     p.add_argument("--brightness",type=float,default=0.2)
@@ -513,6 +520,9 @@ def main():
         p.error("--action-loss-scale must be positive and finite")
     if not math.isfinite(args.mouse_loss_scale) or args.mouse_loss_scale <= 0:
         p.error("--mouse-loss-scale must be positive and finite")
+    for name,value in (("--current-frame-dropout",args.current_frame_dropout),("--control-history-dropout",args.control_history_dropout)):
+        if not math.isfinite(value) or not 0 <= value < 1:
+            p.error(f"{name} must be finite and in [0,1)")
     if args.prefetch_workers < 1 or args.prefetch_workers > 32:
         p.error("--prefetch-workers must be between 1 and 32")
     if args.prefetch_steps < 0 or args.profile_steps < 0:
@@ -724,6 +734,7 @@ def main():
         "prefetch_steps":args.prefetch_steps,"prefetch_workers":args.prefetch_workers,"profile_steps":args.profile_steps,
         "validation_cache_gib":args.validation_cache_gib,
         "training_cache_gib":args.training_cache_gib,
+        "current_frame_dropout":args.current_frame_dropout,"control_history_dropout":args.control_history_dropout,
         "color_augmentation":args.color_augmentation,
         "brightness":args.brightness,"contrast":args.contrast,"saturation":args.saturation,
         "sharpness":args.sharpness,"hue":args.hue
@@ -914,9 +925,14 @@ def main():
                             availability=torch.tensor([[float(ds.has_controls[index])] for _,index in usable],device=device)
                             prior_k=torch.cat([previous_predictions[slot][0] for slot,_ in usable],dim=0)
                             prior_m=torch.cat([previous_predictions[slot][1] for slot,_ in usable],dim=0)
+                            # Mask projected current-frame features AFTER the encoder/cache, so
+                            # missing observations never poison cached historical features.
+                            current_keep=(torch.rand(len(usable),1,device=device)>=args.current_frame_dropout).to(batch[0].dtype) if training and args.current_frame_dropout else None
+                            control_keep=(torch.rand(len(usable),1,device=device)>=args.control_history_dropout).to(batch[0].dtype) if training and args.control_history_dropout else None
                             k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys,
                                 control_available=availability,mouse_history=batch[15],
-                                previous_keyboard=prior_k,previous_mouse=prior_m)
+                                previous_keyboard=prior_k,previous_mouse=prior_m,
+                                current_frame_keep=current_keep,control_history_keep=control_keep)
                             controlled_indices=[j for j,(_,index) in enumerate(usable) if ds.has_controls[index]]
                             if controlled_indices:
                                 controlled_batch=[part[controlled_indices] for part in batch[:15]]
