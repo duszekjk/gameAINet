@@ -45,8 +45,156 @@ def detector_source(preset: str, custom: str = ""):
     return preset
 
 
+
+COCO_CLASSES = (
+    "person", "bicycle", "car", "motorcycle", "airplane", "bus", "train", "truck",
+    "boat", "traffic light", "fire hydrant", "stop sign", "parking meter", "bench",
+    "bird", "cat", "dog", "horse", "sheep", "cow", "elephant", "bear", "zebra",
+    "giraffe", "backpack", "umbrella", "handbag", "tie", "suitcase", "frisbee",
+    "skis", "snowboard", "sports ball", "kite", "baseball bat", "baseball glove",
+    "skateboard", "surfboard", "tennis racket", "bottle", "wine glass", "cup",
+    "fork", "knife", "spoon", "bowl", "banana", "apple", "sandwich", "orange",
+    "broccoli", "carrot", "hot dog", "pizza", "donut", "cake", "chair", "couch",
+    "potted plant", "bed", "dining table", "toilet", "tv", "laptop", "mouse",
+    "remote", "keyboard", "cell phone", "microwave", "oven", "toaster", "sink",
+    "refrigerator", "book", "clock", "vase", "scissors", "teddy bear",
+    "hair drier", "toothbrush",
+)
+
+
+class YOLOPv2Adapter:
+    """Pretrained YOLOPv2 TorchScript with object/road/lane boxes on CPU or MPS.
+
+    YOLOPv2 outputs segmentation masks, not boxes for the road and lanes.
+    We convert connected mask regions into synthetic bounding boxes to keep
+    the fixed 15-box input contract. These boxes are approximations, not
+    independent object detection confidences.
+    """
+    names = [*COCO_CLASSES, "drivable_area", "lane_marking"]
+
+    def __init__(self):
+        import torch
+        import urllib.request
+        location = Path.home() / ".cache" / "gameainet" / "models" / "yolopv2.pt"
+        location.parent.mkdir(parents=True, exist_ok=True)
+        if not location.is_file():
+            announce("info", message="Downloading official YOLOPv2 TorchScript pretrained weights")
+            url = "https://github.com/CAIC-AD/YOLOPv2/releases/download/V0.0.1/yolopv2.pt"
+            temp = location.with_suffix(".partial")
+            try:
+                urllib.request.urlretrieve(url, temp)
+                temp.replace(location)
+            finally:
+                temp.unlink(missing_ok=True)
+        self.model = torch.jit.load(str(location), map_location="cpu").eval()
+        self.device = "cpu"
+
+    def detect(self, frame, conf, device):
+        import cv2
+        import torch
+        import torchvision
+        from torch.nn import functional as F
+
+        height, width = frame.shape[:2]
+        ratio = min(640 / height, 640 / width)
+        new_w, new_h = round(width * ratio), round(height * ratio)
+        dw, dh = (640 - new_w) % 32, (640 - new_h) % 32
+        left, top = round(dw / 2 - .1), round(dh / 2 - .1)
+        right, bottom = round(dw / 2 + .1), round(dh / 2 + .1)
+        resized = cv2.resize(frame, (new_w, new_h))
+        padded = cv2.copyMakeBorder(
+            resized, top, bottom, left, right, cv2.BORDER_CONSTANT,
+            value=(114, 114, 114)
+        )
+        tensor = torch.from_numpy(
+            np.ascontiguousarray(padded.transpose(2, 0, 1))
+        ).unsqueeze(0).float().div_(255)
+        if device != self.device:
+            try:
+                self.model.to(device)
+                self.device = device
+            except RuntimeError:
+                self.model.to("cpu")
+                self.device = "cpu"
+        try:
+            with torch.no_grad():
+                (pred, anchors), drivable, lane = self.model(tensor.to(self.device))
+        except RuntimeError:
+            if self.device == "cpu":
+                raise
+            self.model.to("cpu")
+            self.device = "cpu"
+            with torch.no_grad():
+                (pred, anchors), drivable, lane = self.model(tensor)
+
+        decoded = []
+        for i, stride in enumerate((8, 16, 32)):
+            bs, _, ny, nx = pred[i].shape
+            raw = pred[i].reshape(bs, 3, 85, ny, nx).permute(0, 1, 3, 4, 2)
+            activated = raw.sigmoid()
+            ys, xs = torch.meshgrid(
+                torch.arange(ny, device=raw.device),
+                torch.arange(nx, device=raw.device),
+                indexing="ij"
+            )
+            grid = torch.stack((xs, ys), -1)
+            xy = (activated[..., :2] * 2 - .5 + grid) * stride
+            wh = (activated[..., 2:4] * 2).square() * anchors[i]
+            decoded.append(torch.cat((xy, wh, activated[..., 4:]), -1).reshape(bs, -1, 85))
+        raw_boxes = torch.cat(decoded, 1)[0].float().cpu()
+        raw_boxes = raw_boxes[raw_boxes[:, 4] > conf]
+        detections = []
+        if len(raw_boxes):
+            class_scores, classes = raw_boxes[:, 5:].max(1)
+            scores = raw_boxes[:, 4] * class_scores
+            keep = scores >= conf
+            raw_boxes, scores, classes = raw_boxes[keep], scores[keep], classes[keep]
+            if len(scores):
+                xy = raw_boxes[:, :2]
+                wh = raw_boxes[:, 2:4]
+                coords = torch.cat((xy - wh / 2, xy + wh / 2), 1)
+                selected = torchvision.ops.nms(
+                    coords + classes[:, None] * 4096, scores, 0.45
+                )[:100]
+                for i in selected.tolist():
+                    x1, y1, x2, y2 = coords[i].tolist()
+                    detections.append((
+                        int(classes[i]), float(scores[i]),
+                        (x1 - left) / ratio, (y1 - top) / ratio,
+                        (x2 - left) / ratio, (y2 - top) / ratio
+                    ))
+
+        def project_mask(mask):
+            mask = F.interpolate(
+                mask.float(), size=padded.shape[:2], mode="bilinear",
+                align_corners=False
+            )[0]
+            return mask[:, top:top + new_h, left:left + new_w]
+
+        area = project_mask(drivable).argmax(dim=0).cpu().numpy() == 1
+        lane_prob = project_mask(lane)[0]
+        if lane_prob.min() < 0 or lane_prob.max() > 1:
+            lane_prob = lane_prob.sigmoid()
+        lines = lane_prob.cpu().numpy() >= .5
+        for class_id, mask in ((80, area), (81, lines)):
+            full = cv2.resize(mask.astype("uint8"), (width, height),
+                              interpolation=cv2.INTER_NEAREST)
+            n, _, stats, _ = cv2.connectedComponentsWithStats(full, 8)
+            min_pixels = max(8, int(width * height * (0.001 if class_id == 80 else 0.00005)))
+            components = sorted(
+                (stats[i] for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] >= min_pixels),
+                key=lambda v: -v[cv2.CC_STAT_AREA]
+            )[:SLOTS]
+            for x, y, w, h, area_pixels in components:
+                detections.append((class_id, 0.75, x, y, x + w, y + h))
+        return detections
+
+
 def load_detector(preset: str, custom: str = ""):
     """Load pretrained weights only. Never invoke YOLO.train()."""
+    if preset == "yolopv2":
+        instance = YOLOPv2Adapter()
+        return instance, instance.names
     from ultralytics import YOLO
     source = detector_source(preset, custom)
     weights = PRESETS.get(source, source)
@@ -99,6 +247,8 @@ def encode_boxes(detections, width: int, height: int, n_classes: int):
 def predict_features(model, frame, class_count: int, conf: float, device: str):
     """frame: HxWx3 RGB numpy array; results from Ultralytics are in image pixels."""
     height, width = frame.shape[:2]
+    if isinstance(model, YOLOPv2Adapter):
+        return encode_boxes(model.detect(frame, conf, device), width, height, class_count)
     predictions = model.predict(
         source=frame, conf=conf, imgsz=640, device=device, verbose=False
     )
@@ -373,7 +523,7 @@ def cli():
     p.add_argument("command", choices=["prepare", "train", "worker"])
     p.add_argument("--dataset", default="")
     p.add_argument("--output", default="")
-    p.add_argument("--detector", default="bdd11n", choices=[*PRESETS, "custom"])
+    p.add_argument("--detector", default="bdd11n", choices=[*PRESETS, "yolopv2", "custom"])
     p.add_argument("--weights", default="", help="Custom Ultralytics .pt weights")
     p.add_argument("--confidence", type=float, default=.25)
     p.add_argument("--keys", default="126,125,123,124",
