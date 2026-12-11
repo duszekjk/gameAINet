@@ -194,11 +194,9 @@ struct PlayView: View {
 
     private var playingDashboard: some View {
         GeometryReader { area in
-            let wide = area.size.width > area.size.height * 1.15
-            let width: CGFloat = wide ? 1080 : 680
-            let height: CGFloat = wide ? 650 : 1000
-            let factor = min(area.size.width / width, area.size.height / height)
-            VStack(spacing: 12) {
+            let wide = area.size.width >= 760
+            let compact = area.size.height < 600
+            VStack(spacing: compact ? 6 : 12) {
                 HStack {
                     Label("AI playing", systemImage: "gamecontroller.fill").font(.title2.bold())
                     Text(player.status).lineLimit(1).foregroundStyle(.secondary)
@@ -222,10 +220,8 @@ struct PlayView: View {
                     scheduledActions.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
-            .padding(14)
-            .frame(width: width, height: height)
-            .scaleEffect(factor, anchor: .topLeading)
-            .frame(width: area.size.width, height: area.size.height, alignment: .center)
+            .padding(compact ? 7 : 14)
+            .frame(width: area.size.width, height: area.size.height)
         }
     }
 
