@@ -15,6 +15,88 @@ struct RecorderView: View {
     @State private var hotkeyError: String?
 
     var body: some View {
+        Group {
+            if recorder.isRecording || recorder.isWaiting { liveDashboard } else { configurationForm }
+        }
+        .task {
+            await recorder.refreshTargets()
+            while !Task.isCancelled {
+                recorder.refreshStatistics()
+                if !recorder.isRecording && !recorder.isWaiting &&
+                   !selectedProjectID.isEmpty &&
+                   recorder.configuration.area == .window &&
+                   !recorder.availableTargets.contains(where: { projectID(for: $0) == selectedProjectID }) {
+                    await recorder.refreshTargets()
+                    if let target = recorder.availableTargets.first(where: {
+                        projectID(for: $0) == selectedProjectID
+                    }) {
+                        recorder.selectedTargetID = target.id
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
+        }
+        .onAppear {
+            restoreActiveProject()
+            guard hotkey == nil else { return }
+            let handler = GlobalHotkey { [recorder] in
+                Task { @MainActor in
+                    if recorder.isWaiting {
+                        recorder.cancelWaiting()
+                    } else if recorder.isRecording {
+                        await recorder.stop()
+                    } else {
+                        saveCurrentProject()
+                        await recorder.start(destination: destination)
+                    }
+                }
+            }
+            do {
+                try handler.start()
+                hotkey = handler
+            } catch {
+                hotkeyError = error.localizedDescription
+            }
+        }
+        .onDisappear {
+            hotkey?.stop()
+            hotkey = nil
+        }
+        .onChange(of: selectedProjectID) { id in
+            guard !restoringProject, !id.isEmpty, let project = projects.project(id: id),
+                  !recorder.isRecording else { return }
+            restoringProject = true
+            recorder.configuration = project.configuration
+            destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
+            Task {
+                await recorder.refreshTargets()
+                if recorder.configuration.area == .window {
+                    // A missing game's window must not be replaced with a different project.
+                    recorder.selectedTargetID = recorder.availableTargets.first(where: {
+                        projectID(for: $0) == id
+                    })?.id ?? ""
+                }
+                restoringProject = false
+            }
+        }
+        .onChange(of: recorder.selectedTargetID) { _ in
+            guard !restoringProject, !recorder.isRecording, recorder.configuration.area == .window,
+                  let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) else { return }
+            let id = projectID(for: target)
+            if let project = projects.project(id: id) {
+                projects.selectedProjectID = id
+                recorder.configuration = project.configuration
+                destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
+            } else {
+                projects.selectedProjectID = ""
+            }
+        }
+        .onChange(of: recorder.configuration.area) { _ in
+            Task { await recorder.refreshTargets() }
+        }
+    }
+
+    private var configurationForm: some View {
         Form {
             if recorder.isRecording || recorder.isWaiting {
                 Section("Recording status") {
@@ -198,82 +280,91 @@ struct RecorderView: View {
         .formStyle(.grouped)
         .padding(12)
         .disabled(recorder.isRecording && recorder.status == "Stopping…")
-        .task {
-            await recorder.refreshTargets()
-            while !Task.isCancelled {
-                recorder.refreshStatistics()
-                if !recorder.isRecording && !recorder.isWaiting &&
-                   !selectedProjectID.isEmpty &&
-                   recorder.configuration.area == .window &&
-                   !recorder.availableTargets.contains(where: { projectID(for: $0) == selectedProjectID }) {
-                    await recorder.refreshTargets()
-                    if let target = recorder.availableTargets.first(where: {
-                        projectID(for: $0) == selectedProjectID
-                    }) {
-                        recorder.selectedTargetID = target.id
-                    }
-                }
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
-            }
-        }
-        .onAppear {
-            restoreActiveProject()
-            guard hotkey == nil else { return }
-            let handler = GlobalHotkey { [recorder] in
-                Task { @MainActor in
+    }
+
+    private var liveDashboard: some View {
+        GeometryReader { area in
+            let wide = area.size.width > area.size.height * 1.15
+            let width: CGFloat = wide ? 1080 : 680
+            let height: CGFloat = wide ? 650 : 1000
+            let factor = min(area.size.width / width, area.size.height / height)
+            let stats = recorder.statistics
+            VStack(spacing: 14) {
+                HStack {
+                    Label(recorder.isWaiting ? "Waiting for game" : "Recording", systemImage: "record.circle")
+                        .font(.title2.bold())
+                        .foregroundStyle(recorder.isRecording ? .red : .primary)
+                    Text(recorder.status).lineLimit(1).foregroundStyle(.secondary)
+                    Spacer()
                     if recorder.isWaiting {
-                        recorder.cancelWaiting()
-                    } else if recorder.isRecording {
-                        await recorder.stop()
+                        Button("Cancel waiting") { recorder.cancelWaiting() }
                     } else {
-                        saveCurrentProject()
-                        await recorder.start(destination: destination)
+                        Button("Stop recording · §") { Task { await recorder.stop() } }
+                            .buttonStyle(.borderedProminent).tint(.red)
                     }
                 }
-            }
-            do {
-                try handler.start()
-                hotkey = handler
-            } catch {
-                hotkeyError = error.localizedDescription
-            }
-        }
-        .onDisappear {
-            hotkey?.stop()
-            hotkey = nil
-        }
-        .onChange(of: selectedProjectID) { id in
-            guard !restoringProject, !id.isEmpty, let project = projects.project(id: id),
-                  !recorder.isRecording else { return }
-            restoringProject = true
-            recorder.configuration = project.configuration
-            destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
-            Task {
-                await recorder.refreshTargets()
-                if recorder.configuration.area == .window {
-                    // A missing game's window must not be replaced with a different project.
-                    recorder.selectedTargetID = recorder.availableTargets.first(where: {
-                        projectID(for: $0) == id
-                    })?.id ?? ""
+                HStack(spacing: 10) {
+                    liveMetric("Frames", String(stats.frames))
+                    liveMetric("Elapsed", "\(Int(stats.elapsed)) s")
+                    liveMetric("Size", ByteCountFormatter.string(fromByteCount: stats.bytes, countStyle: .file))
                 }
-                restoringProject = false
+                HStack(spacing: 10) {
+                    liveMetric("Keyboard events", String(stats.keys))
+                    liveMetric("Mouse movements", String(stats.moves))
+                    liveMetric("Clicks", String(stats.clicks))
+                }
+                if wide {
+                    HStack(spacing: 12) {
+                        liveChart(title: "Frames per minute", values: stats.frameHistory)
+                        liveChart(title: "Input events per minute", values: stats.inputHistory)
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    liveChart(title: "Frames per minute", values: stats.frameHistory)
+                        .frame(maxHeight: .infinity)
+                    liveChart(title: "Input events per minute", values: stats.inputHistory)
+                        .frame(maxHeight: .infinity)
+                }
+                HStack {
+                    Text("Global recording shortcut: § / ±")
+                    Spacer()
+                    if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
+                }
+                .font(.caption).foregroundStyle(.secondary)
             }
+            .padding(14)
+            .frame(width: width, height: height)
+            .scaleEffect(factor, anchor: .topLeading)
+            .frame(width: area.size.width, height: area.size.height, alignment: .center)
         }
-        .onChange(of: recorder.selectedTargetID) { _ in
-            guard !restoringProject, !recorder.isRecording, recorder.configuration.area == .window,
-                  let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) else { return }
-            let id = projectID(for: target)
-            if let project = projects.project(id: id) {
-                projects.selectedProjectID = id
-                recorder.configuration = project.configuration
-                destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
+    }
+
+    private func liveMetric(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.title3.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func liveChart(title: String, values: [Int]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            if values.isEmpty {
+                ContentUnavailableView("Waiting for data", systemImage: "chart.bar")
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                projects.selectedProjectID = ""
+                Chart(Array(values.enumerated()), id: \.offset) { entry in
+                    BarMark(x: .value("Minute", entry.offset), y: .value("Count", entry.element))
+                }
+                .frame(maxHeight: .infinity)
             }
         }
-        .onChange(of: recorder.configuration.area) { _ in
-            Task { await recorder.refreshTargets() }
-        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func restoreActiveProject() {
