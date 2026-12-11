@@ -156,7 +156,7 @@ struct TrainingView: View {
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 110)
                     }
-                    Text("The target is evaluated against the selected validation metric. Lower is better. The forecast uses the latest five completed epochs and may report a plateau or insufficient data.")
+                    Text("The target is evaluated against the selected validation metric. Lower is better. The forecast uses the latest 20 completed epochs (minimum 5) and may report a plateau or insufficient data.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Optimization") {
@@ -558,7 +558,7 @@ struct TrainingView: View {
                 Label("Target reached", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
             case .insufficient:
-                Text("Forecast pending · need 4 completed epochs")
+                Text("Forecast pending · need 5 completed epochs")
                     .foregroundStyle(.secondary)
             case .stalled:
                 Text("No finite ETA · loss plateauing or worsening")
