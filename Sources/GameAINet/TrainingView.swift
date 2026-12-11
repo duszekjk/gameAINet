@@ -88,9 +88,18 @@ struct TrainingView: View {
                 Section("Network") {
                     Picker("Image encoder", selection: $trainer.backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
+                        Text("MobileNetV3 Large").tag("mobilenet_large")
                         Text("ResNet18").tag("resnet18")
+                        Text("ResNet34").tag("resnet34")
+                        Text("ResNet50").tag("resnet50")
+                        Text("ResNet101").tag("resnet101")
                         Text("EfficientNet-B0").tag("efficientnet")
+                        Text("EfficientNet-B2").tag("efficientnet_b2")
+                        Text("EfficientNet-B3").tag("efficientnet_b3")
+                        Text("EfficientNet-B4").tag("efficientnet_b4")
                     }
+                    Text("Larger encoders can extract richer visual features but increase training time and memory use. Changing encoder architecture requires starting a new model rather than resuming an incompatible checkpoint.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Predict four future RGB frames (64×64 grid)", isOn: $trainer.predictFutureFrames)
                     Text("Predicts screenshots +3, +6, +9 and +12, each 32×32. Adds a 4096-unit dense layer, RGB projection and two 3×3 convolutions.")
                         .font(.caption).foregroundStyle(.secondary)
