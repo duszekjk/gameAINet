@@ -353,7 +353,8 @@ struct RecorderView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.headline)
             if values.isEmpty {
-                ContentUnavailableView("Waiting for data", systemImage: "chart.bar")
+                Label("Waiting for data", systemImage: "chart.bar")
+                    .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Chart(Array(values.enumerated()), id: \.offset) { entry in
