@@ -190,6 +190,8 @@ struct PlayView: View {
             }
         }
         .formStyle(.grouped)
+    }
+
     private var playingDashboard: some View {
         GeometryReader { area in
             let wide = area.size.width > area.size.height * 1.15
