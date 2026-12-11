@@ -174,11 +174,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
 
             var rect = CGRect(x: 0, y: 0, width: width, height: height)
             if config.area == .center {
-                let fraction = min(1, max(0.1, config.centerFraction))
-                rect = CGRect(x: CGFloat(width) * (1 - fraction) / 2,
-                              y: CGFloat(height) * (1 - fraction) / 2,
-                              width: CGFloat(width) * fraction,
-                              height: CGFloat(height) * fraction).integral
+                rect = config.centerCrop(for: CGSize(width: width, height: height))
                 captureOrigin.x += rect.minX
                 captureOrigin.y += rect.minY
             }
@@ -215,6 +211,8 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 "capture_requested_width": width,
                 "capture_requested_height": height,
                 "capture_area": config.area.rawValue,
+                "center_aspect_ratio": config.area == .center ? config.centerRatio : 0,
+                "center_crop_fraction": config.area == .center ? config.centerFraction : 0,
                 "source_rect": ["x": rect.minX, "y": rect.minY, "width": rect.width, "height": rect.height],
                 "output_width": Int(output.width),
                 "output_height": Int(output.height),
