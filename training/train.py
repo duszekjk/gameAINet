@@ -2,6 +2,7 @@
 """GameAINet sequence imitation trainer. Requires torch, torchvision, pillow."""
 import argparse, csv, json, math, random, sys, time, threading, os, uuid, statistics
 from pathlib import Path
+from epochsignal import EpochSignalUploader
 from bisect import bisect_right
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -553,6 +554,9 @@ def physical_memory_gib():
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--dataset",required=True);p.add_argument("--output",required=True)
+    p.add_argument("--epochsignal-url",default=os.environ.get("EPOCHSIGNAL_URL",""),help="EpochSignal server origin, e.g. https://example.com")
+    p.add_argument("--epochsignal-project",default=os.environ.get("EPOCHSIGNAL_PROJECT","gameainet"))
+    p.add_argument("--epochsignal-version",default=os.environ.get("EPOCHSIGNAL_VERSION",""))
     p.add_argument("--resume",action="store_true",help="Continue from output/latest.pt; --epochs specifies additional epochs")
     p.add_argument("--epochs",type=int,default=20);p.add_argument("--batch",type=int,default=2)
     p.add_argument("--lr",type=float,default=0.0001)
@@ -1198,6 +1202,23 @@ def main():
                 "p95_ms":float(torch.quantile(torch.tensor(durations),0.95)),
                 "min_ms":float(min(durations))}
 
+    monitor = None
+    if args.epochsignal_url:
+        token = os.environ.get("EPOCHSIGNAL_TOKEN", "")
+        if not token:
+            emit(kind="info",message="EpochSignal disabled: set EPOCHSIGNAL_TOKEN in the training environment")
+        else:
+            import re
+            version = args.epochsignal_version or out.name
+            project = args.epochsignal_project
+            if not all(re.fullmatch(r"[a-zA-Z0-9_-]+", value) for value in (project, version)):
+                emit(kind="info",message="EpochSignal disabled: project/version must be URL-safe slugs")
+            elif not args.epochsignal_url.startswith("https://"):
+                emit(kind="info",message="EpochSignal disabled: HTTPS URL required")
+            else:
+                monitor = EpochSignalUploader(args.epochsignal_url, project, version, token, start_epoch + args.epochs)
+                emit(kind="info",message=f"EpochSignal enabled: {project}/{version}")
+
     for epoch in range(start_epoch+1,start_epoch+args.epochs+1):
         epoch_wall_start=time.perf_counter()
         disk_before=(ds.disk_cache_hits,ds.disk_cache_misses,ds.disk_cache_errors,ds.disk_cache_decode_seconds,ds.disk_cache_build_seconds)
@@ -1258,6 +1279,22 @@ def main():
              train_keyboard_loss=train_result[1],train_mouse_loss=train_result[2],
              end_loss=val_result[3],future_loss=val_result[4],
              train_unweighted_mse=train_result[5],val_unweighted_mse=val_result[5])
+        if monitor is not None:
+            # Preview is the most recent validation prediction, if available.
+            preview_files = sorted(preview_dir.glob(f"epoch_{epoch:04d}_val_*_predicted.png"))
+            monitor.update(epoch, {
+                "train_loss": train_result[0],
+                "val_loss": val_result[0],
+                "train_keyboard_loss": train_result[1],
+                "train_mouse_loss": train_result[2],
+                "keyboard_loss": val_result[1],
+                "mouse_loss": val_result[2],
+                "train_mse": train_result[5],
+                "val_mse": val_result[5],
+                "future_loss": val_result[4],
+            }, epoch_seconds=time.perf_counter()-epoch_wall_start,
+                preview=str(preview_files[0]) if preview_files else None,
+                reset=(epoch == 1 and start_epoch == 0))
         with metrics_path.open("a",newline="") as f:
             csv.writer(f).writerow([epoch,train_result[0],*val_result[:5],train_result[5],val_result[5],train_result[1],train_result[2]])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
@@ -1267,6 +1304,9 @@ def main():
         if val_result[0]<best:
             best=val_result[0]
             torch.save(checkpoint,out/"best.pt")
+    if monitor is not None:
+        monitor.update(start_epoch + args.epochs, {}, status="finished")
+        monitor.close()
     emit(kind="done",message=f"Training complete; skipped frames/updates: {skipped}")
 
 if __name__=="__main__":
