@@ -845,6 +845,7 @@ def main():
 
     def run_phase(phase, initial_states=None):
         nonlocal skipped
+        phase_wall_start=time.perf_counter()
         training=phase=="train"
         model.train(training)
         totals=torch.zeros(6,dtype=torch.float64)
@@ -1088,6 +1089,8 @@ def main():
             for slot,state in enumerate(states):
                 final_states[offset+slot]=(state.detach().clone(),[x.detach().clone() for x in memories[slot]],
                     previous_predictions[slot][0].detach().clone(),previous_predictions[slot][1].detach().clone())
+        elapsed=time.perf_counter()-phase_wall_start
+        emit(kind="info",message=f"{phase} epoch {active_epoch}: {total_frames} frames in {elapsed:.2f}s ({total_frames/max(elapsed,1e-9):.2f} frames/s), profiler sampled {profile_batches} batched steps")
         if profile_batches:
             measured={key:round(value*1000,1) for key,value in profile.items()}
             emit(kind="info",message=f"{phase} profiler ({profile_batches} batched steps, synchronized; diagnostic only): {measured} ms")
