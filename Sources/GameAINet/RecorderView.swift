@@ -151,12 +151,38 @@ struct RecorderView: View {
                         .foregroundStyle(.secondary)
                 }
                 if recorder.configuration.area == .center {
+                    Picker("Crop aspect ratio", selection: Binding(
+                        get: { recorder.configuration.centerAspectRatio ?? .widescreen },
+                        set: { recorder.configuration.centerAspectRatio = $0 }
+                    )) {
+                        ForEach(CenterAspectRatio.allCases) { ratio in
+                            Text(ratio.rawValue).tag(ratio)
+                        }
+                    }
+                    if recorder.configuration.centerAspectRatio == .custom {
+                        HStack {
+                            Text("Custom width : height")
+                            TextField("Width", value: Binding(
+                                get: { recorder.configuration.centerCustomWidth ?? 16 },
+                                set: { recorder.configuration.centerCustomWidth = $0 }
+                            ), format: .number)
+                            .frame(width: 65)
+                            Text(":")
+                            TextField("Height", value: Binding(
+                                get: { recorder.configuration.centerCustomHeight ?? 9 },
+                                set: { recorder.configuration.centerCustomHeight = $0 }
+                            ), format: .number)
+                            .frame(width: 65)
+                        }
+                    }
                     HStack {
-                        Text("Center width/height")
+                        Text("Center crop size")
                         Slider(value: $recorder.configuration.centerFraction, in: 0.1...1, step: 0.05)
                         Text("\(Int(recorder.configuration.centerFraction * 100))%")
                             .monospacedDigit()
                     }
+                    Text("Crop is centered and preserves the selected aspect ratio. Output resolution is configured separately.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
 
