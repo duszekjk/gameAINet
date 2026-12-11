@@ -94,6 +94,14 @@ The Training tab displays:
 
 The trainer writes `best.pt`, `latest.pt`, `config.json`, and `metrics.csv` to the chosen output directory. New training runs record unweighted-MSE columns; older runs cannot reconstruct them from previous metrics. More epochs can improve learning, but low loss alone does not establish reliable gameplay. Inspect prediction diversity and false positives as well.
 
+### Persistent resized-frame cache
+
+The trainer now creates a **lossless, versioned 224×224 PNG cache** under each session's `.gameainet-cache/224-bilinear-v1/` directory on first access. Original recorded images and event/metadata CSVs remain untouched. Only the highest resolution is stored; the 112×112 and 56×56 context levels are regenerated from it using the same bilinear resize sequence as before. Source-image modification times invalidate old cached frames. The cache is enabled by default; `--no-disk-image-cache` disables it.
+
+Disk cache entries are generated lazily, so the first epoch may be slower. Existing in-memory caches remain enabled (default 16 GiB training and 4 GiB validation), meaning a second epoch may be served mainly from **RAM**, not disk. The cache does not by itself reduce the RAM size of cached three-level pyramids. PNG is lossless but may use more disk space than compressed source JPEGs; measure actual storage and throughput.
+
+Each epoch logs disk cache hits, misses, errors, cumulative cache lookup/decode time and original decode/resize/write time, plus separate training/validation wall time and frames per second. Compare the second epoch's throughput with the first, and compare `--no-disk-image-cache` on the same dataset for an A/B test. The existing synchronized per-stage profiler still samples the first `--profile-steps` batches of each phase (default 8). Do not interpret its synchronization-heavy timing as steady-state throughput.
+
 ### Performance profiling and optimization priorities
 
 The trainer includes a **synchronized diagnostic profiler**. By default, `--profile-steps 8` samples the first eight batched steps of each training/validation phase and emits a `train profiler (...): ... ms` or `val profiler (...): ... ms` message in the process logs. Use `--profile-steps 0` to disable this instrumentation. GPU/MPS synchronization makes these diagnostic timings more interpretable but introduces overhead: **do not treat them as normal end-to-end throughput**.
