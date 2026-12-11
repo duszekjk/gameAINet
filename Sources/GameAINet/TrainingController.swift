@@ -33,6 +33,7 @@ final class TrainingController: ObservableObject {
     @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
     @Published var stateClip = UserDefaults.standard.object(forKey: "GameAINet.training.stateClip") as? Double ?? 1.0
     @Published var predictFutureFrames = UserDefaults.standard.bool(forKey: "GameAINet.training.predictFutureFrames")
+    @Published var mouseLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.mouseLossScale") as? Double ?? 500.0
     @Published var actionLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.actionLossScale") as? Double ?? 100.0
     @Published var lossMode = UserDefaults.standard.string(forKey: "GameAINet.training.lossMode") ?? "mse"
     @Published var mouseMode = UserDefaults.standard.string(forKey: "GameAINet.training.mouseMode") ?? "auto"
@@ -106,6 +107,7 @@ final class TrainingController: ObservableObject {
             ("backbone", $backbone.map { $0 as Any }.eraseToAnyPublisher()),
             ("stateClip", $stateClip.map { $0 as Any }.eraseToAnyPublisher()),
             ("predictFutureFrames", $predictFutureFrames.map { $0 as Any }.eraseToAnyPublisher()),
+            ("mouseLossScale", $mouseLossScale.map { $0 as Any }.eraseToAnyPublisher()),
             ("actionLossScale", $actionLossScale.map { $0 as Any }.eraseToAnyPublisher()),
             ("prefetchWorkers", $prefetchWorkers.map { $0 as Any }.eraseToAnyPublisher()),
             ("lossMode", $lossMode.map { $0 as Any }.eraseToAnyPublisher()),
@@ -188,6 +190,10 @@ final class TrainingController: ObservableObject {
             status = "Choose a dataset and output folder."
             return
         }
+        guard mouseLossScale.isFinite && mouseLossScale > 0 else {
+            status = "Mouse loss scale must be positive and finite"
+            return
+        }
         guard actionLossScale.isFinite && actionLossScale > 0 else {
             status = "Action loss scale must be positive and finite"
             return
@@ -213,6 +219,7 @@ final class TrainingController: ObservableObject {
                              "--epochs", String(epochs), "--batch", String(batchSize),
                              "--lr", String(learningRate), "--sequence", String(sequenceLength),
                              "--loss", lossMode, "--action-loss-scale", String(actionLossScale),
+                              "--mouse-loss-scale", String(mouseLossScale),
                               "--state-clip", String(stateClip),
                              "--training-cache-gib", String(totalCacheGiB - validationCacheGiB),
                              "--validation-cache-gib", String(validationCacheGiB),
