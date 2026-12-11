@@ -12,6 +12,28 @@ struct TrainingView: View {
     @State private var galleryPhase = "train"
 
     var body: some View {
+        Group {
+            if trainer.running { trainingDashboard } else { configurationForm }
+        }
+        .sheet(isPresented: $showGallery) { previewGallery }
+        .onAppear {
+            learningRateText = String(trainer.learningRate)
+            stateClipText = String(trainer.stateClip)
+            applyActiveProject()
+            trainer.restoreMetrics()
+        }
+        .onChange(of: trainer.output) { path in
+            trainer.restoreMetrics()
+            if !selectedProjectID.isEmpty && !path.isEmpty {
+                UserDefaults.standard.set(path, forKey: "GameAINet.projectOutput." + selectedProjectID)
+            }
+        }
+        .onChange(of: selectedProjectID) { id in
+            applyActiveProject()
+        }
+    }
+
+    private var configurationForm: some View {
         Form {
             if trainer.running {
                 Section("Training status") {
@@ -333,22 +355,197 @@ struct TrainingView: View {
             }
         }
         .formStyle(.grouped)
-        .sheet(isPresented: $showGallery) { previewGallery }
-        .onAppear {
-            learningRateText = String(trainer.learningRate)
-            stateClipText = String(trainer.stateClip)
-            applyActiveProject()
-            trainer.restoreMetrics()
+    }
+
+    private var trainingDashboard: some View {
+        GeometryReader { area in
+            let wide = area.size.width > area.size.height * 1.15
+            let width: CGFloat = wide ? 1160 : 740
+            let height: CGFloat = wide ? 760 : 1100
+            let scale = min(area.size.width / width, area.size.height / height)
+            VStack(spacing: 10) {
+                HStack {
+                    Label("Training in progress", systemImage: "cpu").font(.title2.bold())
+                    Text(trainer.status).lineLimit(1).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Stop training") { trainer.stop() }
+                        .buttonStyle(.borderedProminent).tint(.red)
+                }
+                HStack(spacing: 10) {
+                    progressCard("Current epoch", progress: trainer.phaseProgress,
+                                 subtitle: "Epoch \(trainer.currentEpoch)/\(trainer.targetEpoch) · \(trainer.phase) · ETA \(etaText(trainer.epochETA))")
+                    progressCard("Overall progress", progress: trainer.overallProgress,
+                                 subtitle: "ETA \(etaText(trainer.totalETA))")
+                }
+                if wide {
+                    HStack(spacing: 10) {
+                        trainingLossCard.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        actionLossCard.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxHeight: .infinity)
+                    HStack(spacing: 10) {
+                        mseCard.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        previewCard.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    trainingLossCard.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    actionLossCard.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    HStack(spacing: 10) {
+                        mseCard.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        previewCard.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxHeight: .infinity)
+                }
+                logCard.frame(height: wide ? 170 : 190)
+            }
+            .padding(12)
+            .frame(width: width, height: height)
+            .scaleEffect(scale, anchor: .topLeading)
+            .frame(width: area.size.width, height: area.size.height, alignment: .center)
         }
-        .onChange(of: trainer.output) { path in
-            trainer.restoreMetrics()
-            if !selectedProjectID.isEmpty && !path.isEmpty {
-                UserDefaults.standard.set(path, forKey: "GameAINet.projectOutput." + selectedProjectID)
+    }
+
+    private func progressCard(_ title: String, progress: Double, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Text("\(Int(progress * 100))%").monospacedDigit()
+            }
+            ProgressView(value: progress)
+            Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func chartCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline)
+            content().frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var trainingLossCard: some View {
+        chartCard("Weighted objective · training / validation") {
+            if trainer.points.isEmpty {
+                Text("Loss curves available after epoch 1").foregroundStyle(.secondary)
+            } else {
+                Chart {
+                    ForEach(trainer.points) { p in
+                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.train))
+                            .foregroundStyle(by: .value("Series", "Train"))
+                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.validation))
+                            .foregroundStyle(by: .value("Series", "Validation"))
+                    }
+                }
             }
         }
-        .onChange(of: selectedProjectID) { id in
-            applyActiveProject()
+    }
+
+    private var actionLossCard: some View {
+        chartCard("Keyboard and mouse · training / validation") {
+            if trainer.points.isEmpty {
+                Text("Action loss curves available after epoch 1").foregroundStyle(.secondary)
+            } else {
+                Chart {
+                    ForEach(trainer.points) { p in
+                        if let value = p.trainKeyboard {
+                            LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", value))
+                                .foregroundStyle(by: .value("Series", "Keyboard train"))
+                        }
+                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.keyboard))
+                            .foregroundStyle(by: .value("Series", "Keyboard validation"))
+                        if let value = p.trainMouse {
+                            LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", value))
+                                .foregroundStyle(by: .value("Series", "Mouse train"))
+                        }
+                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.mouse))
+                            .foregroundStyle(by: .value("Series", "Mouse validation"))
+                    }
+                }
+            }
         }
+    }
+
+    private var mseCard: some View {
+        chartCard("Unweighted MSE · diagnostic") {
+            if trainer.points.contains(where: { $0.trainMSE != nil }) {
+                Chart {
+                    ForEach(trainer.points) { p in
+                        if let value = p.trainMSE {
+                            LineMark(x: .value("Epoch", p.epoch), y: .value("MSE", value))
+                                .foregroundStyle(by: .value("Series", "Train"))
+                        }
+                        if let value = p.validationMSE {
+                            LineMark(x: .value("Epoch", p.epoch), y: .value("MSE", value))
+                                .foregroundStyle(by: .value("Series", "Validation"))
+                        }
+                    }
+                }
+            } else {
+                Text("Available after epoch 1").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var previewCard: some View {
+        chartCard("Future-frame preview") {
+            VStack(spacing: 6) {
+                if let input = trainer.previewInput, let predicted = trainer.previewPredicted,
+                   let difference = trainer.previewDifference {
+                    HStack(spacing: 6) {
+                        Image(nsImage: input).resizable().aspectRatio(contentMode: .fit)
+                        Image(nsImage: predicted).resizable().aspectRatio(contentMode: .fit)
+                        Image(nsImage: difference).resizable().aspectRatio(contentMode: .fit)
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    Text("No preview available").foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                HStack {
+                    if let median = trainer.inferenceMedianMs, let p95 = trainer.inferenceP95Ms {
+                        Text(String(format: "Inference: %.1f ms median · %.1f ms P95", median, p95))
+                    } else {
+                        Text("Inference benchmark pending")
+                    }
+                    Spacer()
+                    if !trainer.galleryPreviews.isEmpty {
+                        Button("Gallery") { showGallery = true }
+                    }
+                }
+                .font(.caption)
+            }
+        }
+    }
+
+    private var logCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Process logs").font(.headline)
+                Spacer()
+                Button("Copy logs") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(trainer.logLines.joined(separator: "\n"), forType: .string)
+                }
+                .disabled(trainer.logLines.isEmpty)
+            }
+            ScrollView {
+                Text(trainer.logLines.joined(separator: "\n"))
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(12)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func applyActiveProject() {
