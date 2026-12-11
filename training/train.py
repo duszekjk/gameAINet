@@ -866,7 +866,7 @@ def main():
         last_report=0
         final_states={}
         previews=[]
-        stage_names=("prefetch_wait","cpu_stack","device_transfer","augmentation","recurrent_assembly",
+        stage_names=("prefetch_wait","prefetch_prepare","cpu_stack","device_transfer","augmentation","recurrent_assembly",
                      "encoder_and_feature_cache","feature_fusion","autoregressive_actions",
                      "future_frame_head","loss_and_diagnostics","forward_and_loss","backward","optimizer")
         profile_samples={name:[] for name in stage_names}
@@ -915,12 +915,16 @@ def main():
             schedule=[[(slot,indices[step]) for slot,indices in enumerate(group) if step<len(indices)]
                       for step in range(max(len(indices) for indices in group))]
             sample_indices={min(len(schedule)-1, int((i+.5)*len(schedule)/args.profile_steps)) for i in range(args.profile_steps)} if args.profile_steps else set()
+            def timed_prepare(batch_schedule):
+                start=time.perf_counter()
+                result=prepare_step(batch_schedule)
+                return result,time.perf_counter()-start
             with ThreadPoolExecutor(max_workers=args.prefetch_workers,thread_name_prefix="gameainet-prefetch") as executor:
                 futures={}
                 def submit_ahead(cursor):
                     for step in range(cursor,min(len(schedule),cursor+args.prefetch_steps)):
                         if step not in futures:
-                            futures[step]=executor.submit(prepare_step,schedule[step])
+                            futures[step]=executor.submit(timed_prepare,schedule[step])
                 cursor=0
                 submit_ahead(cursor)
                 while cursor<len(schedule):
@@ -938,9 +942,9 @@ def main():
                         profiling=step_index in sample_indices
                         tick=time.perf_counter()
                         if args.prefetch_steps:
-                            rows,targets,usable,errors=futures.pop(cursor).result()
+                            (rows,targets,usable,errors),prepare_duration=futures.pop(cursor).result()
                         else:
-                            rows,targets,usable,errors=prepare_step(schedule[cursor])
+                            (rows,targets,usable,errors),prepare_duration=timed_prepare(schedule[cursor])
                         cursor+=1
                         submit_ahead(cursor)
                         for slot,index in schedule[cursor-1]: positions[slot]+=1
@@ -949,6 +953,7 @@ def main():
                             emit(kind="info",message=f"Skipping {phase} session {offset+slot+1}, frame {index}: {error}")
                         if profiling:
                             add_sample('prefetch_wait',time.perf_counter()-tick)
+                            add_sample('prefetch_prepare',prepare_duration)
                             synchronize()
                             tick=time.perf_counter()
                         if not usable: continue
