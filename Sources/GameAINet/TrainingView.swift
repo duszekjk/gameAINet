@@ -88,8 +88,12 @@ struct TrainingView: View {
                 Section("EpochSignal · remote training monitor") {
                     TextField("Server URL (HTTPS)", text: $trainer.epochSignalURL)
                         .textFieldStyle(.roundedBorder)
-                    TextField("Project slug", text: $trainer.epochSignalProject)
-                        .textFieldStyle(.roundedBorder)
+                    if let project = projects.project(id: selectedProjectID) {
+                        LabeledContent("Project slug", value: Self.epochSignalSlug(project.name))
+                    } else {
+                        TextField("Project slug", text: $trainer.epochSignalProject)
+                            .textFieldStyle(.roundedBorder)
+                    }
                     TextField("Version slug (blank = output folder name)", text: $trainer.epochSignalVersion)
                         .textFieldStyle(.roundedBorder)
                     SecureField("Upload token", text: $trainer.epochSignalToken)
@@ -629,8 +633,16 @@ struct TrainingView: View {
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
 
+    private static func epochSignalSlug(_ name: String) -> String {
+        let normalized = name.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX")).lowercased()
+        let slug = normalized.replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return String(slug.prefix(100))
+    }
+
     private func applyActiveProject() {
         guard !trainer.running, let project = projects.project(id: selectedProjectID) else { return }
+        trainer.epochSignalProject = Self.epochSignalSlug(project.name)
         trainer.dataset = project.destinationPath
         if let saved = UserDefaults.standard.string(forKey: "GameAINet.projectOutput." + selectedProjectID), !saved.isEmpty {
             trainer.output = saved
