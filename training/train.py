@@ -306,14 +306,13 @@ class Model(nn.Module):
         self.frame_half=nn.Sequential(nn.Linear(dim,512),nn.ReLU())
         self.frame_quarter=nn.Sequential(nn.Linear(dim,256),nn.ReLU())
         self.long_summary=nn.Sequential(nn.Linear(20*256,1024),nn.ReLU())
-        self.history=nn.Sequential(nn.Linear(80,100),nn.ReLU())
-        self.mouse_history=nn.Sequential(nn.Linear(80,100),nn.ReLU())
-        self.previous_keyboard=nn.Sequential(nn.Linear(horizon*(3+vocab_size+2),256),nn.ReLU())
-        self.previous_mouse=nn.Sequential(nn.Linear(horizon*4,128),nn.ReLU())
+        # Encode all recorded and predicted control histories together.
+        control_input_size=80+80+horizon*(3+vocab_size+2)+horizon*4
+        self.control_history=nn.Sequential(nn.Linear(control_input_size,512),nn.ReLU())
         self.delayed_memory=nn.ModuleList([
             nn.Sequential(nn.Linear(8192,1024),nn.ReLU()) for _ in range(3)
         ])
-        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+100+100+256+128+vocab_size+2+1+8192+3*1024,4096),nn.ReLU(),nn.Linear(4096,4096),nn.ReLU())
+        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+512+vocab_size+2+1+8192+3*1024,4096),nn.ReLU(),nn.Linear(4096,4096),nn.ReLU())
         self.state=nn.Linear(4096,8192)
         self.future_head=nn.Sequential(nn.Linear(4096,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
         self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
@@ -396,10 +395,9 @@ class Model(nn.Module):
         if mouse_history is None: mouse_history=history.new_zeros(history.size(0),80)
         if previous_keyboard is None: previous_keyboard=history.new_zeros(history.size(0),self.horizon*(3+self.vocab_size+2))
         if previous_mouse is None: previous_mouse=history.new_zeros(history.size(0),self.horizon*4)
-        fused=self.fusion(torch.cat([a,b,c,d,long_summary,self.history(history),
-                                    self.mouse_history(mouse_history),
-                                    self.previous_keyboard(previous_keyboard.flatten(1)),
-                                    self.previous_mouse(previous_mouse.flatten(1)),
+        controls=self.control_history(torch.cat((history,mouse_history,
+            previous_keyboard.flatten(1),previous_mouse.flatten(1)),dim=-1))
+        fused=self.fusion(torch.cat([a,b,c,d,long_summary,controls,
                                     held,dimensions,control_available,state,
                                     *[layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)]],dim=-1))
         action_state=self.action_initial(fused)
@@ -700,8 +698,8 @@ def main():
                              ("loss",args.loss)):
             if checkpoint.get(key)!=expected:
                 raise ValueError(f"Cannot resume: checkpoint {key}={checkpoint.get(key)!r}, current={expected!r}")
-        if checkpoint.get("action_decoder")!="joint_gru_v1":
-            raise ValueError("Cannot resume: checkpoint uses the old separate keyboard/mouse decoders; start a fresh training run")
+        if checkpoint.get("action_decoder")!="joint_gru_v1" or checkpoint.get("control_history_encoder")!="joint_512_v1":
+            raise ValueError("Cannot resume: checkpoint architecture differs from the joint decoder + joint control history encoder; start a fresh training run")
         model.load_state_dict(checkpoint["model"],strict=True)
         optimizer.load_state_dict(checkpoint["optimizer"])
         start_epoch=int(checkpoint["epoch"])
@@ -719,7 +717,7 @@ def main():
         manifest_path.write_text(json.dumps({"version":1,"sessions":manifest_sessions},indent=2))
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
-        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"action_decoder":"joint_gru_v1","state_clip":args.state_clip,"future_frames":args.future_frames,
+        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
         "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":[10,20,40],"delayed_memory_features":1024,
         "validation_inherits_training_state":True,"parallel_session_batching":True,
@@ -1124,7 +1122,7 @@ def main():
             csv.writer(f).writerow([epoch,train_result[0],*val_result[:5],train_result[5],val_result[5],train_result[1],train_result[2]])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,
-                    "mouse_mode":mode,"action_decoder":"joint_gru_v1","action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
+                    "mouse_mode":mode,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
         torch.save(checkpoint,out/"latest.pt")
         if val_result[0]<best:
             best=val_result[0]
