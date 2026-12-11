@@ -98,6 +98,9 @@ struct TrainingView: View {
                         Text("EfficientNet-B3").tag("efficientnet_b3")
                         Text("EfficientNet-B4").tag("efficientnet_b4")
                     }
+                    Toggle("Initialize encoder with pretrained ImageNet weights", isOn: $trainer.usePretrainedWeights)
+                    Text("Downloads weights once on first use. Normalization is applied during training and gameplay. Existing checkpoints retain their original initialization.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Text("Larger encoders can extract richer visual features but increase training time and memory use. Changing encoder architecture requires starting a new model rather than resuming an incompatible checkpoint.")
                         .font(.caption).foregroundStyle(.secondary)
                     Toggle("Predict four future RGB frames (64×64 grid)", isOn: $trainer.predictFutureFrames)
