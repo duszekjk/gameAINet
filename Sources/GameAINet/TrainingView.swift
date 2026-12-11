@@ -5,6 +5,8 @@ import AppKit
 struct TrainingView: View {
     @ObservedObject var trainer: TrainingController
     @ObservedObject var projects: ProjectStore
+    @ObservedObject var mlp: MLPTrainingController
+    @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     private var selectedProjectID: String { projects.selectedProjectID }
     @State private var learningRateText = ""
     @State private var stateClipText = ""
@@ -12,8 +14,27 @@ struct TrainingView: View {
     @State private var galleryPhase = "train"
 
     var body: some View {
-        Group {
-            if trainer.running { trainingDashboard } else { configurationForm }
+        VStack(spacing: 0) {
+            HStack {
+                Text("Training approach").font(.headline)
+                Picker("Training approach", selection: $modelMode) {
+                    Text("Vision + controls (advanced)").tag("vision")
+                    Text("YOLO boxes → MLP").tag("mlp")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(trainer.running || mlp.running)
+            }
+            .padding()
+            Group {
+                if modelMode == "mlp" {
+                    MLPTrainingView(controller: mlp, trainer: trainer)
+                } else if trainer.running {
+                    trainingDashboard
+                } else {
+                    configurationForm
+                }
+            }
         }
         .sheet(isPresented: $showGallery) { previewGallery }
         .onAppear {
@@ -721,6 +742,290 @@ struct TrainingView: View {
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
+        if panel.runModal() == .OK, let url = panel.url { update(url) }
+    }
+}
+
+
+// Deliberately separate from TrainingController: never modifies the advanced model
+// configuration, image checkpoints, or trainer's running process.
+@MainActor
+final class MLPTrainingController: ObservableObject {
+    @Published var detector = UserDefaults.standard.string(forKey: "GameAINet.mlp.detector") ?? "bdd11n" {
+        didSet { UserDefaults.standard.set(detector, forKey: "GameAINet.mlp.detector") }
+    }
+    @Published var customWeights = UserDefaults.standard.string(forKey: "GameAINet.mlp.weights") ?? "" {
+        didSet { UserDefaults.standard.set(customWeights, forKey: "GameAINet.mlp.weights") }
+    }
+    @Published var confidence = UserDefaults.standard.object(forKey: "GameAINet.mlp.confidence") as? Double ?? 0.25 {
+        didSet { UserDefaults.standard.set(confidence, forKey: "GameAINet.mlp.confidence") }
+    }
+    @Published var keys = UserDefaults.standard.string(forKey: "GameAINet.mlp.keys") ?? "126,125,123,124" {
+        didSet { UserDefaults.standard.set(keys, forKey: "GameAINet.mlp.keys") }
+    }
+    @Published var hidden = UserDefaults.standard.string(forKey: "GameAINet.mlp.hidden") ?? "256,128" {
+        didSet { UserDefaults.standard.set(hidden, forKey: "GameAINet.mlp.hidden") }
+    }
+    @Published var dropout = UserDefaults.standard.object(forKey: "GameAINet.mlp.dropout") as? Double ?? 0.1 {
+        didSet { UserDefaults.standard.set(dropout, forKey: "GameAINet.mlp.dropout") }
+    }
+    @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.mlp.epochs") as? Int ?? 20 {
+        didSet { UserDefaults.standard.set(epochs, forKey: "GameAINet.mlp.epochs") }
+    }
+    @Published var batch = UserDefaults.standard.object(forKey: "GameAINet.mlp.batch") as? Int ?? 64 {
+        didSet { UserDefaults.standard.set(batch, forKey: "GameAINet.mlp.batch") }
+    }
+    @Published var learningRate = UserDefaults.standard.object(forKey: "GameAINet.mlp.lr") as? Double ?? 0.001 {
+        didSet { UserDefaults.standard.set(learningRate, forKey: "GameAINet.mlp.lr") }
+    }
+    @Published private(set) var running = false
+    @Published private(set) var status = "Ready"
+    @Published private(set) var progress = 0.0
+    @Published private(set) var trainLoss: Double?
+    @Published private(set) var validationLoss: Double?
+    @Published private(set) var validationAccuracy: Double?
+    @Published private(set) var lines: [String] = []
+
+    private var process: Process?
+    private var pipe: Pipe?
+    private var buffer = Data()
+
+    func start(command: String, dataset: String, output: String, python: String) {
+        guard !running else { return }
+        guard !dataset.isEmpty && !output.isEmpty else {
+            status = "Choose a recording dataset and an output directory."
+            return
+        }
+        guard let codes = parseCodes(keys), codes.count == 4 else {
+            status = "Enter four distinct macOS keycodes separated by commas."
+            return
+        }
+        guard !hidden.split(separator: ",").isEmpty,
+              hidden.split(separator: ",").allSatisfy({ Int($0.trimmingCharacters(in: .whitespaces)) .map { (1...2048).contains($0) } ?? false }),
+              (0..<1).contains(dropout), learningRate > 0 else {
+            status = "Invalid MLP hidden layer sizes, dropout, or learning rate."
+            return
+        }
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let script = root.appendingPathComponent("training/mlp_pipeline.py")
+        guard FileManager.default.fileExists(atPath: script.path) else {
+            status = "Missing script: \(script.path)"
+            return
+        }
+        let interpreter = python == ".venv/bin/python"
+            ? root.appendingPathComponent(".venv/bin/python").path : python
+        guard FileManager.default.isExecutableFile(atPath: interpreter) else {
+            status = "Python executable not found. Run bash training/setup.sh and install training/mlp-requirements.txt."
+            return
+        }
+        let worker = Process()
+        let outputPipe = Pipe()
+        worker.executableURL = URL(fileURLWithPath: interpreter)
+        worker.arguments = ["-u", script.path, command,
+                            "--dataset", dataset, "--output", output,
+                            "--detector", detector, "--confidence", String(confidence),
+                            "--keys", keys, "--hidden", hidden,
+                            "--epochs", String(epochs), "--batch", String(batch),
+                            "--lr", String(learningRate), "--dropout", String(dropout)]
+        if detector == "custom" { worker.arguments?.append(contentsOf: ["--weights", customWeights]) }
+        worker.standardOutput = outputPipe
+        worker.standardError = outputPipe
+        process = worker
+        pipe = outputPipe
+        buffer = Data()
+        progress = 0
+        lines = []
+        trainLoss = nil
+        validationLoss = nil
+        validationAccuracy = nil
+        do {
+            try worker.run()
+            running = true
+            status = command == "prepare" ? "Preprocessing YOLO features…" : "Preprocessing and training MLP…"
+            outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                let bytes = handle.availableData
+                guard !bytes.isEmpty else { return }
+                Task { @MainActor in self?.consume(bytes) }
+            }
+            worker.terminationHandler = { [weak self] finished in
+                Task { @MainActor in
+                    self?.pipe?.fileHandleForReading.readabilityHandler = nil
+                    self?.running = false
+                    self?.status = finished.terminationStatus == 0 ? "Completed" :
+                        "Stopped (exit \(finished.terminationStatus)); see process output"
+                    self?.process = nil
+                }
+            }
+        } catch {
+            process = nil
+            status = "Could not launch Python: \(error.localizedDescription)"
+        }
+    }
+
+    private func parseCodes(_ text: String) -> [Int]? {
+        let parsed = text.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        guard parsed.count == 4, Set(parsed).count == 4,
+              parsed.allSatisfy({ (0..<256).contains($0) }) else { return nil }
+        return parsed
+    }
+
+    private func consume(_ data: Data) {
+        buffer.append(data)
+        while let boundary = buffer.firstIndex(of: 10) {
+            let item = Data(buffer.prefix(upTo: boundary))
+            buffer.removeSubrange(...boundary)
+            let message = String(decoding: item, as: UTF8.self)
+            guard !message.isEmpty else { continue }
+            if let json = try? JSONSerialization.jsonObject(with: item) as? [String: Any] {
+                switch json["kind"] as? String {
+                case "progress":
+                    let count = json["completed"] as? Double ?? Double(json["completed"] as? Int ?? 0)
+                    let total = json["total"] as? Double ?? Double(json["total"] as? Int ?? 1)
+                    progress = min(1, count / max(1, total))
+                    status = "Preprocessing YOLO: \(Int(count)) / \(Int(total)) frames"
+                case "epoch":
+                    let current = json["epoch"] as? Int ?? 0
+                    let total = json["total"] as? Int ?? 1
+                    progress = min(1, Double(current) / Double(max(1, total)))
+                    trainLoss = json["train_loss"] as? Double
+                    validationLoss = json["val_loss"] as? Double
+                    validationAccuracy = json["accuracy"] as? Double
+                    status = "MLP epoch \(current)/\(total)"
+                    lines.append(String(format: "Epoch %d/%d — train %.4f, validation %.4f, accuracy %.1f%%",
+                        current, total, trainLoss ?? 0, validationLoss ?? 0,
+                        (validationAccuracy ?? 0) * 100))
+                case "prepared":
+                    lines.append("Prepared \(json["frames"] ?? 0) frames, \(json["features"] ?? 0) inputs.")
+                case "info", "done", "error":
+                    lines.append(json["message"] as? String ?? message)
+                default: lines.append(message)
+                }
+            } else {
+                lines.append(message)
+            }
+            if lines.count > 80 { lines.removeFirst(lines.count - 80) }
+        }
+    }
+
+    func stop() { if process?.isRunning == true { status = "Stopping…"; process?.interrupt() } }
+    func stopForWindowClose() { if process?.isRunning == true { process?.terminate() } }
+}
+
+private struct MLPTrainingView: View {
+    @ObservedObject var controller: MLPTrainingController
+    @ObservedObject var trainer: TrainingController
+
+    var body: some View {
+        Form {
+            Section("Dataset and output") {
+                HStack {
+                    Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button("Choose recordings…") { chooseFolder { trainer.dataset = $0.path } }
+                }
+                HStack {
+                    Text(trainer.output.isEmpty ? "No output selected" : trainer.output)
+                        .lineLimit(1).truncationMode(.middle)
+                    Spacer()
+                    Button("Choose output…") { chooseFolder { trainer.output = $0.path } }
+                }
+                Text("The original frames and advanced best.pt/latest.pt are never modified. MLP files are stored under output/mlp/.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Frozen pretrained YOLO (feature preprocessing)") {
+                Picker("Detector", selection: $controller.detector) {
+                    Text("Driving: BDD100K YOLO11 Nano").tag("bdd11n")
+                    Text("Driving: BDD100K YOLO11 Small").tag("bdd11s")
+                    Text("Driving: CARLA YOLO11 Small").tag("carla11s")
+                    Text("General: YOLO11 Nano (COCO)").tag("yolo11n")
+                    Text("General: YOLO11 Small (COCO)").tag("yolo11s")
+                    Text("General: YOLOv8 Nano (COCO)").tag("yolov8n")
+                    Text("General: YOLOv8 Small (COCO)").tag("yolov8s")
+                    Text("General: YOLO26 Nano (COCO)").tag("yolo26n")
+                    Text("Custom pretrained Ultralytics weights…").tag("custom")
+                }
+                if controller.detector == "custom" {
+                    TextField("Absolute .pt weights file", text: $controller.customWeights)
+                        .textFieldStyle(.roundedBorder)
+                }
+                HStack {
+                    Text("Minimum confidence: \(Int(controller.confidence * 100))%")
+                    Slider(value: $controller.confidence, in: 0.05...0.9, step: 0.05)
+                }
+                Text("15 boxes per frame, sorted by confidence; each box includes a one-hot class, normalized center/size, confidence, and a presence mask. Missing boxes are zero. Only pretrained weights are used, never YOLO training.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Driving presets detect traffic objects but do not output explicit lane or drivable-area geometry. YOLOPv2 has a different multi-head format and is not yet a compatible custom .pt model.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Dense MLP") {
+                TextField("Hidden units (comma-separated)", text: $controller.hidden)
+                    .textFieldStyle(.roundedBorder)
+                Picker("Dropout", selection: $controller.dropout) {
+                    ForEach([0.0, 0.1, 0.2, 0.3, 0.5], id: \.self) { value in
+                        Text("\(Int(value * 100))%").tag(value)
+                    }
+                }
+                Stepper("Epochs: \(controller.epochs)", value: $controller.epochs, in: 1...1000)
+                Picker("Batch size", selection: $controller.batch) {
+                    ForEach([16,32,64,128,256], id: \.self) { n in
+                        Text(String(n)).tag(n)
+                    }
+                }
+                HStack {
+                    Text("Learning rate")
+                    TextField("0.001", value: $controller.learningRate, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                }
+                TextField("Accelerate, brake, left, right (macOS keycodes)", text: $controller.keys)
+                    .textFieldStyle(.roundedBorder)
+                Text("Default keycodes: ↑ 126, ↓ 125, ← 123, → 124. Outputs are four independent held-key probabilities, allowing simultaneous keys.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Preprocessing and training") {
+                HStack {
+                    Button("Preprocess dataset") {
+                        controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python)
+                    }
+                    Button("Train MLP") {
+                        controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    if controller.running {
+                        Button("Stop") { controller.stop() }
+                    }
+                }
+                .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running)
+                if controller.running { ProgressView(value: controller.progress) }
+                Text(controller.status).font(.caption)
+                if let loss = controller.validationLoss, let train = controller.trainLoss {
+                    LabeledContent("Training loss", value: String(format: "%.5f", train))
+                    LabeledContent("Validation loss", value: String(format: "%.5f", loss))
+                }
+                if let accuracy = controller.validationAccuracy {
+                    LabeledContent("Validation key accuracy", value: String(format: "%.1f%%", accuracy * 100))
+                }
+                Text("Run once: .venv/bin/python -m pip install -r training/mlp-requirements.txt. On Apple Silicon, PyTorch uses MPS when available.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if !controller.lines.isEmpty {
+                Section("Process output") {
+                    ForEach(Array(controller.lines.enumerated()), id: \.offset) { _, line in
+                        Text(line).font(.system(.caption, design: .monospaced))
+                            .textSelection(.enabled)
+                    }
+                }
+            }
+        }
+        .formStyle(.grouped)
+    }
+
+    private func chooseFolder(_ update: (URL) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url { update(url) }
     }
 }
