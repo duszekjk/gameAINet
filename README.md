@@ -49,7 +49,8 @@ The Python trainer is `training/train.py`. It reads recorded frames and events a
 
 - A selectable visual encoder: MobileNetV3 Small, ResNet18 or EfficientNet-B0.
 - Multi-resolution visual context, input history, held-button/key state and a recurrent state with delayed memory taps.
-- Separate autoregressive keyboard/button and mouse prediction heads.
+- A **shared 512-feature control-history encoder** that jointly processes keyboard history (80), mouse history (80), previous keyboard predictions and previous mouse predictions.
+- A **single autoregressive GRU** (1,024 hidden features) that predicts 30 steps of coordinated actions, with separate keyboard/button and mouse output projections. Both predictions feed back into the same GRU at the next step.
 - Optional future-frame prediction, which also allows training with video-only demonstrations.
 
 Training preserves chronological order **within each recording** and maintains independent recurrent state per session. The truncated-backpropagation (TBPTT) setting determines how many consecutive frames gradients traverse; it does not reset recurrent state after every window.
@@ -63,12 +64,23 @@ The default `mse` mode uses **frequency-weighted MSE**, rather than plain MSE as
 1. Count keyboard down/up, mouse-button down/up and mouse-movement activity across **training frames only**.
 2. Estimate each action's frequency from the number of frames in which it appears.
 3. Give ordinary frames baseline weight **1×** and increase importance for frames with uncommon activity, using bounded inverse-square-root rarity.
-4. Combine importance when several actions occur in a frame, capped at **5×**.
+4. Combine importance when several actions occur in a frame, capped at **10×**.
 5. Normalize weights within a training batch before computing the loss.
 
 This changes **how strongly a frame affects learning**, not its position in the recurrent sequence. Idle and common-action frames still contribute. The weighting is calculated from observed event transitions, not key-held duration.
 
+In addition to per-frame frequency weighting, keyboard and mouse errors have **independent loss multipliers**, defaulting to **100× keyboard** and **500× mouse** (`--action-loss-scale` and `--mouse-loss-scale`). Both losses train the shared action decoder. These multipliers change the training objective, not the output encoding. The Training tab exposes separate controls for each multiplier.
+
 The alternative `composite` (cross-entropy / BCE / Huber) objective remains available, but this frequency weighting currently applies to **MSE mode only**. The composite delay formulation differs from the current inference decoder; treat composite-trained checkpoints as experimental until decoding is aligned.
+
+### Structured input dropout
+
+Two optional, independent **training-only** input augmentations are enabled by default at **0.5% probability per training observation** (adjustable to Off, 0.1%, 0.5%, or 1% in the Training tab):
+
+- **Current frame** (`--current-frame-dropout`): zeroes the current frame’s projected features after visual encoding. This leaves historical frames, the recurrent state and cached visual features intact.
+- **Combined keyboard + mouse history** (`--control-history-dropout`): zeroes the two 80-value recorded control histories **together**, before the shared 512-feature control-history encoder. Previous keyboard/mouse predictions are intentionally preserved.
+
+These augmentations are not applied in validation or Play. They do not remove historical frames or previous predictions. The model currently does not receive a separate dropout-availability indicator.
 
 ### Training plots and outputs
 
@@ -76,7 +88,9 @@ The Training tab displays:
 
 - **Weighted training objective:** train/validation curves for the optimization loss.
 - **Unweighted MSE:** a separate diagnostic plot calculated on the same outputs without frequency weights, for comparison.
-- Keyboard and mouse loss components, training progress, ETA, inference latency, optional future-frame previews, and process logs.
+- **Training and validation curves for both keyboard and mouse loss components**, training progress, ETA, inference latency, optional future-frame previews, and process logs.
+
+**Checkpoint compatibility:** the shared action GRU and combined control-history encoder change parameter shapes. Checkpoints trained with the former separate decoder/history branches cannot be resumed; start a fresh training run. `config.json` records the loss multipliers, structured dropout probabilities and architecture identifiers.
 
 The trainer writes `best.pt`, `latest.pt`, `config.json`, and `metrics.csv` to the chosen output directory. New training runs record unweighted-MSE columns; older runs cannot reconstruct them from previous metrics. More epochs can improve learning, but low loss alone does not establish reliable gameplay. Inspect prediction diversity and false positives as well.
 
