@@ -346,7 +346,7 @@ struct RecorderView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func liveChart(title: String, values: [Int]) -> some View {
@@ -365,7 +365,7 @@ struct RecorderView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func restoreActiveProject() {
