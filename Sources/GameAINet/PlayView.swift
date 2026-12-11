@@ -236,7 +236,7 @@ struct PlayView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
@@ -275,7 +275,7 @@ struct PlayView: View {
             .frame(maxHeight: .infinity)
         }
         .padding(14)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var scheduledActions: some View {
@@ -304,7 +304,7 @@ struct PlayView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func startControl() async {
