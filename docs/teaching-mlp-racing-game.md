@@ -1,6 +1,6 @@
 # Teaching project: MLP imitation learning in a racing game
 
-**Status:** Concept / planning notes. Not an implementation specification or a finalized lesson plan.
+**Status:** Original planning notes. The separate macOS implementation is documented in [training/MLP.md](../training/MLP.md). The Windows prototype on the windows-labs branch still has its older 10-slot protocol.
 
 ## Goal
 
@@ -12,7 +12,7 @@ This is a **future project**. The racing game, course exercises, assessment crit
 
 1. **Reuse recordings.** GameAINet already captures screenshots and keyboard input. Use recorded frames and associated key states/actions to construct a supervised dataset.
 2. **Preprocess images into structured features.** Use an existing object detector or other off-the-shelf vision technique to extract bounding boxes. Students should not need to implement the detector. Encode detections into a fixed-length numeric vector for the MLP.
-3. **Cap object slots at 10.** Each slot represents a detected object, including its class and bounding-box position and size. Fewer than 10 detections must still produce a constant-size input. The exact class vocabulary, confidence handling, ordering, and missing-object encoding remain to be decided.
+3. **Cap object slots at 15.** Each slot represents a detected object, including its class and bounding-box position and size. Fewer than 15 detections must still produce a constant-size input. The exact class vocabulary, confidence handling, ordering, and missing-object encoding remain to be decided.
 4. **No pose detection for the initial racing-game version.** Human pose coordinates (up to three people, including zero people) were considered as an alternative general-purpose feature source, but are not needed for the simpler racing-game exercise.
 5. **Use a student-designed MLP.** The teaching focus is on dense layers and neural-network architecture choices, not on CNNs or the more complicated recurrent/autoregressive GameAINet model.
 6. **Predict keyboard actions only.** The racing-game variant does not need mouse predictions or 30 future events. A small set of key-press/held-key outputs is sufficient; simultaneous keys should be representable.
@@ -20,7 +20,7 @@ This is a **future project**. The racing game, course exercises, assessment crit
 
 ## Candidate data contract — proposed, not finalized
 
-A possible per-object encoding is:
+A possible per-object encoding in the original plan was (the implemented encoding uses the loaded detector's full class vocabulary, so its dimension varies):
 
 | Field | Dimensions | Notes |
 | --- | ---: | --- |
@@ -30,9 +30,9 @@ A possible per-object encoding is:
 | Detection confidence | 1 | If supplied by detector |
 | Presence flag | 1 | Distinguishes empty slots |
 | **Total per slot** | **14** | |
-| **10 slots** | **140** | Fixed-length vector |
+| **15 slots** | **210** | Fixed-length vector |
 
-These numbers are **illustrative** except for the proposed cap of ten boxes. Empty slots could be zero-filled with a zero presence flag. A deterministic ordering of detections is necessary; the ordering rule is undecided. The object detector and class taxonomy are also undecided.
+These numbers are **illustrative** except for the proposed cap of fifteen boxes. Empty slots could be zero-filled with a zero presence flag. A deterministic ordering of detections is necessary; the ordering rule is undecided. The object detector and class taxonomy are also undecided.
 
 Bounding boxes alone may not represent road curvature or lane geometry. Depending on the chosen game, additional road-position features may be necessary.
 
