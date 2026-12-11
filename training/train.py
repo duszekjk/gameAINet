@@ -317,10 +317,9 @@ class Model(nn.Module):
         self.state=nn.Linear(4096,8192)
         self.future_head=nn.Sequential(nn.Linear(4096,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
         self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
-        self.keyboard_initial=nn.Linear(4096,1024)
-        self.mouse_initial=nn.Linear(4096,1024)
-        self.keyboard_cell=nn.GRUCell(3+vocab_size+2,1024)
-        self.mouse_cell=nn.GRUCell(4,1024)
+        # One autoregressive hidden state for coordinated keyboard/mouse actions.
+        self.action_initial=nn.Linear(4096,1024)
+        self.action_cell=nn.GRUCell(3+vocab_size+2+4,1024)
         self.keyboard=nn.Linear(1024,3+vocab_size+2)
         self.mouse=nn.Linear(1024,4)
         self.vocab_size=vocab_size; self.horizon=horizon
@@ -403,28 +402,23 @@ class Model(nn.Module):
                                     self.previous_mouse(previous_mouse.flatten(1)),
                                     held,dimensions,control_available,state,
                                     *[layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)]],dim=-1))
-        kh=self.keyboard_initial(fused)
-        mh=self.mouse_initial(fused)
-        kp=torch.zeros(fused.size(0),3+self.vocab_size+2,device=fused.device)
-        mp=torch.zeros(fused.size(0),4,device=fused.device)
+        action_state=self.action_initial(fused)
+        feedback=fused.new_zeros(fused.size(0),3+self.vocab_size+2+4)
         keyboard_steps=[]
         mouse_steps=[]
         for _ in range(self.horizon):
-            kh=self.keyboard_cell(kp,kh)
-            mh=self.mouse_cell(mp,mh)
-            kp=self.keyboard(kh)
-            mp=self.mouse(mh)
-            # Bound decoder feedback to prevent runaway autoregressive activations.
-            kp_feedback=torch.tanh(kp)
-            mp_feedback=torch.tanh(mp)
+            action_state=self.action_cell(feedback,action_state)
+            kp=self.keyboard(action_state)
+            mp=self.mouse(action_state)
             keyboard_steps.append(kp)
             mouse_steps.append(mp)
-            kp=kp_feedback
-            mp=mp_feedback
+            # Both predictions feed the SAME GRU at the next step.
+            feedback=torch.cat((torch.tanh(kp),torch.tanh(mp)),dim=-1)
         future=self.future_refine(self.future_head(fused).reshape(-1,3,64,64)).sigmoid() if self.future_enabled else None
         return torch.stack(keyboard_steps,dim=1),torch.stack(mouse_steps,dim=1),self.state(fused),future
 
-def loss_fn(k,m,batch,vocab_size,action_loss_scale=1.0):
+def loss_fn(k,m,batch,vocab_size,action_loss_scale=1.0,mouse_loss_scale=None):
+    if mouse_loss_scale is None: mouse_loss_scale=action_loss_scale
     *_,kt,kid,kup,kd,kmask,mt,mmask=batch
     typ=k[:,:,:3]; identity=k[:,:,3:3+vocab_size]; delay=k[:,:,3+vocab_size]; down=k[:,:,4+vocab_size]
     # End-of-sequence is type 0; padded slots are supervised as END.
@@ -437,9 +431,10 @@ def loss_fn(k,m,batch,vocab_size,action_loss_scale=1.0):
     md=(nn.functional.smooth_l1_loss(mdelay,mt[:,:,0],reduction="none")*mmask).sum()/mmask.sum().clamp(min=1)
     md=md+(nn.functional.smooth_l1_loss(movement,mt[:,:,1:3],reduction="none").mean(-1)*mmask).sum()/mmask.sum().clamp(min=1)
     end=nn.functional.binary_cross_entropy_with_logits(m[:,:,3],mmask)
-    return action_loss_scale*(ce+md)+end,(action_loss_scale*ce).detach(),(action_loss_scale*md).detach(),end.detach()
+    return action_loss_scale*ce+mouse_loss_scale*md+end,(action_loss_scale*ce).detach(),(mouse_loss_scale*md).detach(),end.detach()
 
-def mse_loss(k,m,batch,vocab_size,frame_weights=None,action_loss_scale=1.0):
+def mse_loss(k,m,batch,vocab_size,frame_weights=None,action_loss_scale=1.0,mouse_loss_scale=None):
+    if mouse_loss_scale is None: mouse_loss_scale=action_loss_scale
     """Masked one-hot regression with optional per-frame importance weighting."""
     *_,kt,kid,kup,kd,kmask,mt,mmask=batch
     weights = (torch.ones(k.size(0),device=k.device,dtype=k.dtype)
@@ -461,7 +456,7 @@ def mse_loss(k,m,batch,vocab_size,frame_weights=None,action_loss_scale=1.0):
     mouse_delta=((torch.tanh(m[:,:,1:3])-mt[:,:,1:3].clamp(-1,1)).square().mean(-1)*mouse_mask).sum()/mdenom
     mouse_loss=mouse_delay+mouse_delta
     end_loss=(((torch.sigmoid(m[:,:,3])-mmask).square().mean(dim=1))*weights).mean()
-    return action_loss_scale*(keyboard_loss+mouse_loss)+end_loss,(action_loss_scale*keyboard_loss).detach(),(action_loss_scale*mouse_loss).detach(),end_loss.detach()
+    return action_loss_scale*keyboard_loss+mouse_loss_scale*mouse_loss+end_loss,(action_loss_scale*keyboard_loss).detach(),(mouse_loss_scale*mouse_loss).detach(),end_loss.detach()
 
 def emit(**values):
     print(json.dumps(values,allow_nan=False),flush=True)
@@ -484,7 +479,8 @@ def main():
     p.add_argument("--backbone",choices=["mobilenet","resnet18","efficientnet"],default="mobilenet")
     p.add_argument("--mouse",choices=["auto","cursor","raw"],default="auto")
     p.add_argument("--loss",choices=["mse","composite"],default="mse")
-    p.add_argument("--action-loss-scale",type=float,default=100.0,help="Multiply keyboard and mouse loss by this factor (100 equals 10x prediction error before squaring for MSE)")
+    p.add_argument("--action-loss-scale",type=float,default=100.0,help="Keyboard loss multiplier (default 100)")
+    p.add_argument("--mouse-loss-scale",type=float,default=500.0,help="Mouse loss multiplier (default 500)")
     p.add_argument("--state-clip",type=float,default=1.0)
     p.add_argument("--future-frames",action="store_true")
     p.add_argument("--color-augmentation",action="store_true",
@@ -517,6 +513,8 @@ def main():
         p.error("--validation-cache-gib must be a nonnegative finite number")
     if not math.isfinite(args.action_loss_scale) or args.action_loss_scale <= 0:
         p.error("--action-loss-scale must be positive and finite")
+    if not math.isfinite(args.mouse_loss_scale) or args.mouse_loss_scale <= 0:
+        p.error("--mouse-loss-scale must be positive and finite")
     if args.prefetch_workers < 1 or args.prefetch_workers > 32:
         p.error("--prefetch-workers must be between 1 and 32")
     if args.prefetch_steps < 0 or args.profile_steps < 0:
@@ -702,6 +700,8 @@ def main():
                              ("loss",args.loss)):
             if checkpoint.get(key)!=expected:
                 raise ValueError(f"Cannot resume: checkpoint {key}={checkpoint.get(key)!r}, current={expected!r}")
+        if checkpoint.get("action_decoder")!="joint_gru_v1":
+            raise ValueError("Cannot resume: checkpoint uses the old separate keyboard/mouse decoders; start a fresh training run")
         model.load_state_dict(checkpoint["model"],strict=True)
         optimizer.load_state_dict(checkpoint["optimizer"])
         start_epoch=int(checkpoint["epoch"])
@@ -719,7 +719,7 @@ def main():
         manifest_path.write_text(json.dumps({"version":1,"sessions":manifest_sessions},indent=2))
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
-        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"action_loss_scale":args.action_loss_scale,"state_clip":args.state_clip,"future_frames":args.future_frames,
+        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"action_decoder":"joint_gru_v1","state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
         "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":[10,20,40],"delayed_memory_features":1024,
         "validation_inherits_training_state":True,"parallel_session_batching":True,
@@ -730,7 +730,7 @@ def main():
         "brightness":args.brightness,"contrast":args.contrast,"saturation":args.saturation,
         "sharpness":args.sharpness,"hue":args.hue
     },indent=2))
-    emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation}); action loss scale={args.action_loss_scale:g}")
+    emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation}); keyboard loss scale={args.action_loss_scale:g}; mouse loss scale={args.mouse_loss_scale:g}")
     metrics_path=out/"metrics.csv"
     if not args.resume:
         with metrics_path.open("w",newline="") as f:
@@ -924,9 +924,9 @@ def main():
                                 controlled_batch=[part[controlled_indices] for part in batch[:15]]
                                 if args.loss=="mse":
                                     importance=torch.tensor([frame_weights.get(usable[j][1],1.0) if training else 1.0 for j in controlled_indices],device=device)
-                                    loss,kl,ml,el=mse_loss(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),importance,action_loss_scale=args.action_loss_scale)
+                                    loss,kl,ml,el=mse_loss(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),importance,action_loss_scale=args.action_loss_scale,mouse_loss_scale=args.mouse_loss_scale)
                                 else:
-                                    loss,kl,ml,el=loss_fn(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),action_loss_scale=args.action_loss_scale)
+                                    loss,kl,ml,el=loss_fn(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),action_loss_scale=args.action_loss_scale,mouse_loss_scale=args.mouse_loss_scale)
                             else:
                                 loss=torch.zeros((),device=device)
                                 kl=ml=el=loss.detach()
@@ -1124,7 +1124,7 @@ def main():
             csv.writer(f).writerow([epoch,train_result[0],*val_result[:5],train_result[5],val_result[5],train_result[1],train_result[2]])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,
-                    "mouse_mode":mode,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
+                    "mouse_mode":mode,"action_decoder":"joint_gru_v1","action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
         torch.save(checkpoint,out/"latest.pt")
         if val_result[0]<best:
             best=val_result[0]
