@@ -15,6 +15,89 @@ struct TrainingPoint: Identifiable {
     let validationMSE: Double?
 }
 
+
+/// Forecast from the five most recent completed epochs. This is an extrapolation,
+/// not a guarantee of convergence; a plateau or rising loss has no finite ETA.
+struct QualityForecast {
+    enum Outcome {
+        case reached
+        case insufficient
+        case stalled
+        case predicted(Int)
+        case uncertain
+    }
+    let outcome: Outcome
+    let epochsRemaining: Int?
+    let secondsRemaining: TimeInterval?
+    let predictedEpoch: Int?
+}
+
+enum QualityForecaster {
+    static func predict(points: [TrainingPoint], target: Double, metric: String,
+                        secondsPerEpoch: Double?) -> QualityForecast {
+        func result(_ outcome: QualityForecast.Outcome, _ epochs: Int? = nil,
+                    _ finalEpoch: Int? = nil) -> QualityForecast {
+            QualityForecast(outcome: outcome, epochsRemaining: epochs,
+                            secondsRemaining: epochs.flatMap { count in
+                                secondsPerEpoch.flatMap { seconds in
+                                    seconds.isFinite && seconds > 0 ? Double(count) * seconds : nil
+                                }
+                            }, predictedEpoch: finalEpoch)
+        }
+        guard target.isFinite && target > 0 else { return result(.uncertain) }
+        let history = points.sorted { $0.epoch < $1.epoch }.compactMap { point -> (Int, Double)? in
+            let value = metric == "mse" ? point.validationMSE : point.validation
+            guard let value, value.isFinite, value > 0 else { return nil }
+            return (point.epoch, value)
+        }
+        guard let last = history.last else { return result(.insufficient) }
+        if last.1 <= target { return result(.reached, 0, last.0) }
+        let recent = Array(history.suffix(5))
+        guard recent.count >= 4 else { return result(.insufficient) }
+        // Log-space improvements capture multiplicative decay; a robust median
+        // suppresses single-epoch spikes. Recent acceleration/deceleration is
+        // estimated from the two halves, without fitting the entire history.
+        let slopes = zip(recent, recent.dropFirst()).compactMap { first, second -> Double? in
+            let gap = second.0 - first.0
+            return gap > 0 ? log(first.1 / second.1) / Double(gap) : nil
+        }
+        guard slopes.count >= 3 else { return result(.insufficient) }
+        func median(_ values: [Double]) -> Double {
+            let sorted = values.sorted()
+            return sorted.count.isMultiple(of: 2)
+                ? (sorted[sorted.count/2-1] + sorted[sorted.count/2]) / 2
+                : sorted[sorted.count/2]
+        }
+        let rate = median(slopes)
+        let early = median(Array(slopes.prefix(2)))
+        let late = median(Array(slopes.suffix(2)))
+        // A non-positive robust rate or a recently reversed trend means that
+        // no defensible finite forecast can be made.
+        guard rate > 0.000001, late > 0 else { return result(.stalled) }
+        let deceleration = min(1.0, max(0.0, late / max(early, 0.000001)))
+        let effectiveRate = min(rate, late)
+        let required = log(last.1 / target)
+        guard required.isFinite else { return result(.uncertain) }
+        // Exponential slowdown in log-improvement approximates flattening.
+        // If projected total future improvement is insufficient, report a
+        // plateau instead of inventing an arbitrarily distant ETA.
+        let decay = deceleration < 0.98 ? max(0.5, deceleration) : 1.0
+        if decay < 1, effectiveRate * decay / (1 - decay) < required {
+            return result(.stalled)
+        }
+        var accumulated = 0.0
+        var nextRate = effectiveRate
+        for extra in 1...10000 {
+            nextRate *= decay
+            accumulated += nextRate
+            if accumulated >= required {
+                return result(.predicted(extra), extra, last.0 + extra)
+            }
+        }
+        return result(.uncertain)
+    }
+}
+
 struct TrainingPreview: Identifiable {
     var id: String { "\(split)-\(session)-\(sample)" }
     let split: String
@@ -48,6 +131,14 @@ final class TrainingController: ObservableObject {
     static let maximumCacheGiB = max(4, Double(Int((Double(ProcessInfo.processInfo.physicalMemory) / Double(1024 * 1024 * 1024) * 0.8) / 4)) * 4)
     @Published var totalCacheGiB = UserDefaults.standard.object(forKey: "GameAINet.training.totalCacheGiB") as? Double ?? 40
     @Published var validationCacheGiB = UserDefaults.standard.object(forKey: "GameAINet.training.validationCacheGiB") as? Double ?? 4
+    @Published var qualityMetric = UserDefaults.standard.string(forKey: "GameAINet.training.qualityMetric") ?? "mse"
+    @Published var qualityTarget = UserDefaults.standard.object(forKey: "GameAINet.training.qualityTarget") as? Double ?? 0.01
+    var qualityForecast: QualityForecast {
+        let recentDurations = Array(completedEpochTimes.suffix(5))
+        let duration = recentDurations.isEmpty ? nil : recentDurations.reduce(0, +) / Double(recentDurations.count)
+        return QualityForecaster.predict(points: points, target: qualityTarget,
+                                         metric: qualityMetric, secondsPerEpoch: duration)
+    }
     @Published var resumeTraining = false
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
     @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
@@ -95,6 +186,8 @@ final class TrainingController: ObservableObject {
 
     init() {
         let values: [(String, AnyPublisher<Any, Never>)] = [
+            ("qualityMetric", $qualityMetric.map { $0 as Any }.eraseToAnyPublisher()),
+            ("qualityTarget", $qualityTarget.map { $0 as Any }.eraseToAnyPublisher()),
             ("totalCacheGiB", $totalCacheGiB.map { $0 as Any }.eraseToAnyPublisher()),
             ("validationCacheGiB", $validationCacheGiB.map { $0 as Any }.eraseToAnyPublisher()),
             ("currentFrameDropout", $currentFrameDropout.map { $0 as Any }.eraseToAnyPublisher()),
