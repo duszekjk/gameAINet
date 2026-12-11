@@ -26,6 +26,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     @Published var isRecording = false
     @Published var isWaiting = false
     private var startGeneration = 0
+    private var waitingApplicationName: String?
     @Published var status = "Ready"
     @Published var errorText: String?
     @Published var lastSessionURL: URL?
@@ -79,6 +80,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         startGeneration += 1
         isWaiting = false
         status = "Ready"
+        waitingApplicationName = nil
     }
 
     func start(destination: URL) async {
@@ -89,19 +91,40 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         status = "Preparing…"
         do {
             let config = configuration
-            let selectedID = selectedTargetID
-            var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            var selectedID = selectedTargetID
+            let selectedName = availableTargets.first(where: { $0.id == selectedID })?.name
+            let applicationName = selectedName?.components(separatedBy: " — ").first
+            waitingApplicationName = applicationName
+            var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: config.area == .window)
             if config.area == .window {
                 isWaiting = true
                 while generation == startGeneration {
-                    if let window = content.windows.first(where: { "window:\($0.windowID)" == selectedID }),
-                       window.frame.width > 600 && window.frame.height > 600 {
-                        break
+                    // A recreated game window gets a new window ID. Match the
+                    // selected application instead of waiting forever on the old ID.
+                    let candidates = content.windows.filter { window in
+                        window.owningApplication?.applicationName == applicationName &&
+                        window.isOnScreen
                     }
-                    status = "Waiting for game window (>600×600 pt)…"
+                    let preferred = candidates.first(where: { "window:\($0.windowID)" == selectedID })
+                    let window = preferred ?? candidates.max(by: {
+                        $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height
+                    })
+                    if let window {
+                        selectedSourceDimensions = "\(Int(window.frame.width))×\(Int(window.frame.height)) pt"
+                        status = "Detected game: \(selectedSourceDimensions)"
+                        if window.frame.width > 600 && window.frame.height > 600 {
+                            selectedID = "window:\(window.windowID)"
+                            selectedTargetID = selectedID
+                            break
+                        }
+                        status = "Waiting for game window >600×600 pt; detected \(selectedSourceDimensions)"
+                    } else {
+                        selectedSourceDimensions = "No visible game window"
+                        status = "Waiting for visible game window (\(applicationName ?? "unknown application"))"
+                    }
                     try await Task.sleep(nanoseconds: 2_000_000_000)
                     guard generation == startGeneration else { return }
-                    content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+                    content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
                 }
                 guard generation == startGeneration else { return }
                 isWaiting = false
