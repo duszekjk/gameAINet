@@ -80,6 +80,22 @@ struct TrainingView: View {
                     Text("Six multi-scale frames · shared image encoder · 8192 recurrent features · 30 keyboard/button events + 30 mouse movements")
                         .font(.caption).foregroundStyle(.secondary)
                 }
+                Section("Structured input dropout") {
+                    Picker("Current frame", selection: $trainer.currentFrameDropout) {
+                        Text("Off").tag(0.0)
+                        Text("0.1%").tag(0.001)
+                        Text("0.5% (default)").tag(0.005)
+                        Text("1%").tag(0.01)
+                    }
+                    Picker("Keyboard + mouse history", selection: $trainer.controlHistoryDropout) {
+                        Text("Off").tag(0.0)
+                        Text("0.1%").tag(0.001)
+                        Text("0.5% (default)").tag(0.005)
+                        Text("1%").tag(0.01)
+                    }
+                    Text("Training only. Keyboard and mouse history are masked together; previous predictions remain available. Current-frame dropout masks its encoded features without altering the image cache.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Image augmentation") {
                     Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
                     if trainer.colorAugmentation {
