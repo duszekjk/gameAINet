@@ -385,11 +385,9 @@ struct TrainingView: View {
 
     private var trainingDashboard: some View {
         GeometryReader { area in
-            let wide = area.size.width > area.size.height * 1.15
-            let width: CGFloat = wide ? 1160 : 740
-            let height: CGFloat = wide ? 760 : 1100
-            let scale = min(area.size.width / width, area.size.height / height)
-            VStack(spacing: 10) {
+            let wide = area.size.width >= 780
+            let compact = area.size.height < 680
+            VStack(spacing: compact ? 6 : 10) {
                 HStack {
                     Label("Training in progress", systemImage: "cpu").font(.title2.bold())
                     Text(trainer.status).lineLimit(1).foregroundStyle(.secondary)
@@ -424,13 +422,11 @@ struct TrainingView: View {
                     .frame(maxHeight: .infinity)
                 }
                 qualityCard
-                    .frame(height: wide ? 118 : 125)
-                logCard.frame(height: wide ? 140 : 160)
+                    .frame(height: compact ? 90 : (wide ? 118 : 125))
+                logCard.frame(height: compact ? 90 : (wide ? 140 : 160))
             }
-            .padding(12)
-            .frame(width: width, height: height)
-            .scaleEffect(scale, anchor: .topLeading)
-            .frame(width: area.size.width, height: area.size.height, alignment: .center)
+            .padding(compact ? 7 : 12)
+            .frame(width: area.size.width, height: area.size.height)
         }
     }
 
