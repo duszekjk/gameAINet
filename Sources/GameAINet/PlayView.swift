@@ -14,6 +14,54 @@ struct PlayView: View {
     @State private var hotkeyError: String?
 
     var body: some View {
+        Group {
+            if player.running { playingDashboard } else { configurationForm }
+        }
+        .onAppear {
+            player.python = trainer.python
+            if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
+            Task { await refreshProjectWindow() }
+            if startHotkey == nil {
+                let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F1), modifiers: 0, identifier: 3) {
+                    Task { @MainActor in await startControl() }
+                }
+                do { try shortcut.start(); startHotkey = shortcut }
+                catch { hotkeyError = "F1: " + error.localizedDescription }
+            }
+            if stopHotkey == nil {
+                let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F12), modifiers: 0, identifier: 2) {
+                    Task { @MainActor in await player.stop() }
+                }
+                do { try shortcut.start(); stopHotkey = shortcut }
+                catch { hotkeyError = "F12: " + error.localizedDescription }
+            }
+        }
+        .onChange(of: player.selectedTargetID) { id in
+            guard !player.running, !id.isEmpty,
+                  let target = player.targets.first(where: { $0.id == id }) else { return }
+            let idForWindow = projectID(for: target)
+            if projects.project(id: idForWindow) != nil && projectID != idForWindow {
+                projects.selectedProjectID = idForWindow
+            }
+        }
+        .onChange(of: projectID) { _ in
+            chooseCheckpoint("best.pt")
+            Task { await refreshProjectWindow() }
+        }
+        .onChange(of: trainer.output) { _ in
+            chooseCheckpoint("best.pt")
+        }
+        .task(id: projectID) {
+            while !Task.isCancelled {
+                if !player.running && !projectID.isEmpty && !player.targets.contains(where: { projectID(for: $0) == projectID }) {
+                    await refreshProjectWindow()
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
+        }
+    }
+
+    private var configurationForm: some View {
         Form {
             Section("Project and model") {
                 Picker("Project", selection: $projects.selectedProjectID) {
@@ -142,48 +190,119 @@ struct PlayView: View {
             }
         }
         .formStyle(.grouped)
-        .onAppear {
-            player.python = trainer.python
-            if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
-            Task { await refreshProjectWindow() }
-            if startHotkey == nil {
-                let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F1), modifiers: 0, identifier: 3) {
-                    Task { @MainActor in await startControl() }
+    private var playingDashboard: some View {
+        GeometryReader { area in
+            let wide = area.size.width > area.size.height * 1.15
+            let width: CGFloat = wide ? 1080 : 680
+            let height: CGFloat = wide ? 650 : 1000
+            let factor = min(area.size.width / width, area.size.height / height)
+            VStack(spacing: 12) {
+                HStack {
+                    Label("AI playing", systemImage: "gamecontroller.fill").font(.title2.bold())
+                    Text(player.status).lineLimit(1).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Stop AI · F12") { Task { await player.stop() } }
+                        .buttonStyle(.borderedProminent).tint(.red)
                 }
-                do { try shortcut.start(); startHotkey = shortcut }
-                catch { hotkeyError = "F1: " + error.localizedDescription }
-            }
-            if stopHotkey == nil {
-                let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F12), modifiers: 0, identifier: 2) {
-                    Task { @MainActor in await player.stop() }
+                HStack(spacing: 8) {
+                    metric("Frames", String(player.capturedFrames))
+                    metric("Predictions", String(player.predictions))
+                    metric("Actions sent", String(player.executedActions))
+                    metric("Last prediction", player.predictionAge)
                 }
-                do { try shortcut.start(); stopHotkey = shortcut }
-                catch { hotkeyError = "F12: " + error.localizedDescription }
-            }
-        }
-        .onChange(of: player.selectedTargetID) { id in
-            guard !player.running, !id.isEmpty,
-                  let target = player.targets.first(where: { $0.id == id }) else { return }
-            let idForWindow = projectID(for: target)
-            if projects.project(id: idForWindow) != nil && projectID != idForWindow {
-                projects.selectedProjectID = idForWindow
-            }
-        }
-        .onChange(of: projectID) { _ in
-            chooseCheckpoint("best.pt")
-            Task { await refreshProjectWindow() }
-        }
-        .onChange(of: trainer.output) { _ in
-            chooseCheckpoint("best.pt")
-        }
-        .task(id: projectID) {
-            while !Task.isCancelled {
-                if !player.running && !projectID.isEmpty && !player.targets.contains(where: { projectID(for: $0) == projectID }) {
-                    await refreshProjectWindow()
+                if wide {
+                    HStack(alignment: .top, spacing: 12) {
+                        diagnostics.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        scheduledActions.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                } else {
+                    diagnostics.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    scheduledActions.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
             }
+            .padding(14)
+            .frame(width: width, height: height)
+            .scaleEffect(factor, anchor: .topLeading)
+            .frame(width: area.size.width, height: area.size.height, alignment: .center)
         }
+    }
+
+    private func metric(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func detail(_ label: String, _ value: String) -> some View {
+        HStack(spacing: 8) {
+            Text(label).foregroundStyle(.secondary)
+            Spacer(minLength: 4)
+            Text(value).lineLimit(1).minimumScaleFactor(0.6)
+        }.font(.callout)
+    }
+
+    private var diagnostics: some View {
+        VStack(alignment: .leading, spacing: 9) {
+            Text("Live diagnostics").font(.headline)
+            detail("Game focus", player.focusState)
+            detail("Inference", player.inferenceState)
+            detail("Stuck detection", player.stuckStatus)
+            detail("Recovery movements", String(player.recoveryActions))
+            detail("Blocked by focus", String(player.suppressedActions))
+            detail("Cancelled actions", String(player.cancelledActions))
+            detail("Duplicate actions", String(player.duplicateActions))
+            detail("Last action", player.lastExecuted)
+            detail("Keys held", player.activeKeys.isEmpty ? "None" : player.activeKeys.map(keyLabel).joined(separator: ", "))
+            detail("Mouse buttons", player.activeButtons.isEmpty ? "None" : player.activeButtons.map { "Button \($0)" }.joined(separator: ", "))
+            detail("Mouse prediction", player.mousePredictionStatus)
+            Spacer(minLength: 0)
+            Text("Executed mouse movement · normalized dx/dy").font(.caption)
+            Chart {
+                ForEach(player.mouseSamples) { sample in
+                    LineMark(x: .value("Action", sample.id), y: .value("Delta", sample.dx))
+                        .foregroundStyle(by: .value("Axis", "X"))
+                    LineMark(x: .value("Action", sample.id), y: .value("Delta", sample.dy))
+                        .foregroundStyle(by: .value("Axis", "Y"))
+                }
+            }
+            .chartForegroundStyleScale(["X": Color.blue, "Y": Color.orange])
+            .frame(maxHeight: .infinity)
+        }
+        .padding(14)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var scheduledActions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Scheduled actions").font(.headline)
+                Spacer()
+                Text("\(player.plannedActions.count) pending").font(.caption).foregroundStyle(.secondary)
+            }
+            if player.plannedActions.isEmpty {
+                Text("No actions currently scheduled.").foregroundStyle(.secondary)
+            } else {
+                ForEach(Array(player.plannedActions.prefix(12).enumerated()), id: \.offset) { entry in
+                    HStack(spacing: 12) {
+                        Text(String(format: "+%.2f s", entry.element.delay)).monospacedDigit()
+                        Text(actionLabel(entry.element)).lineLimit(1).minimumScaleFactor(0.7)
+                        Spacer(minLength: 0)
+                    }.font(.callout)
+                }
+                if player.plannedActions.count > 12 {
+                    Text("+\(player.plannedActions.count - 12) more").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: 0)
+            Text("F12 stops AI control and releases held inputs.").font(.caption).foregroundStyle(.secondary)
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(.quaternary.opacity(0.35), in: RoundedRectangle(cornerRadius: 12))
     }
 
     private func startControl() async {
