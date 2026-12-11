@@ -249,8 +249,11 @@ def predict_features(model, frame, class_count: int, conf: float, device: str):
     height, width = frame.shape[:2]
     if isinstance(model, YOLOPv2Adapter):
         return encode_boxes(model.detect(frame, conf, device), width, height, class_count)
+    # Ultralytics treats numpy sources as BGR and converts them to RGB internally.
+    # Our input is PIL-decoded RGB; pass BGR to avoid swapping the channels twice.
     predictions = model.predict(
-        source=frame, conf=conf, imgsz=640, device=device, verbose=False
+        source=frame[:, :, ::-1].copy(), conf=conf, imgsz=640,
+        device=device, verbose=False
     )
     boxes = []
     if predictions[0].boxes is not None:
