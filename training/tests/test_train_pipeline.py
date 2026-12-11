@@ -76,6 +76,23 @@ class TrainingPipelineTests(unittest.TestCase):
         self.assertGreaterEqual(grid.min().item(), 0)
         self.assertLessEqual(grid.max().item(), 1)
 
+    def test_independent_action_loss_scaling(self):
+        row = self.ds[3]
+        vocab = 3
+        k = torch.zeros(1,30,3+vocab+2,requires_grad=True)
+        m = torch.zeros(1,30,4,requires_grad=True)
+        batch = [x.unsqueeze(0) for x in row[:15]]
+        for fn in (mse_loss, loss_fn):
+            _, k1, m1, e1 = fn(k,m,batch,vocab,action_loss_scale=1,mouse_loss_scale=1)
+            total, k100, m500, e2 = fn(k,m,batch,vocab,action_loss_scale=100,mouse_loss_scale=500)
+            self.assertTrue(torch.allclose(k100,k1*100))
+            self.assertTrue(torch.allclose(m500,m1*500))
+            self.assertTrue(torch.allclose(e1,e2))
+            self.assertTrue(torch.allclose(total,k100+m500+e2))
+            total.backward(retain_graph=True)
+        self.assertTrue(torch.isfinite(k.grad).all())
+        self.assertTrue(torch.isfinite(m.grad).all())
+
     def test_losses_and_backward(self):
         row = self.ds[3]
         vocab = 3
