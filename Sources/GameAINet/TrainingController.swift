@@ -115,6 +115,7 @@ final class TrainingController: ObservableObject {
     @Published var output = UserDefaults.standard.string(forKey: "GameAINet.training.output") ?? ""
     @Published var python = UserDefaults.standard.string(forKey: "GameAINet.training.python") ?? ".venv/bin/python"
     @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
+    @Published var usePretrainedWeights = UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true
     @Published var stateClip = UserDefaults.standard.object(forKey: "GameAINet.training.stateClip") as? Double ?? 1.0
     @Published var predictFutureFrames = UserDefaults.standard.bool(forKey: "GameAINet.training.predictFutureFrames")
     @Published var mouseLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.mouseLossScale") as? Double ?? 500.0
@@ -332,6 +333,7 @@ final class TrainingController: ObservableObject {
                              "--profile-steps", String(profileSteps),
                              "--video-streams", String(videoStreams),
                              "--tbptt-frames", String(tbpttFrames)]
+        if usePretrainedWeights { process.arguments?.append("--pretrained") }
         if colorAugmentation {
             process.arguments?.append(contentsOf: ["--color-augmentation",
                 "--brightness",String(brightnessAugmentation),
