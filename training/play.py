@@ -122,7 +122,7 @@ def main():
                 # key transition immediately or it may never reach the game.
                 elapsed = 0.0
                 actions.append({"kind":"key" if typ==1 else "button",
-                                "code":int(code[1:]),"down":bool(torch.sigmoid(row[4+len(vocab)]).item()>=0.5),
+                                "code":int(code[1:]),"confidence":float(scores[typ].item()),"down":bool(torch.sigmoid(row[4+len(vocab)]).item()>=0.5),
                                 "delay":elapsed})
             elapsed=0.0
             mouse_rows=m[0].detach().cpu()
