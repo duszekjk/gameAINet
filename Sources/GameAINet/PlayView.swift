@@ -88,6 +88,16 @@ struct PlayView: View {
                 Text("Uses the trained checkpoint directly, including its vocabulary, mouse mode and recurrent state.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Keyboard prediction") {
+                HStack {
+                    Text("Minimum event confidence")
+                    Slider(value: $player.keyConfidenceThreshold, in: 0.5...0.99, step: 0.01)
+                    Text(player.keyConfidenceThreshold.formatted(.percent.precision(.fractionLength(0))))
+                        .monospacedDigit().frame(width: 48)
+                }
+                Text("Multiple confident key transitions can occur in the same prediction tick. Applies on next play session.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Game window") {
                 Picker("Window", selection: $player.selectedTargetID) {
                     Text("Choose a window").tag("")
