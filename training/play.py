@@ -56,8 +56,9 @@ def main():
             if request.get("kind")=="reset":
                 state=torch.zeros_like(state)
                 memory.clear()
-                frames.clear()
-                times.clear()
+                if not request.get("preserve_visual_history", False):
+                    frames.clear()
+                    times.clear()
                 previous_k=None
                 previous_m=None
                 print(json.dumps({"kind":"reset"}),flush=True)
