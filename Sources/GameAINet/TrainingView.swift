@@ -421,21 +421,21 @@ struct TrainingView: View {
                 }
                 if wide {
                     HStack(spacing: 10) {
-                        trainingLossCard.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        actionLossCard.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        trainingLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                        actionLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
                     }
                     .frame(maxHeight: .infinity)
                     HStack(spacing: 10) {
-                        mseCard.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        previewCard.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        mseCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                        previewCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
                     }
                     .frame(maxHeight: .infinity)
                 } else {
-                    trainingLossCard.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    actionLossCard.frame(maxWidth: .infinity, maxHeight: .infinity)
+                    trainingLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                    actionLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
                     HStack(spacing: 10) {
-                        mseCard.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        previewCard.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        mseCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                        previewCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
                     }
                     .frame(maxHeight: .infinity)
                 }
@@ -443,7 +443,6 @@ struct TrainingView: View {
                 qualityCard
                     .frame(minHeight: compact ? 90 : 118)
                 logCard.frame(height: compact ? 120 : 160)
-            }
               }
               .padding(compact ? 10 : 16)
               .frame(maxWidth: .infinity)
