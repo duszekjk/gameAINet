@@ -404,7 +404,8 @@ struct TrainingView: View {
         GeometryReader { area in
             let wide = area.size.width >= 780
             let compact = area.size.height < 680
-            VStack(spacing: compact ? 6 : 10) {
+            ScrollView(.vertical) {
+              VStack(spacing: compact ? 8 : 12) {
                 HStack {
                     Label("Training in progress", systemImage: "cpu").font(.title2.bold())
                     Text(trainer.status).lineLimit(1).foregroundStyle(.secondary)
@@ -438,12 +439,15 @@ struct TrainingView: View {
                     }
                     .frame(maxHeight: .infinity)
                 }
-                latestMetricsCard.frame(height: compact ? 90 : 112)
+                latestMetricsCard.frame(minHeight: 112)
                 qualityCard
-                    .frame(height: compact ? 90 : (wide ? 118 : 125))
-                logCard.frame(height: compact ? 90 : (wide ? 140 : 160))
+                    .frame(minHeight: compact ? 90 : 118)
+                logCard.frame(height: compact ? 120 : 160)
             }
-            .padding(compact ? 7 : 12)
+              }
+              .padding(compact ? 10 : 16)
+              .frame(maxWidth: .infinity)
+            }
             .frame(width: area.size.width, height: area.size.height)
         }
     }
