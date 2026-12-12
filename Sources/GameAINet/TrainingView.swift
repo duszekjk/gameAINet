@@ -958,9 +958,9 @@ private struct MLPTrainingView: View {
                     Text("Minimum confidence: \(Int(controller.confidence * 100))%")
                     Slider(value: $controller.confidence, in: 0.05...0.9, step: 0.05)
                 }
-                Text("15 boxes per frame, sorted by confidence; each box includes a one-hot class, normalized center/size, confidence, and a presence mask. Missing boxes are zero. Only pretrained weights are used, never YOLO training.")
+                Text("15 boxes per frame, sorted by confidence; only classes actually observed in the dataset remain in the one-hot inputs. Each box has normalized center/size, confidence and presence. YOLOPv2 adds 5 road cross-sections (left/right edge + validity = 15 values). Missing boxes are zero. YOLO weights remain frozen.")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("YOLOPv2 extracts road and lane masks as additional approximate bounding boxes. Other driving detectors identify traffic objects, not lane geometry. YOLOPv2 uses a dedicated TorchScript adapter and may fall back to CPU on macOS.")
+                Text("YOLOPv2 converts the road mask to compact boundary samples and lane markings to approximate boxes. Other driving detectors identify traffic objects, not lane geometry. YOLOPv2 uses a dedicated TorchScript adapter and may fall back to CPU on macOS.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Dense MLP") {
