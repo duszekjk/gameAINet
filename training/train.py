@@ -77,6 +77,16 @@ class Sessions(Dataset):
         self.disk_cache_decode_seconds = 0.0
         self.disk_cache_build_seconds = 0.0
         for root, events, frames in sessions:
+            correction_cutoff = None
+            metadata_file = root / "metadata.json"
+            if metadata_file.is_file():
+                try:
+                    metadata = json.loads(metadata_file.read_text())
+                    correction_cutoff = float(metadata.get("correction", {}).get("context_only_until_seconds"))
+                    if not math.isfinite(correction_cutoff) or correction_cutoff < 0:
+                        correction_cutoff = None
+                except (ValueError, TypeError, OSError, json.JSONDecodeError):
+                    correction_cutoff = None
             events.sort(key=lambda e:num(e,"t"))
             frames.sort(key=lambda e:num(e,"t"))
             # Ignore key-repeat events from existing recordings: they are not transitions.
@@ -101,10 +111,15 @@ class Sessions(Dataset):
                 if valid_paths[i] is not None and valid_paths[i-1] is not None:
                     self.items.append((root, frames[i-1], frames[i], keyboard, mouse, keyboard_times, mouse_times))
                     frame_positions.append(i)
-                    self.has_controls[len(self.items)-1] = controlled
+                    self.has_controls[len(self.items)-1] = controlled and (correction_cutoff is None or num(frames[i],"t") >= correction_cutoff)
             if len(self.items) > first:
                 group=list(range(first,len(self.items)))
-                self.session_ranges.append(group)
+                # Pre-takeover frames supply visual context only. The correction
+                # starts a fresh recurrent stream with zero initial memory.
+                if correction_cutoff is not None:
+                    group=[index for index in group if num(self.items[index][2],"t") >= correction_cutoff]
+                if group:
+                    self.session_ranges.append(group)
                 for pos,index in enumerate(group):
                     i=frame_positions[pos]
                     def older(seconds):
