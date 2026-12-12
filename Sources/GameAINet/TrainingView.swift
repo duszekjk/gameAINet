@@ -438,6 +438,7 @@ struct TrainingView: View {
                     }
                     .frame(maxHeight: .infinity)
                 }
+                latestMetricsCard.frame(height: compact ? 90 : 112)
                 qualityCard
                     .frame(height: compact ? 90 : (wide ? 118 : 125))
                 logCard.frame(height: compact ? 90 : (wide ? 140 : 160))
@@ -460,7 +461,8 @@ struct TrainingView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.09)))
     }
 
     private func chartCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -471,6 +473,42 @@ struct TrainingView: View {
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var latestMetricsCard: some View {
+        chartCard("Latest completed epoch · exact metrics") {
+            if let p = trainer.points.last {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
+                    GridRow {
+                        metricValue("Training loss", p.train)
+                        metricValue("Validation loss", p.validation)
+                        metricValue("Train MSE", p.trainMSE)
+                        metricValue("Validation MSE", p.validationMSE)
+                    }
+                    GridRow {
+                        metricValue("Keyboard · train", p.trainKeyboard)
+                        metricValue("Keyboard · validation", p.keyboard)
+                        metricValue("Mouse · train", p.trainMouse)
+                        metricValue("Mouse · validation", p.mouse)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text("Exact losses available after the first completed epoch")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func metricValue(_ name: String, _ value: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            Text(value.map { String(format: "%.6g", $0) } ?? "—")
+                .font(.system(.callout, design: .monospaced).weight(.semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var trainingLossCard: some View {
@@ -486,6 +524,8 @@ struct TrainingView: View {
                             .foregroundStyle(by: .value("Series", "Validation"))
                     }
                 }
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                .chartYAxis { AxisMarks(values: .automatic(desiredCount: 8)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
             }
         }
     }
@@ -511,6 +551,8 @@ struct TrainingView: View {
                             .foregroundStyle(by: .value("Series", "Mouse validation"))
                     }
                 }
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                .chartYAxis { AxisMarks(values: .automatic(desiredCount: 8)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
             }
         }
     }
