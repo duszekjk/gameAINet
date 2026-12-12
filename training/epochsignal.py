@@ -22,10 +22,6 @@ class EpochSignalUploader:
             raise ValueError("EpochSignal requires an HTTPS URL")
         safe_path = urllib.parse.quote(urllib.parse.unquote(parsed.path), safe="/%:@")
         self.base_url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc.encode("idna").decode("ascii"), safe_path.rstrip("/") + "/training/api/", parsed.query, ""))
-        try:
-            ("Bearer " + token).encode("ascii")
-        except UnicodeEncodeError as exc:
-            raise ValueError("EpochSignal token contains non-ASCII characters; check the upload token") from exc
         self.identity = {"project": project, "version": version}
         self.token = token
         self.target_epochs = target_epochs
@@ -49,6 +45,15 @@ class EpochSignalUploader:
             body.extend(path.read_bytes())
             body.extend(b"\r\n")
         body.extend(("--" + boundary + "--\r\n").encode())
+        # HTTP headers cannot contain arbitrary Unicode; report the field, never its secret value.
+        try:
+            ("Bearer " + self.token).encode("latin-1")
+        except UnicodeEncodeError as exc:
+            raise ValueError("EpochSignal Authorization header contains characters outside Latin-1; check the upload token") from exc
+        try:
+            (self.base_url + endpoint).encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise ValueError("EpochSignal server URL contains an unencoded Unicode character") from exc
         request = urllib.request.Request(
             self.base_url + endpoint,
             data=bytes(body),
