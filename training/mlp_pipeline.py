@@ -18,7 +18,9 @@ from pathlib import Path
 import numpy as np
 
 SLOTS = 15
-SCHEMA = 1
+SCHEMA = 2
+ROAD_SAMPLES = 5
+ROAD_FEATURES = ROAD_SAMPLES * 3  # left, right, valid for each sampled height
 PRESETS = {
     "bdd11n": ("dronefreak/bdd100k-yolo11n", "best.pt"),
     "bdd11s": ("dronefreak/bdd100k-yolo11s", "best.pt"),
@@ -63,14 +65,8 @@ COCO_CLASSES = (
 
 
 class YOLOPv2Adapter:
-    """Pretrained YOLOPv2 TorchScript with object/road/lane boxes on CPU or MPS.
-
-    YOLOPv2 outputs segmentation masks, not boxes for the road and lanes.
-    We convert connected mask regions into synthetic bounding boxes to keep
-    the fixed 15-box input contract. These boxes are approximations, not
-    independent object detection confidences.
-    """
-    names = [*COCO_CLASSES, "drivable_area", "lane_marking"]
+    """Frozen YOLOPv2: object/lane boxes plus a compact road-boundary vector."""
+    names = [*COCO_CLASSES, "lane_marking"]
 
     def __init__(self):
         import torch
@@ -176,18 +172,21 @@ class YOLOPv2Adapter:
         if lane_prob.min() < 0 or lane_prob.max() > 1:
             lane_prob = lane_prob.sigmoid()
         lines = lane_prob.cpu().numpy() >= .5
-        for class_id, mask in ((80, area), (81, lines)):
+        road_features = road_boundaries(cv2.resize(
+            area.astype("uint8"), (width, height), interpolation=cv2.INTER_NEAREST
+        ))
+        for class_id, mask in ((80, lines),):
             full = cv2.resize(mask.astype("uint8"), (width, height),
                               interpolation=cv2.INTER_NEAREST)
             n, _, stats, _ = cv2.connectedComponentsWithStats(full, 8)
-            min_pixels = max(8, int(width * height * (0.001 if class_id == 80 else 0.00005)))
+            min_pixels = max(8, int(width * height * 0.00005))
             components = sorted(
                 (stats[i] for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] >= min_pixels),
                 key=lambda v: -v[cv2.CC_STAT_AREA]
             )[:SLOTS]
             for x, y, w, h, area_pixels in components:
                 detections.append((class_id, 0.75, x, y, x + w, y + h))
-        return detections
+        return detections, road_features
 
 
 def load_detector(preset: str, custom: str = ""):
@@ -212,6 +211,49 @@ def load_detector(preset: str, custom: str = ""):
     if not names or len(names) > 1024:
         raise ValueError("Invalid class vocabulary in pretrained weights.")
     return model, names
+
+
+def road_boundaries(mask):
+    """Five near-to-far road cross sections: left, right, presence.
+
+    For disjoint road pixels in one row, choose the contiguous region containing
+    the image center, or the largest region when none contains it.
+    """
+    binary = np.asarray(mask, dtype=bool)
+    if binary.ndim != 2 or not all(binary.shape):
+        raise ValueError("Expected a nonempty 2D drivable-area mask.")
+    height, width = binary.shape
+    values = np.zeros((ROAD_SAMPLES, 3), dtype=np.float32)
+    for i, fraction in enumerate((.9, .75, .6, .45, .3)):
+        y = min(height - 1, round((height - 1) * fraction))
+        xs = np.flatnonzero(binary[y])
+        if not len(xs):
+            continue
+        boundaries = np.flatnonzero(np.diff(xs) > 1)
+        starts = np.r_[0, boundaries + 1]
+        ends = np.r_[boundaries, len(xs) - 1]
+        candidates = [(int(xs[a]), int(xs[b])) for a, b in zip(starts, ends)]
+        center = (width - 1) / 2
+        left, right = max(candidates, key=lambda span: (
+            span[0] <= center <= span[1], span[1] - span[0]
+        ))
+        values[i] = (left / width, (right + 1) / width, 1)
+    return values.reshape(-1)
+
+
+def compact_features(features, full_class_count, active_class_ids, road=False):
+    """Drop globally unused one-hot channels; keep geometry and road shape."""
+    features = np.asarray(features, dtype=np.float32)
+    size = SLOTS * (full_class_count + 6)
+    if features.shape[-1] != size + (ROAD_FEATURES if road else 0):
+        raise ValueError("Incorrect full detector feature width.")
+    boxes = features[..., :size].reshape(*features.shape[:-1], SLOTS, full_class_count + 6)
+    indices = list(active_class_ids)
+    reduced = np.concatenate((boxes[..., indices], boxes[..., full_class_count:]), axis=-1)
+    result = reduced.reshape(*features.shape[:-1], -1)
+    if road:
+        result = np.concatenate((result, features[..., size:]), axis=-1)
+    return result.astype(np.float32, copy=False)
 
 
 def encode_boxes(detections, width: int, height: int, n_classes: int):
@@ -248,7 +290,10 @@ def predict_features(model, frame, class_count: int, conf: float, device: str):
     """frame: HxWx3 RGB numpy array; results from Ultralytics are in image pixels."""
     height, width = frame.shape[:2]
     if isinstance(model, YOLOPv2Adapter):
-        return encode_boxes(model.detect(frame, conf, device), width, height, class_count)
+        detections, road = model.detect(frame, conf, device)
+        return np.concatenate((
+            encode_boxes(detections, width, height, class_count), road
+        ))
     # Ultralytics treats numpy sources as BGR and converts them to RGB internally.
     # Our input is PIL-decoded RGB; pass BGR to avoid swapping the channels twice.
     predictions = model.predict(
@@ -357,17 +402,30 @@ def prepare(args):
         if i % 25 == 0 or i + 1 == len(frames):
             announce("progress", phase="preprocess", completed=i + 1, total=len(frames),
                      elapsed=round(time.monotonic() - start, 1))
+    # Retain only class channels observed in the top-15 slots of any frame.
+    # This is deliberately done after all frames have been detected.
+    raw = np.asarray(feature_vectors, dtype=np.float32)
+    full_count = len(classes)
+    box_matrix = raw[:, :SLOTS * (full_count + 6)].reshape(-1, SLOTS, full_count + 6)
+    active_ids = np.flatnonzero(np.any(box_matrix[:, :, :full_count] > 0, axis=(0, 1))).tolist()
+    has_road = args.detector == "yolopv2"
+    compact = compact_features(raw, full_count, active_ids, road=has_road)
+    announce("info", message=f"Retained {len(active_ids)} of {full_count} detected classes")
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     metadata = {
-        "schema": SCHEMA, "slots": SLOTS, "classes": classes, "keys": keys,
+        "schema": SCHEMA, "slots": SLOTS, "classes": classes,
+        "active_class_ids": active_ids,
+        "active_classes": [classes[i] for i in active_ids],
+        "road_features": ROAD_FEATURES if has_road else 0,
+        "keys": keys,
         "detector": args.detector, "weights": args.weights,
         "confidence": args.confidence,
-        "feature_count": SLOTS * (len(classes) + 6),
+        "feature_count": compact.shape[1],
         "frames": len(frames), "signature": signature,
     }
     # Write atomically: a cancelled preprocessing pass must not create a valid cache.
     temporary = cache_file.with_suffix(".partial.npz")
-    np.savez_compressed(temporary, x=np.asarray(feature_vectors, dtype=np.float32),
+    np.savez_compressed(temporary, x=compact,
                         y=np.asarray(labels, dtype=np.float32),
                         groups=np.asarray(groups, dtype=str))
     temporary.replace(cache_file)
@@ -505,6 +563,10 @@ def worker(checkpoint, threshold=0.5):
                 frame = np.array(image.convert("RGB"))
             features = predict_features(detector, frame, len(classes),
                                         metadata["confidence"], device)
+            features = compact_features(
+                features, len(classes), metadata["active_class_ids"],
+                road=bool(metadata["road_features"])
+            )
             with torch.no_grad():
                 tensor = torch.from_numpy(features).unsqueeze(0).to(device)
                 states = (torch.sigmoid(model(tensor))[0].cpu().numpy() >= threshold)
