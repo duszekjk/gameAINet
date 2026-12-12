@@ -3,6 +3,7 @@
 import argparse, csv, json, math, random, sys, time, threading, os, uuid, statistics
 from pathlib import Path
 from epochsignal import EpochSignalUploader
+from epochsignal_visuals import comparison as epochsignal_comparison, loss_plot as epochsignal_loss_plot
 from bisect import bisect_right
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
@@ -1312,9 +1313,16 @@ def main():
              train_keyboard_loss=train_result[1],train_mouse_loss=train_result[2],
              end_loss=val_result[3],future_loss=val_result[4],
              train_unweighted_mse=train_result[5],val_unweighted_mse=val_result[5])
+        with metrics_path.open("a",newline="") as f:
+            csv.writer(f).writerow([epoch,train_result[0],*val_result[:5],train_result[5],val_result[5],train_result[1],train_result[2]])
         if monitor is not None:
-            # Preview is the most recent validation prediction, if available.
-            preview_files = sorted(preview_dir.glob(f"epoch_{epoch:04d}_val_*_predicted.png"))
+            # Visualizations are best-effort: a Pillow failure must not stop training.
+            remote_preview = remote_plot = None
+            try:
+                remote_preview = epochsignal_comparison(preview_dir, epoch)
+                remote_plot = epochsignal_loss_plot(metrics_path, preview_dir, epoch)
+            except Exception as exc:
+                emit(kind="info", message=f"EpochSignal visualization failed: {exc}")
             monitor.update(epoch, {
                 "train_loss": train_result[0],
                 "val_loss": val_result[0],
@@ -1326,10 +1334,8 @@ def main():
                 "val_mse": val_result[5],
                 "future_loss": val_result[4],
             }, epoch_seconds=time.perf_counter()-epoch_wall_start,
-                preview=str(preview_files[0]) if preview_files else None,
+                preview=remote_preview, plots=remote_plot,
                 reset=(epoch == 1 and start_epoch == 0))
-        with metrics_path.open("a",newline="") as f:
-            csv.writer(f).writerow([epoch,train_result[0],*val_result[:5],train_result[5],val_result[5],train_result[1],train_result[2]])
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,"pretrained":pretrained,
                     "mouse_mode":mode,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
