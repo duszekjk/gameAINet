@@ -21,7 +21,10 @@ from train import Model
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--checkpoint",required=True)
+    parser.add_argument("--key-threshold",type=float,default=0.7)
     args=parser.parse_args()
+    if not 0 <= args.key_threshold <= 1:
+        parser.error("--key-threshold must be in [0,1]")
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     checkpoint=torch.load(args.checkpoint,map_location="cpu",weights_only=False)
     vocab=checkpoint["vocab"]
@@ -107,15 +110,17 @@ def main():
             elapsed=0.0
             key_predictions=k[0].detach().cpu()
             for row in key_predictions:
-                typ=int(row[:3].argmax().item())
+                scores=(torch.softmax(row[:3],dim=0) if checkpoint.get("loss")=="composite" else torch.sigmoid(row[:3]))
+                typ=int(scores.argmax().item())
                 if typ==0: break
+                if float(scores[typ]) < args.key_threshold: continue
                 identity=int(row[3:3+len(vocab)].argmax().item())
                 code=vocab[identity]
                 if (typ==1 and not code.startswith("k")) or (typ==2 and not code.startswith("b")):
                     continue
                 # Repeated inference replaces the action queue. Execute the first
                 # key transition immediately or it may never reach the game.
-                elapsed = 0.0 if not any(a["kind"] in ("key","button") for a in actions) else elapsed + min(0.2,max(0.0,float(torch.sigmoid(row[3+len(vocab)]).item())*10))
+                elapsed = 0.0
                 actions.append({"kind":"key" if typ==1 else "button",
                                 "code":int(code[1:]),"down":bool(torch.sigmoid(row[4+len(vocab)]).item()>=0.5),
                                 "delay":elapsed})
