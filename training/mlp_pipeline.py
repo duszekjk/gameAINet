@@ -250,6 +250,20 @@ def compact_features(features, full_class_count, active_class_ids, road=False):
     boxes = features[..., :size].reshape(*features.shape[:-1], SLOTS, full_class_count + 6)
     indices = list(active_class_ids)
     reduced = np.concatenate((boxes[..., indices], boxes[..., full_class_count:]), axis=-1)
+    # Unknown classes must not consume live slots or appear as valid unclassified boxes.
+    # Compact known boxes to the front, preserving the original confidence order.
+    known = reduced[..., :len(indices)].sum(axis=-1) > 0
+    reduced = np.where(known[..., None], reduced, 0)
+    if reduced.ndim == 2:
+        ordered = np.zeros_like(reduced)
+        valid = reduced[known]
+        ordered[:len(valid)] = valid
+        reduced = ordered
+    else:
+        for i in np.ndindex(reduced.shape[:-2]):
+            valid = reduced[i][known[i]].copy()
+            reduced[i] = 0
+            reduced[i][:len(valid)] = valid
     result = reduced.reshape(*features.shape[:-1], -1)
     if road:
         result = np.concatenate((result, features[..., size:]), axis=-1)
