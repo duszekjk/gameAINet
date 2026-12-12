@@ -130,13 +130,13 @@ struct PlayView: View {
                 HStack {
                     Text("Keys held")
                     Spacer()
-                    Text(player.activeKeys.isEmpty ? "None" : player.activeKeys.map(keyLabel).joined(separator: ", "))
+                    Text(player.activeKeys.isEmpty ? "None" : player.activeKeys.map { keyLabel($0) + confidenceLabel(player.heldKeyConfidence[$0]) }.joined(separator: ", "))
                         .monospacedDigit()
                 }
                 HStack {
                     Text("Mouse buttons held")
                     Spacer()
-                    Text(player.activeButtons.isEmpty ? "None" : player.activeButtons.map { "Button \($0)" }.joined(separator: ", "))
+                    Text(player.activeButtons.isEmpty ? "None" : player.activeButtons.map { "Button \($0)" + confidenceLabel(player.heldButtonConfidence[$0]) }.joined(separator: ", "))
                 }
                 Text("Newest prediction — scheduled actions").font(.headline)
                 if player.plannedActions.isEmpty {
@@ -264,8 +264,8 @@ struct PlayView: View {
             detail("Cancelled actions", String(player.cancelledActions))
             detail("Duplicate actions", String(player.duplicateActions))
             detail("Last action", player.lastExecuted)
-            detail("Keys held", player.activeKeys.isEmpty ? "None" : player.activeKeys.map(keyLabel).joined(separator: ", "))
-            detail("Mouse buttons", player.activeButtons.isEmpty ? "None" : player.activeButtons.map { "Button \($0)" }.joined(separator: ", "))
+            detail("Keys held", player.activeKeys.isEmpty ? "None" : player.activeKeys.map { keyLabel($0) + confidenceLabel(player.heldKeyConfidence[$0]) }.joined(separator: ", "))
+            detail("Mouse buttons", player.activeButtons.isEmpty ? "None" : player.activeButtons.map { "Button \($0)" + confidenceLabel(player.heldButtonConfidence[$0]) }.joined(separator: ", "))
             detail("Mouse prediction", player.mousePredictionStatus)
             Spacer(minLength: 0)
             Text("Executed mouse movement · normalized dx/dy").font(.caption)
@@ -340,10 +340,15 @@ struct PlayView: View {
         return known[code] ?? "Key \(code)"
     }
 
+    private func confidenceLabel(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return " (confidence unavailable)" }
+        return String(format: " (%.0f%%)", min(1, max(0, value)) * 100)
+    }
+
     private func actionLabel(_ action: PlayAction) -> String {
         switch action.kind {
         case "key":
-            return "\(keyLabel(action.code ?? -1)) \((action.down ?? false) ? "down" : "up")"
+            return "\(keyLabel(action.code ?? -1)) \((action.down ?? false) ? "down" : "up")\(confidenceLabel(action.confidence))"
         case "button":
             return "Mouse button \(action.code ?? -1) \((action.down ?? false) ? "down" : "up")"
         case "move":
