@@ -95,14 +95,19 @@ class EpochSignalUploader:
             self._enqueue("heartbeat/", dict(self.identity))
             self.closed.wait(60)
 
-    def update(self, epoch, metrics, status="running", epoch_seconds=None, preview=None, reset=False):
+    def update(self, epoch, metrics, status="running", epoch_seconds=None, preview=None, plots=None, reset=False):
         data = dict(self.identity, epoch=epoch, metrics=json.dumps(metrics), status=status,
                     target_epochs=self.target_epochs)
         if epoch_seconds is not None:
             data["epoch_seconds"] = epoch_seconds
         if reset:
             data["reset"] = "true"
-        self._enqueue("update/", data, {"preview": preview} if preview else None)
+        images = {}
+        if preview:
+            images["preview"] = preview
+        if plots:
+            images["plots"] = plots
+        self._enqueue("update/", data, images or None)
 
     def close(self):
         self.closed.set()
