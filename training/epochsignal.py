@@ -7,6 +7,7 @@ import queue
 import threading
 import time
 import urllib.request
+import urllib.parse
 import urllib.error
 import uuid
 from pathlib import Path
@@ -16,7 +17,15 @@ LOG = logging.getLogger(__name__)
 
 class EpochSignalUploader:
     def __init__(self, base_url, project, version, token, target_epochs):
-        self.base_url = base_url.rstrip("/") + "/training/api/"
+        parsed = urllib.parse.urlsplit(base_url.rstrip("/"))
+        if parsed.scheme != "https" or not parsed.netloc:
+            raise ValueError("EpochSignal requires an HTTPS URL")
+        safe_path = urllib.parse.quote(urllib.parse.unquote(parsed.path), safe="/%:@")
+        self.base_url = urllib.parse.urlunsplit((parsed.scheme, parsed.netloc.encode("idna").decode("ascii"), safe_path.rstrip("/") + "/training/api/", parsed.query, ""))
+        try:
+            ("Bearer " + token).encode("ascii")
+        except UnicodeEncodeError as exc:
+            raise ValueError("EpochSignal token contains non-ASCII characters; check the upload token") from exc
         self.identity = {"project": project, "version": version}
         self.token = token
         self.target_epochs = target_epochs
