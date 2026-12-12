@@ -487,7 +487,9 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 guard let context else { return Unmanaged.passUnretained(event) }
                 let controller = Unmanaged<PlayController>.fromOpaque(context).takeUnretainedValue()
                 if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
-                    if let tap = controller.takeoverTap { CGEvent.tapEnable(tap: tap, enable: true) }
+                    Task { @MainActor in
+                        if let tap = controller.takeoverTap { CGEvent.tapEnable(tap: tap, enable: true) }
+                    }
                 } else if event.getIntegerValueField(.eventSourceUserData) != InputMonitor.aiEventMarker {
                     let key = event.getIntegerValueField(.keyboardEventKeycode)
                     let isShortcut = type == .keyDown && (key == 111 || key == 122 || key == 10)
@@ -565,7 +567,9 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 frameLog.append(["index": .number(Double(index)), "file": .string("frames/" + filename),
                                  "width": .number(960), "height": .number(540)], at: frame.time)
             }
-            let config = RecorderConfiguration(area: .window)
+            var config = RecorderConfiguration()
+            config.area = .window
+            config.captureGameAudio = false
             let monitor = InputMonitor(log: eventLog, configuration: config,
                                        origin: windowFrame.origin, captureSize: windowFrame.size,
                                        metrics: RecordingMetrics())
