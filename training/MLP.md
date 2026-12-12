@@ -19,7 +19,7 @@ Select a directory containing original Recorder sessions (frames.csv, events.csv
 
 ## Pretrained detectors
 
-- **YOLOPv2** (official TorchScript checkpoint): traffic-object detections plus drivable-area/lane masks. Its dedicated adapter converts connected mask regions to approximate bounding boxes. Experimental on macOS; may fall back to CPU if MPS lacks an operator.
+- **YOLOPv2** (official TorchScript checkpoint): traffic-object detections plus drivable-area/lane masks. Its dedicated adapter samples the drivable road’s left/right edges at five fixed image heights (plus a validity flag per height), while lane-marking regions remain approximate bounding boxes. Experimental on macOS; may fall back to CPU if MPS lacks an operator.
 - **BDD100K YOLO11n/YOLO11s**: pretrained driving-scene object detection (dronefreak models on Hugging Face), including signs/lights.
 - **CARLA YOLO11s driving scene**: pretrained simulated-driving objects (UNIC0RN-Zhu on Hugging Face).
 - **YOLO11n/s, YOLOv8n/s, YOLO26n**: general-purpose COCO object detection.
@@ -29,7 +29,7 @@ No detector is trained or fine-tuned. Downloads occur on first selection and req
 
 ## Input and output contract
 
-A row has **15 slots** with deterministic confidence-first ordering. Every slot contains a one-hot vector of model classes, normalized center_x, center_y, width, height, confidence and a binary **present** flag. Missing slots are zero-filled. Therefore the input dimension is 15 × (class_count + 6), recorded with the detector class vocabulary in metadata; a different YOLO model may change it.
+A row has **15 slots** with deterministic confidence-first ordering. Every slot contains a one-hot vector of **only the classes observed in the preprocessed dataset**, normalized center_x, center_y, width, height, confidence and a binary **present** flag. The class mapping is saved in the checkpoint; unseen classes at playback are ignored. Missing slots are zero-filled. Therefore the input dimension is 15 × (observed_class_count + 6), plus 15 road-shape values for YOLOPv2. Each of five road cross-sections has normalized left and right boundaries and a validity flag. A different detector or dataset may change the observed class count.
 
 The MLP outputs four independent probabilities corresponding to **accelerate, brake, left, right**. Targets are taken from the recorder's held_keys at each screenshot timestamp, not from guessed future events. Default macOS keycodes are 126,125,123,124 (arrow keys); edit the field for WASD or other controls. Simultaneous keys are supported.
 
@@ -51,4 +51,4 @@ The existing windows-labs/education/racing-ai prototype remains on its own branc
 
 ## Limitations
 
-Object detections alone cannot fully describe track geometry. YOLOPv2's connected-component road/lane boxes are an approximation to fit the 15-slot exercise; a later project could provide a separate road-mask feature grid. Box ordering may change between adjacent frames. The MLP currently has no temporal memory or mouse control. An end-to-end test on actual gameplay footage is needed to assess the suitability of all pretrained models.
+Object detections alone cannot fully describe track geometry. YOLOPv2 road boundaries are five coarse horizontal samples; complicated topology or gaps may be lost. Lane-marking regions still use approximate bounding boxes. Box ordering may change between adjacent frames. The MLP currently has no temporal memory or mouse control. An end-to-end test on actual gameplay footage is needed to assess the suitability of all pretrained models.
