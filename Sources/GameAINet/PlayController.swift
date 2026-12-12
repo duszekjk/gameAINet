@@ -362,7 +362,8 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 event.post(tap: .cghidEventTap)
                 executedActions += 1
                 lastExecuted = "Mouse button \(code) \(down ? "down" : "up")"
-                if down { heldButtons.insert(code) } else { heldButtons.remove(code) }
+                if down { heldButtons.insert(code); heldButtonConfidence[code] = action.confidence }
+                else { heldButtons.remove(code); heldButtonConfidence.removeValue(forKey: code) }
                 activeButtons = heldButtons.sorted()
                 history.append(("b\(code)",down,ProcessInfo.processInfo.systemUptime))
             }
@@ -403,6 +404,8 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         heldButtons.removeAll()
         activeKeys = []
         activeButtons = []
+        heldKeyConfidence = [:]
+        heldButtonConfidence = [:]
         history.removeAll()
         mouseHistory.removeAll()
     }
