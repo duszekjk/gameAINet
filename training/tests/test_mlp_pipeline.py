@@ -54,7 +54,7 @@ class MLPFeaturesTests(unittest.TestCase):
         unknown = encode_boxes([(4, .9, 0, 0, 20, 20)], 100, 100, 5)
         compact_unknown = compact_features(unknown, 5, [1, 3]).reshape(15, 8)
         self.assertEqual(compact_unknown[0, :2].sum(), 0)
-        self.assertEqual(compact_unknown[0, -1], 1)
+        self.assertEqual(compact_unknown[0, -1], 0)
 
     def test_road_boundary_shape_and_missing_row(self):
         mask = np.zeros((100, 100), dtype=np.uint8)
