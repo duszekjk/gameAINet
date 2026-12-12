@@ -1,7 +1,7 @@
 """Fast pure-feature tests: no network or YOLO weights needed."""
 import unittest
 import numpy as np
-from training.mlp_pipeline import SLOTS, encode_boxes, parse_keys, COCO_CLASSES
+from training.mlp_pipeline import SLOTS, encode_boxes, parse_keys, COCO_CLASSES, compact_features, road_boundaries, ROAD_FEATURES
 
 
 class MLPFeaturesTests(unittest.TestCase):
@@ -43,6 +43,39 @@ class MLPFeaturesTests(unittest.TestCase):
         self.assertEqual(len(COCO_CLASSES), 80)
         with self.assertRaises(ValueError):
             parse_keys("126,126,123,124")
+
+    def test_pruned_classes_and_unknown_live_classes(self):
+        full = encode_boxes([(1, .9, 0, 0, 20, 20),
+                             (3, .8, 30, 30, 60, 60)], 100, 100, 5)
+        reduced = compact_features(full, 5, [1, 3])
+        self.assertEqual(reduced.size, 15 * (2 + 6))
+        self.assertEqual(reduced.reshape(15, 8)[0, 0], 1)
+        self.assertEqual(reduced.reshape(15, 8)[1, 1], 1)
+        unknown = encode_boxes([(4, .9, 0, 0, 20, 20)], 100, 100, 5)
+        compact_unknown = compact_features(unknown, 5, [1, 3]).reshape(15, 8)
+        self.assertEqual(compact_unknown[0, :2].sum(), 0)
+        self.assertEqual(compact_unknown[0, -1], 1)
+
+    def test_road_boundary_shape_and_missing_row(self):
+        mask = np.zeros((100, 100), dtype=np.uint8)
+        for y in range(100):
+            half_width = 5 + y // 5
+            mask[y, 50-half_width:50+half_width] = 1
+        result = road_boundaries(mask).reshape(5, 3)
+        self.assertEqual(result.size, ROAD_FEATURES)
+        self.assertTrue(np.all(result[:, 2] == 1))
+        self.assertGreater(result[0, 1] - result[0, 0],
+                           result[-1, 1] - result[-1, 0])
+        mask[89:92] = 0
+        self.assertEqual(road_boundaries(mask).reshape(5, 3)[0, 2], 0)
+
+    def test_compaction_preserves_road_features(self):
+        raw = np.concatenate((encode_boxes([], 100, 100, 5),
+                              np.arange(ROAD_FEATURES, dtype=np.float32)))
+        compact = compact_features(raw, 5, [], road=True)
+        self.assertEqual(compact.size, 15 * 6 + ROAD_FEATURES)
+        np.testing.assert_array_equal(compact[-ROAD_FEATURES:],
+                                      np.arange(ROAD_FEATURES))
 
 
 if __name__ == "__main__":
