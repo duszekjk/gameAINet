@@ -676,8 +676,19 @@ def main():
         for video_path in video_files:
             output_dir=dataset_path/(video_path.stem+"_video")
             import_video(video_path,output_dir,args.video_fps,reference_aspect)
-    roots=[x for x in Path(args.dataset).iterdir() if x.is_dir() and (x/"frames.csv").exists()] if Path(args.dataset).is_dir() else []
-    if (Path(args.dataset)/"frames.csv").exists(): roots=[Path(args.dataset)]
+    validation_dirs = [dataset_path / name for name in ("val", "validation") if (dataset_path / name).is_dir()]
+    explicit_validation = bool(validation_dirs)
+    if explicit_validation:
+        roots = sorted(p.parent for p in dataset_path.rglob("frames.csv"))
+        validation_roots = {p.parent.resolve() for d in validation_dirs for p in d.rglob("frames.csv")}
+        if not validation_roots:
+            raise ValueError("val/ or validation/ exists but contains no sessions")
+        if not any(root.resolve() not in validation_roots for root in roots):
+            raise ValueError("No training sessions outside validation directory")
+    else:
+        roots = [x for x in dataset_path.iterdir() if x.is_dir() and (x/"frames.csv").exists()] if dataset_path.is_dir() else []
+        if (dataset_path/"frames.csv").exists(): roots=[dataset_path]
+        validation_roots = set()
     sessions=[(r,read_csv(r/"events.csv") if (r/"events.csv").exists() else [],read_csv(r/"frames.csv")) for r in roots]
     if not sessions: raise ValueError("No sessions with frames.csv found")
     out=Path(args.output); out.mkdir(parents=True,exist_ok=True)
@@ -708,6 +719,8 @@ def main():
         manifest=json.loads(manifest_path.read_text())
         if manifest.get("version")!=1:
             raise ValueError("Unsupported validation split manifest version")
+        if manifest.get("split_mode", "chronological") != ("explicit" if explicit_validation else "chronological"):
+            raise ValueError("Validation mode changed; use a new training output directory.")
         original=manifest["sessions"]
     else:
         original={}
@@ -720,7 +733,24 @@ def main():
             continue
         root=ds.items[group[0]][0]
         identity=str(root.resolve())
-        if args.resume and identity not in original and manifest_path.exists():
+        if explicit_validation:
+            is_validation = root.resolve() in validation_roots
+            if identity in original:
+                saved = original[identity]
+                if (len(group) != saved["frames"] or
+                    ds.items[group[0]][2]["file"] != saved["first_frame"] or
+                    ds.items[group[-1]][2]["file"] != saved["last_frame"] or
+                    saved.get("validation", False) != is_validation):
+                    raise ValueError(f"Original recording changed: {identity}")
+            else:
+                manifest_sessions[identity] = {
+                    "frames": len(group), "training_frames": 0 if is_validation else len(group),
+                    "validation": is_validation,
+                    "first_frame": ds.items[group[0]][2]["file"],
+                    "last_frame": ds.items[group[-1]][2]["file"]}
+                if args.resume: added_sessions += 1
+            train_indices, val_indices = ([], group) if is_validation else (group, [])
+        elif args.resume and identity not in original and manifest_path.exists():
             train_indices,val_indices=group,[]
             added_sessions+=1
         else:
@@ -739,6 +769,8 @@ def main():
         partitions.append((train_indices,val_indices))
         partition_controlled.append(ds.has_controls[group[0]])
     if not partitions: raise ValueError("Need at least 5 usable frames per session")
+    if explicit_validation and (not any(train for train,_ in partitions) or not any(val for _,val in partitions)):
+        raise ValueError("Explicit validation needs usable sessions in both training and validation folders")
     if args.resume and manifest_path.exists():
         missing=set(original)-{str(ds.items[g[0]][0].resolve()) for g in ds.session_ranges if g}
         if missing: raise ValueError(f"Original recordings missing: {sorted(missing)}")
@@ -854,7 +886,7 @@ def main():
                         pass
         emit(kind="info",message=f"Resuming after epoch {start_epoch}; training {args.epochs} additional epochs")
     if not manifest_path.exists() or not args.resume:
-        manifest_path.write_text(json.dumps({"version":1,"sessions":manifest_sessions},indent=2))
+        manifest_path.write_text(json.dumps({"version":1,"split_mode":"explicit" if explicit_validation else "chronological","sessions":manifest_sessions},indent=2))
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
         "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","state_clip":args.state_clip,"future_frames":args.future_frames,
