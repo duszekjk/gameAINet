@@ -572,6 +572,8 @@ struct TrainingView: View {
                         }
                     }
                 }
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                .chartYAxis { AxisMarks(values: .automatic(desiredCount: 8)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
             } else {
                 Text("Available after epoch 1").foregroundStyle(.secondary)
             }
