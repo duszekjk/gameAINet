@@ -39,7 +39,6 @@ struct PlayView: View {
                 catch { hotkeyError = "F12: " + error.localizedDescription }
             }
         }
-        .onChange(of: player.humanTakeover) { _ in }
         .onChange(of: player.selectedTargetID) { id in
             guard !player.running, !id.isEmpty,
                   let target = player.targets.first(where: { $0.id == id }) else { return }
@@ -198,7 +197,7 @@ struct PlayView: View {
                         .fontWeight(.semibold)
                     Spacer()
                 }
-                Text("F1 starts AI control. F12 stops it and releases held keys/buttons without closing the game.")
+                Text("F1 starts or resumes AI control. Physical keyboard or mouse input starts a correction recording; F12 stops.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }
@@ -212,10 +211,16 @@ struct PlayView: View {
             let compact = area.size.height < 600
             VStack(spacing: compact ? 6 : 12) {
                 HStack {
-                    Label("AI playing", systemImage: "gamecontroller.fill").font(.title2.bold())
+                    Label(player.humanTakeover ? "Human correction recording" : "AI playing",
+                          systemImage: player.humanTakeover ? "record.circle" : "gamecontroller.fill")
+                        .font(.title2.bold())
                     Text(player.status).lineLimit(1).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Stop AI · F12") { Task { await player.stop() } }
+                    if player.humanTakeover {
+                        Button("Resume AI · F1") { player.resumeAfterTakeover() }
+                            .buttonStyle(.borderedProminent)
+                    }
+                    Button("Stop · F12") { Task { await player.stop() } }
                         .buttonStyle(.borderedProminent).tint(.red)
                 }
                 HStack(spacing: 8) {
