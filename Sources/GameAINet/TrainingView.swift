@@ -202,6 +202,7 @@ struct TrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Picker("Loss function", selection: $trainer.lossMode) {
                         Text("Frequency-weighted MSE (one-hot)").tag("mse")
+                        Text("Frequency-weighted MAE (one-hot)").tag("mae")
                         Text("Composite (CE / BCE / Huber)").tag("composite")
                     }
                     Picker("Keyboard loss multiplier", selection: $trainer.actionLossScale) {
