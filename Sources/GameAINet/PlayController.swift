@@ -80,6 +80,10 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private var history: [(code: String, down: Bool, time: TimeInterval)] = []
     private var mouseHistory: [(dx: Double, dy: Double, time: TimeInterval)] = []
     private var frameURL: URL?
+    // Real captured JPEG frames retained for correction-session pre-roll, not neural features.
+    private var visualPreRoll: [(time: TimeInterval, jpeg: Data)] = []
+    private let visualPreRollSeconds: TimeInterval = 180
+    private let visualPreRollMaximumFrames = 900
     private var windowID: CGWindowID = 0
     private var gamePID: pid_t = 0
     private var startedAt: TimeInterval = 0
@@ -156,6 +160,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             recoveryActions = 0
             stuckStatus = "Waiting for predictions"
             capturedFrames = 0
+            visualPreRoll.removeAll()
             executedActions = 0
             suppressedActions = 0
             cancelledActions = 0
@@ -221,6 +226,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         process = nil
         if let frameURL { try? FileManager.default.removeItem(at: frameURL) }
         frameURL = nil
+        // Preserve the last captured context until the next play session starts.
         status = "Stopped. All AI-held inputs released."
     }
 
@@ -249,6 +255,11 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                   let data = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.75]) else {
                 waitingForPrediction = false; return
             }
+            visualPreRoll.append((time: now, jpeg: data))
+            visualPreRoll.removeAll { now - $0.time > visualPreRollSeconds }
+            if visualPreRoll.count > visualPreRollMaximumFrames {
+                visualPreRoll.removeFirst(visualPreRoll.count - visualPreRollMaximumFrames)
+            }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("gameainet-play-\(UUID().uuidString).jpg")
             try data.write(to: url)
             if let previous = frameURL { try? FileManager.default.removeItem(at: previous) }
@@ -270,6 +281,18 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             waitingForPrediction = false
             status = "Capture/inference error: \(error.localizedDescription)"
         }
+    }
+
+    /// Export the captured context before takeover. Times are monotonic system uptime.
+    func exportVisualPreRoll(to directory: URL) throws -> [(time: TimeInterval, file: String)] {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var result: [(time: TimeInterval, file: String)] = []
+        for (index, frame) in visualPreRoll.enumerated() {
+            let filename = String(format: "%06d.jpg", index)
+            try frame.jpeg.write(to: directory.appendingPathComponent(filename))
+            result.append((time: frame.time, file: filename))
+        }
+        return result
     }
 
     private func consume(_ data: Data, token: Int) {
