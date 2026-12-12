@@ -99,6 +99,13 @@ struct TrainingView: View {
                     SecureField("Upload token", text: $trainer.epochSignalToken)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { _ = trainer.saveEpochSignalToken() }
+                    Button("Test EpochSignal connection") {
+                        let slug = projects.project(id: selectedProjectID).map { Self.epochSignalSlug($0.name) } ?? trainer.epochSignalProject
+                        Task { await trainer.testEpochSignalConnection(project: slug) }
+                    }
+                    .disabled(trainer.epochSignalURL.isEmpty || trainer.epochSignalToken.isEmpty)
+                    Text(trainer.epochSignalConnectionStatus)
+                        .font(.caption).foregroundStyle(.secondary)
                     Text("The token is stored in macOS Keychain and passed only to the training process. Uploads are asynchronous and optional.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
