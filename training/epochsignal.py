@@ -7,6 +7,7 @@ import queue
 import threading
 import time
 import urllib.request
+import urllib.error
 import uuid
 from pathlib import Path
 
@@ -47,6 +48,8 @@ class EpochSignalUploader:
             method="POST")
         with urllib.request.urlopen(request, timeout=10) as response:
             response.read()
+        if endpoint == "update/":
+            print(json.dumps({"kind": "info", "message": "EpochSignal: epoch update delivered successfully"}), flush=True)
 
     def _worker(self):
         while True:
@@ -56,7 +59,11 @@ class EpochSignalUploader:
                     return
                 self._post(*item)
             except Exception as exc:
-                LOG.warning("EpochSignal upload failed (training continues): %s", exc)
+                detail = str(exc)
+                if isinstance(exc, urllib.error.HTTPError):
+                    detail = f"HTTP {exc.code}: " + exc.read(512).decode("utf-8", errors="replace")
+                LOG.warning("EpochSignal upload failed (training continues): %s", detail)
+                print(json.dumps({"kind": "info", "message": "EpochSignal upload failed (" + item[0] + "): " + detail}), flush=True)
             finally:
                 self.pending.task_done()
 
