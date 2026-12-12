@@ -193,9 +193,13 @@ final class TrainingController: ObservableObject {
     private var settingsSubscriptions = Set<AnyCancellable>()
 
     func testEpochSignalConnection(project: String) async {
-        let version = epochSignalVersion.isEmpty ? "connection-test" : epochSignalVersion
+        let folder = URL(fileURLWithPath: output).lastPathComponent
+        let rawVersion = epochSignalVersion.isEmpty ? folder : epochSignalVersion
+        let version = rawVersion.folding(options: .diacriticInsensitive, locale: Locale(identifier: "en_US_POSIX"))
+            .lowercased().replacingOccurrences(of: "[^a-z0-9_-]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
         let normalizedProject = project.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !normalizedProject.isEmpty, !epochSignalToken.isEmpty else {
+        guard !normalizedProject.isEmpty, !version.isEmpty, !epochSignalToken.isEmpty else {
             epochSignalConnectionStatus = "Missing project or upload token"
             return
         }
