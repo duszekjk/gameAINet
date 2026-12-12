@@ -540,6 +540,31 @@ def mse_loss(k,m,batch,vocab_size,frame_weights=None,action_loss_scale=1.0,mouse
     end_loss=(((torch.sigmoid(m[:,:,3])-mmask).square().mean(dim=1))*weights).mean()
     return action_loss_scale*keyboard_loss+mouse_loss_scale*mouse_loss+end_loss,(action_loss_scale*keyboard_loss).detach(),(mouse_loss_scale*mouse_loss).detach(),end_loss.detach()
 
+def mae_loss(k,m,batch,vocab_size,frame_weights=None,action_loss_scale=1.0,mouse_loss_scale=None):
+    if mouse_loss_scale is None: mouse_loss_scale=action_loss_scale
+    """Frequency-weighted masked one-hot mean absolute error."""
+    *_,kt,kid,kup,kd,kmask,mt,mmask=batch
+    weights = (torch.ones(k.size(0),device=k.device,dtype=k.dtype)
+               if frame_weights is None else frame_weights.to(device=k.device,dtype=k.dtype))
+    weights = weights / weights.mean().clamp(min=1e-6)
+    w = weights[:,None]
+    type_target=nn.functional.one_hot(kt,3).to(k.dtype)
+    identity_target=nn.functional.one_hot(kid,vocab_size).to(k.dtype)
+    type_loss=(((k[:,:,:3].sigmoid()-type_target).abs().mean(dim=(1,2)))*weights).mean()
+    key_mask=kmask*w
+    denom=key_mask.sum().clamp(min=1)
+    identity_loss=((k[:,:,3:3+vocab_size].sigmoid()-identity_target).abs().mean(-1)*key_mask).sum()/denom
+    down_loss=((k[:,:,4+vocab_size].sigmoid()-kup).abs()*key_mask).sum()/denom
+    delay_loss=((torch.sigmoid(k[:,:,3+vocab_size])-kd/10).abs()*key_mask).sum()/denom
+    keyboard_loss=type_loss+identity_loss+down_loss+delay_loss
+    mouse_mask=mmask*w
+    mdenom=mouse_mask.sum().clamp(min=1)
+    mouse_delay=((torch.sigmoid(m[:,:,0])-mt[:,:,0]/10).abs()*mouse_mask).sum()/mdenom
+    mouse_delta=((torch.tanh(m[:,:,1:3])-mt[:,:,1:3].clamp(-1,1)).abs().mean(-1)*mouse_mask).sum()/mdenom
+    mouse_loss=mouse_delay+mouse_delta
+    end_loss=(((torch.sigmoid(m[:,:,3])-mmask).abs().mean(dim=1))*weights).mean()
+    return action_loss_scale*keyboard_loss+mouse_loss_scale*mouse_loss+end_loss,(action_loss_scale*keyboard_loss).detach(),(mouse_loss_scale*mouse_loss).detach(),end_loss.detach()
+
 def emit(**values):
     print(json.dumps(values,allow_nan=False),flush=True)
 
@@ -564,7 +589,7 @@ def main():
     p.add_argument("--backbone",choices=["mobilenet","mobilenet_large","resnet18","resnet34","resnet50","resnet101","efficientnet","efficientnet_b2","efficientnet_b3","efficientnet_b4"],default="mobilenet")
     p.add_argument("--pretrained",action="store_true",help="Initialize image encoder with TorchVision ImageNet weights (downloads on first use)")
     p.add_argument("--mouse",choices=["auto","cursor","raw"],default="auto")
-    p.add_argument("--loss",choices=["mse","composite"],default="mse")
+    p.add_argument("--loss",choices=["mse","mae","composite"],default="mse")
     p.add_argument("--action-loss-scale",type=float,default=100.0,help="Keyboard loss multiplier (default 100)")
     p.add_argument("--mouse-loss-scale",type=float,default=500.0,help="Mouse loss multiplier (default 500)")
     p.add_argument("--state-clip",type=float,default=1.0)
@@ -1053,9 +1078,9 @@ def main():
                             controlled_indices=[j for j,(_,index) in enumerate(usable) if ds.has_controls[index]]
                             if controlled_indices:
                                 controlled_batch=[part[controlled_indices] for part in batch[:15]]
-                                if args.loss=="mse":
+                                if args.loss in ("mse","mae"):
                                     importance=torch.tensor([frame_weights.get(usable[j][1],1.0) if training else 1.0 for j in controlled_indices],device=device)
-                                    loss,kl,ml,el=mse_loss(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),importance,action_loss_scale=args.action_loss_scale,mouse_loss_scale=args.mouse_loss_scale)
+                                    loss,kl,ml,el=(mae_loss if args.loss=="mae" else mse_loss)(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),importance,action_loss_scale=args.action_loss_scale,mouse_loss_scale=args.mouse_loss_scale)
                                 else:
                                     loss,kl,ml,el=loss_fn(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),action_loss_scale=args.action_loss_scale,mouse_loss_scale=args.mouse_loss_scale)
                             else:
@@ -1070,7 +1095,7 @@ def main():
                                 valid=[j for j,t in enumerate(targets) if t is not None]
                                 if valid:
                                     expected=torch.stack([targets[j] for j in valid]).to(device)
-                                    future_loss=nn.functional.mse_loss(future_preds[valid],expected)
+                                    future_loss=(nn.functional.l1_loss if args.loss=="mae" else nn.functional.mse_loss)(future_preds[valid],expected)
                                     loss=loss+future_loss
                         if profiling:
                             synchronize()
