@@ -1209,7 +1209,11 @@ def main():
             emit(kind="info",message="EpochSignal disabled: set EPOCHSIGNAL_TOKEN in the training environment")
         else:
             import re
-            version = args.epochsignal_version or out.name
+            import unicodedata
+            def safe_slug(value):
+                ascii_name = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii").lower()
+                return re.sub(r"^-+|-+$", "", re.sub(r"[^a-z0-9]+", "-", ascii_name))
+            version = args.epochsignal_version or safe_slug(out.name) or "training"
             project = args.epochsignal_project
             if not all(re.fullmatch(r"[a-zA-Z0-9_-]+", value) for value in (project, version)):
                 emit(kind="info",message="EpochSignal disabled: project/version must be URL-safe slugs")
