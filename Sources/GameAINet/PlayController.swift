@@ -33,6 +33,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var targets: [CaptureTarget] = []
     @Published var selectedTargetID = ""
     @Published var checkpoint = ""
+    @Published var keyConfidenceThreshold = UserDefaults.standard.object(forKey: "GameAINet.play.keyConfidenceThreshold") as? Double ?? 0.7
     @Published var python = ".venv/bin/python"
     @Published var status = "Select a game window and a trained checkpoint."
     @Published var running = false
@@ -125,7 +126,8 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let worker = Process()
             worker.executableURL = executable.path.hasPrefix("/") ? executable :
                 URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(python)
-            worker.arguments = ["training/play.py", "--checkpoint", checkpoint]
+            worker.arguments = ["training/play.py", "--checkpoint", checkpoint, "--key-threshold", String(keyConfidenceThreshold)]
+            UserDefaults.standard.set(keyConfidenceThreshold, forKey: "GameAINet.play.keyConfidenceThreshold")
             worker.currentDirectoryURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             let toWorker = Pipe(), fromWorker = Pipe()
             worker.standardInput = toWorker
