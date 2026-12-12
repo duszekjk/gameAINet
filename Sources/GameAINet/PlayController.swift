@@ -6,6 +6,7 @@ import ScreenCaptureKit
 
 struct PlayAction: Decodable {
     let kind: String
+    let confidence: Double?
     let code: Int?
     let down: Bool?
     let delay: Double
@@ -45,7 +46,9 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var duplicateActions = 0
     @Published var plannedActions: [PlayAction] = []
     @Published var activeKeys: [Int] = []
+    @Published var heldKeyConfidence: [Int: Double] = [:]
     @Published var activeButtons: [Int] = []
+    @Published var heldButtonConfidence: [Int: Double] = [:]
     @Published var mouseSamples: [PlayMouseSample] = []
     @Published var mousePredictionStatus = "No mouse prediction yet"
     @Published var inferenceState = "Idle"
@@ -344,7 +347,8 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 event.post(tap: .cghidEventTap)
                 executedActions += 1
                 lastExecuted = "Key \(code) \(down ? "down" : "up")"
-                if down { heldKeys.insert(code) } else { heldKeys.remove(code) }
+                if down { heldKeys.insert(code); heldKeyConfidence[code] = action.confidence }
+                else { heldKeys.remove(code); heldKeyConfidence.removeValue(forKey: code) }
                 activeKeys = heldKeys.sorted()
                 history.append(("k\(code)",down,ProcessInfo.processInfo.systemUptime))
             }
