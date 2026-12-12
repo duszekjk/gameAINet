@@ -277,7 +277,16 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                   let data = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.75]) else {
                 waitingForPrediction = false; return
             }
-            visualPreRoll.append((time: now, jpeg: data))
+            let preRollImage = NSBitmapImageRep(data: data)
+            if let source = preRollImage?.cgImage,
+               let contextImage = imageContext.createCGImage(
+                   CIImage(cgImage: source).transformed(by: CGAffineTransform(
+                       scaleX: 960.0 / CGFloat(source.width), y: 540.0 / CGFloat(source.height))),
+                   from: CGRect(x: 0, y: 0, width: 960, height: 540)),
+               let resized = NSBitmapImageRep(cgImage: contextImage).representation(using: .jpeg,
+                   properties: [.compressionFactor: 0.75]) {
+                visualPreRoll.append((time: now, jpeg: resized))
+            }
             visualPreRoll.removeAll { now - $0.time > visualPreRollSeconds }
             if visualPreRoll.count > visualPreRollMaximumFrames {
                 visualPreRoll.removeFirst(visualPreRoll.count - visualPreRollMaximumFrames)
@@ -585,7 +594,8 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         correctionLastFrame = now
         let image = CIImage(cvPixelBuffer: buffer)
         let size = CGSize(width: 960, height: 540)
-        let scaled = image.transformed(by: CGAffineTransform(scaleX: size.width / image.extent.width,
+        let scaled = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+            .transformed(by: CGAffineTransform(scaleX: size.width / image.extent.width,
                                                               y: size.height / image.extent.height))
         let filename = String(format: "%06d.jpg", correctionIndex)
         let url = directory.appendingPathComponent(filename)
