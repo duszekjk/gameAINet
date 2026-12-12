@@ -120,6 +120,7 @@ final class TrainingController: ObservableObject {
     @Published var epochSignalURL = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalURL") ?? "https://duszekjk.com"
     @Published var epochSignalProject = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalProject") ?? "gameainet"
     @Published var epochSignalVersion = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalVersion") ?? ""
+    @Published var epochSignalConnectionStatus = "Not tested"
     @Published var usePretrainedWeights = UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true
     @Published var stateClip = UserDefaults.standard.object(forKey: "GameAINet.training.stateClip") as? Double ?? 1.0
     @Published var predictFutureFrames = UserDefaults.standard.bool(forKey: "GameAINet.training.predictFutureFrames")
@@ -190,6 +191,41 @@ final class TrainingController: ObservableObject {
     private var pipe: Pipe?
     private var pending = Data()
     private var settingsSubscriptions = Set<AnyCancellable>()
+
+    func testEpochSignalConnection(project: String) async {
+        let version = epochSignalVersion.isEmpty ? "connection-test" : epochSignalVersion
+        let normalizedProject = project.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedProject.isEmpty, !epochSignalToken.isEmpty else {
+            epochSignalConnectionStatus = "Missing project or upload token"
+            return
+        }
+        guard let url = URL(string: epochSignalURL.trimmingCharacters(in: .whitespacesAndNewlines) + "/training/api/heartbeat/"),
+              url.scheme == "https" else {
+            epochSignalConnectionStatus = "Invalid HTTPS server URL"
+            return
+        }
+        epochSignalConnectionStatus = "Testing connection…"
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        request.timeoutInterval = 15
+        request.setValue("Bearer " + epochSignalToken, forHTTPHeaderField: "Authorization")
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        let fields = ["project": normalizedProject, "version": version]
+        request.httpBody = fields.map { key, value in
+            let escaped = value.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
+            return key + "=" + escaped
+        }.joined(separator: "&").data(using: .utf8)
+        do {
+            let (data, response) = try await URLSession.shared.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+            let body = String(decoding: data.prefix(400), as: UTF8.self)
+            epochSignalConnectionStatus = status == 200
+                ? "Connected: heartbeat accepted for " + normalizedProject + "/" + version
+                : "HTTP " + String(status) + ": " + body
+        } catch {
+            epochSignalConnectionStatus = "Connection failed: " + error.localizedDescription
+        }
+    }
 
     init() {
         let values: [(String, AnyPublisher<Any, Never>)] = [
