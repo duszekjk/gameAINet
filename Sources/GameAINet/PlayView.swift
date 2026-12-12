@@ -23,7 +23,10 @@ struct PlayView: View {
             Task { await refreshProjectWindow() }
             if startHotkey == nil {
                 let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F1), modifiers: 0, identifier: 3) {
-                    Task { @MainActor in await startControl() }
+                    Task { @MainActor in
+                        if player.humanTakeover { player.resumeAfterTakeover() }
+                        else { await startControl() }
+                    }
                 }
                 do { try shortcut.start(); startHotkey = shortcut }
                 catch { hotkeyError = "F1: " + error.localizedDescription }
@@ -36,6 +39,7 @@ struct PlayView: View {
                 catch { hotkeyError = "F12: " + error.localizedDescription }
             }
         }
+        .onChange(of: player.humanTakeover) { _ in }
         .onChange(of: player.selectedTargetID) { id in
             guard !player.running, !id.isEmpty,
                   let target = player.targets.first(where: { $0.id == id }) else { return }
@@ -314,7 +318,9 @@ struct PlayView: View {
     }
 
     private func startControl() async {
+        if player.humanTakeover { player.resumeAfterTakeover(); return }
         guard !player.running else { return }
+        player.correctionDestination = projects.project(id: projectID).map { URL(fileURLWithPath: $0.destinationPath) }
         player.python = trainer.python
         if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
         if player.selectedTargetID.isEmpty { await refreshProjectWindow() }
