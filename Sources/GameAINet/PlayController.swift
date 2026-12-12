@@ -426,7 +426,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 lastRecoveryTime = now
                 let direction = Bool.random() ? 1.0 : -1.0
                 let horizontal = Bool.random()
-                let action = PlayAction(kind: "move", code: nil, down: nil, delay: 0,
+                let action = PlayAction(kind: "move", confidence: nil, code: nil, down: nil, delay: 0,
                     dx: horizontal ? direction * 0.003 : 0,
                     dy: horizontal ? 0 : direction * 0.003)
                 execute(action)
