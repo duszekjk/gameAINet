@@ -127,6 +127,7 @@ class TrainingApp(tk.Tk):
         self.status = tk.StringVar(value="Ready")
         ttk.Label(toolbar, textvariable=self.status).pack(side="left", padx=16)
         notebook = ttk.Notebook(self)
+        self.notebook = notebook
         notebook.pack(fill="both", expand=True)
         options = ttk.Frame(notebook)
         notebook.add(options, text="Configuration")

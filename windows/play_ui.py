@@ -218,7 +218,8 @@ class PlayEngine:
             height = max(1, rect[3]-rect[1])
             point = wt.POINT()
             user32.GetCursorPos(ctypes.byref(point))
-            self.suppress_mouse_until = now + 0.15\n            self.injected_until = now + 0.15
+            self.suppress_mouse_until = now + 0.15
+            self.injected_until = now + 0.15
             user32.SetCursorPos(point.x + round(dx*width), point.y + round(dy*height))
             self.mouse_history.append((dx, dy, now))
 
