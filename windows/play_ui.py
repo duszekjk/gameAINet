@@ -242,6 +242,7 @@ class PlayEngine:
             user32.SetCursorPos(point.x + round(dx*width), point.y + round(dy*height))
             self.mouse_history.append((dx, dy, now))
             self.actions_applied += 1
+            self._emit(mouse_delta=(dx, dy))
             return True
 
     def _start_correction(self):
@@ -380,7 +381,9 @@ class PlayEngine:
                     count += 1
                     actions = result.get("actions", [])
                     keys = [a for a in actions if a.get("kind") in ("key", "button")]
-                    self._emit(predictions=count, predicted_actions=len(actions), predicted_keys=len(keys),
+                    self._emit(predictions=count, captured_frames=self.captured_frames,
+                               held_keys=sorted(self.keys), held_buttons=sorted(self.buttons),
+                               planned_actions=actions[:12], predicted_actions=len(actions), predicted_keys=len(keys),
                                applied_actions=self.actions_applied,
                                status="AI inference active; actions may be empty or filtered by confidence.")
                     for action in sorted(result.get("actions",[]),key=lambda a:a.get("delay",0)):
@@ -440,6 +443,9 @@ class PlayApp(ttk.Frame):
         self.stage = tk.StringVar(value="Idle")
         self.action_stats = tk.StringVar(value="Predicted actions: 0 | keys: 0 | applied: 0")
         self.last_action = tk.StringVar(value="Last applied action: none")
+        self.held_keys = tk.StringVar(value="Keys held: none")
+        self.held_buttons = tk.StringVar(value="Mouse buttons: none")
+        self.mouse_samples = deque(maxlen=80)
         self.hotkeys_down = set()
         self.hotkey_listener = keyboard.Listener(on_press=self._hotkey_press, on_release=self._hotkey_release)
         self.hotkey_listener.start()
@@ -470,6 +476,14 @@ class PlayApp(ttk.Frame):
         ttk.Label(self, textvariable=self.stage).pack(anchor="w")
         ttk.Label(self, textvariable=self.action_stats).pack(anchor="w")
         ttk.Label(self, textvariable=self.last_action).pack(anchor="w")
+        ttk.Label(self, textvariable=self.held_keys).pack(anchor="w")
+        ttk.Label(self, textvariable=self.held_buttons).pack(anchor="w")
+        ttk.Label(self, text="Scheduled actions").pack(anchor="w", pady=(8, 0))
+        self.scheduled = tk.Listbox(self, height=6)
+        self.scheduled.pack(fill="x")
+        ttk.Label(self, text="Executed mouse movement — normalized dx / dy").pack(anchor="w", pady=(8, 0))
+        self.mouse_chart = tk.Canvas(self, height=115, background="white")
+        self.mouse_chart.pack(fill="x")
         line = ttk.Frame(self)
         line.pack(fill="x", pady=12)
         ttk.Button(line, text="Start Play (F9)", command=self.start).pack(side="left", padx=4)
@@ -478,6 +492,24 @@ class PlayApp(ttk.Frame):
                   "Stop always releases AI-held inputs. Emergency stop: F12.", wraplength=700).pack(anchor="w")
         self.refresh()
         self._suggest_checkpoint()
+
+    def _draw_mouse(self):
+        canvas = self.mouse_chart
+        canvas.delete("all")
+        width = max(canvas.winfo_width(), 320)
+        mid = 57
+        canvas.create_line(0, mid, width, mid, fill="#aaaaaa")
+        if not self.mouse_samples:
+            canvas.create_text(width // 2, mid - 15, text="No mouse movement sent yet", fill="#777777")
+            return
+        for index, field, color in ((0, 0, "#1675b9"), (1, 1, "#d46a25")):
+            points = []
+            for i, sample in enumerate(self.mouse_samples):
+                points.extend((i * (width - 1) / max(1, len(self.mouse_samples) - 1), mid - sample[field] * 50))
+            if len(points) >= 4:
+                canvas.create_line(*points, fill=color, width=2)
+        canvas.create_text(35, 10, text="dx", fill="#1675b9")
+        canvas.create_text(75, 10, text="dy", fill="#d46a25")
 
     def _hotkey_press(self, key):
         if key not in (keyboard.Key.f9, keyboard.Key.f12) or key in self.hotkeys_down:
@@ -556,6 +588,16 @@ class PlayApp(ttk.Frame):
                                           " | applied: " + str(event["applied_actions"]))
                 if "last_action" in event:
                     self.last_action.set("Last applied action: " + event["last_action"])
+                if "held_keys" in event:
+                    self.held_keys.set("Keys held: " + (", ".join(map(str, event["held_keys"])) or "none"))
+                    self.held_buttons.set("Mouse buttons: " + (", ".join(map(str, event["held_buttons"])) or "none"))
+                if "planned_actions" in event:
+                    self.scheduled.delete(0, "end")
+                    for action in event["planned_actions"]:
+                        self.scheduled.insert("end", "{}  {}".format(action.get("kind"), action))
+                if "mouse_delta" in event:
+                    self.mouse_samples.append(event["mouse_delta"])
+                    self._draw_mouse()
                 if "error" in event:
                     self.status.set(event["error"])
         except queue.Empty:
