@@ -236,7 +236,7 @@ struct TrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Stepper(trainer.resumeTraining ? "Additional epochs: \(trainer.epochs)" : "Epochs: \(trainer.epochs)", value: $trainer.epochs, in: 1...1000)
                     Picker("Batch size", selection: $trainer.batchSize) {
-                        ForEach([1,2,4,8,16,32], id: \.self) { Text(String($0)).tag($0) }
+                        ForEach([1,2,4,8,16,32,64,128], id: \.self) { Text(String($0)).tag($0) }
                     }
                     Stepper("Video-only streams per batch: \(trainer.videoStreams)", value: $trainer.videoStreams, in: 0...max(0, trainer.batchSize - 1))
                     Text("Remaining streams prioritize sessions with recorded controls. Video-only sessions require future-frame prediction enabled.")
