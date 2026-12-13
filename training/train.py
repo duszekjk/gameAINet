@@ -895,7 +895,15 @@ def main():
     if not args.future_frames:
         model.future_head.requires_grad_(False)
         model.future_refine.requires_grad_(False)
-    optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr)
+    # Fused AdamW is faster on tested PyTorch 2.8/MPS; preserve compatibility elsewhere.
+    optimizer_variant="fused"
+    try:
+        optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr,fused=True)
+    except (TypeError,RuntimeError,ValueError,NotImplementedError) as exc:
+        optimizer_variant="default"
+        emit(kind="info",message=f"Fused AdamW unavailable ({exc}); using default AdamW")
+        optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr)
+    emit(kind="info",message=f"AdamW implementation: {optimizer_variant}; torch={torch.__version__}; device={device}")
     start_epoch=0
     best=float("inf")
     if args.resume:
@@ -910,6 +918,7 @@ def main():
             raise ValueError("Cannot resume: checkpoint architecture differs from the joint decoder + joint control history encoder; start a fresh training run")
         model.load_state_dict(checkpoint["model"],strict=True)
         optimizer.load_state_dict(checkpoint["optimizer"])
+        emit(kind="info",message=f"Restored AdamW optimizer state; implementation={optimizer_variant}")
         start_epoch=int(checkpoint["epoch"])
         if start_epoch<1:
             raise ValueError("Cannot resume: invalid checkpoint epoch")
