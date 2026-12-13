@@ -44,7 +44,28 @@ class RecordingTests(unittest.TestCase):
             self.assertEqual([x["type"] for x in events], ["key_down", "key_up"])
             self.assertEqual(Image.open(root / frames[0]["file"]).size, (64, 32))
 
-    def test_both_modes(self):\n        with tempfile.TemporaryDirectory() as temp:\n            source = {"left": 0, "top": 0, "width": 100, "height": 100}\n            for mode in ("screenshots", "yolo", "both"):\n                session = Session(Path(temp) / mode, source, 5, None, "png", 80,\n                                  False, False, mode=mode)\n                index = session.save_frame(Image.new("RGB", (100, 100)), session.start + 0.1)\n                session.save_detections(index, [{"class_id": 2, "confidence": .9,\n                                               "xyxy": [1., 2., 30., 40.]}],\n                                        session.start + 0.1, 100, 100)\n                session.close()\n                self.assertEqual((session.base / "frames" / "000000.png").exists(), mode != "yolo")\n                self.assertEqual((session.base / "detections.jsonl").exists(), mode != "screenshots")\n                with (session.base / "frames.csv").open(newline="") as f:\n                    row = next(csv.DictReader(f))\n                self.assertEqual(bool(row["file"]), mode != "yolo")\n                if mode != "screenshots":\n                    detected = json.loads((session.base / "detections.jsonl").read_text())\n                    self.assertEqual(detected["index"], int(row["index"]))\n                    self.assertAlmostEqual(detected["t"], float(row["t"]))\n\n    def test_mouse_normalization(self):
+    def test_both_modes(self):
+        with tempfile.TemporaryDirectory() as temp:
+            source = {"left": 0, "top": 0, "width": 100, "height": 100}
+            for mode in ("screenshots", "yolo", "both"):
+                session = Session(Path(temp) / mode, source, 5, None, "png", 80,
+                                  False, False, mode=mode)
+                index = session.save_frame(Image.new("RGB", (100, 100)), session.start + 0.1)
+                session.save_detections(index, [{"class_id": 2, "confidence": .9,
+                                               "xyxy": [1., 2., 30., 40.]}],
+                                        session.start + 0.1, 100, 100)
+                session.close()
+                self.assertEqual((session.base / "frames" / "000000.png").exists(), mode != "yolo")
+                self.assertEqual((session.base / "detections.jsonl").exists(), mode != "screenshots")
+                with (session.base / "frames.csv").open(newline="") as f:
+                    row = next(csv.DictReader(f))
+                self.assertEqual(bool(row["file"]), mode != "yolo")
+                if mode != "screenshots":
+                    detected = json.loads((session.base / "detections.jsonl").read_text())
+                    self.assertEqual(detected["index"], int(row["index"]))
+                    self.assertAlmostEqual(detected["t"], float(row["t"]))
+
+    def test_mouse_normalization(self):
         with tempfile.TemporaryDirectory() as temp:
             session = Session(Path(temp) / "s", {"left": -10, "top": 20, "width": 100, "height": 50},
                               10, None, "jpeg", 80, False, False)
