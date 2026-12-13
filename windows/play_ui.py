@@ -135,13 +135,13 @@ class PlayEngine:
 
     def _key_down(self, key):
         code = keycode(key)
-        if code is not None and code != 123:
+        if code is not None and code not in (120, 123):
             self._human_input()
             self._correction_event("key_down", keycode=code)
 
     def _key_up(self, key):
         code = keycode(key)
-        if code is not None:
+        if code is not None and code not in (120, 123):
             self._correction_event("key_up", keycode=code)
 
     def _mouse_move(self, x, y):
@@ -405,15 +405,13 @@ class PlayApp(ttk.Frame):
         self.threshold = tk.DoubleVar(value=.7)
         self.status = tk.StringVar(value="Select a game window and checkpoint.")
         self.predictions = tk.StringVar(value="Predictions: 0")
+        self.hotkeys_down = set()
+        self.hotkey_listener = keyboard.Listener(on_press=self._hotkey_press, on_release=self._hotkey_release)
+        self.hotkey_listener.start()
         self._layout()
         self.after(100, self._poll)
 
     def _layout(self):
-        actions = ttk.Frame(self)
-        actions.pack(fill="x", pady=(0, 12))
-        ttk.Button(actions, text="Start Play (AI control)", command=self.start).pack(side="left", padx=4)
-        ttk.Button(actions, text="Stop / release inputs", command=self.engine.stop).pack(side="left", padx=4)
-        ttk.Label(actions, text="Select a window and trained checkpoint below.").pack(side="left", padx=10)
         ttk.Label(self, text="Game window").pack(anchor="w")
         line = ttk.Frame(self)
         line.pack(fill="x")
@@ -440,6 +438,18 @@ class PlayApp(ttk.Frame):
                   "Stop always releases AI-held inputs. Emergency stop: F12.", wraplength=700).pack(anchor="w")
         self.refresh()
         self._suggest_checkpoint()
+
+    def _hotkey_press(self, key):
+        if key not in (keyboard.Key.f9, keyboard.Key.f12) or key in self.hotkeys_down:
+            return
+        self.hotkeys_down.add(key)
+        self.events.put({"shortcut": "start" if key == keyboard.Key.f9 else "stop"})
+
+    def _hotkey_release(self, key):
+        self.hotkeys_down.discard(key)
+
+    def close(self):
+        self.hotkey_listener.stop()
 
     def _suggest_checkpoint(self):
         if self.checkpoint.get():
@@ -483,6 +493,11 @@ class PlayApp(ttk.Frame):
         try:
             while True:
                 event = self.events.get_nowait()
+                if event.get("shortcut") == "start":
+                    if not (self.engine.thread and self.engine.thread.is_alive()):
+                        self.start()
+                elif event.get("shortcut") == "stop":
+                    self.engine.stop()
                 if "status" in event:
                     self.status.set(event["status"])
                 if "predictions" in event:
