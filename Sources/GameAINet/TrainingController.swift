@@ -341,10 +341,29 @@ final class TrainingController: ObservableObject {
             kSecAttrService as String: Self.tokenService,
             kSecAttrAccount as String: Self.tokenAccount
         ]
-        SecItemDelete(query as CFDictionary)
-        guard !epochSignalToken.isEmpty else { return true }
+        // Avoid rewriting an unchanged item: deleting and re-adding it can reset
+        // Keychain access permissions and cause repeated authorization prompts.
+        var existingQuery = query
+        existingQuery[kSecReturnData as String] = true
+        existingQuery[kSecMatchLimit as String] = kSecMatchLimitOne
+        var existing: CFTypeRef?
+        let status = SecItemCopyMatching(existingQuery as CFDictionary, &existing)
+        if status == errSecSuccess, let data = existing as? Data,
+           String(data: data, encoding: .utf8) == epochSignalToken {
+            return true
+        }
+        if epochSignalToken.isEmpty {
+            return status == errSecItemNotFound || SecItemDelete(query as CFDictionary) == errSecSuccess
+        }
+        let value = Data(epochSignalToken.utf8)
+        if status == errSecSuccess {
+            return SecItemUpdate(query as CFDictionary,
+                                 [kSecValueData as String: value] as CFDictionary) == errSecSuccess
+        }
+        guard status == errSecItemNotFound else { return false }
         var attributes = query
-        attributes[kSecValueData as String] = Data(epochSignalToken.utf8)
+        attributes[kSecValueData as String] = value
+        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
     }
 
