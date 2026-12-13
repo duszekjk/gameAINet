@@ -21,6 +21,12 @@ ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "training" / "play.py"
 user32 = ctypes.windll.user32 if sys.platform == "win32" else None
 SW = 0x8000
+if user32 is not None:
+    user32.GetForegroundWindow.restype = wt.HWND
+    user32.IsWindow.argtypes = [wt.HWND]
+    user32.IsWindow.restype = wt.BOOL
+    user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+    user32.GetWindowRect.restype = wt.BOOL
 KEYEVENTF_KEYUP = 0x0002
 MOUSE_FLAGS = {0: (0x0002, 0x0004), 1: (0x0008, 0x0010), 2: (0x0020, 0x0040)}
 BUTTON_CODES = {"left": 0, "right": 1, "middle": 2}
@@ -99,6 +105,9 @@ class PlayEngine:
         self.correction = None
         self.frame_index = 0
         self.started = 0
+        self.captured_frames = 0
+        self.inference_requests = 0
+        self.focus_waits = 0
         self.hwnd = None
         self.correction_root = None
 
@@ -122,6 +131,9 @@ class PlayEngine:
         self._correction_started = False
         self.injected_until = 0
         self.started = time.monotonic()
+        self.captured_frames = 0
+        self.inference_requests = 0
+        self.focus_waits = 0
         self.thread = threading.Thread(target=self._run, args=(checkpoint, threshold), daemon=True)
         self.thread.start()
 
@@ -295,7 +307,7 @@ class PlayEngine:
             first = json.loads(response)
             if first.get("kind") != "ready":
                 raise RuntimeError(str(first))
-            self._emit(status="Model ready. Focus the selected game window.")
+            self._emit(status="Model ready. Focus the selected game window.", stage="ready")
             count = 0
             next_frame = time.monotonic()
             while not self.stop_event.is_set():
@@ -322,6 +334,9 @@ class PlayEngine:
                 buf = BytesIO()
                 image.resize((960,540)).save(buf, format="JPEG", quality=75)
                 data = buf.getvalue()
+                self.captured_frames += 1
+                if self.captured_frames == 1:
+                    self._emit(status="Game capture active; checking focus.", stage="capturing")
                 if self.takeover_event.is_set():
                     self._save_correction_frame(now, data, (960,540))
                     continue
@@ -330,7 +345,9 @@ class PlayEngine:
                     self.preroll.popleft()
                 if not focused(self.hwnd):
                     self._release()
-                    self._emit(status="Game not focused — AI input blocked.")
+                    self.focus_waits += 1
+                    if self.focus_waits == 1 or self.focus_waits % 25 == 0:
+                        self._emit(status="Waiting for selected game window to receive focus ({} frames captured).".format(self.captured_frames), stage="focus")
                     continue
                 image.save(path, format="JPEG", quality=80)
                 point = wt.POINT()
@@ -343,6 +360,9 @@ class PlayEngine:
                                for code,down,t in list(self.history)[-20:]],
                     "mouse_history":[{"dx":dx,"dy":dy,"age":now-t}
                                      for dx,dy,t in list(self.mouse_history)[-20:]]}
+                self.inference_requests += 1
+                if self.inference_requests == 1:
+                    self._emit(status="Sending first frame to inference worker.", stage="inference")
                 self.worker.stdin.write(json.dumps(request)+"\n")
                 self.worker.stdin.flush()
                 response = self.worker.stdout.readline()
@@ -362,7 +382,7 @@ class PlayEngine:
                             self.stop_event.wait(delay)
                         self._execute(action, rect)
         except Exception as exc:
-            self._emit(status="Play error: "+str(exc))
+            self._emit(status="Play error: "+str(exc), stage="error")
         finally:
             self._release()
             for listener in self.listeners:
@@ -381,7 +401,7 @@ class PlayEngine:
                 self.correction = None
             if path:
                 path.unlink(missing_ok=True)
-            self._emit(stopped=True)
+            self._emit(stopped=True, stage="stopped")
 
     def _stderr(self, proc):
         for line in proc.stderr:
@@ -405,6 +425,7 @@ class PlayApp(ttk.Frame):
         self.threshold = tk.DoubleVar(value=.7)
         self.status = tk.StringVar(value="Select a game window and checkpoint.")
         self.predictions = tk.StringVar(value="Predictions: 0")
+        self.stage = tk.StringVar(value="Idle")
         self.hotkeys_down = set()
         self.hotkey_listener = keyboard.Listener(on_press=self._hotkey_press, on_release=self._hotkey_release)
         self.hotkey_listener.start()
@@ -432,6 +453,7 @@ class PlayApp(ttk.Frame):
         ttk.Scale(self, variable=self.threshold, from_=0, to=1, orient="horizontal").pack(fill="x")
         ttk.Label(self, textvariable=self.status, wraplength=650).pack(anchor="w", pady=12)
         ttk.Label(self, textvariable=self.predictions).pack(anchor="w")
+        ttk.Label(self, textvariable=self.stage).pack(anchor="w")
         line = ttk.Frame(self)
         line.pack(fill="x", pady=12)
         ttk.Label(self, text="Physical keyboard or mouse input pauses AI and records a correction. "
@@ -484,6 +506,8 @@ class PlayApp(ttk.Frame):
             messagebox.showerror("Play", "Select a game window.")
             return
         try:
+            self.predictions.set("Predictions: 0")
+            self.stage.set("Starting inference worker...")
             self.engine.start(self.windows[index][0],self.checkpoint.get(),self.threshold.get(),
                               self.correction.get() or None)
         except Exception as exc:
@@ -502,6 +526,8 @@ class PlayApp(ttk.Frame):
                     self.status.set(event["status"])
                 if "predictions" in event:
                     self.predictions.set("Predictions: "+str(event["predictions"]))
+                if "stage" in event:
+                    self.stage.set("Play stage: "+str(event["stage"]))
                 if "error" in event:
                     self.status.set(event["error"])
         except queue.Empty:
