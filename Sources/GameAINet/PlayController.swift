@@ -387,13 +387,13 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             guard (action.kind == "key" || action.kind == "button"),
                   let code = action.code, action.down != nil else { continue }
             let timestamp = max(0, action.delay)
-            let identity = "\\(action.kind):\\(code):\\(timestamp)"
+            let identity = "\(action.kind):\(code):\(timestamp)"
             lastTransition[identity] = index
         }
         return actions.enumerated().compactMap { index, action in
             guard (action.kind == "key" || action.kind == "button"),
                   let code = action.code, action.down != nil else { return action }
-            let identity = "\\(action.kind):\\(code):\\(max(0, action.delay))"
+            let identity = "\(action.kind):\(code):\(max(0, action.delay))"
             return lastTransition[identity] == index ? action : nil
         }
     }
