@@ -35,7 +35,7 @@ struct QualityForecast {
 
 enum QualityForecaster {
     static func predict(points: [TrainingPoint], target: Double, metric: String,
-                        secondsPerEpoch: Double?) -> QualityForecast {
+                        secondsPerEpoch: Double?, split: String = "validation") -> QualityForecast {
         func result(_ outcome: QualityForecast.Outcome, _ epochs: Int? = nil,
                     _ finalEpoch: Int? = nil) -> QualityForecast {
             QualityForecast(outcome: outcome, epochsRemaining: epochs,
@@ -47,7 +47,7 @@ enum QualityForecaster {
         }
         guard target.isFinite && target > 0 else { return result(.uncertain) }
         let history = points.sorted { $0.epoch < $1.epoch }.compactMap { point -> (Int, Double)? in
-            let value = metric == "mse" ? point.validationMSE : point.validation
+            let value = metric == "mse" ? (split == "train" ? point.trainMSE : point.validationMSE) : (split == "train" ? point.train : point.validation)
             guard let value, value.isFinite, value > 0 else { return nil }
             return (point.epoch, value)
         }
@@ -146,6 +146,13 @@ final class TrainingController: ObservableObject {
         let duration = recentDurations.isEmpty ? nil : recentDurations.reduce(0, +) / Double(recentDurations.count)
         return QualityForecaster.predict(points: points, target: qualityTarget,
                                          metric: qualityMetric, secondsPerEpoch: duration)
+    }
+    var trainingQualityForecast: QualityForecast {
+        let recentDurations = Array(completedEpochTimes.suffix(5))
+        let duration = recentDurations.isEmpty ? nil : recentDurations.reduce(0, +) / Double(recentDurations.count)
+        return QualityForecaster.predict(points: points, target: qualityTarget,
+                                         metric: qualityMetric, secondsPerEpoch: duration,
+                                         split: "train")
     }
     @Published var resumeTraining = false
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
