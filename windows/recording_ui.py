@@ -7,6 +7,7 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from play_ui import windows_list
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDER = ROOT / "education" / "racing-ai" / "windows_record.py"
@@ -19,6 +20,9 @@ class RecordingApp(ttk.Frame):
         self.events = queue.Queue()
         self.output = tk.StringVar(value=str(ROOT / "recordings"))
         self.source = tk.StringVar(value="1")
+        self.capture_area = tk.StringVar(value="Game window")
+        self.game_window = tk.StringVar()
+        self.game_windows = []
         self.fps = tk.StringVar(value="10")
         self.width = tk.StringVar(value="960")
         self.height = tk.StringVar(value="540")
@@ -32,6 +36,7 @@ class RecordingApp(ttk.Frame):
         self.status = tk.StringVar(value="Ready to record")
         self._layout()
         self.after(100, self._poll)
+        self.refresh_windows()
 
     def _layout(self):
         ttk.Label(self, text="Record a game session", font=("Segoe UI", 16, "bold")).pack(anchor="w", pady=(0,12))
@@ -47,6 +52,12 @@ class RecordingApp(ttk.Frame):
         field("Output directory", self.output, 0)
         ttk.Button(panel, text="Browse", command=self.browse).grid(row=0,column=2)
         field("Display number (1-based)", self.source, 1)
+        ttk.Label(panel,text="Capture area").grid(row=10,column=0,sticky="w",padx=8,pady=6)
+        ttk.Combobox(panel,textvariable=self.capture_area,values=("Game window","Display"),state="readonly").grid(row=10,column=1,sticky="ew",padx=8,pady=6)
+        ttk.Label(panel,text="Game window").grid(row=11,column=0,sticky="w",padx=8,pady=6)
+        self.window_combo = ttk.Combobox(panel,textvariable=self.game_window,state="readonly")
+        self.window_combo.grid(row=11,column=1,sticky="ew",padx=8,pady=6)
+        ttk.Button(panel,text="Refresh windows",command=self.refresh_windows).grid(row=11,column=2,padx=4)
         field("Frames per second", self.fps, 2)
         field("Width", self.width, 3)
         field("Height", self.height, 4)
@@ -68,6 +79,13 @@ class RecordingApp(ttk.Frame):
         ttk.Label(self,textvariable=self.status,wraplength=800).pack(anchor="w",pady=6)
         self.log = tk.Text(self,height=10,state="disabled")
         self.log.pack(fill="both",expand=True)
+
+    def refresh_windows(self):
+        try:
+            self.game_windows = windows_list()
+            self.window_combo["values"] = [f"{title} [HWND {hwnd}]" for hwnd,title in self.game_windows]
+        except Exception as exc:
+            self.status.set("Window discovery failed: "+str(exc))
 
     def browse(self):
         path = filedialog.askdirectory()
@@ -116,6 +134,11 @@ class RecordingApp(ttk.Frame):
                     "--mode",self.mode.get(),"--format",self.format.get(),
                     "--quality",str(quality),"--yolo",self.yolo.get(),
                     "--confidence",str(confidence)]
+            if self.capture_area.get() == "Game window":
+                index = self.window_combo.current()
+                if index < 0:
+                    raise ValueError("Select a game window, then press Start recording.")
+                args.extend(["--window",str(self.game_windows[index][0])])
             if not self.keyboard.get():
                 args.append("--no-keyboard")
             if not self.mouse.get():

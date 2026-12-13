@@ -17,6 +17,23 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+import ctypes
+import ctypes.wintypes as wt
+
+def window_source(hwnd):
+    if not hasattr(ctypes, "windll"):
+        raise RuntimeError("Window recording requires Windows.")
+    user32 = ctypes.windll.user32
+    if not user32.IsWindow(hwnd) or user32.IsIconic(hwnd):
+        raise RuntimeError("Selected game window is unavailable or minimized.")
+    rect = wt.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        raise RuntimeError("Cannot read selected window bounds.")
+    width, height = rect.right - rect.left, rect.bottom - rect.top
+    if width < 16 or height < 16:
+        raise RuntimeError("Selected game window is too small.")
+    return {"left":rect.left, "top":rect.top, "width":width, "height":height}
+
 from mss import mss
 from PIL import Image
 from pynput import keyboard, mouse
@@ -76,6 +93,7 @@ class Session:
     def __init__(self, base: Path, source: dict, fps: float, output_size, encoding: str,
                  quality: int, keyboard_enabled: bool, mouse_enabled: bool,
                  mode: str = "screenshots", yolo_weights: str = "yolo11n.pt",
+                 capture_area: str = "display",
                  confidence: float = 0.25):
         self.base = base
         self.source = dict(source)
@@ -112,7 +130,7 @@ class Session:
             "clock": "python_monotonic",
             "platform": "windows", "keycode_namespace": "windows_virtual_key",
             "capture_target": f"Display {source['left']},{source['top']}",
-            "capture_area": "display", "source_rect": {
+            "capture_area": capture_area, "source_rect": {
                 "x": source["left"], "y": source["top"],
                 "width": source["width"], "height": source["height"]},
             "output_width": output_size[0] if output_size else source["width"],
@@ -307,7 +325,7 @@ def record(args):
             for index, source in enumerate(screen.monitors[1:], 1):
                 print(f"{index}: {source['width']}x{source['height']} at ({source['left']}, {source['top']})")
             return
-        source = source_at(screen.monitors, args.source)
+        source = window_source(args.window) if args.window else source_at(screen.monitors, args.source)
         output_size = tuple(args.size) if args.size else None
         root = Path(args.output).expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
@@ -315,7 +333,8 @@ def record(args):
         detector = DetectionModel(args.yolo, args.confidence) if args.mode in ("yolo", "both") else None
         session = Session(root / session_name, source, args.fps, output_size, args.format,
                           args.quality, not args.no_keyboard, not args.no_mouse,
-                          mode=args.mode, yolo_weights=args.yolo, confidence=args.confidence)
+                          mode=args.mode, yolo_weights=args.yolo, confidence=args.confidence,
+                          capture_area="window" if args.window else "display")
         print(f"Recording display {args.source} into {session.base}; Ctrl+C to stop.")
         next_frame = time.monotonic()
         try:
@@ -325,6 +344,9 @@ def record(args):
                 if wait > 0:
                     time.sleep(min(wait, 0.02))
                     continue
+                if args.window:
+                    source = window_source(args.window)
+                    session.source = dict(source)
                 shot = screen.grab(source)
                 timestamp = time.monotonic()
                 frame = Image.frombytes("RGB", shot.size, shot.rgb)
@@ -349,6 +371,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description="Record Windows GameAINet sessions for the shared trainer")
     parser.add_argument("--list-sources", action="store_true", help="List available displays")
     parser.add_argument("--source", type=int, default=1, help="1-based display number")
+    parser.add_argument("--window", type=int, help="Game window HWND")
     parser.add_argument("--output", default="recordings", help="Destination containing session folders")
     parser.add_argument("--seconds", type=float, default=0, help="0 means record until Ctrl+C")
     parser.add_argument("--fps", type=float, default=10)
