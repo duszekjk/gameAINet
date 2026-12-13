@@ -99,7 +99,16 @@ class Sessions(Dataset):
                          str(int(num(e,"keycode" if e["type"].startswith("key") else "button")))) in self.vocab]
             mouse = [e for e in events if e.get("type")=="mouse_move"]
             first = len(self.items)
-            controlled = any(e.get("type") in ("key_down","key_up","mouse_down","mouse_up","mouse_move") for e in events)
+            observed_controls = any(e.get("type") in ("key_down","key_up","mouse_down","mouse_up","mouse_move") for e in events)
+            # A quiet recording with input capture enabled still supplies valid
+            # idle-action supervision. Only explicitly video-only sessions lack
+            # action labels; do not infer video-only from an empty events.csv.
+            configuration = metadata.get("recording_configuration", {}) if metadata_file.is_file() and isinstance(metadata, dict) else {}
+            declared_controls = any(configuration.get(name) is True for name in
+                                    ("keyboard", "mouse_movement", "mouse_buttons", "scroll"))
+            controlled = observed_controls or declared_controls
+            if not observed_controls and declared_controls:
+                emit(kind="info", message=f"Session {root}: input capture enabled but no keyboard/mouse actions found; training as idle controls.")
             # Precompute valid frame paths and timestamps once; history lookup is O(log N).
             valid_paths = [(root / f["file"] if f.get("file") and (root / f["file"]).is_file() else None) for f in frames]
             valid_indices = [i for i,path in enumerate(valid_paths) if path is not None]
