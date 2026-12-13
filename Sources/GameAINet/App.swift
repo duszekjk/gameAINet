@@ -7,6 +7,7 @@ struct GameAINetApp: App {
     @StateObject private var trainer = TrainingController()
     @StateObject private var player = PlayController()
     @StateObject private var projects = ProjectStore()
+    @State private var selectedTab = 0
 
     init() {
         // A SwiftPM executable launched from Terminal may otherwise remain non-activating.
@@ -15,15 +16,19 @@ struct GameAINetApp: App {
 
     var body: some Scene {
         WindowGroup("Game AI Recorder") {
-            TabView {
+            TabView(selection: $selectedTab) {
                 RecorderView(recorder: recorder, projects: projects)
                     .tabItem { Label("Recording", systemImage: "record.circle") }
+                    .tag(0)
                 TrainingView(trainer: trainer, projects: projects)
                     .tabItem { Label("Training", systemImage: "chart.xyaxis.line") }
+                    .tag(1)
                 PlayView(player: player, trainer: trainer, projects: projects)
                     .tabItem { Label("Play", systemImage: "gamecontroller") }
+                    .tag(2)
                 ArchitectureComparisonView()
                     .tabItem { Label("Architecture", systemImage: "point.3.connected.trianglepath.dotted") }
+                    .tag(3)
             }
             .frame(minWidth: 700, minHeight: 680)
             .onAppear {
