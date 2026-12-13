@@ -108,6 +108,7 @@ class PlayEngine:
         self.captured_frames = 0
         self.inference_requests = 0
         self.focus_waits = 0
+        self.actions_applied = 0
         self.hwnd = None
         self.correction_root = None
 
@@ -209,7 +210,7 @@ class PlayEngine:
 
     def _execute(self, action, rect):
         if self.stop_event.is_set() or self.takeover_event.is_set() or not focused(self.hwnd):
-            return
+            return False
         kind = action.get("kind")
         now = time.monotonic()
         if kind in ("key", "button"):
@@ -217,7 +218,7 @@ class PlayEngine:
             down = bool(action.get("down"))
             held = self.keys if kind == "key" else self.buttons
             if (code in held) == down:
-                return
+                return False
             if kind == "key":
                 self._send_key(code, down)
             else:
@@ -227,6 +228,8 @@ class PlayEngine:
             else:
                 held.discard(code)
             self.history.append((kind[0]+str(code), down, now))
+            self.actions_applied += 1
+            return True
         elif kind == "move":
             dx = max(-1., min(1., float(action.get("dx", 0))))
             dy = max(-1., min(1., float(action.get("dy", 0))))
@@ -238,6 +241,8 @@ class PlayEngine:
             self.injected_until = now + 0.15
             user32.SetCursorPos(point.x + round(dx*width), point.y + round(dy*height))
             self.mouse_history.append((dx, dy, now))
+            self.actions_applied += 1
+            return True
 
     def _start_correction(self):
         if not self.correction_root:
@@ -373,14 +378,21 @@ class PlayEngine:
                     raise RuntimeError(result.get("message","Inference error"))
                 if result.get("kind") == "prediction":
                     count += 1
-                    self._emit(predictions=count, status="AI controlling selected game window.")
+                    actions = result.get("actions", [])
+                    keys = [a for a in actions if a.get("kind") in ("key", "button")]
+                    self._emit(predictions=count, predicted_actions=len(actions), predicted_keys=len(keys),
+                               applied_actions=self.actions_applied,
+                               status="AI inference active; actions may be empty or filtered by confidence.")
                     for action in sorted(result.get("actions",[]),key=lambda a:a.get("delay",0)):
                         if self.takeover_event.is_set() or self.stop_event.is_set():
                             break
                         delay = max(0.,min(.2,float(action.get("delay",0))))
                         if delay:
                             self.stop_event.wait(delay)
-                        self._execute(action, rect)
+                        if self._execute(action, rect):
+                            self._emit(applied_actions=self.actions_applied,
+                                       last_action="{} {} {}".format(action.get("kind"), action.get("code", ""),
+                                                                    "down" if action.get("down") else "up"))
         except Exception as exc:
             self._emit(status="Play error: "+str(exc), stage="error")
         finally:
@@ -426,6 +438,8 @@ class PlayApp(ttk.Frame):
         self.status = tk.StringVar(value="Select a game window and checkpoint.")
         self.predictions = tk.StringVar(value="Predictions: 0")
         self.stage = tk.StringVar(value="Idle")
+        self.action_stats = tk.StringVar(value="Predicted actions: 0 | keys: 0 | applied: 0")
+        self.last_action = tk.StringVar(value="Last applied action: none")
         self.hotkeys_down = set()
         self.hotkey_listener = keyboard.Listener(on_press=self._hotkey_press, on_release=self._hotkey_release)
         self.hotkey_listener.start()
@@ -454,8 +468,12 @@ class PlayApp(ttk.Frame):
         ttk.Label(self, textvariable=self.status, wraplength=650).pack(anchor="w", pady=12)
         ttk.Label(self, textvariable=self.predictions).pack(anchor="w")
         ttk.Label(self, textvariable=self.stage).pack(anchor="w")
+        ttk.Label(self, textvariable=self.action_stats).pack(anchor="w")
+        ttk.Label(self, textvariable=self.last_action).pack(anchor="w")
         line = ttk.Frame(self)
         line.pack(fill="x", pady=12)
+        ttk.Button(line, text="Start Play (F9)", command=self.start).pack(side="left", padx=4)
+        ttk.Button(line, text="Stop Play (F12)", command=self.engine.stop).pack(side="left", padx=4)
         ttk.Label(self, text="Physical keyboard or mouse input pauses AI and records a correction. "
                   "Stop always releases AI-held inputs. Emergency stop: F12.", wraplength=700).pack(anchor="w")
         self.refresh()
@@ -508,6 +526,8 @@ class PlayApp(ttk.Frame):
         try:
             self.predictions.set("Predictions: 0")
             self.stage.set("Starting inference worker...")
+            self.action_stats.set("Predicted actions: 0 | keys: 0 | applied: 0")
+            self.last_action.set("Last applied action: none")
             self.engine.start(self.windows[index][0],self.checkpoint.get(),self.threshold.get(),
                               self.correction.get() or None)
         except Exception as exc:
@@ -528,6 +548,14 @@ class PlayApp(ttk.Frame):
                     self.predictions.set("Predictions: "+str(event["predictions"]))
                 if "stage" in event:
                     self.stage.set("Play stage: "+str(event["stage"]))
+                if "predicted_actions" in event:
+                    self.action_stats.set("Predicted actions: {} | keys: {} | applied: {}".format(
+                        event["predicted_actions"], event["predicted_keys"], event["applied_actions"]))
+                if "applied_actions" in event and "predicted_actions" not in event:
+                    self.action_stats.set(self.action_stats.get().split(" | applied:")[0] +
+                                          " | applied: " + str(event["applied_actions"]))
+                if "last_action" in event:
+                    self.last_action.set("Last applied action: " + event["last_action"])
                 if "error" in event:
                     self.status.set(event["error"])
         except queue.Empty:
