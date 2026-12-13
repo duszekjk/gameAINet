@@ -1,34 +1,38 @@
-# Windows training (shared macOS model)
+# Windows Play and Training
 
-Run from the repository root on Windows 10/11 with Python 3.10+:
+Run from the repository root with Python 3.10+ on Windows 10/11:
 
 ```powershell
 py -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r training\requirements.txt
-.\.venv\Scripts\python.exe windows\training_ui.py
+.\.venv\Scripts\python.exe -m pip install Pillow pynput
+.\.venv\Scripts\python.exe windows\app.py
 ```
 
-Install [FFmpeg](https://ffmpeg.org/download.html) and add it to PATH to import MP4s.
-The desktop interface launches the **same** `training/train.py` used by the macOS
-SwiftUI Training tab. It exposes the same training flags, including model backbone,
-losses, mouse mode, history/dropout, augmentation, pretrained initialization,
-cache, prefetch, profiling, TBPTT, video-only streams, resume, and EpochSignal.
-Settings persist in the user's home directory.
+The **Training** and **Play** tabs use the exact same PyTorch model,
+checkpoint format, and Python inference/training scripts as macOS.
+The Play tab selects a visible game window, loads `best.pt` or `latest.pt`,
+captures its bounding rectangle at approximately 5 FPS, and sends the
+same frame/history JSON protocol to `training/play.py`. Input injection
+uses Win32 virtual key codes and mouse events. F12 is an emergency stop;
+Stop releases all AI-held keys and mouse buttons.
 
-The training dataset should contain session directories with `frames.csv` and
-the corresponding screenshots. Optional `events.csv` supplies controls. Put
-validation sessions under `val/` or `validation/` for an explicit split;
-otherwise the trainer retains its chronological split. YOLO-only recordings
-do not have the images required by this image-based trainer. Use screenshots
-or both when training the current model.
+**Important:** Windows virtual key codes and macOS CGKeyCodes are different.
+Checkpoints with learned macOS key identities are **not automatically
+compatible with Windows game controls**. Train on Windows recordings or
+explicitly remap the checkpoint vocabulary and histories before playing.
 
-The Python trainer selects CUDA if available, then MPS on macOS, otherwise CPU.
-Windows NVIDIA GPUs need a compatible CUDA PyTorch installation; follow the
-official PyTorch installation selector. Non-NVIDIA Windows machines run on CPU
-unless another backend is implemented. Checkpoint files are portable subject
-to matching architecture, vocabulary, and supported PyTorch versions.
+When physical input is detected, AI control stops and the optional
+correction destination receives a session with recent screenshot context,
+new frames and human input events. It does not automatically restart AI.
+The physical-input monitor uses a short suppression window for synthesized
+events, not a fully reliable low-level injected-event discriminator;
+validate takeover safety before using with a game.
 
-The UI streams console/JSON progress, shows epoch and profiler messages, and
-supports starting/stopping training. The shared trainer writes `metrics.csv`,
-`latest.pt`, `best.pt`, previews and other artifacts into the output folder.
-Windows GPU and end-to-end UI behavior still require verification on real hardware.
+Window capture uses Pillow ImageGrab and may include window borders,
+overlays, or occlusion by other windows; exclusive fullscreen or
+hardware-accelerated games may need a DXGI/Windows Graphics Capture
+implementation. Mouse motion uses absolute cursor coordinates and
+does not work reliably for games using locked relative/raw mouse input.
+Windows GPU support requires an appropriate CUDA-enabled PyTorch build.
+No Windows hardware validation has been performed.
