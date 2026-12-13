@@ -850,7 +850,8 @@ def main():
         f"{name}: {count}/{training_frames} frames" for name,count in activity.most_common()))
     if args.batch < len(partitions):
         emit(kind="info",message="Batch size is limited by the number of sessions; sessions are processed in groups.")
-    device=torch.device("cuda" if torch.cuda.is_available() else\n                        "mps" if torch.backends.mps.is_available() else "cpu")
+    device=torch.device("cuda" if torch.cuda.is_available() else
+                        "mps" if torch.backends.mps.is_available() else "cpu")
     pretrained = checkpoint.get("pretrained", False) if checkpoint is not None else args.pretrained
     model=Model(args.backbone,len(vocab),pretrained=pretrained,
                 load_pretrained=pretrained and checkpoint is None).to(device)
