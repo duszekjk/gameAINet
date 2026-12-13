@@ -157,7 +157,7 @@ final class TrainingController: ObservableObject {
     @Published var resumeTraining = false
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
     @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
-    @Published var prefetchWorkers = UserDefaults.standard.object(forKey: "GameAINet.training.prefetchWorkers") as? Int ?? 4
+    @Published var prefetchWorkers = UserDefaults.standard.object(forKey: "GameAINet.training.prefetchWorkers") as? Int ?? 2
     @Published var prefetchSteps = UserDefaults.standard.object(forKey: "GameAINet.training.prefetchSteps") as? Int ?? 4
     @Published var videoStreams = UserDefaults.standard.object(forKey: "GameAINet.training.videoStreams") as? Int ?? 2
     @Published var tbpttFrames = UserDefaults.standard.object(forKey: "GameAINet.training.tbpttFrames") as? Int ?? 4
