@@ -819,7 +819,17 @@ def main():
     partitions=[partitions[i] for i in order]
     partition_controlled=[partition_controlled[i] for i in order]
     if any(not x for x in partition_controlled) and not args.future_frames:
-        raise ValueError("Video-only sessions require --future-frames to provide a supervised loss")
+        missing = []
+        for group, controlled in zip(partitions, partition_controlled):
+            if not controlled:
+                indices = group[0] or group[1]
+                root = ds.items[indices[0]][0]
+                events = next((events for session_root, events, _ in sessions if session_root == root), [])
+                missing.append(f"{root} ({len(events)} events; no keyboard/mouse actions)")
+        raise ValueError("Sessions without recorded controls cannot train action prediction: "
+                         + "; ".join(missing)
+                         + ". Record keyboard/mouse input, remove these sessions, "
+                         + "or enable --future-frames for video-only training.")
     # Two stable preview samples per session and phase.
     preview_indices={"train":set(),"val":set()}
     preview_metadata={}
