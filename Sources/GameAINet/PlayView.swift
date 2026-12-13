@@ -12,6 +12,7 @@ struct PlayView: View {
     @State private var startHotkey: GlobalHotkey?
     @State private var stopHotkey: GlobalHotkey?
     @State private var hotkeyError: String?
+    @State private var showAllScheduledActions = false
 
     var body: some View {
         Group {
@@ -310,15 +311,22 @@ struct PlayView: View {
             if player.plannedActions.isEmpty {
                 Text("No actions currently scheduled.").foregroundStyle(.secondary)
             } else {
-                ForEach(Array(player.plannedActions.prefix(12).enumerated()), id: \.offset) { entry in
-                    HStack(spacing: 12) {
-                        Text(String(format: "+%.2f s", entry.element.delay)).monospacedDigit()
-                        Text(actionLabel(entry.element)).lineLimit(1).minimumScaleFactor(0.7)
-                        Spacer(minLength: 0)
-                    }.font(.callout)
+                ScrollView {
+                    LazyVStack(alignment: .leading, spacing: 8) {
+                        ForEach(Array((showAllScheduledActions ? player.plannedActions : Array(player.plannedActions.prefix(12))).enumerated()), id: \.offset) { entry in
+                            HStack(spacing: 12) {
+                                Text(String(format: "+%.3f s", entry.element.delay)).monospacedDigit()
+                                Text(actionLabel(entry.element)).lineLimit(1).minimumScaleFactor(0.7)
+                                Spacer(minLength: 0)
+                            }.font(.callout)
+                        }
+                    }
                 }
                 if player.plannedActions.count > 12 {
-                    Text("+\(player.plannedActions.count - 12) more").font(.caption).foregroundStyle(.secondary)
+                    Button(showAllScheduledActions ? "Show fewer" : "Show all \(player.plannedActions.count) actions") {
+                        showAllScheduledActions.toggle()
+                    }
+                    .buttonStyle(.link)
                 }
             }
             Spacer(minLength: 0)
