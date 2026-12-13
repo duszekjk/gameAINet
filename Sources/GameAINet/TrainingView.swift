@@ -243,6 +243,8 @@ struct TrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                     Picker("Recurrent backpropagation", selection: $trainer.tbpttFrames) {
                         Text("Detached (1 frame)").tag(1)
+                        Text("2 frames").tag(2)
+                        Text("3 frames").tag(3)
                         Text("4 frames").tag(4)
                         Text("8 frames").tag(8)
                         Text("16 frames").tag(16)
