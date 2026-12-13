@@ -28,15 +28,9 @@ def main():
         t(1,3,112,112), t(1,20,3,56,56), t(1,80),
         t(1,v), t(1,2), t(1,8192), [t(1,8192) for _ in range(3)]
     )
-    kwargs = {
-        "control_available": t(1,1),
-        "mouse_history": t(1,80),
-        "previous_keyboard": t(1,30,v+5),
-        "previous_mouse": t(1,30,4)
-    }
     args.output.mkdir(parents=True, exist_ok=True)
     # No synthetic architecture: torchview observes executed operations.
-    game = draw_graph(model, input_data=inputs, kwargs=kwargs,
+    game = draw_graph(model, input_data=inputs,
                       device="meta", depth=4, expand_nested=True,
                       graph_name="GameAINet_ResNet50", roll=True)
     game.visual_graph.render(filename="gameainet", directory=str(args.output),
