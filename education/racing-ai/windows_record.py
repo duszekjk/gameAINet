@@ -282,7 +282,7 @@ class Session:
                 "index": index, "t": relative(captured_at, self.start),
                 "width": width, "height": height,
                 "detections": detections,
-            }, separators=(",", ":")) + "\\n")
+            }, separators=(",", ":")) + "\n")
             self.detections_count += 1
 
     def close(self):
