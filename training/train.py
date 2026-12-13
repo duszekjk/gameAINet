@@ -14,6 +14,35 @@ from torch.utils.data import Dataset, DataLoader
 from torchvision.models import get_model_weights
 from torchvision.models import (mobilenet_v3_small, mobilenet_v3_large, resnet18, resnet34, resnet50, resnet101, efficientnet_b0, efficientnet_b2, efficientnet_b3, efficientnet_b4)
 
+def memory_diagnostics(model):
+    """Report process and MPS memory separately from the image-cache counters."""
+    import resource
+    import platform
+    stats={}
+    peak=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    stats["process_peak_rss_gib"]=round(peak/(1024**3 if platform.system()=="Darwin" else 1024**2),2)
+    try:
+        import psutil
+        stats["process_rss_gib"]=round(psutil.Process().memory_info().rss/1024**3,2)
+    except ImportError:
+        stats["process_rss_gib"]="unavailable (install psutil)"
+    if torch.backends.mps.is_available():
+        for name,fn in (("mps_tensor_gib","current_allocated_memory"),
+                        ("mps_driver_gib","driver_allocated_memory"),
+                        ("mps_recommended_max_gib","recommended_max_memory")):
+            method=getattr(torch.mps,fn,None)
+            if method is not None:
+                try:
+                    stats[name]=round(method()/1024**3,2)
+                except (RuntimeError,NotImplementedError):
+                    stats[name]="unavailable"
+    stats["encoder_feature_cache_entries"]=sum(len(cache) for cache in model.feature_cache.values())
+    stats["encoder_feature_cache_gib"]=round(sum(
+        tensor.numel()*tensor.element_size()
+        for cache in model.feature_cache.values() for tensor in cache.values()
+    )/1024**3,2)
+    return stats
+
 def read_csv(path):
     with path.open(newline="") as f:
         return list(csv.DictReader(f))
@@ -1367,6 +1396,7 @@ def main():
         emit(kind="info",message=f"Training RAM cache: {len(ds.training_cache)} images, {ds.training_cache_bytes/1024**3:.2f} GiB / {args.training_cache_gib:.2f} GiB cap")
         emit(kind="info",message=f"Persistent validation RAM cache: {len(ds.validation_cache)} images, {ds.validation_cache_bytes/1024**3:.2f} GiB / {args.validation_cache_gib:.2f} GiB cap")
         emit(kind="info",message=f"Encoder feature cache: {model.feature_cache_hits} hits, {model.feature_cache_misses} misses")
+        emit(kind="info",message="Memory diagnostics: "+json.dumps(memory_diagnostics(model),sort_keys=True))
         latency=benchmark_inference()
         if latency is not None:
             emit(kind="inference_benchmark",epoch=epoch,**latency)
