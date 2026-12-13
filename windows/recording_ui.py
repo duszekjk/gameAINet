@@ -40,6 +40,11 @@ class RecordingApp(ttk.Frame):
 
     def _layout(self):
         ttk.Label(self, text="Record a game session", font=("Segoe UI", 16, "bold")).pack(anchor="w", pady=(0,12))
+        toolbar = ttk.Frame(self)
+        toolbar.pack(fill="x",pady=8)
+        ttk.Button(toolbar,text="Start recording",command=self.start).pack(side="left",padx=4)
+        ttk.Button(toolbar,text="Stop recording",command=self.stop).pack(side="left",padx=4)
+        ttk.Label(toolbar,textvariable=self.status).pack(side="left",padx=12)
         panel = ttk.Frame(self)
         panel.pack(fill="x")
         def field(label, var, row, options=None):
@@ -73,8 +78,6 @@ class RecordingApp(ttk.Frame):
         ttk.Checkbutton(checks,text="Record mouse",variable=self.mouse).pack(side="left",padx=8)
         buttons = ttk.Frame(self)
         buttons.pack(fill="x",pady=8)
-        ttk.Button(buttons,text="Start recording",command=self.start).pack(side="left",padx=4)
-        ttk.Button(buttons,text="Stop recording",command=self.stop).pack(side="left",padx=4)
         ttk.Button(buttons,text="List displays",command=self.list_sources).pack(side="left",padx=4)
         ttk.Label(self,textvariable=self.status,wraplength=800).pack(anchor="w",pady=6)
         self.log = tk.Text(self,height=10,state="disabled")
@@ -146,6 +149,8 @@ class RecordingApp(ttk.Frame):
             self._launch(args)
             self.status.set("Recording — use Stop to finish.")
         except Exception as exc:
+            self.status.set("Cannot start: "+str(exc))
+            self._append("ERROR: "+repr(exc))
             messagebox.showerror("Recording",str(exc))
 
     def stop(self):
