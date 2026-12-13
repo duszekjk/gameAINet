@@ -37,25 +37,50 @@ private enum InputFrequencyReader {
                 let cells = line.split(separator: ",", omittingEmptySubsequences: false)
                 guard cells.count > max(typeIndex, keyIndex, buttonIndex) else { continue }
                 let type = String(cells[typeIndex])
+                // Older recordings include repeated key-down events while a key is held.
+                if type == "key_down", let repeatIndex = header.firstIndex(of: "autorepeat"),
+                   cells.count > repeatIndex, (Double(cells[repeatIndex]) ?? 0) != 0 { continue }
                 let label: String
                 let down: Bool
                 if type == "key_down" || type == "key_up" {
-                    guard let code = Int(cells[keyIndex]) else { continue }
+                    guard let code = numericCode(cells[keyIndex]) else { continue }
                     label = keyName(code)
                     down = type == "key_down"
                 } else if type == "mouse_down" || type == "mouse_up" {
-                    let code = Int(cells[buttonIndex]) ?? 0
+                    guard let code = numericCode(cells[buttonIndex]) else { continue }
                     label = code == 0 ? "Mouse left" : code == 1 ? "Mouse right" : "Mouse \(code)"
                     down = type.hasSuffix("_down")
+                } else if type == "mouse_move" {
+                    label = "Mouse movement"
+                    down = true
+                } else if type == "scroll" {
+                    label = "Mouse scroll"
+                    down = true
                 } else { continue }
                 var value = counts[label] ?? (0,0)
                 if down { value.0 += 1 } else { value.1 += 1 }
                 counts[label] = value
             }
         }
-        let result = counts.map { InputCount(label: $0.key, presses: $0.value.0, releases: $0.value.1) }
-            .sorted { $0.total == $1.total ? $0.label < $1.label : $0.total > $1.total }
+        var result: [InputCount] = []
+        result.reserveCapacity(counts.count)
+        for (label, values) in counts {
+            result.append(InputCount(label: label, presses: values.0, releases: values.1))
+        }
+        result.sort { left, right in
+            if left.total == right.total {
+                return left.label < right.label
+            }
+            return left.total > right.total
+        }
         return (result, sessions)
+    }
+
+    private static func numericCode(_ value: Substring) -> Int? {
+        // EventLog writes numeric JSONValue values as e.g. "13.0", not "13".
+        guard let number = Double(value), number.isFinite,
+              number >= 0, number <= 65535, number.rounded() == number else { return nil }
+        return Int(number)
     }
 
     private static func keyName(_ code: Int) -> String {
@@ -89,7 +114,7 @@ struct InputFrequencyChart: View {
                 Text("No recorded keyboard or mouse-button events found.")
                     .foregroundStyle(.secondary)
             } else {
-                Text("\(sessions) recording(s) · Counts are actual key/button down and up events, not time held.")
+                Text("\(sessions) recording(s) · Keyboard/button bars exclude OS key autorepeat; movement and scrolling bars count recorded events, not time held.")
                     .font(.caption).foregroundStyle(.secondary)
                 ScrollView(.horizontal) {
                     Chart(counts) { item in
@@ -107,7 +132,7 @@ struct InputFrequencyChart: View {
                     }
                 }
                 }
-                Text("Down / Up counts").font(.caption).foregroundStyle(.secondary)
+                Text("Down / Up counts (movement and scroll use the first column)").font(.caption).foregroundStyle(.secondary)
                 ForEach(counts) { item in
                     HStack {
                         Text(item.label)

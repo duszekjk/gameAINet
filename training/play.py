@@ -21,12 +21,18 @@ from train import Model
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--checkpoint",required=True)
+    parser.add_argument("--key-threshold",type=float,default=0.7)
     args=parser.parse_args()
+    if not 0 <= args.key_threshold <= 1:
+        parser.error("--key-threshold must be in [0,1]")
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     checkpoint=torch.load(args.checkpoint,map_location="cpu",weights_only=False)
     vocab=checkpoint["vocab"]
-    model=Model(checkpoint["backbone"],len(vocab)).to(device)
-    model.load_state_dict(checkpoint["model"])
+    model=Model(checkpoint["backbone"],len(vocab),pretrained=checkpoint.get("pretrained",False)).to(device)
+    try:
+        model.load_state_dict(checkpoint["model"])
+    except RuntimeError as error:
+        raise RuntimeError("Checkpoint architecture is incompatible with action-history feedback; retrain the model.") from error
     model.state_clip=checkpoint.get("state_clip",1.0)
     model.future_enabled=False
     model.eval()
@@ -36,6 +42,8 @@ def main():
     times=deque(maxlen=1000)
     vocab_index={key:i for i,key in enumerate(vocab)}
     mouse_mode=checkpoint.get("mouse_mode","cursor")
+    previous_k=None
+    previous_m=None
 
     def tensor(image,size):
         pixels=np.asarray(image.resize((size,size),Image.Resampling.BILINEAR),dtype=np.float32)/255
@@ -48,8 +56,11 @@ def main():
             if request.get("kind")=="reset":
                 state=torch.zeros_like(state)
                 memory.clear()
-                frames.clear()
-                times.clear()
+                if not request.get("preserve_visual_history", False):
+                    frames.clear()
+                    times.clear()
+                previous_k=None
+                previous_m=None
                 print(json.dumps({"kind":"reset"}),flush=True)
                 continue
             with Image.open(request["image"]) as source:
@@ -70,6 +81,10 @@ def main():
             for i,event in enumerate(request.get("history",[])[-20:]):
                 history[i]=[vocab_index.get(event.get("code"),1)/max(1,len(vocab)),
                             float(event.get("down",False)),max(-1.,-float(event.get("age",0))/10),1.]
+            mouse_history=np.zeros((20,4),dtype=np.float32)
+            for i,event in enumerate(request.get("mouse_history",[])[-20:]):
+                mouse_history[i]=[float(event.get("dx",0)),float(event.get("dy",0)),
+                                  max(-1.,-float(event.get("age",0))/10),1.]
             held=torch.zeros(1,len(vocab),device=device)
             for code in request.get("held_keys",[]):
                 held[0,vocab_index.get("k"+str(code),1)]=1
@@ -84,7 +99,10 @@ def main():
                     torch.stack([x[0] for x in long]).unsqueeze(0),
                     torch.from_numpy(history.flatten()).unsqueeze(0).to(device),
                     held,torch.tensor([cursor],dtype=torch.float32,device=device),
-                    state,delayed)
+                    state,delayed,mouse_history=torch.from_numpy(mouse_history.flatten()).unsqueeze(0).to(device),
+                    previous_keyboard=previous_k,previous_mouse=previous_m)
+            previous_k=k.detach()
+            previous_m=m.detach()
             state=next_state.detach()
             memory.append(state)
             frames.append(current)
@@ -93,23 +111,35 @@ def main():
             elapsed=0.0
             key_predictions=k[0].detach().cpu()
             for row in key_predictions:
-                typ=int(row[:3].argmax().item())
+                scores=(torch.softmax(row[:3],dim=0) if checkpoint.get("loss")=="composite" else torch.sigmoid(row[:3]))
+                typ=int(scores.argmax().item())
                 if typ==0: break
+                if float(scores[typ]) < args.key_threshold: continue
                 identity=int(row[3:3+len(vocab)].argmax().item())
                 code=vocab[identity]
                 if (typ==1 and not code.startswith("k")) or (typ==2 and not code.startswith("b")):
                     continue
-                elapsed+=min(10.0,max(0.0,float(torch.sigmoid(row[3+len(vocab)]).item())*10))
+                # Repeated inference replaces the action queue. Execute the first
+                # key transition immediately or it may never reach the game.
+                elapsed = 0.0
                 actions.append({"kind":"key" if typ==1 else "button",
-                                "code":int(code[1:]),"down":bool(torch.sigmoid(row[4+len(vocab)]).item()>=0.5),
+                                "code":int(code[1:]),"confidence":float(scores[typ].item()),"down":bool(torch.sigmoid(row[4+len(vocab)]).item()>=0.5),
                                 "delay":elapsed})
             elapsed=0.0
-            for row in m[0].detach().cpu():
+            mouse_rows=m[0].detach().cpu()
+            mouse_first_probability=float(torch.sigmoid(mouse_rows[0,3]).item())
+            mouse_first_delay=float(torch.sigmoid(mouse_rows[0,0]).item())*10
+            mouse_count=0
+            for row in mouse_rows:
                 if float(torch.sigmoid(row[3]).item())<0.5: break
-                elapsed+=min(10.0,max(0.0,float(torch.sigmoid(row[0]).item())*10))
+                # The worker is queried repeatedly. Multi-second raw delays are
+                # cancelled before execution by the latest-prediction scheduler.
+                # Execute the first predicted movement in the current control tick.
+                elapsed = 0.0 if mouse_count == 0 else elapsed + min(0.2,max(0.0,float(torch.sigmoid(row[0]).item())*10))
+                mouse_count+=1
                 actions.append({"kind":"move","dx":float(torch.tanh(row[1]).item()),
                                 "dy":float(torch.tanh(row[2]).item()),"delay":elapsed})
-            print(json.dumps({"kind":"prediction","actions":actions}),flush=True)
+            print(json.dumps({"kind":"prediction","actions":actions,"mouse_probability":mouse_first_probability,"mouse_raw_delay":mouse_first_delay,"mouse_count":mouse_count}),flush=True)
         except Exception as error:
             print(json.dumps({"kind":"error","message":str(error)}),flush=True)
 

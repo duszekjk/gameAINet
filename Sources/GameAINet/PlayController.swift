@@ -4,8 +4,9 @@ import CoreImage
 import Foundation
 import ScreenCaptureKit
 
-private struct PlayAction: Decodable {
+struct PlayAction: Decodable {
     let kind: String
+    let confidence: Double?
     let code: Int?
     let down: Bool?
     let delay: Double
@@ -17,6 +18,15 @@ private struct PlayResponse: Decodable {
     let mouse_mode: String?
     let actions: [PlayAction]?
     let message: String?
+    let mouse_probability: Double?
+    let mouse_raw_delay: Double?
+    let mouse_count: Int?
+}
+
+struct PlayMouseSample: Identifiable {
+    let id: Int
+    let dx: Double
+    let dy: Double
 }
 
 @MainActor
@@ -24,10 +34,50 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var targets: [CaptureTarget] = []
     @Published var selectedTargetID = ""
     @Published var checkpoint = ""
+    @Published var keyConfidenceThreshold = UserDefaults.standard.object(forKey: "GameAINet.play.keyConfidenceThreshold") as? Double ?? 0.7
     @Published var python = ".venv/bin/python"
     @Published var status = "Select a game window and a trained checkpoint."
     @Published var running = false
+    @Published var humanTakeover = false
+    @Published var correctionSessionURL: URL?
+    var correctionDestination: URL?
+    private var takeoverTap: CFMachPort?
+    private var takeoverSource: CFRunLoopSource?
+    private var correctionEvents: EventLog?
+    private var correctionFrames: EventLog?
+    private var correctionMonitor: InputMonitor?
+    private var correctionFrameDirectory: URL?
+    private var correctionStart: TimeInterval = 0
+    private var correctionIndex = 0
+    private var correctionLastFrame: TimeInterval = 0
+    private var correctionFrameSize = CGSize.zero
     @Published var predictions = 0
+    @Published var capturedFrames = 0
+    @Published var executedActions = 0
+    @Published var suppressedActions = 0
+    @Published var cancelledActions = 0
+    @Published var duplicateActions = 0
+    @Published var plannedActions: [PlayAction] = []
+    @Published var activeKeys: [Int] = []
+    @Published var heldKeyConfidence: [Int: Double] = [:]
+    @Published var activeButtons: [Int] = []
+    @Published var heldButtonConfidence: [Int: Double] = [:]
+    @Published var mouseSamples: [PlayMouseSample] = []
+    @Published var mousePredictionStatus = "No mouse prediction yet"
+    @Published var inferenceState = "Idle"
+    @Published var focusState = "Not running"
+    @Published var lastExecuted = "None"
+    @Published var predictionAge = "Never"
+    @Published var stuckStatus = "Waiting for predictions"
+    @Published var recoveryActions = 0
+    private var lastPredictionTime = 0.0
+    private var previousPredictionSignature: String?
+    private var unchangedSince = 0.0
+    private var lastRecoveryTime = 0.0
+    private var lastRequestTime = 0.0
+    private var mouseSampleID = 0
+    private var monitorTask: Task<Void, Never>?
+    private var workerError = ""
 
     private var stream: SCStream?
     private var process: Process?
@@ -37,10 +87,16 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private var waitingForPrediction = false
     private var generation = 0
     private var scheduled: Task<Void, Never>?
+    private var scheduledPendingCount = 0
     private var heldKeys = Set<Int>()
     private var heldButtons = Set<Int>()
     private var history: [(code: String, down: Bool, time: TimeInterval)] = []
+    private var mouseHistory: [(dx: Double, dy: Double, time: TimeInterval)] = []
     private var frameURL: URL?
+    // Real captured JPEG frames retained for correction-session pre-roll, not neural features.
+    private var visualPreRoll: [(time: TimeInterval, jpeg: Data)] = []
+    private let visualPreRollSeconds: TimeInterval = 180
+    private let visualPreRollMaximumFrames = 900
     private var windowID: CGWindowID = 0
     private var gamePID: pid_t = 0
     private var startedAt: TimeInterval = 0
@@ -90,12 +146,20 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let worker = Process()
             worker.executableURL = executable.path.hasPrefix("/") ? executable :
                 URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(python)
-            worker.arguments = ["training/play.py", "--checkpoint", checkpoint]
+            worker.arguments = ["training/play.py", "--checkpoint", checkpoint, "--key-threshold", String(keyConfidenceThreshold)]
+            UserDefaults.standard.set(keyConfidenceThreshold, forKey: "GameAINet.play.keyConfidenceThreshold")
             worker.currentDirectoryURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             let toWorker = Pipe(), fromWorker = Pipe()
             worker.standardInput = toWorker
             worker.standardOutput = fromWorker
-            worker.standardError = Pipe()
+            let errors = Pipe()
+            worker.standardError = errors
+            errors.fileHandleForReading.readabilityHandler = { [weak self] handle in
+                let bytes = handle.availableData
+                guard !bytes.isEmpty else { return }
+                let message = String(decoding: bytes, as: UTF8.self)
+                Task { @MainActor in self?.workerError = String(message.suffix(600)) }
+            }
             try worker.run()
             process = worker
             input = toWorker.fileHandleForWriting
@@ -103,6 +167,24 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             pending = Data()
             waitingForPrediction = false
             predictions = 0
+            previousPredictionSignature = nil
+            unchangedSince = 0
+            lastRecoveryTime = 0
+            recoveryActions = 0
+            stuckStatus = "Waiting for predictions"
+            capturedFrames = 0
+            visualPreRoll.removeAll()
+            executedActions = 0
+            suppressedActions = 0
+            cancelledActions = 0
+            duplicateActions = 0
+            plannedActions = []
+            mouseSamples = []
+            mousePredictionStatus = "Waiting for model"
+            lastExecuted = "None"
+            lastPredictionTime = 0
+            workerError = ""
+            inferenceState = "Loading model"
             generation += 1
             let token = generation
             fromWorker.fileHandleForReading.readabilityHandler = { [weak self] handle in
@@ -115,8 +197,18 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             stream = capture
             try await capture.startCapture()
             running = true
+            humanTakeover = false
+            installTakeoverMonitor()
             startedAt = ProcessInfo.processInfo.systemUptime
             status = "Running — press Stop to release all inputs."
+            monitorTask?.cancel()
+            monitorTask = Task { @MainActor [weak self] in
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    guard let self, self.running else { break }
+                    self.updateDiagnostics()
+                }
+            }
         } catch {
             status = "Cannot start: \(error.localizedDescription)"
             await stop()
@@ -124,11 +216,21 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     }
 
     func stop() async {
+        finishCorrection()
+        removeTakeoverMonitor()
         generation += 1
         running = false
         scheduled?.cancel()
         scheduled = nil
+        scheduledPendingCount = 0
+        monitorTask?.cancel()
+        monitorTask = nil
         releaseAll()
+        plannedActions = []
+        previousPredictionSignature = nil
+        stuckStatus = "Stopped"
+        inferenceState = "Stopped"
+        focusState = "Not running"
         waitingForPrediction = false
         let oldStream = stream
         stream = nil
@@ -141,6 +243,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         process = nil
         if let frameURL { try? FileManager.default.removeItem(at: frameURL) }
         frameURL = nil
+        // Preserve the last captured context until the next play session starts.
         status = "Stopped. All AI-held inputs released."
     }
 
@@ -155,16 +258,38 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     }
 
     private func capture(_ buffer: CVPixelBuffer) {
-        guard running, !waitingForPrediction, process?.isRunning == true else { return }
+        guard running else { return }
+        if humanTakeover {
+            saveCorrectionFrame(buffer)
+            return
+        }
+        guard !waitingForPrediction, process?.isRunning == true else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard now-lastCapture >= 0.19 else { return }
         lastCapture = now
+        capturedFrames += 1
         waitingForPrediction = true
+        lastRequestTime = now
+        inferenceState = "Waiting for model"
         do {
             let image = CIImage(cvPixelBuffer: buffer)
             guard let cg = imageContext.createCGImage(image, from: image.extent),
                   let data = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.75]) else {
                 waitingForPrediction = false; return
+            }
+            let preRollImage = NSBitmapImageRep(data: data)
+            if let source = preRollImage?.cgImage,
+               let contextImage = imageContext.createCGImage(
+                   CIImage(cgImage: source).transformed(by: CGAffineTransform(
+                       scaleX: 960.0 / CGFloat(source.width), y: 540.0 / CGFloat(source.height))),
+                   from: CGRect(x: 0, y: 0, width: 960, height: 540)),
+               let resized = NSBitmapImageRep(cgImage: contextImage).representation(using: .jpeg,
+                   properties: [.compressionFactor: 0.75]) {
+                visualPreRoll.append((time: now, jpeg: resized))
+            }
+            visualPreRoll.removeAll { now - $0.time > visualPreRollSeconds }
+            if visualPreRoll.count > visualPreRollMaximumFrames {
+                visualPreRoll.removeFirst(visualPreRoll.count - visualPreRollMaximumFrames)
             }
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("gameainet-play-\(UUID().uuidString).jpg")
             try data.write(to: url)
@@ -176,6 +301,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let request: [String: Any] = [
                 "image": url.path, "held_keys": Array(heldKeys), "held_buttons": Array(heldButtons),
                 "cursor": [x,y],
+                "mouse_history": mouseHistory.suffix(20).map { ["dx": $0.dx, "dy": $0.dy, "age": max(0,now-$0.time)] },
                 "history": history.suffix(20).map {
                     ["code": $0.code, "down": $0.down, "age": max(0,now-$0.time)] as [String: Any]
                 }
@@ -188,6 +314,18 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         }
     }
 
+    /// Export the captured context before takeover. Times are monotonic system uptime.
+    func exportVisualPreRoll(to directory: URL) throws -> [(time: TimeInterval, file: String)] {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        var result: [(time: TimeInterval, file: String)] = []
+        for (index, frame) in visualPreRoll.enumerated() {
+            let filename = String(format: "%06d.jpg", index)
+            try frame.jpeg.write(to: directory.appendingPathComponent(filename))
+            result.append((time: frame.time, file: filename))
+        }
+        return result
+    }
+
     private func consume(_ data: Data, token: Int) {
         guard token == generation else { return }
         pending.append(data)
@@ -197,10 +335,26 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             guard let response = try? JSONDecoder().decode(PlayResponse.self, from: line) else { continue }
             if response.kind == "ready" {
                 mouseMode = response.mouse_mode ?? "cursor"
+                inferenceState = "Model ready"
             } else if response.kind == "prediction", let actions = response.actions {
                 waitingForPrediction = false
+                if humanTakeover { continue }
                 predictions += 1
+                lastPredictionTime = ProcessInfo.processInfo.systemUptime
+                predictionAge = "Just now"
+                plannedActions = actions
+                let signature = predictionSignature(actions)
+                if signature != previousPredictionSignature {
+                    previousPredictionSignature = signature
+                    unchangedSince = lastPredictionTime
+                    stuckStatus = "Predictions changing"
+                }
+                if let probability = response.mouse_probability, let delay = response.mouse_raw_delay {
+                    mousePredictionStatus = String(format: "First movement probability %.1f%% · raw delay %.2f s · decoded movements %d", probability * 100, delay, response.mouse_count ?? 0)
+                }
+                if scheduled != nil { cancelledActions += scheduledPendingCount }
                 scheduled?.cancel()
+                scheduledPendingCount = actions.count
                 let sequence = generation
                 let ordered = actions.sorted { $0.delay < $1.delay }
                 scheduled = Task { @MainActor [weak self] in
@@ -210,41 +364,63 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                         let wait = origin + max(0,action.delay) - ProcessInfo.processInfo.systemUptime
                         if wait > 0 { try? await Task.sleep(nanoseconds: UInt64(wait*1_000_000_000)) }
                         guard self.running, self.generation == sequence, !Task.isCancelled else { return }
+                        self.scheduledPendingCount = max(0, self.scheduledPendingCount - 1)
                         self.execute(action)
                     }
                 }
             } else if response.kind == "error" {
                 waitingForPrediction = false
                 status = response.message ?? "Inference error"
+                inferenceState = "Model error"
             }
         }
     }
 
-    private func execute(_ action: PlayAction) {
-        guard running else { return }
-        if gamePID != 0 && NSWorkspace.shared.frontmostApplication?.processIdentifier != gamePID {
-            if ProcessInfo.processInfo.systemUptime - startedAt > 5 {
-                Task { await stop() }
+    // Ignore predicted delays and insignificant numeric jitter when detecting repeated actions.
+    private func predictionSignature(_ actions: [PlayAction]) -> String {
+        actions.prefix(5).map { action in
+            if action.kind == "move" {
+                let x = Int(((action.dx ?? 0) * 100).rounded())
+                let y = Int(((action.dy ?? 0) * 100).rounded())
+                return "move:\(x):\(y)"
             }
+            return "\(action.kind):\(action.code ?? -1):\(action.down == true)"
+        }.joined(separator: "|")
+    }
+
+    private func execute(_ action: PlayAction) {
+        guard running, !humanTakeover else { return }
+        if gamePID != 0 && NSWorkspace.shared.frontmostApplication?.processIdentifier != gamePID {
+            suppressedActions += 1
+            focusState = "Game not focused — input blocked"
             return
         }
         let source = CGEventSource(stateID: .hidSystemState)
         if action.kind == "key", let code = action.code, (0...127).contains(code), let down = action.down {
-            if down == heldKeys.contains(code) { return }
+            if down == heldKeys.contains(code) { duplicateActions += 1; return }
             if let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down) {
+                event.setIntegerValueField(.eventSourceUserData, value: InputMonitor.aiEventMarker)
                 event.post(tap: .cghidEventTap)
-                if down { heldKeys.insert(code) } else { heldKeys.remove(code) }
+                executedActions += 1
+                lastExecuted = "Key \(code) \(down ? "down" : "up")"
+                if down { heldKeys.insert(code); heldKeyConfidence[code] = action.confidence }
+                else { heldKeys.remove(code); heldKeyConfidence.removeValue(forKey: code) }
+                activeKeys = heldKeys.sorted()
                 history.append(("k\(code)",down,ProcessInfo.processInfo.systemUptime))
             }
         } else if action.kind == "button", let code = action.code, (0...2).contains(code), let down = action.down {
-            if down == heldButtons.contains(code) { return }
+            if down == heldButtons.contains(code) { duplicateActions += 1; return }
             let button = CGMouseButton(rawValue: UInt32(code)) ?? .left
             let type: CGEventType = code == 0 ? (down ? .leftMouseDown : .leftMouseUp) :
                 code == 1 ? (down ? .rightMouseDown : .rightMouseUp) : (down ? .otherMouseDown : .otherMouseUp)
             if let event = CGEvent(mouseEventSource: source, mouseType: type,
                                    mouseCursorPosition: CGEvent(source: nil)?.location ?? .zero, mouseButton: button) {
                 event.post(tap: .cghidEventTap)
-                if down { heldButtons.insert(code) } else { heldButtons.remove(code) }
+                executedActions += 1
+                lastExecuted = "Mouse button \(code) \(down ? "down" : "up")"
+                if down { heldButtons.insert(code); heldButtonConfidence[code] = action.confidence }
+                else { heldButtons.remove(code); heldButtonConfidence.removeValue(forKey: code) }
+                activeButtons = heldButtons.sorted()
                 history.append(("b\(code)",down,ProcessInfo.processInfo.systemUptime))
             }
         } else if action.kind == "move" {
@@ -252,8 +428,21 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let dx = CGFloat(max(-1,min(1,action.dx ?? 0)))*windowFrame.width
             let dy = CGFloat(max(-1,min(1,action.dy ?? 0)))*windowFrame.height
             let point = CGPoint(x: location.x+dx,y: location.y+dy)
-            CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
-                    mouseCursorPosition: point, mouseButton: .left)?.post(tap: .cghidEventTap)
+            if let event = CGEvent(mouseEventSource: source, mouseType: .mouseMoved,
+                                   mouseCursorPosition: point, mouseButton: .left) {
+                event.setIntegerValueField(.eventSourceUserData, value: InputMonitor.aiEventMarker)
+                event.post(tap: .cghidEventTap)
+            }
+            executedActions += 1
+            lastExecuted = String(format: "Mouse dx %.3f dy %.3f", Double(dx/max(1,windowFrame.width)), Double(dy/max(1,windowFrame.height)))
+            mouseHistory.append((dx: Double(dx/max(1,windowFrame.width)),
+                                 dy: Double(dy/max(1,windowFrame.height)),
+                                 time: ProcessInfo.processInfo.systemUptime))
+            if mouseHistory.count > 200 { mouseHistory.removeFirst(mouseHistory.count-200) }
+            mouseSampleID += 1
+            mouseSamples.append(PlayMouseSample(id: mouseSampleID,
+                dx: Double(dx/max(1,windowFrame.width)), dy: Double(dy/max(1,windowFrame.height))))
+            if mouseSamples.count > 30 { mouseSamples.removeFirst(mouseSamples.count-30) }
         }
         if history.count > 200 { history.removeFirst(history.count-200) }
     }
@@ -261,17 +450,238 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private func releaseAll() {
         let source = CGEventSource(stateID: .hidSystemState)
         for key in heldKeys {
-            CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false)?.post(tap: .cghidEventTap)
+            if let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(key), keyDown: false) {
+                event.setIntegerValueField(.eventSourceUserData, value: InputMonitor.aiEventMarker)
+                event.post(tap: .cghidEventTap)
+            }
         }
         for code in heldButtons {
             let button = CGMouseButton(rawValue: UInt32(code)) ?? .left
             let type: CGEventType = code == 0 ? .leftMouseUp : code == 1 ? .rightMouseUp : .otherMouseUp
-            CGEvent(mouseEventSource: source, mouseType: type,
-                    mouseCursorPosition: CGEvent(source: source)?.location ?? .zero,
-                    mouseButton: button)?.post(tap: .cghidEventTap)
+            if let event = CGEvent(mouseEventSource: source, mouseType: type,
+                                   mouseCursorPosition: CGEvent(source: source)?.location ?? .zero,
+                                   mouseButton: button) {
+                event.setIntegerValueField(.eventSourceUserData, value: InputMonitor.aiEventMarker)
+                event.post(tap: .cghidEventTap)
+            }
         }
         heldKeys.removeAll()
         heldButtons.removeAll()
+        activeKeys = []
+        activeButtons = []
+        heldKeyConfidence = [:]
+        heldButtonConfidence = [:]
         history.removeAll()
+        mouseHistory.removeAll()
     }
+    // Listen-only event tap: hardware input interrupts AI, while tagged synthetic
+    // events and global F1/F12 controls never trigger takeover.
+    private func installTakeoverMonitor() {
+        removeTakeoverMonitor()
+        let types: [CGEventType] = [.keyDown, .leftMouseDown, .rightMouseDown,
+            .otherMouseDown, .mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged]
+        let mask = types.reduce(CGEventMask(0)) { $0 | (CGEventMask(1) << $1.rawValue) }
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        guard let tap = CGEvent.tapCreate(tap: .cgSessionEventTap, place: .headInsertEventTap,
+            options: .listenOnly, eventsOfInterest: mask, callback: { _, type, event, context in
+                guard let context else { return Unmanaged.passUnretained(event) }
+                let controller = Unmanaged<PlayController>.fromOpaque(context).takeUnretainedValue()
+                if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
+                    Task { @MainActor in
+                        if let tap = controller.takeoverTap { CGEvent.tapEnable(tap: tap, enable: true) }
+                    }
+                } else if event.getIntegerValueField(.eventSourceUserData) != InputMonitor.aiEventMarker {
+                    let key = event.getIntegerValueField(.keyboardEventKeycode)
+                    let isShortcut = type == .keyDown && (key == 111 || key == 122 || key == 10)
+                    let repeated = type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0
+                    let mouse = type == .mouseMoved || type == .leftMouseDragged ||
+                        type == .rightMouseDragged || type == .otherMouseDragged
+                    let significantMouse = abs(event.getIntegerValueField(.mouseEventDeltaX)) +
+                        abs(event.getIntegerValueField(.mouseEventDeltaY)) >= 3
+                    if !isShortcut && !repeated && (!mouse || significantMouse) {
+                        Task { @MainActor in controller.beginHumanTakeover() }
+                    }
+                }
+                return Unmanaged.passUnretained(event)
+            }, userInfo: context) else {
+            status = "Input Monitoring permission required for automatic takeover."
+            return
+        }
+        takeoverTap = tap
+        let source = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, tap, 0)
+        takeoverSource = source
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        CGEvent.tapEnable(tap: tap, enable: true)
+    }
+
+    private func removeTakeoverMonitor() {
+        if let source = takeoverSource { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
+        if let tap = takeoverTap { CGEvent.tapEnable(tap: tap, enable: false) }
+        takeoverSource = nil
+        takeoverTap = nil
+    }
+
+    private func beginHumanTakeover() {
+        guard running, !humanTakeover,
+              gamePID == 0 || NSWorkspace.shared.frontmostApplication?.processIdentifier == gamePID else { return }
+        humanTakeover = true
+        scheduled?.cancel()
+        scheduled = nil
+        plannedActions = []
+        releaseAll()
+        waitingForPrediction = false
+        do {
+            guard let destination = correctionDestination else {
+                status = "Human control active; configure a recording project to save corrections."
+                return
+            }
+            let name = "session_correction_\(ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-"))_\(UUID().uuidString.prefix(6))"
+            let session = destination.appendingPathComponent(name, isDirectory: true)
+            let frameDir = session.appendingPathComponent("frames", isDirectory: true)
+            try FileManager.default.createDirectory(at: frameDir, withIntermediateDirectories: true)
+            let buffered = visualPreRoll
+            let startTime = buffered.first?.time ?? ProcessInfo.processInfo.systemUptime
+            let takeoverTime = ProcessInfo.processInfo.systemUptime
+            let metadata: [String: Any] = [
+                "format_version": 2, "log_format": "csv", "resize_mode": "stretch",
+                "clock": "process_system_uptime", "started_at_utc": ISO8601DateFormatter().string(from: Date()),
+                "capture_target": "AI takeover: selected game window",
+                "capture_area": CaptureArea.window.rawValue,
+                "capture_requested_width": Int(windowFrame.width), "capture_requested_height": Int(windowFrame.height),
+                "output_width": 960, "output_height": 540, "fps": 5,
+                "image_format": "jpg", "audio": ["enabled": false],
+                "recording_configuration": ["keyboard": true, "mouse_movement": true, "mouse_buttons": true, "scroll": true],
+                "correction": ["takeover_at_seconds": takeoverTime-startTime,
+                               "context_only_until_seconds": takeoverTime-startTime,
+                               "recurrent_state_at_takeover": "zero"]
+            ]
+            try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted, .sortedKeys])
+                .write(to: session.appendingPathComponent("metadata.json"), options: .atomic)
+            let eventLog = try EventLog(url: session.appendingPathComponent("events.csv"),
+                                        startedAt: startTime, columns: EventLog.eventColumns)
+            let frameLog = try EventLog(url: session.appendingPathComponent("frames.csv"),
+                                        startedAt: startTime, columns: EventLog.frameColumns)
+            for (index, frame) in buffered.enumerated() {
+                let filename = String(format: "%06d.jpg", index)
+                try frame.jpeg.write(to: frameDir.appendingPathComponent(filename))
+                frameLog.append(["index": .number(Double(index)), "file": .string("frames/" + filename),
+                                 "width": .number(960), "height": .number(540)], at: frame.time)
+            }
+            var config = RecorderConfiguration()
+            config.area = .window
+            config.captureGameAudio = false
+            let monitor = InputMonitor(log: eventLog, configuration: config,
+                                       origin: windowFrame.origin, captureSize: windowFrame.size,
+                                       metrics: RecordingMetrics())
+            do { try monitor.start() } catch {
+                eventLog.close(); frameLog.close()
+                throw error
+            }
+            correctionEvents = eventLog
+            correctionFrames = frameLog
+            correctionMonitor = monitor
+            correctionFrameDirectory = frameDir
+            correctionSessionURL = session
+            correctionStart = startTime
+            correctionIndex = buffered.count
+            correctionLastFrame = 0
+            status = "Human takeover — recording correction. Press F1 to resume AI."
+        } catch {
+            status = "Human takeover active, but recording failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func saveCorrectionFrame(_ buffer: CVPixelBuffer) {
+        guard let directory = correctionFrameDirectory, let log = correctionFrames else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        guard now - correctionLastFrame >= 0.19 else { return }
+        correctionLastFrame = now
+        let image = CIImage(cvPixelBuffer: buffer)
+        let size = CGSize(width: 960, height: 540)
+        let scaled = image.transformed(by: CGAffineTransform(translationX: -image.extent.minX, y: -image.extent.minY))
+            .transformed(by: CGAffineTransform(scaleX: size.width / image.extent.width,
+                                                              y: size.height / image.extent.height))
+        let filename = String(format: "%06d.jpg", correctionIndex)
+        let url = directory.appendingPathComponent(filename)
+        do {
+            try imageContext.writeJPEGRepresentation(of: scaled, to: url,
+                colorSpace: CGColorSpaceCreateDeviceRGB(),
+                options: [CIImageRepresentationOption(rawValue: kCGImageDestinationLossyCompressionQuality as String): 0.75])
+            let held = correctionMonitor?.heldState() ?? (keys: [Int](), buttons: [Int]())
+            log.append(["index": .number(Double(correctionIndex)), "file": .string("frames/" + filename),
+                        "width": .number(960), "height": .number(540),
+                        "held_keys": .string(held.keys.map(String.init).joined(separator: ";")),
+                        "held_mouse_buttons": .string(held.buttons.map(String.init).joined(separator: ";"))], at: now)
+            correctionIndex += 1
+        } catch {
+            status = "Correction frame write failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func finishCorrection() {
+        correctionMonitor?.stop()
+        correctionMonitor = nil
+        correctionEvents?.close()
+        correctionFrames?.close()
+        correctionEvents = nil
+        correctionFrames = nil
+        correctionFrameDirectory = nil
+    }
+
+    func resumeAfterTakeover() {
+        guard running, humanTakeover else { return }
+        finishCorrection()
+        // The inference worker retains its visual deque but starts a fresh recurrent state.
+        let reset: [String: Any] = ["kind": "reset", "preserve_visual_history": true]
+        if let data = try? JSONSerialization.data(withJSONObject: reset) {
+            input?.write(data + Data([10]))
+        }
+        history.removeAll()
+        mouseHistory.removeAll()
+        humanTakeover = false
+        waitingForPrediction = false
+        lastCapture = 0
+        status = "AI resumed with reset recurrent state and retained visual context."
+    }
+
+    private func updateDiagnostics() {
+        let now = ProcessInfo.processInfo.systemUptime
+        let focused = gamePID == 0 || NSWorkspace.shared.frontmostApplication?.processIdentifier == gamePID
+        focusState = focused ? "Game focused" : "Game not focused — input blocked"
+        if lastPredictionTime > 0 {
+            predictionAge = String(format: "%.1f s ago", now-lastPredictionTime)
+        }
+        if !humanTakeover && predictions > 0 && unchangedSince > 0 {
+            let duration = now-unchangedSince
+            stuckStatus = String(format: "Same predictions for %.1f s · %d recovery movements", duration, recoveryActions)
+            // Do not inject when the game is unfocused or inference has stopped.
+            // Limit recovery to one small cursor movement every two seconds.
+            if duration >= 2.0 && now-lastRecoveryTime >= 2.0 &&
+                now-lastPredictionTime < 1.0 && process?.isRunning == true && focused {
+                lastRecoveryTime = now
+                let direction = Bool.random() ? 1.0 : -1.0
+                let horizontal = Bool.random()
+                let action = PlayAction(kind: "move", confidence: nil, code: nil, down: nil, delay: 0,
+                    dx: horizontal ? direction * 0.003 : 0,
+                    dy: horizontal ? 0 : direction * 0.003)
+                execute(action)
+                recoveryActions += 1
+            }
+        }
+        if waitingForPrediction {
+            let age = now-lastRequestTime
+            if age > 5 {
+                inferenceState = String(format: "Model stalled (%.1f s)", age)
+                if !workerError.isEmpty { inferenceState += " — " + workerError }
+            } else {
+                inferenceState = String(format: "Inference in progress (%.1f s)", age)
+            }
+        } else if process?.isRunning != true {
+            inferenceState = "Python worker exited"
+            if !workerError.isEmpty { inferenceState += " — " + workerError }
+        } else {
+            inferenceState = "Ready for next frame"
+        }
+    }
+
 }

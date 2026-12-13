@@ -5,13 +5,35 @@ import AppKit
 struct TrainingView: View {
     @ObservedObject var trainer: TrainingController
     @ObservedObject var projects: ProjectStore
-    @State private var selectedProjectID = ""
+    private var selectedProjectID: String { projects.selectedProjectID }
     @State private var learningRateText = ""
     @State private var stateClipText = ""
     @State private var showGallery = false
     @State private var galleryPhase = "train"
 
     var body: some View {
+        Group {
+            if trainer.running { trainingDashboard } else { configurationForm }
+        }
+        .sheet(isPresented: $showGallery) { previewGallery }
+        .onAppear {
+            learningRateText = String(trainer.learningRate)
+            stateClipText = String(trainer.stateClip)
+            applyActiveProject()
+            trainer.restoreMetrics()
+        }
+        .onChange(of: trainer.output) { path in
+            trainer.restoreMetrics()
+            if !selectedProjectID.isEmpty && !path.isEmpty {
+                UserDefaults.standard.set(path, forKey: "GameAINet.projectOutput." + selectedProjectID)
+            }
+        }
+        .onChange(of: selectedProjectID) { id in
+            applyActiveProject()
+        }
+    }
+
+    private var configurationForm: some View {
         Form {
             if trainer.running {
                 Section("Training status") {
@@ -22,7 +44,7 @@ struct TrainingView: View {
                     }
                     ProgressView(value: trainer.phaseProgress)
                     HStack {
-                        Text("Epoch \(trainer.currentEpoch)/\(trainer.epochs) · \(trainer.phase == "train" ? "Training" : "Validation") · \(Int(trainer.phaseProgress * 100))%")
+                        Text("Epoch \(trainer.currentEpoch)/\(trainer.targetEpoch) · \(trainer.phase == "train" ? "Training" : "Validation") · \(Int(trainer.phaseProgress * 100))%")
                         Spacer()
                         Text("ETA: \(etaText(trainer.epochETA))")
                     }
@@ -37,7 +59,7 @@ struct TrainingView: View {
                 }
             } else {
                 Section("Project") {
-                    Picker("Project", selection: $selectedProjectID) {
+                    Picker("Project", selection: $projects.selectedProjectID) {
                         Text("Manual selection").tag("")
                         ForEach(projects.projects) { project in
                             Text(project.name).tag(project.id)
@@ -63,12 +85,48 @@ struct TrainingView: View {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset))
                     }
                 }
+                Section("EpochSignal · remote training monitor") {
+                    TextField("Server URL (HTTPS)", text: $trainer.epochSignalURL)
+                        .textFieldStyle(.roundedBorder)
+                    if let project = projects.project(id: selectedProjectID) {
+                        LabeledContent("Project slug", value: Self.epochSignalSlug(project.name))
+                    } else {
+                        TextField("Project slug", text: $trainer.epochSignalProject)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    TextField("Version slug (blank = output folder name)", text: $trainer.epochSignalVersion)
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("Upload token", text: $trainer.epochSignalToken)
+                        .textFieldStyle(.roundedBorder)
+                        .onSubmit { _ = trainer.saveEpochSignalToken() }
+                    Button("Test EpochSignal connection") {
+                        let slug = projects.project(id: selectedProjectID).map { Self.epochSignalSlug($0.name) } ?? trainer.epochSignalProject
+                        Task { await trainer.testEpochSignalConnection(project: slug) }
+                    }
+                    .disabled(trainer.epochSignalURL.isEmpty || trainer.epochSignalToken.isEmpty)
+                    Text(trainer.epochSignalConnectionStatus)
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("The token is stored in macOS Keychain and passed only to the training process. Uploads are asynchronous and optional.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Network") {
                     Picker("Image encoder", selection: $trainer.backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
+                        Text("MobileNetV3 Large").tag("mobilenet_large")
                         Text("ResNet18").tag("resnet18")
+                        Text("ResNet34").tag("resnet34")
+                        Text("ResNet50").tag("resnet50")
+                        Text("ResNet101").tag("resnet101")
                         Text("EfficientNet-B0").tag("efficientnet")
+                        Text("EfficientNet-B2").tag("efficientnet_b2")
+                        Text("EfficientNet-B3").tag("efficientnet_b3")
+                        Text("EfficientNet-B4").tag("efficientnet_b4")
                     }
+                    Toggle("Initialize encoder with pretrained ImageNet weights", isOn: $trainer.usePretrainedWeights)
+                    Text("Downloads weights once on first use. Normalization is applied during training and gameplay. Existing checkpoints retain their original initialization.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Larger encoders can extract richer visual features but increase training time and memory use. Changing encoder architecture requires starting a new model rather than resuming an incompatible checkpoint.")
+                        .font(.caption).foregroundStyle(.secondary)
                     Toggle("Predict four future RGB frames (64×64 grid)", isOn: $trainer.predictFutureFrames)
                     Text("Predicts screenshots +3, +6, +9 and +12, each 32×32. Adds a 4096-unit dense layer, RGB projection and two 3×3 convolutions.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -78,6 +136,63 @@ struct TrainingView: View {
                         Text("Raw mouse delta").tag("raw")
                     }
                     Text("Six multi-scale frames · shared image encoder · 8192 recurrent features · 30 keyboard/button events + 30 mouse movements")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Structured input dropout") {
+                    Picker("Current frame", selection: $trainer.currentFrameDropout) {
+                        Text("Off").tag(0.0)
+                        Text("0.1%").tag(0.001)
+                        Text("0.5% (default)").tag(0.005)
+                        Text("1%").tag(0.01)
+                    }
+                    Picker("Keyboard + mouse history", selection: $trainer.controlHistoryDropout) {
+                        Text("Off").tag(0.0)
+                        Text("0.1%").tag(0.001)
+                        Text("0.5% (default)").tag(0.005)
+                        Text("1%").tag(0.01)
+                    }
+                    Text("Training only. Keyboard and mouse history are masked together; previous predictions remain available. Current-frame dropout masks its encoded features without altering the image cache.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Image augmentation") {
+                    Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
+                    if trainer.colorAugmentation {
+                        HStack {
+                            Text("Brightness ±\(Int(trainer.brightnessAugmentation * 100))%")
+                            Slider(value: $trainer.brightnessAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Contrast ±\(Int(trainer.contrastAugmentation * 100))%")
+                            Slider(value: $trainer.contrastAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Saturation ±\(Int(trainer.saturationAugmentation * 100))%")
+                            Slider(value: $trainer.saturationAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Sharpness +0–\(Int(trainer.sharpnessAugmentation * 100))%")
+                            Slider(value: $trainer.sharpnessAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Hue ±\(Int(trainer.hueAugmentation * 360))°")
+                            Slider(value: $trainer.hueAugmentation, in: 0...0.05, step: 0.005)
+                        }
+                    }
+                    Text("One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                Section("Target model quality") {
+                    Picker("Metric", selection: $trainer.qualityMetric) {
+                        Text("Validation unweighted MSE").tag("mse")
+                        Text("Validation weighted loss").tag("weighted")
+                    }
+                    HStack {
+                        Text("Good enough when loss ≤")
+                        TextField("Target loss", value: $trainer.qualityTarget, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 110)
+                    }
+                    Text("The target is evaluated against the selected validation metric. Lower is better. The forecast uses the latest 20 completed epochs (minimum 5) and may report a plateau or insufficient data.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Optimization") {
@@ -93,10 +208,33 @@ struct TrainingView: View {
                     Text("Limits the 8192 state values only when reused as input; the state output remains unrestricted.")
                         .font(.caption).foregroundStyle(.secondary)
                     Picker("Loss function", selection: $trainer.lossMode) {
-                        Text("Mean squared error (one-hot)").tag("mse")
+                        Text("Frequency-weighted MSE (one-hot)").tag("mse")
+                        Text("Frequency-weighted MAE (one-hot)").tag("mae")
                         Text("Composite (CE / BCE / Huber)").tag("composite")
                     }
-                    Stepper("Epochs: \(trainer.epochs)", value: $trainer.epochs, in: 1...1000)
+                    Picker("Keyboard loss multiplier", selection: $trainer.actionLossScale) {
+                        Text("1×").tag(1.0)
+                        Text("10×").tag(10.0)
+                        Text("25×").tag(25.0)
+                        Text("100× (default)").tag(100.0)
+                        Text("200×").tag(200.0)
+                    }
+                    Picker("Mouse loss multiplier", selection: $trainer.mouseLossScale) {
+                        Text("1×").tag(1.0)
+                        Text("10×").tag(10.0)
+                        Text("100×").tag(100.0)
+                        Text("250×").tag(250.0)
+                        Text("500× (default)").tag(500.0)
+                        Text("1000×").tag(1000.0)
+                    }
+                    Text("The shared action GRU predicts keyboard and mouse jointly. Default loss weights: keyboard 100×, mouse 500×. Requires fresh training; previous separate-decoder checkpoints cannot be resumed.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Toggle("Resume from latest.pt", isOn: $trainer.resumeTraining)
+                    Text(trainer.resumeTraining
+                         ? "Epochs specifies additional epochs. Loads model and AdamW optimizer from the selected output folder; keeps existing metrics and previews."
+                         : "Starts a new model. Existing checkpoints in the selected output folder will be overwritten.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Stepper(trainer.resumeTraining ? "Additional epochs: \(trainer.epochs)" : "Epochs: \(trainer.epochs)", value: $trainer.epochs, in: 1...1000)
                     Picker("Batch size", selection: $trainer.batchSize) {
                         ForEach([1,2,4,8,16,32], id: \.self) { Text(String($0)).tag($0) }
                     }
@@ -110,6 +248,21 @@ struct TrainingView: View {
                         Text("16 frames").tag(16)
                     }
                     Text("Backpropagates through consecutive recurrent states, then detaches at each window boundary. Longer windows use more memory.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Slider(value: $trainer.totalCacheGiB, in: 0...TrainingController.maximumCacheGiB, step: 4) {
+                        Text("Total image RAM cache: \(Int(trainer.totalCacheGiB)) GiB")
+                    }
+                    Slider(value: $trainer.validationCacheGiB, in: 0...trainer.totalCacheGiB, step: 4) {
+                        Text("Validation RAM: \(Int(trainer.validationCacheGiB)) GiB")
+                    }
+                    .onChange(of: trainer.totalCacheGiB) { total in
+                        if trainer.validationCacheGiB > total { trainer.validationCacheGiB = total }
+                    }
+                    Text("Training RAM: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB")
+                    Text("Maximum \(Int(TrainingController.maximumCacheGiB)) GiB (80% of installed RAM, rounded down to a multiple of 4 GiB). Default total: 40 GiB. Cache allocations do not include model or temporary tensor memory.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Stepper("Prefetch workers: \(trainer.prefetchWorkers)", value: $trainer.prefetchWorkers, in: 1...32)
+                    Text("Parallel CPU workers for image loading and preparation. Start with 4 and compare profiler timings.")
                         .font(.caption).foregroundStyle(.secondary)
                     Stepper("Prefetch steps: \(trainer.prefetchSteps)", value: $trainer.prefetchSteps, in: 0...32)
                     Text("Prepares upcoming batched training steps in background CPU memory. Zero disables prefetching.")
@@ -168,7 +321,7 @@ struct TrainingView: View {
                     Text("Measured after the first epoch.").foregroundStyle(.secondary)
                 }
             }
-            Section("Loss curves") {
+            Section("Training objective (weighted loss)") {
                 if trainer.points.isEmpty {
                     Text("Loss curves will appear after the first epoch.")
                         .foregroundStyle(.secondary)
@@ -184,12 +337,22 @@ struct TrainingView: View {
                     .chartXAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
                     .chartYAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
                     .frame(height: 380)
+                    Text("Keyboard and mouse loss · training vs validation")
+                        .font(.subheadline)
                     Chart {
                         ForEach(trainer.points) { p in
+                            if let value = p.trainKeyboard {
+                                LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",value))
+                                    .foregroundStyle(by: .value("Series","Keyboard · Train"))
+                            }
                             LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.keyboard))
-                                .foregroundStyle(by: .value("Head","Keyboard"))
+                                .foregroundStyle(by: .value("Series","Keyboard · Validation"))
+                            if let value = p.trainMouse {
+                                LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",value))
+                                    .foregroundStyle(by: .value("Series","Mouse · Train"))
+                            }
                             LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.mouse))
-                                .foregroundStyle(by: .value("Head","Mouse"))
+                                .foregroundStyle(by: .value("Series","Mouse · Validation"))
                         }
                     }
                     .chartXAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
@@ -199,6 +362,28 @@ struct TrainingView: View {
                         Text("Epoch \(p.epoch) · train \(p.train.formatted(.number.precision(.fractionLength(4)))) · validation \(p.validation.formatted(.number.precision(.fractionLength(4))))")
                             .font(.caption).monospacedDigit()
                     }
+                }
+            }
+            Section("Unweighted MSE (diagnostic)") {
+                Text("Measured on the same model outputs without action-frequency weights. This is not the optimization objective.")
+                    .font(.caption).foregroundStyle(.secondary)
+                if trainer.points.contains(where: { $0.trainMSE != nil }) {
+                    Chart {
+                        ForEach(trainer.points) { point in
+                            if let value = point.trainMSE {
+                                LineMark(x: .value("Epoch", point.epoch), y: .value("MSE", value))
+                                    .foregroundStyle(by: .value("Series", "Train"))
+                            }
+                            if let value = point.validationMSE {
+                                LineMark(x: .value("Epoch", point.epoch), y: .value("MSE", value))
+                                    .foregroundStyle(by: .value("Series", "Validation"))
+                            }
+                        }
+                    }
+                    .frame(height: 300)
+                } else {
+                    Text("Available after the first epoch of a new training run.")
+                        .foregroundStyle(.secondary)
                 }
             }
             Section("Process output") {
@@ -221,22 +406,304 @@ struct TrainingView: View {
             }
         }
         .formStyle(.grouped)
-        .sheet(isPresented: $showGallery) { previewGallery }
-        .onAppear {
-            learningRateText = String(trainer.learningRate)
-            stateClipText = String(trainer.stateClip)
+    }
+
+    private var trainingDashboard: some View {
+        GeometryReader { area in
+            let wide = area.size.width >= 780
+            let compact = area.size.height < 680
+            ScrollView(.vertical) {
+              VStack(spacing: compact ? 8 : 12) {
+                HStack {
+                    Label("Training in progress", systemImage: "cpu").font(.title2.bold())
+                    Text(trainer.status).lineLimit(1).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Stop training") { trainer.stop() }
+                        .buttonStyle(.borderedProminent).tint(.red)
+                }
+                HStack(spacing: 10) {
+                    progressCard("Current epoch", progress: trainer.phaseProgress,
+                                 subtitle: "Epoch \(trainer.currentEpoch)/\(trainer.targetEpoch) · \(trainer.phase) · ETA \(etaText(trainer.epochETA))")
+                    progressCard("Overall progress", progress: trainer.overallProgress,
+                                 subtitle: "ETA \(etaText(trainer.totalETA))")
+                }
+                if wide {
+                    HStack(spacing: 10) {
+                        trainingLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                        actionLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                    }
+                    .frame(maxHeight: .infinity)
+                    HStack(spacing: 10) {
+                        mseCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                        previewCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    trainingLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                    actionLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                    HStack(spacing: 10) {
+                        mseCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                        previewCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                    }
+                    .frame(maxHeight: .infinity)
+                }
+                latestMetricsCard.frame(minHeight: 112)
+                qualityCard
+                    .frame(minHeight: compact ? 90 : 118)
+                logCard.frame(height: compact ? 120 : 160)
+              }
+              .padding(compact ? 10 : 16)
+              .frame(maxWidth: .infinity)
+            }
+            .frame(width: area.size.width, height: area.size.height)
         }
-        .onChange(of: trainer.output) { path in
-            if !selectedProjectID.isEmpty && !path.isEmpty {
-                UserDefaults.standard.set(path, forKey: "GameAINet.projectOutput." + selectedProjectID)
+    }
+
+    private func progressCard(_ title: String, progress: Double, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text(title).font(.headline)
+                Spacer()
+                Text("\(Int(progress * 100))%").monospacedDigit()
+            }
+            ProgressView(value: progress)
+            Text(subtitle).font(.caption).foregroundStyle(.secondary)
+                .lineLimit(1).minimumScaleFactor(0.7)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.09)))
+    }
+
+    private func chartCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.headline)
+            content().frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var latestMetricsCard: some View {
+        chartCard("Latest completed epoch · exact metrics") {
+            if let p = trainer.points.last {
+                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
+                    GridRow {
+                        metricValue("Training loss", p.train)
+                        metricValue("Validation loss", p.validation)
+                        metricValue("Train MSE", p.trainMSE)
+                        metricValue("Validation MSE", p.validationMSE)
+                    }
+                    GridRow {
+                        metricValue("Keyboard · train", p.trainKeyboard)
+                        metricValue("Keyboard · validation", p.keyboard)
+                        metricValue("Mouse · train", p.trainMouse)
+                        metricValue("Mouse · validation", p.mouse)
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                Text("Exact losses available after the first completed epoch")
+                    .foregroundStyle(.secondary)
             }
         }
-        .onChange(of: selectedProjectID) { id in
-            guard let project = projects.project(id: id) else { return }
-            trainer.dataset = project.destinationPath
-            if let saved = UserDefaults.standard.string(forKey: "GameAINet.projectOutput." + id) {
-                trainer.output = saved
+    }
+
+    private func metricValue(_ name: String, _ value: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            Text(value.map { String(format: "%.6g", $0) } ?? "—")
+                .font(.system(.callout, design: .monospaced).weight(.semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var trainingLossCard: some View {
+        chartCard("Weighted objective · training / validation") {
+            if trainer.points.isEmpty {
+                Text("Loss curves available after epoch 1").foregroundStyle(.secondary)
+            } else {
+                Chart {
+                    ForEach(trainer.points) { p in
+                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.train))
+                            .foregroundStyle(by: .value("Series", "Train"))
+                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.validation))
+                            .foregroundStyle(by: .value("Series", "Validation"))
+                    }
+                }
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                .chartYAxis { AxisMarks(values: .automatic(desiredCount: 8)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
             }
+        }
+    }
+
+    private var actionLossCard: some View {
+        chartCard("Keyboard and mouse · training / validation") {
+            if trainer.points.isEmpty {
+                Text("Action loss curves available after epoch 1").foregroundStyle(.secondary)
+            } else {
+                Chart {
+                    ForEach(trainer.points) { p in
+                        if let value = p.trainKeyboard {
+                            LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", value))
+                                .foregroundStyle(by: .value("Series", "Keyboard train"))
+                        }
+                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.keyboard))
+                            .foregroundStyle(by: .value("Series", "Keyboard validation"))
+                        if let value = p.trainMouse {
+                            LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", value))
+                                .foregroundStyle(by: .value("Series", "Mouse train"))
+                        }
+                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.mouse))
+                            .foregroundStyle(by: .value("Series", "Mouse validation"))
+                    }
+                }
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                .chartYAxis { AxisMarks(values: .automatic(desiredCount: 8)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+            }
+        }
+    }
+
+    private var mseCard: some View {
+        chartCard("Unweighted MSE · diagnostic") {
+            if trainer.points.contains(where: { $0.trainMSE != nil }) {
+                Chart {
+                    ForEach(trainer.points) { p in
+                        if let value = p.trainMSE {
+                            LineMark(x: .value("Epoch", p.epoch), y: .value("MSE", value))
+                                .foregroundStyle(by: .value("Series", "Train"))
+                        }
+                        if let value = p.validationMSE {
+                            LineMark(x: .value("Epoch", p.epoch), y: .value("MSE", value))
+                                .foregroundStyle(by: .value("Series", "Validation"))
+                        }
+                    }
+                }
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                .chartYAxis { AxisMarks(values: .automatic(desiredCount: 8)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+            } else {
+                Text("Available after epoch 1").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var previewCard: some View {
+        chartCard("Future-frame preview") {
+            VStack(spacing: 6) {
+                if let input = trainer.previewInput, let predicted = trainer.previewPredicted,
+                   let difference = trainer.previewDifference {
+                    HStack(spacing: 6) {
+                        Image(nsImage: input).resizable().aspectRatio(contentMode: .fit)
+                        Image(nsImage: predicted).resizable().aspectRatio(contentMode: .fit)
+                        Image(nsImage: difference).resizable().aspectRatio(contentMode: .fit)
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    Text("No preview available").foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                HStack {
+                    if let median = trainer.inferenceMedianMs, let p95 = trainer.inferenceP95Ms {
+                        Text(String(format: "Inference: %.1f ms median · %.1f ms P95", median, p95))
+                    } else {
+                        Text("Inference benchmark pending")
+                    }
+                    Spacer()
+                    if !trainer.galleryPreviews.isEmpty {
+                        Button("Gallery") { showGallery = true }
+                    }
+                }
+                .font(.caption)
+            }
+        }
+    }
+
+    private var qualityCard: some View {
+        let forecast = trainer.qualityForecast
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Target quality").font(.headline)
+                Spacer()
+                Text(trainer.qualityMetric == "mse" ? "Validation MSE" : "Weighted validation loss")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Text("Goal ≤ \(trainer.qualityTarget.formatted(.number.precision(.significantDigits(3))))")
+                .font(.callout).monospacedDigit()
+            switch forecast.outcome {
+            case .reached:
+                Label("Target reached", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
+            case .insufficient:
+                Text("Forecast pending · need 5 completed epochs")
+                    .foregroundStyle(.secondary)
+            case .stalled:
+                Text("No finite ETA · loss plateauing or worsening")
+                    .foregroundStyle(.orange)
+            case .uncertain:
+                Text("No reliable finite forecast")
+                    .foregroundStyle(.secondary)
+            case .predicted(let remaining):
+                Text("Estimated: \(remaining) more epochs")
+                    .font(.headline).monospacedDigit()
+                if let seconds = forecast.secondsRemaining {
+                    Text("Time to target: \(etaText(seconds))")
+                        .monospacedDigit()
+                } else {
+                    Text("Time estimate available after a completed epoch")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Text("Recent trend estimate, not a guarantee")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .font(.callout)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private var logCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Process logs").font(.headline)
+                Spacer()
+                Button("Copy logs") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(trainer.logLines.joined(separator: "\n"), forType: .string)
+                }
+                .disabled(trainer.logLines.isEmpty)
+            }
+            ScrollView {
+                Text(trainer.logLines.joined(separator: "\n"))
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(12)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private static func epochSignalSlug(_ name: String) -> String {
+        let normalized = name.folding(options: [.diacriticInsensitive, .widthInsensitive], locale: Locale(identifier: "en_US_POSIX")).lowercased()
+        let slug = normalized.replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression)
+            .trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+        return String(slug.prefix(100))
+    }
+
+    private func applyActiveProject() {
+        guard !trainer.running, let project = projects.project(id: selectedProjectID) else { return }
+        trainer.epochSignalProject = Self.epochSignalSlug(project.name)
+        trainer.dataset = project.destinationPath
+        if let saved = UserDefaults.standard.string(forKey: "GameAINet.projectOutput." + selectedProjectID), !saved.isEmpty {
+            trainer.output = saved
+        } else {
+            // Legacy projects may not have an output path saved yet. Do not invent one.
+            trainer.output = ""
         }
     }
 

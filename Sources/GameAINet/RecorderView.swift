@@ -9,12 +9,94 @@ struct RecorderView: View {
         .appendingPathComponent("GameAINet", isDirectory: true)
 
 
-    @State private var selectedProjectID = ""
+    private var selectedProjectID: String { projects.selectedProjectID }
     @State private var restoringProject = false
     @State private var hotkey: GlobalHotkey?
     @State private var hotkeyError: String?
 
     var body: some View {
+        Group {
+            if recorder.isRecording || recorder.isWaiting { liveDashboard } else { configurationForm }
+        }
+        .task {
+            await recorder.refreshTargets()
+            while !Task.isCancelled {
+                recorder.refreshStatistics()
+                if !recorder.isRecording && !recorder.isWaiting &&
+                   !selectedProjectID.isEmpty &&
+                   recorder.configuration.area == .window &&
+                   !recorder.availableTargets.contains(where: { projectID(for: $0) == selectedProjectID }) {
+                    await recorder.refreshTargets()
+                    if let target = recorder.availableTargets.first(where: {
+                        projectID(for: $0) == selectedProjectID
+                    }) {
+                        recorder.selectedTargetID = target.id
+                    }
+                }
+                try? await Task.sleep(nanoseconds: 10_000_000_000)
+            }
+        }
+        .onAppear {
+            restoreActiveProject()
+            guard hotkey == nil else { return }
+            let handler = GlobalHotkey { [recorder] in
+                Task { @MainActor in
+                    if recorder.isWaiting {
+                        recorder.cancelWaiting()
+                    } else if recorder.isRecording {
+                        await recorder.stop()
+                    } else {
+                        saveCurrentProject()
+                        await recorder.start(destination: destination)
+                    }
+                }
+            }
+            do {
+                try handler.start()
+                hotkey = handler
+            } catch {
+                hotkeyError = error.localizedDescription
+            }
+        }
+        .onDisappear {
+            hotkey?.stop()
+            hotkey = nil
+        }
+        .onChange(of: selectedProjectID) { id in
+            guard !restoringProject, !id.isEmpty, let project = projects.project(id: id),
+                  !recorder.isRecording else { return }
+            restoringProject = true
+            recorder.configuration = project.configuration
+            destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
+            Task {
+                await recorder.refreshTargets()
+                if recorder.configuration.area == .window {
+                    // A missing game's window must not be replaced with a different project.
+                    recorder.selectedTargetID = recorder.availableTargets.first(where: {
+                        projectID(for: $0) == id
+                    })?.id ?? ""
+                }
+                restoringProject = false
+            }
+        }
+        .onChange(of: recorder.selectedTargetID) { _ in
+            guard !restoringProject, !recorder.isRecording, recorder.configuration.area == .window,
+                  let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) else { return }
+            let id = projectID(for: target)
+            if let project = projects.project(id: id) {
+                projects.selectedProjectID = id
+                recorder.configuration = project.configuration
+                destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
+            } else {
+                projects.selectedProjectID = ""
+            }
+        }
+        .onChange(of: recorder.configuration.area) { _ in
+            Task { await recorder.refreshTargets() }
+        }
+    }
+
+    private var configurationForm: some View {
         Form {
             if recorder.isRecording || recorder.isWaiting {
                 Section("Recording status") {
@@ -32,7 +114,7 @@ struct RecorderView: View {
                 }
             } else {
             Section("Recent projects") {
-                Picker("Project", selection: $selectedProjectID) {
+                Picker("Project", selection: $projects.selectedProjectID) {
                     Text("New / current selection").tag("")
                     ForEach(projects.projects) { project in
                         Text(project.name).tag(project.id)
@@ -46,12 +128,21 @@ struct RecorderView: View {
                     ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
                 }
                 Picker("Source", selection: $recorder.selectedTargetID) {
+                    Text("Choose a source").tag("")
                     ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
                 }
                 if let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) {
                     Text("Selected source: " + target.name)
                         .font(.caption).foregroundStyle(.secondary)
                         .textSelection(.enabled)
+                }
+                if !selectedProjectID.isEmpty,
+                   let project = projects.project(id: selectedProjectID),
+                   project.configuration.area == .window,
+                   !recorder.availableTargets.contains(where: { projectID(for: $0) == selectedProjectID }) {
+                    Label("Waiting for \(project.name) window — no other source will be selected.",
+                          systemImage: "hourglass")
+                        .foregroundStyle(.secondary)
                 }
                 HStack {
                     Button("Refresh sources") { Task { await recorder.refreshTargets() } }
@@ -60,12 +151,38 @@ struct RecorderView: View {
                         .foregroundStyle(.secondary)
                 }
                 if recorder.configuration.area == .center {
+                    Picker("Crop aspect ratio", selection: Binding(
+                        get: { recorder.configuration.centerAspectRatio ?? .widescreen },
+                        set: { recorder.configuration.centerAspectRatio = $0 }
+                    )) {
+                        ForEach(CenterAspectRatio.allCases) { ratio in
+                            Text(ratio.rawValue).tag(ratio)
+                        }
+                    }
+                    if recorder.configuration.centerAspectRatio == .custom {
+                        HStack {
+                            Text("Custom width : height")
+                            TextField("Width", value: Binding(
+                                get: { recorder.configuration.centerCustomWidth ?? 16 },
+                                set: { recorder.configuration.centerCustomWidth = $0 }
+                            ), format: .number)
+                            .frame(width: 65)
+                            Text(":")
+                            TextField("Height", value: Binding(
+                                get: { recorder.configuration.centerCustomHeight ?? 9 },
+                                set: { recorder.configuration.centerCustomHeight = $0 }
+                            ), format: .number)
+                            .frame(width: 65)
+                        }
+                    }
                     HStack {
-                        Text("Center width/height")
+                        Text("Center crop size")
                         Slider(value: $recorder.configuration.centerFraction, in: 0.1...1, step: 0.05)
                         Text("\(Int(recorder.configuration.centerFraction * 100))%")
                             .monospacedDigit()
                     }
+                    Text("Crop is centered and preserves the selected aspect ratio. Output resolution is configured separately.")
+                        .font(.caption).foregroundStyle(.secondary)
                 }
             }
 
@@ -189,67 +306,105 @@ struct RecorderView: View {
         .formStyle(.grouped)
         .padding(12)
         .disabled(recorder.isRecording && recorder.status == "Stopping…")
-        .task {
-            await recorder.refreshTargets()
-            while !Task.isCancelled {
-                recorder.refreshStatistics()
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
-            }
-        }
-        .onAppear {
-            guard hotkey == nil else { return }
-            let handler = GlobalHotkey { [recorder] in
-                Task { @MainActor in
+    }
+
+    private var liveDashboard: some View {
+        GeometryReader { area in
+            let wide = area.size.width > area.size.height * 1.15
+            let stats = recorder.statistics
+            VStack(spacing: 14) {
+                HStack {
+                    Label(recorder.isWaiting ? "Waiting for game" : "Recording", systemImage: "record.circle")
+                        .font(.title2.bold())
+                        .foregroundStyle(recorder.isRecording ? .red : .primary)
+                    Text(recorder.status).lineLimit(2).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
                     if recorder.isWaiting {
-                        recorder.cancelWaiting()
-                    } else if recorder.isRecording {
-                        await recorder.stop()
+                        Button("Cancel waiting") { recorder.cancelWaiting() }
                     } else {
-                        saveCurrentProject()
-                        await recorder.start(destination: destination)
+                        Button("Stop recording · §") { Task { await recorder.stop() } }
+                            .buttonStyle(.borderedProminent).tint(.red)
                     }
                 }
-            }
-            do {
-                try handler.start()
-                hotkey = handler
-            } catch {
-                hotkeyError = error.localizedDescription
-            }
-        }
-        .onDisappear {
-            hotkey?.stop()
-            hotkey = nil
-        }
-        .onChange(of: selectedProjectID) { id in
-            guard !restoringProject, !id.isEmpty, let project = projects.project(id: id),
-                  !recorder.isRecording else { return }
-            restoringProject = true
-            recorder.configuration = project.configuration
-            destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
-            Task {
-                await recorder.refreshTargets()
-                if recorder.configuration.area == .window,
-                   let target = recorder.availableTargets.first(where: { projectID(for: $0) == id }) {
-                    recorder.selectedTargetID = target.id
+                Text("Detected source: " + (recorder.selectedSourceDimensions.isEmpty ? "Unknown" : recorder.selectedSourceDimensions))
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                    liveMetric("Frames", String(stats.frames))
+                    liveMetric("Elapsed", "\(Int(stats.elapsed)) s")
+                    liveMetric("Size", ByteCountFormatter.string(fromByteCount: stats.bytes, countStyle: .file))
                 }
-                restoringProject = false
+                HStack(spacing: 10) {
+                    liveMetric("Keyboard events", String(stats.keys))
+                    liveMetric("Mouse movements", String(stats.moves))
+                    liveMetric("Clicks", String(stats.clicks))
+                }
+                if wide {
+                    HStack(spacing: 12) {
+                        liveChart(title: "Frames per minute", values: stats.frameHistory)
+                        liveChart(title: "Input events per minute", values: stats.inputHistory)
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    liveChart(title: "Frames per minute", values: stats.frameHistory)
+                        .frame(maxHeight: .infinity)
+                    liveChart(title: "Input events per minute", values: stats.inputHistory)
+                        .frame(maxHeight: .infinity)
+                }
+                HStack {
+                    Text("Global recording shortcut: § / ±")
+                    Spacer()
+                    if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
+                }
+                .font(.caption).foregroundStyle(.secondary)
             }
+            .padding(area.size.width < 600 ? 8 : 14)
+            .frame(width: area.size.width, height: area.size.height)
         }
-        .onChange(of: recorder.selectedTargetID) { _ in
-            guard !restoringProject, !recorder.isRecording, recorder.configuration.area == .window,
-                  let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) else { return }
-            let id = projectID(for: target)
-            if let project = projects.project(id: id) {
-                selectedProjectID = id
-                recorder.configuration = project.configuration
-                destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
+    }
+
+    private func liveMetric(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            Text(value).font(.title3.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func liveChart(title: String, values: [Int]) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.headline)
+            if values.isEmpty {
+                Label("Waiting for data", systemImage: "chart.bar")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                selectedProjectID = ""
+                Chart(Array(values.enumerated()), id: \.offset) { entry in
+                    BarMark(x: .value("Minute", entry.offset), y: .value("Count", entry.element))
+                }
+                .frame(maxHeight: .infinity)
             }
         }
-        .onChange(of: recorder.configuration.area) { _ in
-            Task { await recorder.refreshTargets() }
+        .padding(14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func restoreActiveProject() {
+        guard !selectedProjectID.isEmpty, let project = projects.project(id: selectedProjectID),
+              !recorder.isRecording else { return }
+        restoringProject = true
+        recorder.configuration = project.configuration
+        destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
+        Task {
+            await recorder.refreshTargets()
+            if recorder.configuration.area == .window {
+                recorder.selectedTargetID = recorder.availableTargets.first(where: {
+                    projectID(for: $0) == selectedProjectID
+                })?.id ?? ""
+            }
+            restoringProject = false
         }
     }
 
@@ -273,7 +428,7 @@ struct RecorderView: View {
         let id = projectID(for: target)
         let name = target.name.components(separatedBy: " — ").first ?? target.name
         projects.save(id: id, name: name, configuration: recorder.configuration, destination: destination)
-        selectedProjectID = id
+        projects.selectedProjectID = id
     }
 
     private var recordingDashboard: some View {

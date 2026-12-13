@@ -50,11 +50,59 @@ enum ResolutionPreset: String, CaseIterable, Identifiable, Codable {
     }
 }
 
+enum CenterAspectRatio: String, CaseIterable, Identifiable, Codable {
+    case widescreen = "16:9"
+    case sixteenTen = "16:10"
+    case fourThree = "4:3"
+    case fiveFour = "5:4"
+    case threeTwo = "3:2"
+    case square = "1:1"
+    case custom = "Custom"
+    var id: String { rawValue }
+    var value: Double {
+        switch self {
+        case .widescreen: return 16.0 / 9
+        case .sixteenTen: return 16.0 / 10
+        case .fourThree: return 4.0 / 3
+        case .fiveFour: return 5.0 / 4
+        case .threeTwo: return 3.0 / 2
+        case .square: return 1
+        case .custom: return 16.0 / 9
+        }
+    }
+}
+
 struct RecorderConfiguration: Codable {
     static let frameRateOptions: [Double] = [0.1, 0.5, 1, 2, 3, 4, 5, 10, 15, 24, 30, 60, 120]
 
     var area: CaptureArea = .display
     var centerFraction: Double = 0.5
+    // Optional fields preserve decoding of existing saved projects.
+    var centerAspectRatio: CenterAspectRatio? = .widescreen
+    var centerCustomWidth: Double? = 16
+    var centerCustomHeight: Double? = 9
+
+    var centerRatio: Double {
+        let preset = centerAspectRatio ?? .widescreen
+        guard preset == .custom else { return preset.value }
+        let width = centerCustomWidth ?? 16
+        let height = centerCustomHeight ?? 9
+        guard width.isFinite, height.isFinite, width > 0, height > 0 else { return 16.0 / 9 }
+        return min(100, max(0.01, width / height))
+    }
+
+    func centerCrop(for display: CGSize) -> CGRect {
+        guard display.width > 0, display.height > 0 else { return .zero }
+        let ratio = centerRatio
+        let fraction = min(1, max(0.1, centerFraction.isFinite ? centerFraction : 1))
+        let maxWidth = min(display.width, display.height * ratio)
+        let maxHeight = maxWidth / ratio
+        let width = max(1, floor(maxWidth * fraction))
+        let height = max(1, floor(maxHeight * fraction))
+        return CGRect(x: floor((display.width - width) / 2),
+                      y: floor((display.height - height) / 2),
+                      width: width, height: height)
+    }
     var outputSize: OutputSize = .half
     var resolutionPreset: ResolutionPreset = .game960
     var framesPerSecond: Double = 5

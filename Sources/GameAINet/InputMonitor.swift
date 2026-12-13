@@ -4,6 +4,8 @@ import Foundation
 
 final class InputMonitor {
     private let stateLock = NSLock()
+    // AI-synthesized events are never human demonstrations.
+    static let aiEventMarker: Int64 = 0x4741494E4554
     private var heldKeys = Set<Int>()
     private var heldButtons = Set<Int>()
     private var previousMouseLocation: CGPoint?
@@ -85,11 +87,14 @@ final class InputMonitor {
     }
 
     private func process(type: CGEventType, event: CGEvent) {
+        if event.getIntegerValueField(.eventSourceUserData) == Self.aiEventMarker { return }
         // The global recording shortcut is a control signal, not a training action.
         if (type == .keyDown || type == .keyUp),
            event.getIntegerValueField(.keyboardEventKeycode) == 10 {
             return
         }
+        // Key autorepeat is not a new press; it must not become a training transition.
+        if type == .keyDown && event.getIntegerValueField(.keyboardEventAutorepeat) != 0 { return }
         stateLock.lock()
         let key = Int(event.getIntegerValueField(.keyboardEventKeycode))
         let button = Int(event.getIntegerValueField(.mouseEventButtonNumber))

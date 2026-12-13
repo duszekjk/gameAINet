@@ -22,6 +22,8 @@ struct GameAINetApp: App {
                     .tabItem { Label("Training", systemImage: "chart.xyaxis.line") }
                 PlayView(player: player, trainer: trainer, projects: projects)
                     .tabItem { Label("Play", systemImage: "gamecontroller") }
+                ArchitectureComparisonView()
+                    .tabItem { Label("Architecture", systemImage: "point.3.connected.trianglepath.dotted") }
             }
             .frame(minWidth: 700, minHeight: 680)
             .onAppear {

@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""GameAINet sequence imitation trainer. Requires torch, torchvision, pillow, numpy."""
-import argparse, csv, json, math, random, sys, time
+"""GameAINet sequence imitation trainer. Requires torch, torchvision, pillow."""
+import argparse, csv, json, math, random, sys, time, threading, os, uuid, statistics
 from pathlib import Path
+from epochsignal import EpochSignalUploader
+from epochsignal_visuals import comparison as epochsignal_comparison, loss_plot as epochsignal_loss_plot
 from bisect import bisect_right
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-import numpy as np
 from PIL import Image
 import torch
 from torch import nn
 from torch.utils.data import Dataset, DataLoader
-from torchvision.models import mobilenet_v3_small, resnet18, efficientnet_b0
+from torchvision.models import get_model_weights
+from torchvision.models import (mobilenet_v3_small, mobilenet_v3_large, resnet18, resnet34, resnet50, resnet101, efficientnet_b0, efficientnet_b2, efficientnet_b3, efficientnet_b4)
 
 def read_csv(path):
     with path.open(newline="") as f:
@@ -53,13 +55,48 @@ class Sessions(Dataset):
         self.context_frames = {}
         self.has_controls = {}
         self.image_caches = {}
+        self._cache_lock = threading.RLock()
         self.image_cache_limit = 25
+        self.training_cache = OrderedDict()
+        self.training_cache_bytes = 0
+        self.training_cache_limit = 0
+        self.training_paths = set()
+        # Permanent, unaugmented uint8 pyramids for validation. Never evicted
+        # between epochs; bounded independently from the training LRU.
+        self.validation_paths = set()
+        self.validation_cache = {}
+        self.validation_cache_bytes = 0
+        self.validation_cache_limit = 0
+        self.validation_cache_full = False
         self.image_cache_hits = 0
         self.image_cache_misses = 0
+        self.disk_cache_enabled = True
+        self.disk_cache_hits = 0
+        self.disk_cache_misses = 0
+        self.disk_cache_errors = 0
+        self.disk_cache_decode_seconds = 0.0
+        self.disk_cache_build_seconds = 0.0
         for root, events, frames in sessions:
+            correction_cutoff = None
+            metadata_file = root / "metadata.json"
+            if metadata_file.is_file():
+                try:
+                    metadata = json.loads(metadata_file.read_text())
+                    correction_cutoff = float(metadata.get("correction", {}).get("context_only_until_seconds"))
+                    if not math.isfinite(correction_cutoff) or correction_cutoff < 0:
+                        correction_cutoff = None
+                except (ValueError, TypeError, OSError, json.JSONDecodeError):
+                    correction_cutoff = None
             events.sort(key=lambda e:num(e,"t"))
             frames.sort(key=lambda e:num(e,"t"))
-            keyboard = [e for e in events if e.get("type") in ("key_down","key_up","mouse_down","mouse_up")]
+            # Ignore key-repeat events from existing recordings: they are not transitions.
+            keyboard = [e for e in events if e.get("type") in ("key_down","key_up","mouse_down","mouse_up")
+                        and not (e.get("type") == "key_down" and num(e,"autorepeat") != 0)]
+            # Ignore newly observed keys/buttons absent from the checkpoint vocabulary.
+            # Mouse movement remains usable regardless of action classes.
+            keyboard = [e for e in keyboard if
+                        (("k" if e["type"].startswith("key") else "b") +
+                         str(int(num(e,"keycode" if e["type"].startswith("key") else "button")))) in self.vocab]
             mouse = [e for e in events if e.get("type")=="mouse_move"]
             first = len(self.items)
             controlled = any(e.get("type") in ("key_down","key_up","mouse_down","mouse_up","mouse_move") for e in events)
@@ -74,10 +111,15 @@ class Sessions(Dataset):
                 if valid_paths[i] is not None and valid_paths[i-1] is not None:
                     self.items.append((root, frames[i-1], frames[i], keyboard, mouse, keyboard_times, mouse_times))
                     frame_positions.append(i)
-                    self.has_controls[len(self.items)-1] = controlled
+                    self.has_controls[len(self.items)-1] = controlled and (correction_cutoff is None or num(frames[i],"t") >= correction_cutoff)
             if len(self.items) > first:
                 group=list(range(first,len(self.items)))
-                self.session_ranges.append(group)
+                # Pre-takeover frames supply visual context only. The correction
+                # starts a fresh recurrent stream with zero initial memory.
+                if correction_cutoff is not None:
+                    group=[index for index in group if num(self.items[index][2],"t") >= correction_cutoff]
+                if group:
+                    self.session_ranges.append(group)
                 for pos,index in enumerate(group):
                     i=frame_positions[pos]
                     def older(seconds):
@@ -98,32 +140,134 @@ class Sessions(Dataset):
                     self.future_targets[index]=[valid_paths[i+step] if i+step<len(frames) else None
                         for step in (3,6,9,12)]
     def image_pyramid(self,path):
-        session_key=str(path.parent.parent)
-        cache=self.image_caches.setdefault(session_key,OrderedDict())
         key=str(path)
-        cached=cache.get(key)
-        if cached is not None:
-            cache.move_to_end(key)
-            self.image_cache_hits+=1
-            return cached
-        with Image.open(path) as im:
-            full=im.convert("RGB").resize((self.image_size,self.image_size),Image.Resampling.BILINEAR)
-            half=full.resize((self.image_size//2,self.image_size//2),Image.Resampling.BILINEAR)
-            quarter=half.resize((self.image_size//4,self.image_size//4),Image.Resampling.BILINEAR)
-            pyramid=tuple(np.asarray(x,dtype=np.uint8).copy() for x in (full,half,quarter))
-        cache[key]=pyramid
-        self.image_cache_misses+=1
-        if len(cache)>self.image_cache_limit:
-            cache.popitem(last=False)
-        return pyramid
+        # Shared LRU and byte accounting must remain consistent across workers.
+        with self._cache_lock:
+            key=str(path)
+            if key in self.training_cache:
+                self.training_cache.move_to_end(key)
+                self.image_cache_hits+=1
+                return self.training_cache[key]
+            if key in self.validation_cache:
+                self.image_cache_hits+=1
+                return self.validation_cache[key]
+            session_key=str(path.parent.parent)
+            cache=self.image_caches.setdefault(session_key,OrderedDict())
+            cached=cache.get(key)
+            if cached is not None:
+                cache.move_to_end(key)
+                self.image_cache_hits+=1
+                return cached
+        # Only the 224px master is stored on disk; smaller levels remain derived
+        # from that master with the same bilinear filter as the original pipeline.
+        # Versioned cache directory allows future resize changes without stale data.
+        cache_path = path.parent.parent / ".gameainet-cache" / "224-bilinear-v1" / path.parent.name / (path.name + ".png")
+        full = None
+        if self.disk_cache_enabled:
+            t0 = time.perf_counter()
+            try:
+                if cache_path.is_file() and cache_path.stat().st_mtime_ns >= path.stat().st_mtime_ns:
+                    with Image.open(cache_path) as cached_image:
+                        if cached_image.size == (self.image_size, self.image_size):
+                            full = cached_image.convert("RGB")
+                with self._cache_lock:
+                    if full is None:
+                        self.disk_cache_misses += 1
+                    else:
+                        self.disk_cache_hits += 1
+                    self.disk_cache_decode_seconds += time.perf_counter() - t0
+            except (OSError, ValueError):
+                with self._cache_lock:
+                    self.disk_cache_errors += 1
+        if full is None:
+            t0 = time.perf_counter()
+            with Image.open(path) as im:
+                full = im.convert("RGB").resize((self.image_size,self.image_size),Image.Resampling.BILINEAR)
+            if self.disk_cache_enabled:
+                temporary = None
+                try:
+                    cache_path.parent.mkdir(parents=True, exist_ok=True)
+                    temporary = cache_path.with_name(cache_path.name + "." + uuid.uuid4().hex + ".tmp")
+                    full.save(temporary, format="PNG")
+                    os.replace(temporary, cache_path)
+                except OSError:
+                    with self._cache_lock:
+                        self.disk_cache_errors += 1
+                finally:
+                    if temporary is not None:
+                        temporary.unlink(missing_ok=True)
+                with self._cache_lock:
+                    self.disk_cache_build_seconds += time.perf_counter() - t0
+        half=full.resize((self.image_size//2,self.image_size//2),Image.Resampling.BILINEAR)
+        quarter=half.resize((self.image_size//4,self.image_size//4),Image.Resampling.BILINEAR)
+        pyramid=tuple(torch.tensor(bytearray(x.tobytes()),dtype=torch.uint8)
+                      .reshape(x.height,x.width,3).permute(2,0,1).contiguous()
+                      for x in (full,half,quarter))
+        with self._cache_lock:
+            # Another worker may have populated the same path while decoding.
+            if key in self.training_cache:
+                self.training_cache.move_to_end(key)
+                self.image_cache_hits+=1
+                return self.training_cache[key]
+            if key in self.validation_cache:
+                self.image_cache_hits+=1
+                return self.validation_cache[key]
+            cache=self.image_caches.setdefault(session_key,OrderedDict())
+            if key in cache:
+                cache.move_to_end(key)
+                self.image_cache_hits+=1
+                return cache[key]
+            if key in self.validation_paths and not self.validation_cache_full:
+                size=sum(level.numel()*level.element_size() for level in pyramid)
+                if self.validation_cache_bytes+size<=self.validation_cache_limit:
+                    self.validation_cache[key]=pyramid
+                    self.validation_cache_bytes+=size
+                else:
+                    self.validation_cache_full=True
+            if key in self.training_paths and self.training_cache_limit:
+                size=sum(level.numel()*level.element_size() for level in pyramid)
+                if size<=self.training_cache_limit:
+                    while self.training_cache and self.training_cache_bytes+size>self.training_cache_limit:
+                        _,evicted=self.training_cache.popitem(last=False)
+                        self.training_cache_bytes-=sum(level.numel()*level.element_size() for level in evicted)
+                    self.training_cache[key]=pyramid
+                    self.training_cache_bytes+=size
+            cache[key]=pyramid
+            self.image_cache_misses+=1
+            if len(cache)>self.image_cache_limit:
+                cache.popitem(last=False)
+            return pyramid
 
     def image_tensor(self,path,size):
         level={self.image_size:0,self.image_size//2:1,self.image_size//4:2}[size]
         pixels=self.image_pyramid(path)[level]
-        return torch.from_numpy(pixels.transpose(2,0,1).astype(np.float32)/255.)
+        return pixels.to(dtype=torch.float32).div_(255.)
 
     def clear_image_cache(self):
         self.image_caches.clear()
+
+    def configure_training_cache(self,indices,limit_gib):
+        self.training_cache_limit=int(limit_gib*1024**3)
+        if not self.training_cache_limit: return
+        for index in indices:
+            root,previous,current,*_=self.items[index]
+            half2,half3,long_paths=self.context_frames[index]
+            paths=(root/previous["file"],root/current["file"],half2,half3,*long_paths)
+            if self.future_targets.get(index):
+                paths+=tuple(self.future_targets[index])
+            self.training_paths.update(str(path) for path in paths if path is not None)
+
+    def configure_validation_cache(self,indices,limit_gib):
+        self.validation_cache_limit=int(limit_gib*1024**3)
+        if not self.validation_cache_limit:
+            return
+        for index in indices:
+            root,previous,current,*_=self.items[index]
+            half2,half3,long_paths=self.context_frames[index]
+            paths=(root/previous["file"],root/current["file"],half2,half3,*long_paths)
+            if self.future_targets.get(index):
+                paths+=tuple(self.future_targets[index])
+            self.validation_paths.update(str(path) for path in paths if path is not None)
 
     def future_grid(self,index):
         images=[]
@@ -131,10 +275,14 @@ class Sessions(Dataset):
             if path is None or not path.is_file():
                 return None
             pixels=self.image_pyramid(path)[2]
-            small=Image.fromarray(pixels).resize((32,32),Image.Resampling.BILINEAR)
-            images.append(np.asarray(small,dtype=np.float32)/255.)
-        grid=np.concatenate([np.concatenate(images[:2],axis=1),np.concatenate(images[2:],axis=1)],axis=0)
-        return torch.from_numpy(grid.transpose(2,0,1))
+            # PIL resize operates on the decoded uint8 buffer, then convert
+            # directly into a torch tensor.
+            small=Image.frombytes("RGB",(pixels.shape[2],pixels.shape[1]),
+                                  bytes(pixels.permute(1,2,0).contiguous().flatten().tolist())).resize(
+                                      (32,32),Image.Resampling.BILINEAR)
+            images.append(torch.tensor(bytearray(small.tobytes()),dtype=torch.uint8)
+                          .reshape(32,32,3).permute(2,0,1).float().div_(255.))
+        return torch.cat((torch.cat(images[:2],dim=2),torch.cat(images[2:],dim=2)),dim=1)
     def __len__(self): return len(self.items)
     def __getitem__(self, index):
         root, previous, current, keyboard, mouse, keyboard_times, mouse_times = self.items[index]
@@ -147,22 +295,26 @@ class Sessions(Dataset):
         mi = bisect_right(mouse_times,t)
         history = keyboard[max(0,ki-20):ki]
         current_mouse = mouse[mi-1] if mi else {}
-        history_vector = np.zeros((20,4),dtype=np.float32)
+        history_vector = torch.zeros((20,4),dtype=torch.float32)
         for i,e in enumerate(history):
-            history_vector[i] = [self.vocab.get(("k" if e["type"].startswith("key") else "b")+str(int(num(e,"keycode" if e["type"].startswith("key") else "button"))),1)/max(1,len(self.vocab)),
-                                 float(e["type"].endswith("down")), max(-1.,(num(e,"t")-t)/10),1.]
-        held = np.zeros(len(self.vocab),dtype=np.float32)
+            history_vector[i] = torch.tensor([self.vocab.get(("k" if e["type"].startswith("key") else "b")+str(int(num(e,"keycode" if e["type"].startswith("key") else "button"))),1)/max(1,len(self.vocab)),
+                                 float(e["type"].endswith("down")), max(-1.,(num(e,"t")-t)/10),1.])
+        mouse_history=torch.zeros((20,4),dtype=torch.float32)
+        for j,e in enumerate(mouse[max(0,mi-20):mi]):
+            prefix="normalized_raw" if self.mouse_mode=="raw" else "normalized"
+            mouse_history[j]=torch.tensor([num(e,prefix+"_dx"),num(e,prefix+"_dy"),max(-1.,(num(e,"t")-t)/10),1.])
+        held = torch.zeros(len(self.vocab),dtype=torch.float32)
         for code in ((current.get("held_keys") or "") if self.has_controls[index] else "").replace("|",";").split(";"):
-            if code: held[self.vocab.get("k"+code,1)] = 1.
+            if code and "k"+code in self.vocab: held[self.vocab.get("k"+code,1)] = 1.
         for code in ((current.get("held_mouse_buttons") or "") if self.has_controls[index] else "").replace("|",";").split(";"):
-            if code: held[self.vocab.get("b"+code,1)] = 1.
+            if code and "b"+code in self.vocab: held[self.vocab.get("b"+code,1)] = 1.
         future_keys = keyboard[ki:ki+self.horizon]
         future_mouse = mouse[mi:mi+self.horizon]
-        kt = np.zeros(self.horizon,dtype=np.int64)
-        kup = np.zeros(self.horizon,dtype=np.float32)
-        kid = np.zeros(self.horizon,dtype=np.int64)
-        kd = np.zeros(self.horizon,dtype=np.float32)
-        kmask = np.zeros(self.horizon,dtype=np.float32)
+        kt = torch.zeros(self.horizon,dtype=torch.int64)
+        kup = torch.zeros(self.horizon,dtype=torch.float32)
+        kid = torch.zeros(self.horizon,dtype=torch.int64)
+        kd = torch.zeros(self.horizon,dtype=torch.float32)
+        kmask = torch.zeros(self.horizon,dtype=torch.float32)
         previous_time=t
         for j,e in enumerate(future_keys):
             typ=e["type"]; kt[j]=1 if typ.startswith("key") else 2
@@ -170,17 +322,17 @@ class Sessions(Dataset):
             kid[j]=self.vocab.get(("k" if typ.startswith("key") else "b")+str(int(num(e,"keycode" if typ.startswith("key") else "button"))),1)
             kd[j]=min(10.,max(0.,num(e,"t")-previous_time)); previous_time=num(e,"t")
             kmask[j]=1
-        mt=np.zeros((self.horizon,3),dtype=np.float32)
-        mmask=np.zeros(self.horizon,dtype=np.float32)
+        mt=torch.zeros((self.horizon,3),dtype=torch.float32)
+        mmask=torch.zeros(self.horizon,dtype=torch.float32)
         previous_time=t
         for j,e in enumerate(future_mouse):
             prefix="normalized_raw" if self.mouse_mode=="raw" else "normalized"
-            mt[j]=[min(10.,max(0.,num(e,"t")-previous_time)),num(e,prefix+"_dx"),num(e,prefix+"_dy")]
+            mt[j]=torch.tensor([min(10.,max(0.,num(e,"t")-previous_time)),num(e,prefix+"_dx"),num(e,prefix+"_dy")])
             previous_time=num(e,"t"); mmask[j]=1
-        return (self.image_tensor(root / previous["file"],self.image_size),self.image_tensor(root / current["file"],self.image_size),*context,torch.from_numpy(history_vector.flatten()),
-                torch.from_numpy(held),torch.tensor([num(current_mouse,"normalized_x",0.5),num(current_mouse,"normalized_y",0.5)],dtype=torch.float32),
-                torch.from_numpy(kt),torch.from_numpy(kid),torch.from_numpy(kup),torch.from_numpy(kd),torch.from_numpy(kmask),
-                torch.from_numpy(mt),torch.from_numpy(mmask))
+        return (self.image_tensor(root / previous["file"],self.image_size),self.image_tensor(root / current["file"],self.image_size),*context,history_vector.flatten(),
+                held,torch.tensor([num(current_mouse,"normalized_x",0.5),num(current_mouse,"normalized_y",0.5)],dtype=torch.float32),
+                kt,kid,kup,kd,kmask,
+                mt,mmask,mouse_history.flatten())
 
 class SequenceDataset(Dataset):
     """Contiguous within-session windows; never cross recording boundaries."""
@@ -200,29 +352,49 @@ class SequenceDataset(Dataset):
 
 
 class Model(nn.Module):
-    def __init__(self, backbone, vocab_size, horizon=30):
+    def __init__(self, backbone, vocab_size, horizon=30, pretrained=False, load_pretrained=False):
         super().__init__()
-        if backbone=="mobilenet":
-            net=mobilenet_v3_small(weights=None); dim=net.classifier[0].in_features; net.classifier=nn.Identity()
-        elif backbone=="resnet18":
-            net=resnet18(weights=None); dim=net.fc.in_features; net.fc=nn.Identity()
+        encoders = {
+            "mobilenet": mobilenet_v3_small,
+            "mobilenet_large": mobilenet_v3_large,
+            "resnet18": resnet18,
+            "resnet34": resnet34,
+            "resnet50": resnet50,
+            "resnet101": resnet101,
+            "efficientnet": efficientnet_b0,
+            "efficientnet_b2": efficientnet_b2,
+            "efficientnet_b3": efficientnet_b3,
+            "efficientnet_b4": efficientnet_b4,
+        }
+        if backbone not in encoders:
+            raise ValueError(f"Unknown image encoder: {backbone}")
+        weights = get_model_weights(encoders[backbone]).DEFAULT if load_pretrained else None
+        net = encoders[backbone](weights=weights)
+        self.pretrained = pretrained
+        if backbone.startswith("resnet"):
+            dim = net.fc.in_features
+            net.fc = nn.Identity()
         else:
-            net=efficientnet_b0(weights=None); dim=net.classifier[1].in_features; net.classifier=nn.Identity()
+            dim = net.classifier[0].in_features if backbone == "mobilenet" else net.classifier[-1].in_features
+            net.classifier = nn.Identity()
         self.encoder=net
         self.frame=nn.Sequential(nn.Linear(dim,1024),nn.ReLU())
         self.frame_half=nn.Sequential(nn.Linear(dim,512),nn.ReLU())
         self.frame_quarter=nn.Sequential(nn.Linear(dim,256),nn.ReLU())
         self.long_summary=nn.Sequential(nn.Linear(20*256,1024),nn.ReLU())
-        self.history=nn.Sequential(nn.Linear(80,100),nn.ReLU())
+        # Encode all recorded and predicted control histories together.
+        control_input_size=80+80+horizon*(3+vocab_size+2)+horizon*4
+        self.control_history=nn.Sequential(nn.Linear(control_input_size,512),nn.ReLU())
         self.delayed_memory=nn.ModuleList([
             nn.Sequential(nn.Linear(8192,1024),nn.ReLU()) for _ in range(3)
         ])
-        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+100+vocab_size+2+1+8192+3*1024,4096),nn.ReLU(),nn.Linear(4096,1024),nn.ReLU())
-        self.state=nn.Linear(1024,8192)
-        self.future_head=nn.Sequential(nn.Linear(1024,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
+        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+512+vocab_size+2+1+8192+3*1024,4096),nn.ReLU(),nn.Linear(4096,4096),nn.ReLU())
+        self.state=nn.Linear(4096,8192)
+        self.future_head=nn.Sequential(nn.Linear(4096,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
         self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
-        self.keyboard_cell=nn.GRUCell(3+vocab_size+2,1024)
-        self.mouse_cell=nn.GRUCell(4,1024)
+        # One autoregressive hidden state for coordinated keyboard/mouse actions.
+        self.action_initial=nn.Linear(4096,1024)
+        self.action_cell=nn.GRUCell(3+vocab_size+2+4,1024)
         self.keyboard=nn.Linear(1024,3+vocab_size+2)
         self.mouse=nn.Linear(1024,4)
         self.vocab_size=vocab_size; self.horizon=horizon
@@ -232,20 +404,35 @@ class Model(nn.Module):
         self.feature_cache_limit = 512
         self.feature_cache_hits = 0
         self.feature_cache_misses = 0
-    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None):
+    def encode_image(self, image):
+        if self.pretrained:
+            mean = image.new_tensor((0.485, 0.456, 0.406)).view(1, 3, 1, 1)
+            std = image.new_tensor((0.229, 0.224, 0.225)).view(1, 3, 1, 1)
+            image = (image - mean) / std
+        return self.encoder(image)
+
+    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None,current_frame_keep=None,control_history_keep=None,profile_timing=None):
+        def mark(name, start):
+            if profile_timing is not None:
+                if current.device.type == 'mps': torch.mps.synchronize()
+                elif current.device.type == 'cuda': torch.cuda.synchronize()
+                profile_timing[name] = profile_timing.get(name, 0.0) + time.perf_counter() - start
+                return time.perf_counter()
+            return start
+        clock=time.perf_counter() if profile_timing is not None else 0.0
         state=state.clamp(-self.state_clip,self.state_clip)
         # Current frames train the shared encoder exactly once per step.
         # All historical encodings are detached and cached per session/path/size.
         if frame_keys is None:
-            current_feature=self.encoder(current)
+            current_feature=self.encode_image(current)
             with torch.no_grad():
-                previous_feature=self.encoder(previous)
-                half_features=self.encoder(torch.cat((older2,older3),dim=0))
-                long_features=self.encoder(long_images.flatten(0,1))
+                previous_feature=self.encode_image(previous)
+                half_features=self.encode_image(torch.cat((older2,older3),dim=0))
+                long_features=self.encode_image(long_images.flatten(0,1))
             half2_feature,half3_feature=half_features.chunk(2,dim=0)
             long_features=long_features.reshape(current.size(0),20,-1)
         else:
-            current_feature=self.encoder(current)
+            current_feature=self.encode_image(current)
             historical=[(previous,frame_keys[0],224),(older2,frame_keys[2],112),(older3,frame_keys[3],112)]
             # Flatten all long-term images into a single historical batch.
             long_keys=[key for sample in frame_keys[4] for key in sample]
@@ -269,7 +456,7 @@ class Model(nn.Module):
                         self.feature_cache_misses+=1
                 if missing:
                     with torch.no_grad():
-                        encoded=self.encoder(torch.stack([images[n] for n,_,_ in missing]))
+                        encoded=self.encode_image(torch.stack([images[n] for n,_,_ in missing]))
                     for (n,key,cache_key),feature in zip(missing,encoded.split(1,dim=0)):
                         found[n]=feature.detach()
                         cache=self.feature_cache[key[0]]
@@ -288,6 +475,7 @@ class Model(nn.Module):
                 cache.move_to_end(cache_key)
                 while len(cache)>self.feature_cache_limit:
                     cache.popitem(last=False)
+        clock=mark('encoder_and_feature_cache',clock)
         a=self.frame(previous_feature)
         b=self.frame(current_feature)
         c=self.frame_half(half2_feature)
@@ -296,30 +484,39 @@ class Model(nn.Module):
         long_summary=self.long_summary(long_projected.flatten(1))
         if control_available is None:
             control_available=torch.ones(current.size(0),1,device=current.device)
-        fused=self.fusion(torch.cat([a,b,c,d,long_summary,self.history(history),held,dimensions,control_available,state,
+        if mouse_history is None: mouse_history=history.new_zeros(history.size(0),80)
+        if previous_keyboard is None: previous_keyboard=history.new_zeros(history.size(0),self.horizon*(3+self.vocab_size+2))
+        if previous_mouse is None: previous_mouse=history.new_zeros(history.size(0),self.horizon*4)
+        if control_history_keep is not None:
+            history=history*control_history_keep
+            mouse_history=mouse_history*control_history_keep
+        controls=self.control_history(torch.cat((history,mouse_history,
+            previous_keyboard.flatten(1),previous_mouse.flatten(1)),dim=-1))
+        if current_frame_keep is not None:
+            b=b*current_frame_keep
+        fused=self.fusion(torch.cat([a,b,c,d,long_summary,controls,
+                                    held,dimensions,control_available,state,
                                     *[layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)]],dim=-1))
-        kh=fused
-        mh=fused
-        kp=torch.zeros(fused.size(0),3+self.vocab_size+2,device=fused.device)
-        mp=torch.zeros(fused.size(0),4,device=fused.device)
+        clock=mark('feature_fusion',clock)
+        action_state=self.action_initial(fused)
+        feedback=fused.new_zeros(fused.size(0),3+self.vocab_size+2+4)
         keyboard_steps=[]
         mouse_steps=[]
         for _ in range(self.horizon):
-            kh=self.keyboard_cell(kp,kh)
-            mh=self.mouse_cell(mp,mh)
-            kp=self.keyboard(kh)
-            mp=self.mouse(mh)
-            # Bound decoder feedback to prevent runaway autoregressive activations.
-            kp_feedback=torch.tanh(kp)
-            mp_feedback=torch.tanh(mp)
+            action_state=self.action_cell(feedback,action_state)
+            kp=self.keyboard(action_state)
+            mp=self.mouse(action_state)
             keyboard_steps.append(kp)
             mouse_steps.append(mp)
-            kp=kp_feedback
-            mp=mp_feedback
+            # Both predictions feed the SAME GRU at the next step.
+            feedback=torch.cat((torch.tanh(kp),torch.tanh(mp)),dim=-1)
+        clock=mark('autoregressive_actions',clock)
         future=self.future_refine(self.future_head(fused).reshape(-1,3,64,64)).sigmoid() if self.future_enabled else None
+        mark('future_frame_head',clock)
         return torch.stack(keyboard_steps,dim=1),torch.stack(mouse_steps,dim=1),self.state(fused),future
 
-def loss_fn(k,m,batch,vocab_size):
+def loss_fn(k,m,batch,vocab_size,action_loss_scale=1.0,mouse_loss_scale=None):
+    if mouse_loss_scale is None: mouse_loss_scale=action_loss_scale
     *_,kt,kid,kup,kd,kmask,mt,mmask=batch
     typ=k[:,:,:3]; identity=k[:,:,3:3+vocab_size]; delay=k[:,:,3+vocab_size]; down=k[:,:,4+vocab_size]
     # End-of-sequence is type 0; padded slots are supervised as END.
@@ -332,44 +529,104 @@ def loss_fn(k,m,batch,vocab_size):
     md=(nn.functional.smooth_l1_loss(mdelay,mt[:,:,0],reduction="none")*mmask).sum()/mmask.sum().clamp(min=1)
     md=md+(nn.functional.smooth_l1_loss(movement,mt[:,:,1:3],reduction="none").mean(-1)*mmask).sum()/mmask.sum().clamp(min=1)
     end=nn.functional.binary_cross_entropy_with_logits(m[:,:,3],mmask)
-    return ce+md+end,ce.detach(),md.detach(),end.detach()
+    return action_loss_scale*ce+mouse_loss_scale*md+end,(action_loss_scale*ce).detach(),(mouse_loss_scale*md).detach(),end.detach()
 
-def mse_loss(k,m,batch,vocab_size):
-    """Masked one-hot classification and normalized continuous regression."""
+def mse_loss(k,m,batch,vocab_size,frame_weights=None,action_loss_scale=1.0,mouse_loss_scale=None):
+    if mouse_loss_scale is None: mouse_loss_scale=action_loss_scale
+    """Masked one-hot regression with optional per-frame importance weighting."""
     *_,kt,kid,kup,kd,kmask,mt,mmask=batch
-    # Match the existing head layout. Type 0 means END for padded slots.
+    weights = (torch.ones(k.size(0),device=k.device,dtype=k.dtype)
+               if frame_weights is None else frame_weights.to(device=k.device,dtype=k.dtype))
+    weights = weights / weights.mean().clamp(min=1e-6)
+    w = weights[:,None]
     type_target=nn.functional.one_hot(kt,3).to(k.dtype)
     identity_target=nn.functional.one_hot(kid,vocab_size).to(k.dtype)
-    type_loss=(k[:,:,:3].sigmoid()-type_target).square().mean()
-    denom=kmask.sum().clamp(min=1)
-    identity_loss=((k[:,:,3:3+vocab_size].sigmoid()-identity_target).square().mean(-1)*kmask).sum()/denom
-    down_loss=((k[:,:,4+vocab_size].sigmoid()-kup).square()*kmask).sum()/denom
-    # Delays are normalized to [0,1] (the recorder caps them at 10 seconds).
-    delay_loss=((torch.sigmoid(k[:,:,3+vocab_size])-kd/10).square()*kmask).sum()/denom
+    type_loss=(((k[:,:,:3].sigmoid()-type_target).square().mean(dim=(1,2)))*weights).mean()
+    key_mask=kmask*w
+    denom=key_mask.sum().clamp(min=1)
+    identity_loss=((k[:,:,3:3+vocab_size].sigmoid()-identity_target).square().mean(-1)*key_mask).sum()/denom
+    down_loss=((k[:,:,4+vocab_size].sigmoid()-kup).square()*key_mask).sum()/denom
+    delay_loss=((torch.sigmoid(k[:,:,3+vocab_size])-kd/10).square()*key_mask).sum()/denom
     keyboard_loss=type_loss+identity_loss+down_loss+delay_loss
-    mdenom=mmask.sum().clamp(min=1)
-    mouse_delay=((torch.sigmoid(m[:,:,0])-mt[:,:,0]/10).square()*mmask).sum()/mdenom
-    mouse_delta=((torch.tanh(m[:,:,1:3])-mt[:,:,1:3].clamp(-1,1)).square().mean(-1)*mmask).sum()/mdenom
+    mouse_mask=mmask*w
+    mdenom=mouse_mask.sum().clamp(min=1)
+    mouse_delay=((torch.sigmoid(m[:,:,0])-mt[:,:,0]/10).square()*mouse_mask).sum()/mdenom
+    mouse_delta=((torch.tanh(m[:,:,1:3])-mt[:,:,1:3].clamp(-1,1)).square().mean(-1)*mouse_mask).sum()/mdenom
     mouse_loss=mouse_delay+mouse_delta
-    end_loss=(torch.sigmoid(m[:,:,3])-mmask).square().mean()
-    return keyboard_loss+mouse_loss+end_loss,keyboard_loss.detach(),mouse_loss.detach(),end_loss.detach()
+    end_loss=(((torch.sigmoid(m[:,:,3])-mmask).square().mean(dim=1))*weights).mean()
+    return action_loss_scale*keyboard_loss+mouse_loss_scale*mouse_loss+end_loss,(action_loss_scale*keyboard_loss).detach(),(mouse_loss_scale*mouse_loss).detach(),end_loss.detach()
+
+def mae_loss(k,m,batch,vocab_size,frame_weights=None,action_loss_scale=1.0,mouse_loss_scale=None):
+    if mouse_loss_scale is None: mouse_loss_scale=action_loss_scale
+    """Frequency-weighted masked one-hot mean absolute error."""
+    *_,kt,kid,kup,kd,kmask,mt,mmask=batch
+    weights = (torch.ones(k.size(0),device=k.device,dtype=k.dtype)
+               if frame_weights is None else frame_weights.to(device=k.device,dtype=k.dtype))
+    weights = weights / weights.mean().clamp(min=1e-6)
+    w = weights[:,None]
+    type_target=nn.functional.one_hot(kt,3).to(k.dtype)
+    identity_target=nn.functional.one_hot(kid,vocab_size).to(k.dtype)
+    type_loss=(((k[:,:,:3].sigmoid()-type_target).abs().mean(dim=(1,2)))*weights).mean()
+    key_mask=kmask*w
+    denom=key_mask.sum().clamp(min=1)
+    identity_loss=((k[:,:,3:3+vocab_size].sigmoid()-identity_target).abs().mean(-1)*key_mask).sum()/denom
+    down_loss=((k[:,:,4+vocab_size].sigmoid()-kup).abs()*key_mask).sum()/denom
+    delay_loss=((torch.sigmoid(k[:,:,3+vocab_size])-kd/10).abs()*key_mask).sum()/denom
+    keyboard_loss=type_loss+identity_loss+down_loss+delay_loss
+    mouse_mask=mmask*w
+    mdenom=mouse_mask.sum().clamp(min=1)
+    mouse_delay=((torch.sigmoid(m[:,:,0])-mt[:,:,0]/10).abs()*mouse_mask).sum()/mdenom
+    mouse_delta=((torch.tanh(m[:,:,1:3])-mt[:,:,1:3].clamp(-1,1)).abs().mean(-1)*mouse_mask).sum()/mdenom
+    mouse_loss=mouse_delay+mouse_delta
+    end_loss=(((torch.sigmoid(m[:,:,3])-mmask).abs().mean(dim=1))*weights).mean()
+    return action_loss_scale*keyboard_loss+mouse_loss_scale*mouse_loss+end_loss,(action_loss_scale*keyboard_loss).detach(),(mouse_loss_scale*mouse_loss).detach(),end_loss.detach()
 
 def emit(**values):
     print(json.dumps(values,allow_nan=False),flush=True)
 
+def physical_memory_gib():
+    """Installed physical memory, not currently free memory."""
+    import os
+    if sys.platform == "darwin":
+        import subprocess
+        return int(subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"]).strip()) / 1024**3
+    return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 1024**3
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--dataset",required=True);p.add_argument("--output",required=True)
+    p.add_argument("--epochsignal-url",default=os.environ.get("EPOCHSIGNAL_URL",""),help="EpochSignal server origin, e.g. https://example.com")
+    p.add_argument("--epochsignal-project",default=os.environ.get("EPOCHSIGNAL_PROJECT","gameainet"))
+    p.add_argument("--epochsignal-version",default=os.environ.get("EPOCHSIGNAL_VERSION",""))
+    p.add_argument("--resume",action="store_true",help="Continue from output/latest.pt; --epochs specifies additional epochs")
     p.add_argument("--epochs",type=int,default=20);p.add_argument("--batch",type=int,default=2)
     p.add_argument("--lr",type=float,default=0.0001)
     p.add_argument("--sequence",type=int,default=8)
-    p.add_argument("--backbone",choices=["mobilenet","resnet18","efficientnet"],default="mobilenet")
+    p.add_argument("--backbone",choices=["mobilenet","mobilenet_large","resnet18","resnet34","resnet50","resnet101","efficientnet","efficientnet_b2","efficientnet_b3","efficientnet_b4"],default="mobilenet")
+    p.add_argument("--pretrained",action="store_true",help="Initialize image encoder with TorchVision ImageNet weights (downloads on first use)")
     p.add_argument("--mouse",choices=["auto","cursor","raw"],default="auto")
-    p.add_argument("--loss",choices=["mse","composite"],default="mse")
+    p.add_argument("--loss",choices=["mse","mae","composite"],default="mse")
+    p.add_argument("--action-loss-scale",type=float,default=100.0,help="Keyboard loss multiplier (default 100)")
+    p.add_argument("--mouse-loss-scale",type=float,default=500.0,help="Mouse loss multiplier (default 500)")
     p.add_argument("--state-clip",type=float,default=1.0)
     p.add_argument("--future-frames",action="store_true")
-    p.add_argument("--prefetch-steps",type=int,default=4)
+    p.add_argument("--current-frame-dropout",type=float,default=0.005,help="Training-only probability of masking the current frame features (default 0.5%%)")
+    p.add_argument("--control-history-dropout",type=float,default=0.005,help="Training-only probability of jointly masking keyboard and mouse history (default 0.5%%)")
+    p.add_argument("--color-augmentation",action="store_true",
+                   help="Apply consistent brightness, contrast and saturation jitter to every frame in each training stream")
+    p.add_argument("--brightness",type=float,default=0.2)
+    p.add_argument("--contrast",type=float,default=0.2)
+    p.add_argument("--saturation",type=float,default=0.2)
+    p.add_argument("--sharpness",type=float,default=0.25,help="Maximum additional unsharp-mask strength (0-1)")
+    p.add_argument("--hue",type=float,default=0.02,help="Maximum hue shift in fractions of a full turn (0-0.1)")
+    p.add_argument("--training-cache-gib",type=float,default=16.0,
+                   help="Maximum GiB for decoded training image tensors")
+    p.add_argument("--validation-cache-gib",type=float,default=4.0,
+                   help="Maximum RAM GiB for persistent validation image pyramids; 0 disables")
+    p.add_argument("--prefetch-steps",type=int,default=8)
+    p.add_argument("--prefetch-workers",type=int,default=4,help="Parallel CPU batch preparation workers; 1 disables parallel preparation")
     p.add_argument("--profile-steps",type=int,default=8)
+    p.add_argument("--no-disk-image-cache",action="store_true",help="Disable persistent lossless 224px resized-frame cache")
     p.add_argument("--video-fps",type=float,default=5.0)
     p.add_argument("--video-aspect-width",type=float,default=4.0)
     p.add_argument("--video-aspect-height",type=float,default=3.0)
@@ -380,10 +637,25 @@ def main():
         p.error("Video FPS and aspect ratio dimensions must be positive")
     if args.video_streams < 0 or args.video_streams >= args.batch or args.tbptt_frames < 1:
         p.error("--video-streams must be between 0 and batch-1; --tbptt-frames must be positive")
+    if not math.isfinite(args.training_cache_gib) or not math.isfinite(args.validation_cache_gib) or args.training_cache_gib<0 or args.training_cache_gib+args.validation_cache_gib>physical_memory_gib()*0.8//4*4:
+        p.error("Combined training and validation image caches must not exceed 80% of installed RAM (rounded down to 4 GiB)")
+    if not math.isfinite(args.validation_cache_gib) or args.validation_cache_gib<0:
+        p.error("--validation-cache-gib must be a nonnegative finite number")
+    if not math.isfinite(args.action_loss_scale) or args.action_loss_scale <= 0:
+        p.error("--action-loss-scale must be positive and finite")
+    if not math.isfinite(args.mouse_loss_scale) or args.mouse_loss_scale <= 0:
+        p.error("--mouse-loss-scale must be positive and finite")
+    for name,value in (("--current-frame-dropout",args.current_frame_dropout),("--control-history-dropout",args.control_history_dropout)):
+        if not math.isfinite(value) or not 0 <= value < 1:
+            p.error(f"{name} must be finite and in [0,1)")
+    if args.prefetch_workers < 1 or args.prefetch_workers > 32:
+        p.error("--prefetch-workers must be between 1 and 32")
     if args.prefetch_steps < 0 or args.profile_steps < 0:
         p.error("--prefetch-steps and --profile-steps must be nonnegative")
     if not math.isfinite(args.state_clip) or args.state_clip<=0:
         p.error("--state-clip must be a positive finite number")
+    if any(not math.isfinite(value) or value<0 or value>1 for value in (args.brightness,args.contrast,args.saturation,args.sharpness)) or not math.isfinite(args.hue) or not 0<=args.hue<=0.1:
+        p.error("Brightness, contrast, saturation and sharpness must be 0..1; hue must be 0..0.1")
     dataset_path=Path(args.dataset)
     # Import MP4 files once before training. Cached extracted frames are reused
     # in subsequent epochs and runs, with no decoding in the training hot path.
@@ -404,26 +676,113 @@ def main():
         for video_path in video_files:
             output_dir=dataset_path/(video_path.stem+"_video")
             import_video(video_path,output_dir,args.video_fps,reference_aspect)
-    roots=[x for x in Path(args.dataset).iterdir() if x.is_dir() and (x/"frames.csv").exists()] if Path(args.dataset).is_dir() else []
-    if (Path(args.dataset)/"frames.csv").exists(): roots=[Path(args.dataset)]
+    validation_dirs = [dataset_path / name for name in ("val", "validation") if (dataset_path / name).is_dir()]
+    explicit_validation = bool(validation_dirs)
+    if explicit_validation:
+        roots = sorted(p.parent for p in dataset_path.rglob("frames.csv"))
+        validation_roots = {p.parent.resolve() for d in validation_dirs for p in d.rglob("frames.csv")}
+        if not validation_roots:
+            raise ValueError("val/ or validation/ exists but contains no sessions")
+        if not any(root.resolve() not in validation_roots for root in roots):
+            raise ValueError("No training sessions outside validation directory")
+    else:
+        roots = [x for x in dataset_path.iterdir() if x.is_dir() and (x/"frames.csv").exists()] if dataset_path.is_dir() else []
+        if (dataset_path/"frames.csv").exists(): roots=[dataset_path]
+        validation_roots = set()
     sessions=[(r,read_csv(r/"events.csv") if (r/"events.csv").exists() else [],read_csv(r/"frames.csv")) for r in roots]
     if not sessions: raise ValueError("No sessions with frames.csv found")
+    out=Path(args.output); out.mkdir(parents=True,exist_ok=True)
+    checkpoint=None
+    if args.resume:
+        checkpoint_path=out/"latest.pt"
+        if not checkpoint_path.is_file():
+            raise FileNotFoundError(f"Cannot resume: {checkpoint_path} does not exist")
+        checkpoint=torch.load(checkpoint_path,map_location="cpu",weights_only=False)
     recommendation=mouse_diagnostic([e for _,events,_ in sessions for e in events])
-    mode=("raw" if recommendation.startswith("raw") else "cursor") if args.mouse=="auto" else args.mouse
-    vocab=vocab_for(sessions); ds=Sessions(sessions,vocab,mode)
+    detected_mode=("raw" if recommendation.startswith("raw") else "cursor") if args.mouse=="auto" else args.mouse
+    # Freeze output dimensions and mouse interpretation on resume. Unknown actions
+    # map to UNK, preserving the existing model and AdamW optimizer shapes.
+    vocab=checkpoint["vocab"] if checkpoint is not None else vocab_for(sessions)
+    mode=checkpoint["mouse_mode"] if checkpoint is not None and args.mouse=="auto" else detected_mode
+    if checkpoint is not None:
+        new_actions=sorted(set(vocab_for(sessions))-set(vocab))
+        if new_actions:
+            emit(kind="info",message=f"Ignoring {len(new_actions)} new action classes (mapped to UNK): "+", ".join(new_actions))
+    ds=Sessions(sessions,vocab,mode)
     if len(ds)<2: raise ValueError("Need at least 3 usable frames")
     random.seed(42); torch.manual_seed(42)
-    # One independent recurrent stream per session. A session is never shuffled.
-    # Split each session chronologically, reserving its last 10% for validation.
+    # Freeze original per-session validation boundaries in a durable manifest.
+    # Older checkpoints predate the manifest: reconstruct their 90/10 split
+    # from unchanged recordings, then persist it before continuing.
+    manifest_path=out/"validation_split.json"
+    if args.resume and manifest_path.exists():
+        manifest=json.loads(manifest_path.read_text())
+        if manifest.get("version")!=1:
+            raise ValueError("Unsupported validation split manifest version")
+        if manifest.get("split_mode", "chronological") != ("explicit" if explicit_validation else "chronological"):
+            raise ValueError("Validation mode changed; use a new training output directory.")
+        original=manifest["sessions"]
+    else:
+        original={}
     partitions=[]
     partition_controlled=[]
+    manifest_sessions=dict(original)
+    added_sessions=0
     for group in ds.session_ranges:
         if len(group)<4:
             continue
-        cut=max(2,min(len(group)-2,int(len(group)*.9)))
-        partitions.append((group[:cut],group[cut:]))
+        root=ds.items[group[0]][0]
+        identity=str(root.resolve())
+        if explicit_validation:
+            is_validation = root.resolve() in validation_roots
+            if identity in original:
+                saved = original[identity]
+                if (len(group) != saved["frames"] or
+                    ds.items[group[0]][2]["file"] != saved["first_frame"] or
+                    ds.items[group[-1]][2]["file"] != saved["last_frame"] or
+                    saved.get("validation", False) != is_validation):
+                    raise ValueError(f"Original recording changed: {identity}")
+            else:
+                manifest_sessions[identity] = {
+                    "frames": len(group), "training_frames": 0 if is_validation else len(group),
+                    "validation": is_validation,
+                    "first_frame": ds.items[group[0]][2]["file"],
+                    "last_frame": ds.items[group[-1]][2]["file"]}
+                if args.resume: added_sessions += 1
+            train_indices, val_indices = ([], group) if is_validation else (group, [])
+        elif args.resume and identity not in original and manifest_path.exists():
+            train_indices,val_indices=group,[]
+            added_sessions+=1
+        else:
+            if identity in original:
+                saved=original[identity]
+                if len(group)!=saved["frames"] or ds.items[group[0]][2]["file"]!=saved["first_frame"] or ds.items[group[-1]][2]["file"]!=saved["last_frame"]:
+                    raise ValueError(f"Original recording changed: {identity}. Validation split must remain fixed.")
+                cut=saved["training_frames"]
+            else:
+                cut=max(2,min(len(group)-2,int(len(group)*.9)))
+                manifest_sessions[identity]={
+                    "frames":len(group),"training_frames":cut,
+                    "first_frame":ds.items[group[0]][2]["file"],
+                    "last_frame":ds.items[group[-1]][2]["file"]}
+            train_indices,val_indices=group[:cut],group[cut:]
+        partitions.append((train_indices,val_indices))
         partition_controlled.append(ds.has_controls[group[0]])
     if not partitions: raise ValueError("Need at least 5 usable frames per session")
+    if explicit_validation and (not any(train for train,_ in partitions) or not any(val for _,val in partitions)):
+        raise ValueError("Explicit validation needs usable sessions in both training and validation folders")
+    if args.resume and manifest_path.exists():
+        missing=set(original)-{str(ds.items[g[0]][0].resolve()) for g in ds.session_ranges if g}
+        if missing: raise ValueError(f"Original recordings missing: {sorted(missing)}")
+    if args.resume:
+        emit(kind="info",message=f"Frozen validation: {len(manifest_sessions)} original recordings; {added_sessions} new recordings added to training only")
+    ds.disk_cache_enabled = not args.no_disk_image_cache
+    ds.configure_training_cache(
+        (index for train_indices,_ in partitions for index in train_indices),
+        args.training_cache_gib)
+    ds.configure_validation_cache(
+        (index for _,val_indices in partitions for index in val_indices),
+        args.validation_cache_gib)
     # Prefer full recordings in every GPU batch, with video-only streams in
     # the remaining slots. A session is never mixed with another session's state.
     full=[i for i,controlled in enumerate(partition_controlled) if controlled]
@@ -458,30 +817,95 @@ def main():
                 chosen=eligible[min(len(eligible)-1,int(fraction*len(eligible)))]
                 preview_indices[phase].add(chosen)
                 preview_metadata[(phase,chosen)]=(session_number,1 if fraction<0.5 else 2)
+    # Estimate action rarity exclusively on training frames to avoid validation leakage.
+    # Preserve chronological recurrent streams; weight their losses, not their sampling order.
+    from collections import Counter
+    activity=Counter()
+    frame_features={}
+    for train_indices,_ in partitions:
+        for index in train_indices:
+            root,previous,current,keyboard,mouse,keyboard_times,mouse_times=ds.items[index]
+            t=num(current,"t")
+            prev_t=num(previous,"t")
+            ki0=bisect_right(keyboard_times,prev_t)
+            ki1=bisect_right(keyboard_times,t)
+            mi0=bisect_right(mouse_times,prev_t)
+            mi1=bisect_right(mouse_times,t)
+            features=set()
+            for event in keyboard[ki0:ki1]:
+                prefix="key" if event["type"].startswith("key") else "button"
+                code=int(num(event,"keycode" if prefix=="key" else "button"))
+                features.add(prefix+":"+str(code)+":"+("down" if event["type"].endswith("down") else "up"))
+            if mi1>mi0:
+                features.add("mouse_move")
+            frame_features[index]=features
+            activity.update(features)
+    training_frames=max(1,len(frame_features))
+    frame_weights={}
+    for index,features in frame_features.items():
+        # Square-root inverse frequency, capped to prevent rare events dominating.
+        bonuses=[min(9.0, math.sqrt(training_frames/max(1,activity[name]))) for name in features]
+        frame_weights[index]=min(10.0,1.0+sum(bonuses)/math.sqrt(max(1,len(bonuses))))
+    emit(kind="info",message="Action-aware training weights: idle=1.0, active=2.0–10.0; "+", ".join(
+        f"{name}: {count}/{training_frames} frames" for name,count in activity.most_common()))
     if args.batch < len(partitions):
         emit(kind="info",message="Batch size is limited by the number of sessions; sessions are processed in groups.")
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-    model=Model(args.backbone,len(vocab)).to(device)
+    pretrained = checkpoint.get("pretrained", False) if checkpoint is not None else args.pretrained
+    model=Model(args.backbone,len(vocab),pretrained=pretrained,
+                load_pretrained=pretrained and checkpoint is None).to(device)
     model.state_clip=args.state_clip
     model.future_enabled=args.future_frames
     if not args.future_frames:
         model.future_head.requires_grad_(False)
         model.future_refine.requires_grad_(False)
     optimizer=torch.optim.AdamW(model.parameters(),lr=args.lr)
-    out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
+    start_epoch=0
+    best=float("inf")
+    if args.resume:
+        for key,expected in (("vocab",vocab),("backbone",args.backbone),
+                             ("mouse_mode",mode),("future_frames",args.future_frames),
+                             ("loss",args.loss)):
+            if checkpoint.get(key)!=expected:
+                raise ValueError(f"Cannot resume: checkpoint {key}={checkpoint.get(key)!r}, current={expected!r}")
+        if args.pretrained != pretrained:
+            emit(kind="info",message="Resume uses the checkpoint's original pretrained setting.")
+        if checkpoint.get("action_decoder")!="joint_gru_v1" or checkpoint.get("control_history_encoder")!="joint_512_v1":
+            raise ValueError("Cannot resume: checkpoint architecture differs from the joint decoder + joint control history encoder; start a fresh training run")
+        model.load_state_dict(checkpoint["model"],strict=True)
+        optimizer.load_state_dict(checkpoint["optimizer"])
+        start_epoch=int(checkpoint["epoch"])
+        if start_epoch<1:
+            raise ValueError("Cannot resume: invalid checkpoint epoch")
+        if (out/"metrics.csv").exists():
+            with (out/"metrics.csv").open(newline="") as history:
+                for record in csv.DictReader(history):
+                    try:
+                        best=min(best,float(record["val_loss"]))
+                    except (ValueError,KeyError,TypeError):
+                        pass
+        emit(kind="info",message=f"Resuming after epoch {start_epoch}; training {args.epochs} additional epochs")
+    if not manifest_path.exists() or not args.resume:
+        manifest_path.write_text(json.dumps({"version":1,"split_mode":"explicit" if explicit_validation else "chronological","sessions":manifest_sessions},indent=2))
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
-        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"state_clip":args.state_clip,"future_frames":args.future_frames,
+        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
         "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":[10,20,40],"delayed_memory_features":1024,
         "validation_inherits_training_state":True,"parallel_session_batching":True,
-        "prefetch_steps":args.prefetch_steps,"profile_steps":args.profile_steps
+        "prefetch_steps":args.prefetch_steps,"prefetch_workers":args.prefetch_workers,"profile_steps":args.profile_steps,
+        "validation_cache_gib":args.validation_cache_gib,
+        "training_cache_gib":args.training_cache_gib,
+        "current_frame_dropout":args.current_frame_dropout,"control_history_dropout":args.control_history_dropout,
+        "color_augmentation":args.color_augmentation,
+        "brightness":args.brightness,"contrast":args.contrast,"saturation":args.saturation,
+        "sharpness":args.sharpness,"hue":args.hue
     },indent=2))
-    emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation})")
-    best=float("inf")
+    emit(kind="info",message=f"{len(ds)} frames, {len(partitions)} sessions, {len(vocab)} classes, {device}; mouse={mode} ({recommendation}); keyboard loss scale={args.action_loss_scale:g}; mouse loss scale={args.mouse_loss_scale:g}")
     metrics_path=out/"metrics.csv"
-    with metrics_path.open("w",newline="") as f:
-        csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss","future_loss"])
+    if not args.resume:
+        with metrics_path.open("w",newline="") as f:
+            csv.writer(f).writerow(["epoch","train_loss","val_loss","keyboard_loss","mouse_loss","end_loss","future_loss","train_unweighted_mse","val_unweighted_mse","train_keyboard_loss","train_mouse_loss"])
 
     active_epoch=0
     skipped=0
@@ -503,22 +927,87 @@ def main():
         if device.type=="mps": torch.mps.synchronize()
         elif device.type=="cuda": torch.cuda.synchronize()
 
+    def apply_color_jitter(images, factors):
+        """One transform per stream, shared across every temporal image and resolution.
+
+        factors: [batch, 5] = brightness, contrast, saturation, sharpening,
+        hue rotation in radians. Sharpness is never reduced.
+        """
+        original_shape=images.shape
+        images=images.reshape(-1,3,*images.shape[-2:])
+        repeats=images.size(0)//factors.size(0)
+        factors=factors.repeat_interleave(repeats,dim=0)
+        brightness,contrast,saturation,sharpness,hue=[
+            factors[:,j].view(-1,1,1,1) for j in range(5)]
+        gray=(images[:,0:1]*0.2989+images[:,1:2]*0.587+
+              images[:,2:3]*0.114)
+        result=gray+(images-gray)*saturation
+        mean=gray.mean(dim=(-3,-2,-1),keepdim=True)
+        result=(mean+(result-mean)*contrast)*brightness
+        # Rotate chrominance in YIQ space; keep luminance fixed.
+        y=0.299*result[:,0:1]+0.587*result[:,1:2]+0.114*result[:,2:3]
+        i=0.596*result[:,0:1]-0.274*result[:,1:2]-0.322*result[:,2:3]
+        q=0.211*result[:,0:1]-0.523*result[:,1:2]+0.312*result[:,2:3]
+        ci=torch.cos(hue);si=torch.sin(hue)
+        ir=i*ci-q*si
+        qr=i*si+q*ci
+        result=torch.cat((y+0.956*ir+0.621*qr,
+                          y-0.272*ir-0.647*qr,
+                          y-1.106*ir+1.703*qr),dim=1).clamp(0,1)
+        # 3x3 replicate-padded blur for unsharp masking. Applied after
+        # resizing so each resolution gets a matching spatial operation.
+        if torch.any(sharpness>0):
+            blurred=nn.functional.avg_pool2d(
+                nn.functional.pad(result,(1,1,1,1),mode="replicate"),3,stride=1)
+            result=result+sharpness*(result-blurred)
+        return result.clamp(0,1).reshape(original_shape)
+
     def run_phase(phase, initial_states=None):
         nonlocal skipped
+        phase_wall_start=time.perf_counter()
         training=phase=="train"
         model.train(training)
-        totals=np.zeros(5,dtype=np.float64)
+        totals=torch.zeros(6,dtype=torch.float64)
         total_frames=0
         phase_total=sum(len(part[0 if training else 1]) for part in partitions)
         last_report=0
         final_states={}
         previews=[]
-        profile={key:0.0 for key in ("prefetch_wait","transfer","forward_and_loss","backward","optimizer")}
+        stage_names=("prefetch_wait","prefetch_prepare","cpu_stack","device_transfer","augmentation","recurrent_assembly",
+                     "encoder_and_feature_cache","feature_fusion","autoregressive_actions",
+                     "future_frame_head","loss_and_diagnostics","forward_and_loss","backward","gradient_scaling","gradient_clipping","gradient_finite_check","optimizer_step","optimizer")
+        profile_samples={name:[] for name in stage_names}
         profile_batches=0
         profiled_optimizer_updates=0
+        def add_sample(name, duration):
+            profile_samples[name].append(duration*1000)
+        def summary(values):
+            values=sorted(values)
+            if not values: return None
+            return {"count":len(values),"mean_ms":round(statistics.mean(values),2),
+                    "median_ms":round(statistics.median(values),2),
+                    "p95_ms":round(values[min(len(values)-1,math.ceil(.95*len(values))-1)],2),
+                    "max_ms":round(values[-1],2)}
+        # Spread synchronized samples throughout each phase instead of profiling
+        # only the initial warm-up batches.
+        profiled_steps=set()
+        consecutive_nonfinite_updates=0
         # Each stream keeps its own state for the entire session partition.
         # Recurrent gradients cross frames within each truncated window.
         streams=[part[0 if training else 1] for part in partitions]
+        # Draw once per session stream per epoch, not once per frame. Thus
+        # cached historical CNN features and the current frame see identical
+        # augmentation even when a frame is revisited later.
+        augmentation={}
+        if training and args.color_augmentation:
+            for stream_id in range(len(streams)):
+                augmentation[stream_id]=torch.tensor([
+                    random.uniform(1-args.brightness,1+args.brightness),
+                    random.uniform(1-args.contrast,1+args.contrast),
+                    random.uniform(1-args.saturation,1+args.saturation),
+                    random.uniform(0,args.sharpness),
+                    random.uniform(-args.hue,args.hue)*2*math.pi
+                ],device=device,dtype=torch.float32)
         max_streams=max(1,min(args.batch,len(streams)))
         emit(kind="info",message=f"{phase}: parallel recurrent streams={max_streams} (batch size={args.batch}, sessions={len(streams)})")
         for offset in range(0,len(streams),max_streams):
@@ -526,14 +1015,23 @@ def main():
             positions=[0]*len(group)
             states=[(initial_states[offset+slot][0].detach().clone() if initial_states is not None and offset+slot in initial_states else torch.zeros(1,8192,device=device)) for slot in range(len(group))]
             memories=[([x.detach().clone() for x in initial_states[offset+slot][1]] if initial_states is not None and offset+slot in initial_states else []) for slot in range(len(group))]
+            previous_predictions=[(initial_states[offset+slot][2].detach().clone(),initial_states[offset+slot][3].detach().clone())
+                if initial_states is not None and offset+slot in initial_states and len(initial_states[offset+slot])>=4
+                else (torch.zeros(1,model.horizon,3+len(vocab)+2,device=device),
+                      torch.zeros(1,model.horizon,4,device=device)) for slot in range(len(group))]
             schedule=[[(slot,indices[step]) for slot,indices in enumerate(group) if step<len(indices)]
                       for step in range(max(len(indices) for indices in group))]
-            with ThreadPoolExecutor(max_workers=1,thread_name_prefix="gameainet-prefetch") as executor:
+            sample_indices={min(len(schedule)-1, int((i+.5)*len(schedule)/args.profile_steps)) for i in range(args.profile_steps)} if args.profile_steps else set()
+            def timed_prepare(batch_schedule):
+                start=time.perf_counter()
+                result=prepare_step(batch_schedule)
+                return result,time.perf_counter()-start
+            with ThreadPoolExecutor(max_workers=args.prefetch_workers,thread_name_prefix="gameainet-prefetch") as executor:
                 futures={}
                 def submit_ahead(cursor):
                     for step in range(cursor,min(len(schedule),cursor+args.prefetch_steps)):
                         if step not in futures:
-                            futures[step]=executor.submit(prepare_step,schedule[step])
+                            futures[step]=executor.submit(timed_prepare,schedule[step])
                 cursor=0
                 submit_ahead(cursor)
                 while cursor<len(schedule):
@@ -543,35 +1041,58 @@ def main():
                     accumulated=0
                     chunk_parts=[]
                     window_losses=[]
+                    diagnostic_samples=[]
+                    diagnostic_tensors=[]
                     for step in range(max(1,args.tbptt_frames if training else args.sequence)):
                         if cursor>=len(schedule): break
+                        step_index=cursor
+                        profiling=step_index in sample_indices
                         tick=time.perf_counter()
                         if args.prefetch_steps:
-                            rows,targets,usable,errors=futures.pop(cursor).result()
+                            (rows,targets,usable,errors),prepare_duration=futures.pop(cursor).result()
                         else:
-                            rows,targets,usable,errors=prepare_step(schedule[cursor])
+                            (rows,targets,usable,errors),prepare_duration=timed_prepare(schedule[cursor])
                         cursor+=1
                         submit_ahead(cursor)
                         for slot,index in schedule[cursor-1]: positions[slot]+=1
                         for slot,index,error in errors:
                             skipped+=1
                             emit(kind="info",message=f"Skipping {phase} session {offset+slot+1}, frame {index}: {error}")
-                        profiling=profile_batches<args.profile_steps
                         if profiling:
-                            profile["prefetch_wait"]+=time.perf_counter()-tick
+                            add_sample('prefetch_wait',time.perf_counter()-tick)
+                            add_sample('prefetch_prepare',prepare_duration)
                             synchronize()
                             tick=time.perf_counter()
                         if not usable: continue
-                        batch=[torch.stack([row[j] for row in rows]).to(device) for j in range(len(rows[0]))]
+                        stacked=[torch.stack([row[j] for row in rows]) for j in range(len(rows[0]))]
+                        if profiling:
+                            add_sample("cpu_stack",time.perf_counter()-tick)
+                            tick=time.perf_counter()
+                        batch=[tensor.to(device) for tensor in stacked]
                         if profiling:
                             synchronize()
-                            profile["transfer"]+=time.perf_counter()-tick
+                            add_sample("device_transfer",time.perf_counter()-tick)
+                            tick=time.perf_counter()
+                        if augmentation:
+                            factors=torch.stack([augmentation[offset+slot] for slot,_ in usable])
+                            for image_index in (0,1,2,3,4):
+                                batch[image_index]=apply_color_jitter(batch[image_index],factors)
+                            # Missing long-term frames remain black (no additive
+                            # brightness offset). The same transform is used for
+                            # future-frame supervision when enabled.
+                            if args.future_frames:
+                                targets=[apply_color_jitter(target.unsqueeze(0).to(device),factors[j:j+1]).squeeze(0)
+                                         if target is not None else None for j,target in enumerate(targets)]
+                        if profiling:
+                            synchronize()
+                            add_sample("augmentation",time.perf_counter()-tick)
                             tick=time.perf_counter()
                         current=torch.cat([states[slot] for slot,_ in usable],dim=0)
                         delayed=[torch.cat([memories[slot][-lag] if len(memories[slot])>=lag else torch.zeros_like(states[slot])
                                            for slot,_ in usable],dim=0) for lag in (10,20,40)]
                         if profiling:
                             synchronize()
+                            add_sample("recurrent_assembly",time.perf_counter()-tick)
                             tick=time.perf_counter()
                         with torch.set_grad_enabled(training):
                             # Batch across sessions; the shared encoder now runs on
@@ -587,83 +1108,162 @@ def main():
                                     keys[j].append((offset+slot,str(path)))
                                 keys[4].append([(offset+slot,str(path)) if path is not None else None for path in long_paths])
                             availability=torch.tensor([[float(ds.has_controls[index])] for _,index in usable],device=device)
-                            k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys,control_available=availability)
+                            prior_k=torch.cat([previous_predictions[slot][0] for slot,_ in usable],dim=0)
+                            prior_m=torch.cat([previous_predictions[slot][1] for slot,_ in usable],dim=0)
+                            # Mask projected current-frame features AFTER the encoder/cache, so
+                            # missing observations never poison cached historical features.
+                            current_keep=(torch.rand(len(usable),1,device=device)>=args.current_frame_dropout).to(batch[0].dtype) if training and args.current_frame_dropout else None
+                            control_keep=(torch.rand(len(usable),1,device=device)>=args.control_history_dropout).to(batch[0].dtype) if training and args.control_history_dropout else None
+                            model_profile={} if profiling else None
+                            k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys,
+                                control_available=availability,mouse_history=batch[15],
+                                previous_keyboard=prior_k,previous_mouse=prior_m,
+                                current_frame_keep=current_keep,control_history_keep=control_keep,
+                                profile_timing=model_profile)
+                            if profiling:
+                                synchronize()
+                                loss_start=time.perf_counter()
                             controlled_indices=[j for j,(_,index) in enumerate(usable) if ds.has_controls[index]]
                             if controlled_indices:
-                                controlled_batch=[part[controlled_indices] for part in batch]
-                                loss,kl,ml,el=(mse_loss if args.loss=="mse" else loss_fn)(
-                                    k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab))
+                                controlled_batch=[part[controlled_indices] for part in batch[:15]]
+                                if args.loss in ("mse","mae"):
+                                    importance=torch.tensor([frame_weights.get(usable[j][1],1.0) if training else 1.0 for j in controlled_indices],device=device)
+                                    loss,kl,ml,el=(mae_loss if args.loss=="mae" else mse_loss)(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),importance,action_loss_scale=args.action_loss_scale,mouse_loss_scale=args.mouse_loss_scale)
+                                else:
+                                    loss,kl,ml,el=loss_fn(k[controlled_indices],m[controlled_indices],controlled_batch,len(vocab),action_loss_scale=args.action_loss_scale,mouse_loss_scale=args.mouse_loss_scale)
                             else:
                                 loss=torch.zeros((),device=device)
                                 kl=ml=el=loss.detach()
+                            # Comparable diagnostic: unweighted MSE on identical predictions/targets.
+                            with torch.no_grad():
+                                raw_mse=(mse_loss(k[controlled_indices].detach(),m[controlled_indices].detach(),controlled_batch,len(vocab))[0]
+                                         if controlled_indices else torch.zeros((),device=device))
                             future_loss=torch.zeros((),device=device)
                             if args.future_frames and future_preds is not None:
                                 valid=[j for j,t in enumerate(targets) if t is not None]
                                 if valid:
                                     expected=torch.stack([targets[j] for j in valid]).to(device)
-                                    future_loss=nn.functional.mse_loss(future_preds[valid],expected)
+                                    future_loss=(nn.functional.l1_loss if args.loss=="mae" else nn.functional.mse_loss)(future_preds[valid],expected)
                                     loss=loss+future_loss
                         if profiling:
                             synchronize()
-                            profile["forward_and_loss"]+=time.perf_counter()-tick
+                            add_sample("forward_and_loss",time.perf_counter()-tick)
+                            add_sample("loss_and_diagnostics",time.perf_counter()-loss_start)
+                            for name,duration in model_profile.items(): add_sample(name,duration)
                         for j,(slot,index) in enumerate(usable):
                             states[slot]=next_states[j:j+1] if training and args.tbptt_frames>1 else next_states[j:j+1].detach()
+                            previous_predictions[slot]=(k[j:j+1].detach(),m[j:j+1].detach())
                             memories[slot].append(states[slot])
                             if len(memories[slot])>40: memories[slot].pop(0)
                             if args.future_frames and targets[j] is not None and index in preview_indices[phase]:
-                                previews.append((index,batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0)))
+                                previews.append((index,batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0).detach().cpu()))
                         if training:
+                            diagnostic_samples.extend((str(ds.items[index][0]), str(ds.items[index][2].get("file")), index) for _,index in usable)
+                            diagnostic_tensors.append((loss.detach(), k.detach(), m.detach(), next_states.detach()))
                             # Accumulate the complete temporal graph and backpropagate
                             # once at the end of the truncated sequence.
                             window_losses.append(loss * len(usable))
                         accumulated+=len(usable)
                         if profiling: profile_batches+=1
-                        chunk_parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach()])*len(usable))
+                        chunk_parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach(),raw_mse.detach()])*len(usable))
                     if not accumulated: continue
                     if training and not any(value.requires_grad for value in window_losses):
                         states=[state.detach() for state in states]
                         memories=[[value.detach() for value in history] for history in memories]
                         continue
-                    optimizer_profile=bool(training and args.profile_steps and profiled_optimizer_updates < max(1,(args.profile_steps+max(1,args.sequence)-1)//max(1,args.sequence)))
+                    optimizer_profile=bool(training and any(step in sample_indices for step in range(max(0,cursor-max(1,args.tbptt_frames)),cursor)))
                     if optimizer_profile:
                         synchronize()
                         optimizer_start=time.perf_counter()
                     if training:
-                        backward_start=time.perf_counter() if args.profile_steps and profiled_optimizer_updates==0 else None
+                        backward_start=time.perf_counter() if optimizer_profile else None
                         torch.stack(window_losses).sum().backward()
                         if backward_start is not None:
                             synchronize()
-                            profile["backward"]+=time.perf_counter()-backward_start
+                            add_sample("backward",time.perf_counter()-backward_start)
+                            optimizer_start=time.perf_counter()
                         # Accumulated gradients are sums of per-step batch means.
-                        for parameter in model.parameters():
-                            if parameter.grad is not None: parameter.grad.div_(accumulated)
+                        gradients=[p.grad for p in model.parameters() if p.grad is not None]
+                        # Batched MPS gradient scaling; retain an individual fallback.
+                        if gradients:
+                            try:
+                                torch._foreach_mul_(gradients,1.0/accumulated)
+                            except (RuntimeError,NotImplementedError):
+                                for grad in gradients:
+                                    grad.div_(accumulated)
+                        if optimizer_profile:
+                            synchronize()
+                            add_sample("gradient_scaling",time.perf_counter()-optimizer_start)
+                            clipping_start=time.perf_counter()
                         norm=nn.utils.clip_grad_norm_(model.parameters(),1.,error_if_nonfinite=False)
-                        if torch.isfinite(norm).item():
+                        if optimizer_profile:
+                            synchronize()
+                            add_sample("gradient_clipping",time.perf_counter()-clipping_start)
+                            finite_start=time.perf_counter()
+                        # Only one host scalar read is needed for the safety decision.
+                        gradients_finite=bool(torch.isfinite(norm).item())
+                        if optimizer_profile:
+                            add_sample("gradient_finite_check",time.perf_counter()-finite_start)
+                            step_start=time.perf_counter()
+                        if gradients_finite:
+                            consecutive_nonfinite_updates=0
                             optimizer.step()
                         else:
                             skipped+=accumulated
-                            emit(kind="info",message=f"Skipping {phase} update at epoch {active_epoch}: non-finite gradient norm")
+                            consecutive_nonfinite_updates+=1
+                            # Inspect individual gradients only on failure; avoid a
+                            # full CPU synchronization for every successful update.
+                            invalid=[]
+                            for name,parameter in model.named_parameters():
+                                if parameter.grad is not None and not torch.isfinite(parameter.grad).all().item():
+                                    invalid.append(name)
+                                    if len(invalid)>=8: break
+                            diagnostic=", ".join(invalid) if invalid else "no individually non-finite gradient (norm overflow)"
+                            samples=diagnostic_samples[:6]
+                            finite_status=[]
+                            for name,position in (("loss",0),("keyboard_output",1),("mouse_output",2),("recurrent_state",3)):
+                                finite_status.append(f"{name}={all(torch.isfinite(row[position]).all().item() for row in diagnostic_tensors)}")
+                            emit(kind="info",message=(
+                                f"Gradient failure context: epoch={active_epoch}, batch_frames={accumulated}, "
+                                f"samples={samples}, tensors=[{', '.join(finite_status)}], "
+                                f"lr={optimizer.param_groups[0]['lr']}, tbptt={args.tbptt_frames}"))
+
+                            emit(kind="info",message=f"Skipping {phase} update at epoch {active_epoch}: non-finite gradient norm ({float(norm.detach().cpu())}); affected: {diagnostic}; consecutive={consecutive_nonfinite_updates}")
                             optimizer.zero_grad(set_to_none=True)
-                            states=[state.detach() for state in states]
-                            memories=[[value.detach() for value in history] for history in memories]
+                            if consecutive_nonfinite_updates>=5:
+                                raise FloatingPointError(
+                                    f"Aborting epoch {active_epoch} after 5 consecutive non-finite gradient updates. "
+                                    f"First affected parameters: {diagnostic}. Last completed checkpoint remains unchanged.")
+                            # Do not carry invalid recurrent activations or predictions
+                            # into subsequent steps after an unstable update.
+                            states=[torch.zeros_like(state) for state in states]
+                            memories=[[] for _ in memories]
+                            previous_predictions=[
+                                (torch.zeros_like(keyboard),torch.zeros_like(mouse))
+                                for keyboard,mouse in previous_predictions]
                             continue
                     if optimizer_profile:
                         synchronize()
-                        profile["optimizer"]+=time.perf_counter()-optimizer_start
+                        add_sample("optimizer_step",time.perf_counter()-step_start)
+                        add_sample("optimizer",time.perf_counter()-optimizer_start)
                         profiled_optimizer_updates+=1
                     # The next window must not reference the previous graph.
                     states=[state.detach() for state in states]
                     memories=[[value.detach() for value in history] for history in memories]
-                    totals+=torch.stack(chunk_parts).sum(dim=0).cpu().numpy()
+                    totals+=torch.stack(chunk_parts).sum(dim=0).detach().cpu().to(dtype=torch.float64)
                     total_frames+=accumulated
                     if total_frames-last_report>=max(1,phase_total//100) or total_frames==phase_total:
-                        emit(kind="progress",epoch=active_epoch,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
+                        emit(kind="progress",epoch=active_epoch,epochs=start_epoch+args.epochs,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
                         last_report=total_frames
             for slot,state in enumerate(states):
-                final_states[offset+slot]=(state.detach().clone(),[x.detach().clone() for x in memories[slot]])
+                final_states[offset+slot]=(state.detach().clone(),[x.detach().clone() for x in memories[slot]],
+                    previous_predictions[slot][0].detach().clone(),previous_predictions[slot][1].detach().clone())
+        elapsed=time.perf_counter()-phase_wall_start
+        emit(kind="info",message=f"{phase} epoch {active_epoch}: {total_frames} frames in {elapsed:.2f}s ({total_frames/max(elapsed,1e-9):.2f} frames/s), profiler sampled {profile_batches} batched steps")
         if profile_batches:
-            measured={key:round(value*1000,1) for key,value in profile.items()}
-            emit(kind="info",message=f"{phase} profiler ({profile_batches} batched steps, synchronized): {measured} ms")
+            measured={key:summary(values) for key,values in profile_samples.items() if values}
+            emit(kind="info",message=f"{phase} profiler distributed samples (synchronized; diagnostic only, milliseconds): {measured}")
+            emit(kind="profile",epoch=active_epoch,phase=phase,sampled_batches=profile_batches,stages=measured)
         return (totals/max(1,total_frames)).tolist(),final_states,previews
 
     def benchmark_inference():
@@ -691,11 +1291,38 @@ def main():
                     memory=next_memory.detach()
         finally:
             model.train(was_training)
-        return {"median_ms":float(np.median(durations)),
-                "p95_ms":float(np.percentile(durations,95)),
+        return {"median_ms":float(torch.quantile(torch.tensor(durations),0.5)),
+                "p95_ms":float(torch.quantile(torch.tensor(durations),0.95)),
                 "min_ms":float(min(durations))}
 
-    for epoch in range(1,args.epochs+1):
+    monitor = None
+    if args.epochsignal_url:
+        token = os.environ.get("EPOCHSIGNAL_TOKEN", "")
+        if not token:
+            emit(kind="info",message="EpochSignal disabled: set EPOCHSIGNAL_TOKEN in the training environment")
+        else:
+            import re
+            import unicodedata
+            def safe_slug(value):
+                ascii_name = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii").lower()
+                return re.sub(r"^-+|-+$", "", re.sub(r"[^a-z0-9]+", "-", ascii_name))
+            version = args.epochsignal_version or safe_slug(out.name) or "training"
+            project = args.epochsignal_project
+            if not all(re.fullmatch(r"[a-zA-Z0-9_-]+", value) for value in (project, version)):
+                emit(kind="info",message="EpochSignal disabled: project/version must be URL-safe slugs")
+            elif not args.epochsignal_url.startswith("https://"):
+                emit(kind="info",message="EpochSignal disabled: HTTPS URL required")
+            else:
+                monitor = EpochSignalUploader(args.epochsignal_url, project, version, token, start_epoch + args.epochs)
+                # Register the run before the first epoch completes. Heartbeats alone
+                # update liveness but cannot populate target epochs or run status.
+                # Do not reset history here: resumed runs must preserve prior epochs.
+                monitor.update(start_epoch, {}, status="running")
+                emit(kind="info",message=f"EpochSignal enabled: {project}/{version}")
+
+    for epoch in range(start_epoch+1,start_epoch+args.epochs+1):
+        epoch_wall_start=time.perf_counter()
+        disk_before=(ds.disk_cache_hits,ds.disk_cache_misses,ds.disk_cache_errors,ds.disk_cache_decode_seconds,ds.disk_cache_build_seconds)
         active_epoch=epoch
         ds.clear_image_cache()
         model.feature_cache.clear()
@@ -707,6 +1334,19 @@ def main():
             ds.clear_image_cache()
             model.feature_cache.clear()
             val_result,_,preview=run_phase("val",training_states)
+        # Never publish an invalid epoch or overwrite the last good checkpoint.
+        metric_names=("total_loss","keyboard_loss","mouse_loss","end_loss","future_loss","unweighted_mse")
+        invalid_metrics=[
+            f"{phase}.{name}={value!r}"
+            for phase,values in (("train",train_result),("val",val_result))
+            for name,value in zip(metric_names,values)
+            if not math.isfinite(value)
+        ]
+        if invalid_metrics:
+            emit(kind="info",message=f"Epoch {epoch} invalid metrics: "+", ".join(invalid_metrics))
+            raise FloatingPointError(
+                f"Epoch {epoch} produced non-finite metrics; checkpoint and metrics.csv not updated. "
+                + ", ".join(invalid_metrics))
         preview_dir=out/"previews"
         for split,samples in (("train",train_preview),("val",preview)):
           for index,input_image,predicted_grid,target_grid in samples:
@@ -715,12 +1355,17 @@ def main():
             difference=(predicted_grid-target_grid).abs().mul(2).clamp(0,1)
             paths={}
             for name,tensor,size in (("input",input_image,224),("predicted",predicted_grid,448),("difference",difference,448)):
-                pixels=(tensor.squeeze(0).permute(1,2,0).numpy().clip(0,1)*255).astype(np.uint8)
+                pixels=tensor.squeeze(0).mul(255).clamp(0,255).byte().permute(1,2,0).contiguous()
                 target=preview_dir/f"epoch_{epoch:04d}_{split}_session_{session_number:03d}_sample_{sample_number}_{name}.png"
-                Image.fromarray(pixels,"RGB").resize((size,size),Image.Resampling.LANCZOS).save(target)
+                Image.frombytes("RGB",(pixels.shape[1],pixels.shape[0]),bytes(pixels.flatten().tolist())).resize((size,size),Image.Resampling.LANCZOS).save(target)
                 paths[name]=str(target.resolve())
             emit(kind="preview",epoch=epoch,split=split,session=session_number,sample=sample_number,**paths)
+        disk_after=(ds.disk_cache_hits,ds.disk_cache_misses,ds.disk_cache_errors,ds.disk_cache_decode_seconds,ds.disk_cache_build_seconds)
+        disk_delta=[after-before for after,before in zip(disk_after,disk_before)]
+        emit(kind="info",message=f"Epoch {epoch} wall time (train + val + previews): {time.perf_counter()-epoch_wall_start:.1f}s; disk image cache hits={disk_delta[0]}, misses={disk_delta[1]}, errors={disk_delta[2]}, lookup/decode={disk_delta[3]:.2f}s, original decode/resize/write={disk_delta[4]:.2f}s")
         emit(kind="info",message=f"Frame cache (25 per session): {ds.image_cache_hits} hits, {ds.image_cache_misses} misses")
+        emit(kind="info",message=f"Training RAM cache: {len(ds.training_cache)} images, {ds.training_cache_bytes/1024**3:.2f} GiB / {args.training_cache_gib:.2f} GiB cap")
+        emit(kind="info",message=f"Persistent validation RAM cache: {len(ds.validation_cache)} images, {ds.validation_cache_bytes/1024**3:.2f} GiB / {args.validation_cache_gib:.2f} GiB cap")
         emit(kind="info",message=f"Encoder feature cache: {model.feature_cache_hits} hits, {model.feature_cache_misses} misses")
         latency=benchmark_inference()
         if latency is not None:
@@ -729,21 +1374,50 @@ def main():
                 writer=csv.writer(f)
                 if f.tell()==0: writer.writerow(["epoch","median_ms","p95_ms","min_ms"])
                 writer.writerow([epoch,latency["median_ms"],latency["p95_ms"],latency["min_ms"]])
-        emit(kind="epoch",epoch=epoch,epochs=args.epochs,
+        emit(kind="epoch",epoch=epoch,epochs=start_epoch+args.epochs,
              train_loss=train_result[0],val_loss=val_result[0],
-             keyboard_loss=val_result[1],mouse_loss=val_result[2],end_loss=val_result[3],future_loss=val_result[4])
+             keyboard_loss=val_result[1],mouse_loss=val_result[2],
+             train_keyboard_loss=train_result[1],train_mouse_loss=train_result[2],
+             end_loss=val_result[3],future_loss=val_result[4],
+             train_unweighted_mse=train_result[5],val_unweighted_mse=val_result[5])
         with metrics_path.open("a",newline="") as f:
-            csv.writer(f).writerow([epoch,train_result[0],*val_result])
+            csv.writer(f).writerow([epoch,train_result[0],*val_result[:5],train_result[5],val_result[5],train_result[1],train_result[2]])
+        if monitor is not None:
+            # Visualizations are best-effort: a Pillow failure must not stop training.
+            remote_preview = remote_plot = None
+            try:
+                remote_preview = epochsignal_comparison(preview_dir, epoch)
+                remote_plot = epochsignal_loss_plot(metrics_path, preview_dir, epoch)
+            except Exception as exc:
+                emit(kind="info", message=f"EpochSignal visualization failed: {exc}")
+            monitor.update(epoch, {
+                "train_loss": train_result[0],
+                "val_loss": val_result[0],
+                "train_keyboard_loss": train_result[1],
+                "train_mouse_loss": train_result[2],
+                "keyboard_loss": val_result[1],
+                "mouse_loss": val_result[2],
+                "train_mse": train_result[5],
+                "val_mse": val_result[5],
+                "future_loss": val_result[4],
+            }, epoch_seconds=time.perf_counter()-epoch_wall_start,
+                preview=remote_preview, plots=remote_plot,
+                reset=(epoch == 1 and start_epoch == 0))
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
-                    "epoch":epoch,"vocab":vocab,"backbone":args.backbone,
-                    "mouse_mode":mode,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
+                    "epoch":epoch,"vocab":vocab,"backbone":args.backbone,"pretrained":pretrained,
+                    "mouse_mode":mode,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
         torch.save(checkpoint,out/"latest.pt")
         if val_result[0]<best:
             best=val_result[0]
             torch.save(checkpoint,out/"best.pt")
+    if monitor is not None:
+        monitor.update(start_epoch + args.epochs, {}, status="finished")
+        monitor.close()
     emit(kind="done",message=f"Training complete; skipped frames/updates: {skipped}")
 
 if __name__=="__main__":
     try: main()
     except Exception as e:
-        emit(kind="error",message=str(e));sys.exit(1)
+        import traceback
+        emit(kind="error",message=str(e),traceback=traceback.format_exc())
+        sys.exit(1)
