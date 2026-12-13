@@ -667,7 +667,7 @@ def main():
     p.add_argument("--video-aspect-width",type=float,default=4.0)
     p.add_argument("--video-aspect-height",type=float,default=3.0)
     p.add_argument("--video-streams",type=int,default=2)
-    p.add_argument("--tbptt-frames",type=int,default=4)
+    p.add_argument("--tbptt-frames",type=int,default=2)
     args=p.parse_args()
     if args.video_fps<=0 or args.video_aspect_width<=0 or args.video_aspect_height<=0:
         p.error("Video FPS and aspect ratio dimensions must be positive")
