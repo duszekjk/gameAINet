@@ -1,6 +1,7 @@
 import Foundation
 import AppKit
 import Combine
+import Security
 
 struct TrainingPoint: Identifiable {
     var id: Int { epoch }
@@ -115,7 +116,7 @@ final class TrainingController: ObservableObject {
     @Published var output = UserDefaults.standard.string(forKey: "GameAINet.training.output") ?? ""
     @Published var python = UserDefaults.standard.string(forKey: "GameAINet.training.python") ?? ".venv/bin/python"
     @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
-    @Published var epochSignalToken = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalToken") ?? ""
+    @Published var epochSignalToken = TrainingController.loadEpochSignalToken()
     @Published var epochSignalURL = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalURL") ?? "https://duszekjk.com"
     @Published var epochSignalProject = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalProject") ?? "gameainet"
     @Published var epochSignalVersion = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalVersion") ?? ""
@@ -316,6 +317,34 @@ final class TrainingController: ObservableObject {
                 validationMSE: number("val_unweighted_mse"))
         }
         points = restored.values.sorted { $0.epoch < $1.epoch }
+    }
+
+    private static func loadEpochSignalToken() -> String {
+        let defaultsKey = "GameAINet.training.epochSignalToken"
+        // A stored value, including an intentionally empty one, takes precedence.
+        // Never consult Keychain again after preferences have been initialized.
+        if let stored = UserDefaults.standard.string(forKey: defaultsKey) {
+            return stored
+        }
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: "com.duszekjk.gameainet.epochsignal",
+            kSecAttrAccount as String: "upload-token",
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        var result: CFTypeRef?
+        let token: String
+        if SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
+           let data = result as? Data, let value = String(data: data, encoding: .utf8) {
+            token = value
+        } else {
+            token = ""
+        }
+        // Persist the migration result so a missing or denied Keychain entry
+        // does not cause authorization prompts on every subsequent launch.
+        UserDefaults.standard.set(token, forKey: defaultsKey)
+        return token
     }
 
     func start() {
