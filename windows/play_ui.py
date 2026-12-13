@@ -94,6 +94,8 @@ class PlayEngine:
         self.listeners = []
         self.last_mouse = None
         self.suppress_mouse_until = 0
+        self.injected_until = 0
+        self._correction_started = False
         self.correction = None
         self.frame_index = 0
         self.started = 0
@@ -117,6 +119,8 @@ class PlayEngine:
         self.mouse_history.clear()
         self.preroll.clear()
         self.correction = None
+        self._correction_started = False
+        self.injected_until = 0
         self.started = time.monotonic()
         self.thread = threading.Thread(target=self._run, args=(checkpoint, threshold), daemon=True)
         self.thread.start()
@@ -405,6 +409,11 @@ class PlayApp(ttk.Frame):
         self.after(100, self._poll)
 
     def _layout(self):
+        actions = ttk.Frame(self)
+        actions.pack(fill="x", pady=(0, 12))
+        ttk.Button(actions, text="Start Play (AI control)", command=self.start).pack(side="left", padx=4)
+        ttk.Button(actions, text="Stop / release inputs", command=self.engine.stop).pack(side="left", padx=4)
+        ttk.Label(actions, text="Select a window and trained checkpoint below.").pack(side="left", padx=10)
         ttk.Label(self, text="Game window").pack(anchor="w")
         line = ttk.Frame(self)
         line.pack(fill="x")
@@ -427,11 +436,20 @@ class PlayApp(ttk.Frame):
         ttk.Label(self, textvariable=self.predictions).pack(anchor="w")
         line = ttk.Frame(self)
         line.pack(fill="x", pady=12)
-        ttk.Button(line, text="Start AI control", command=self.start).pack(side="left", padx=4)
-        ttk.Button(line, text="Stop / release inputs", command=self.engine.stop).pack(side="left", padx=4)
         ttk.Label(self, text="Physical keyboard or mouse input pauses AI and records a correction. "
                   "Stop always releases AI-held inputs. Emergency stop: F12.", wraplength=700).pack(anchor="w")
         self.refresh()
+        self._suggest_checkpoint()
+
+    def _suggest_checkpoint(self):
+        if self.checkpoint.get():
+            return
+        for folder in (ROOT / "training", ROOT / "checkpoints"):
+            for name in ("best.pt", "latest.pt"):
+                candidate = folder / name
+                if candidate.is_file():
+                    self.checkpoint.set(str(candidate))
+                    return
 
     def refresh(self):
         try:
