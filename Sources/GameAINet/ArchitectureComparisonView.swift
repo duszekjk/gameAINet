@@ -1,0 +1,140 @@
+import SwiftUI
+import WebKit
+import Foundation
+
+struct ArchitectureComparisonView: View {
+    @State private var status = "Select Generate to trace the installed PyTorch models."
+    @State private var documentURL: URL?
+    @State private var isGenerating = false
+
+    var body: some View {
+        VStack(spacing: 8) {
+            HStack {
+                Text("GameAINet (ResNet-50) / AlexNet")
+                    .font(.headline)
+                Spacer()
+                Button("Generate / Refresh") { generate() }
+                    .disabled(isGenerating)
+                if isGenerating { ProgressView().controlSize(.small) }
+            }
+            Text(status).font(.caption).foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            if let documentURL {
+                ArchitectureWebView(url: documentURL)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ContentUnavailableView("Architecture graph", systemImage: "point.3.connected.trianglepath.dotted",
+                                       description: Text("Generate the graphs from the current model. Requires torchview and Graphviz."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .padding()
+        .frame(minWidth: 750, minHeight: 680)
+    }
+
+    private func generate() {
+        guard !isGenerating else { return }
+        isGenerating = true
+        status = "Tracing GameAINet and AlexNet…"
+        Task.detached(priority: .userInitiated) {
+            do {
+                let root = try Self.repositoryRoot()
+                let output = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("GameAINetArchitecture", isDirectory: true)
+                try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+                let python = root.appendingPathComponent(".venv/bin/python")
+                let executable = FileManager.default.isExecutableFile(atPath: python.path)
+                    ? python.path : "/usr/bin/env"
+                let process = Process()
+                process.executableURL = URL(fileURLWithPath: executable)
+                process.arguments = executable == "/usr/bin/env"
+                    ? ["python3", root.appendingPathComponent("training/architecture_graph.py").path,
+                       "--output", output.path]
+                    : [root.appendingPathComponent("training/architecture_graph.py").path,
+                       "--output", output.path]
+                process.currentDirectoryURL = root
+                let log = Pipe()
+                process.standardOutput = log
+                process.standardError = log
+                try process.run()
+                process.waitUntilExit()
+                let outputData = log.fileHandleForReading.readDataToEndOfFile()
+                let message = String(decoding: outputData, as: UTF8.self)
+                guard process.terminationStatus == 0 else {
+                    throw NSError(domain: "Architecture", code: Int(process.terminationStatus),
+                                  userInfo: [NSLocalizedDescriptionKey: message])
+                }
+                let htmlURL = output.appendingPathComponent("comparison.html")
+                try Self.comparisonHTML.write(to: htmlURL, atomically: true, encoding: .utf8)
+                await MainActor.run {
+                    documentURL = htmlURL
+                    status = "Traced from executable models. Scroll to pan; use + / − or ⌘+wheel to zoom."
+                    isGenerating = false
+                }
+            } catch {
+                await MainActor.run {
+                    status = "Generation failed: \(error.localizedDescription). Install: pip install torchview graphviz; brew install graphviz"
+                    isGenerating = false
+                }
+            }
+        }
+    }
+
+    private static func repositoryRoot() throws -> URL {
+        let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let candidates = [cwd, cwd.deletingLastPathComponent(),
+                          Bundle.main.bundleURL.deletingLastPathComponent()]
+        for candidate in candidates {
+            if FileManager.default.fileExists(atPath:
+                candidate.appendingPathComponent("training/architecture_graph.py").path) {
+                return candidate
+            }
+        }
+        throw NSError(domain: "Architecture", code: 1,
+                      userInfo: [NSLocalizedDescriptionKey:
+                        "Repository not found. Launch GameAINet from the repository root."])
+    }
+
+    private static let comparisonHTML = #"""
+    <!doctype html><html><head><meta charset="utf-8">
+    <style>
+    body{margin:0;background:#f3f5f8;font:14px -apple-system,system-ui;color:#17233a}
+    .layout{display:grid;grid-template-rows:1fr 1fr;height:100vh;gap:8px;padding:8px;box-sizing:border-box}
+    .pane{position:relative;background:white;border:1px solid #ccd4df;border-radius:8px;overflow:hidden}
+    .toolbar{position:absolute;top:8px;left:8px;z-index:10;background:#ffffffec;padding:6px;border-radius:7px;box-shadow:0 1px 5px #0002}
+    button{margin-left:5px;cursor:pointer}
+    .viewport{width:100%;height:100%;overflow:auto}
+    .canvas{transform-origin:top left;display:inline-block;padding:40px}
+    .canvas img{display:block;max-width:none;width:auto;height:auto}
+    </style></head><body><div class="layout">
+    <section class="pane"><div class="toolbar"><b>GameAINet · ResNet-50</b><button onclick="zoom(0,1.25)">+</button><button onclick="zoom(0,.8)">−</button><button onclick="reset(0)">100%</button></div><div class="viewport" id="v0"><div class="canvas" id="c0"><img src="gameainet.svg"></div></div></section>
+    <section class="pane"><div class="toolbar"><b>AlexNet · torchvision</b><button onclick="zoom(1,1.25)">+</button><button onclick="zoom(1,.8)">−</button><button onclick="reset(1)">100%</button></div><div class="viewport" id="v1"><div class="canvas" id="c1"><img src="alexnet.svg"></div></div></section>
+    </div><script>
+    const scales=[1,1];
+    function zoom(i,m){scales[i]=Math.max(.15,Math.min(8,scales[i]*m));document.getElementById('c'+i).style.zoom=scales[i];}
+    function reset(i){scales[i]=1;document.getElementById('c'+i).style.zoom=1;}
+    document.querySelectorAll('.viewport').forEach((el,i)=>{
+      el.addEventListener('wheel',e=>{if(e.metaKey||e.ctrlKey){e.preventDefault();zoom(i,e.deltaY<0?1.12:1/1.12)}},{passive:false});
+      let drag=false,x=0,y=0,left=0,top=0;
+      el.addEventListener('pointerdown',e=>{if(e.button!==0)return;drag=true;x=e.clientX;y=e.clientY;left=el.scrollLeft;top=el.scrollTop;el.setPointerCapture(e.pointerId)});
+      el.addEventListener('pointermove',e=>{if(drag){el.scrollLeft=left-(e.clientX-x);el.scrollTop=top-(e.clientY-y)}});
+      el.addEventListener('pointerup',()=>drag=false);
+      el.addEventListener('pointercancel',()=>drag=false);
+    });
+    </script></body></html>
+    """#
+}
+
+private struct ArchitectureWebView: NSViewRepresentable {
+    let url: URL
+    func makeNSView(context: Context) -> WKWebView {
+        let web = WKWebView()
+        web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        return web
+    }
+    func updateNSView(_ web: WKWebView, context: Context) {
+        if web.url != url {
+            web.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+        }
+    }
+}
