@@ -23,9 +23,11 @@ struct ArchitectureComparisonView: View {
                 ArchitectureWebView(url: documentURL)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ContentUnavailableView("Architecture graph", systemImage: "point.3.connected.trianglepath.dotted",
-                                       description: Text("Generate the graphs from the current model. Requires torchview and Graphviz."))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                VStack(spacing: 10) {
+                    Image(systemName: "point.3.connected.trianglepath.dotted").font(.largeTitle)
+                    Text("Generate graphs from the current models").font(.headline)
+                    Text("Requires torchview and Graphviz.").foregroundStyle(.secondary)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
         .padding()
