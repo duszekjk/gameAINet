@@ -183,8 +183,8 @@ struct TrainingView: View {
                 }
                 Section("Target model quality") {
                     Picker("Metric", selection: $trainer.qualityMetric) {
-                        Text("Validation unweighted MSE").tag("mse")
-                        Text("Validation weighted loss").tag("weighted")
+                        Text("Unweighted MSE").tag("mse")
+                        Text("Weighted loss").tag("weighted")
                     }
                     HStack {
                         Text("Good enough when loss ≤")
@@ -192,7 +192,7 @@ struct TrainingView: View {
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 110)
                     }
-                    Text("The target is evaluated against the selected validation metric. Lower is better. The forecast uses the latest 20 completed epochs (minimum 5) and may report a plateau or insufficient data.")
+                    Text("The same target is evaluated separately for validation and training. Validation is the primary quality indicator. Both forecasts use the latest 20 completed epochs (minimum 5).")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Optimization") {
@@ -623,16 +623,30 @@ struct TrainingView: View {
     }
 
     private var qualityCard: some View {
-        let forecast = trainer.qualityForecast
-        return VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("Target quality").font(.headline)
                 Spacer()
-                Text(trainer.qualityMetric == "mse" ? "Validation MSE" : "Weighted validation loss")
+                Text(trainer.qualityMetric == "mse" ? "Unweighted MSE" : "Weighted loss")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Text("Goal ≤ \(trainer.qualityTarget.formatted(.number.precision(.significantDigits(3))))")
                 .font(.callout).monospacedDigit()
+            qualityForecastRow("Validation", forecast: trainer.qualityForecast)
+            Divider()
+            qualityForecastRow("Training", forecast: trainer.trainingQualityForecast)
+            Text("Validation indicates generalization; training is diagnostic. Trend estimates are not guarantees.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
+        .font(.callout)
+        .padding(12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func qualityForecastRow(_ title: String, forecast: QualityForecast) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.subheadline.weight(.semibold))
             switch forecast.outcome {
             case .reached:
                 Label("Target reached", systemImage: "checkmark.circle.fill")
@@ -647,23 +661,12 @@ struct TrainingView: View {
                 Text("No reliable finite forecast")
                     .foregroundStyle(.secondary)
             case .predicted(let remaining):
-                Text("Estimated: \(remaining) more epochs")
-                    .font(.headline).monospacedDigit()
+                Text("Estimated: \(remaining) more epochs").monospacedDigit()
                 if let seconds = forecast.secondsRemaining {
-                    Text("Time to target: \(etaText(seconds))")
-                        .monospacedDigit()
-                } else {
-                    Text("Time estimate available after a completed epoch")
-                        .foregroundStyle(.secondary)
+                    Text("Time to target: \(etaText(seconds))").monospacedDigit()
                 }
             }
-            Text("Recent trend estimate, not a guarantee")
-                .font(.caption2).foregroundStyle(.secondary)
         }
-        .font(.callout)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
 
     private var logCard: some View {
