@@ -82,7 +82,7 @@ struct ArchitectureComparisonView: View {
         }
     }
 
-    private static func repositoryRoot() throws -> URL {
+    nonisolated private static func repositoryRoot() throws -> URL {
         let cwd = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
         let candidates = [cwd, cwd.deletingLastPathComponent(),
                           Bundle.main.bundleURL.deletingLastPathComponent()]
@@ -97,7 +97,7 @@ struct ArchitectureComparisonView: View {
                         "Repository not found. Launch GameAINet from the repository root."])
     }
 
-    private static let comparisonHTML = #"""
+    nonisolated private static let comparisonHTML = #"""
     <!doctype html><html><head><meta charset="utf-8">
     <style>
     body{margin:0;background:#f3f5f8;font:14px -apple-system,system-ui;color:#17233a}
