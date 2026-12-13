@@ -62,9 +62,10 @@ class EpochSignalUploader:
             method="POST")
         with urllib.request.urlopen(request, timeout=10) as response:
             response.read()
-        if endpoint in ("update/", "heartbeat/"):
-            label = "epoch update" if endpoint == "update/" else "heartbeat"
-            print(json.dumps({"kind": "info", "message": "EpochSignal: " + label + " delivered successfully"}), flush=True)
+        # Successful heartbeats are routine background traffic, not user-facing events.
+        # Keep epoch update confirmations and upload failure diagnostics visible.
+        if endpoint == "update/":
+            print(json.dumps({"kind": "info", "message": "EpochSignal: epoch update delivered successfully"}), flush=True)
 
     def _worker(self):
         while True:
