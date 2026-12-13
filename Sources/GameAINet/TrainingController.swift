@@ -1,7 +1,6 @@
 import Foundation
 import AppKit
 import Combine
-import Security
 
 struct TrainingPoint: Identifiable {
     var id: Int { epoch }
@@ -116,7 +115,7 @@ final class TrainingController: ObservableObject {
     @Published var output = UserDefaults.standard.string(forKey: "GameAINet.training.output") ?? ""
     @Published var python = UserDefaults.standard.string(forKey: "GameAINet.training.python") ?? ".venv/bin/python"
     @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
-    @Published var epochSignalToken = TrainingController.loadEpochSignalToken()
+    @Published var epochSignalToken = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalToken") ?? ""
     @Published var epochSignalURL = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalURL") ?? "https://duszekjk.com"
     @Published var epochSignalProject = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalProject") ?? "gameainet"
     @Published var epochSignalVersion = UserDefaults.standard.string(forKey: "GameAINet.training.epochSignalVersion") ?? ""
@@ -257,6 +256,7 @@ final class TrainingController: ObservableObject {
             ("python", $python.map { $0 as Any }.eraseToAnyPublisher()),
             ("backbone", $backbone.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochSignalURL", $epochSignalURL.map { $0 as Any }.eraseToAnyPublisher()),
+            ("epochSignalToken", $epochSignalToken.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochSignalProject", $epochSignalProject.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochSignalVersion", $epochSignalVersion.map { $0 as Any }.eraseToAnyPublisher()),
             ("stateClip", $stateClip.map { $0 as Any }.eraseToAnyPublisher()),
@@ -316,55 +316,6 @@ final class TrainingController: ObservableObject {
                 validationMSE: number("val_unweighted_mse"))
         }
         points = restored.values.sorted { $0.epoch < $1.epoch }
-    }
-
-    private static let tokenService = "com.duszekjk.gameainet.epochsignal"
-    private static let tokenAccount = "upload-token"
-
-    private static func loadEpochSignalToken() -> String {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: tokenService,
-            kSecAttrAccount as String: tokenAccount,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        var result: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return "" }
-        return String(data: data, encoding: .utf8) ?? ""
-    }
-
-    func saveEpochSignalToken() -> Bool {
-        let query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: Self.tokenService,
-            kSecAttrAccount as String: Self.tokenAccount
-        ]
-        // Avoid rewriting an unchanged item: deleting and re-adding it can reset
-        // Keychain access permissions and cause repeated authorization prompts.
-        var existingQuery = query
-        existingQuery[kSecReturnData as String] = true
-        existingQuery[kSecMatchLimit as String] = kSecMatchLimitOne
-        var existing: CFTypeRef?
-        let status = SecItemCopyMatching(existingQuery as CFDictionary, &existing)
-        if status == errSecSuccess, let data = existing as? Data,
-           String(data: data, encoding: .utf8) == epochSignalToken {
-            return true
-        }
-        if epochSignalToken.isEmpty {
-            return status == errSecItemNotFound || SecItemDelete(query as CFDictionary) == errSecSuccess
-        }
-        let value = Data(epochSignalToken.utf8)
-        if status == errSecSuccess {
-            return SecItemUpdate(query as CFDictionary,
-                                 [kSecValueData as String: value] as CFDictionary) == errSecSuccess
-        }
-        guard status == errSecItemNotFound else { return false }
-        var attributes = query
-        attributes[kSecValueData as String] = value
-        attributes[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
-        return SecItemAdd(attributes as CFDictionary, nil) == errSecSuccess
     }
 
     func start() {
@@ -487,10 +438,6 @@ final class TrainingController: ObservableObject {
         previousPhase = "train"
         phase = "train"
         if !epochSignalURL.isEmpty {
-            guard saveEpochSignalToken() else {
-                status = "Unable to save EpochSignal token to Keychain."
-                return
-            }
             if !epochSignalToken.isEmpty {
                 var environment = ProcessInfo.processInfo.environment
                 environment["EPOCHSIGNAL_TOKEN"] = epochSignalToken
