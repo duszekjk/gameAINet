@@ -12,6 +12,7 @@ import threading
 import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
+from PIL import Image, ImageTk
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "training" / "train.py"
@@ -113,6 +114,8 @@ class TrainingApp(tk.Tk):
         self.process = None
         self.reader = None
         self._stop_requested = False
+        self.loss_points = []
+        self.preview_photos = []
         self._restore()
         self._layout()
         self.after(100, self._poll)
@@ -167,12 +170,77 @@ class TrainingApp(tk.Tk):
                       row=flagrow + 4, column=0, columnspan=2, sticky="w", pady=12)
         self.progress = ttk.Progressbar(monitor, mode="indeterminate")
         self.progress.pack(fill="x", padx=10, pady=10)
+        self.phase_text = tk.StringVar(value="Waiting for training")
+        ttk.Label(monitor, textvariable=self.phase_text).pack(anchor="w", padx=10)
+        self.loss_chart = tk.Canvas(monitor, height=210, background="white")
+        self.loss_chart.pack(fill="x", padx=10, pady=6)
+        self.loss_chart.bind("<Configure>", lambda event: self._draw_loss())
+        self.preview_title = tk.StringVar(value="Prediction previews (after first epoch)")
+        ttk.Label(monitor, textvariable=self.preview_title).pack(anchor="w", padx=10)
+        self.preview_frame = ttk.Frame(monitor)
+        self.preview_frame.pack(fill="x", padx=10, pady=5)
         self.metrics = tk.Text(monitor, height=9, state="disabled", font=("Consolas", 10))
         self.metrics.pack(fill="x", padx=10)
         ttk.Label(monitor, text="Training output (including epoch statistics and profiler)").pack(anchor="w", padx=10)
         self.log = tk.Text(monitor, state="disabled", font=("Consolas", 9))
         self.log.pack(fill="both", expand=True, padx=10, pady=8)
         self.notebook = notebook
+
+    def _draw_loss(self):
+        canvas = self.loss_chart
+        canvas.delete("all")
+        width = max(canvas.winfo_width(), 320)
+        left, right, top, bottom = 65, width - 18, 18, 178
+        canvas.create_line(left, top, left, bottom, right, bottom, fill="#666666")
+        if not self.loss_points:
+            canvas.create_text(width // 2, 100, text="Waiting for epoch metrics", fill="#666666")
+            return
+        maximum = max(max(train, val) for _, train, val in self.loss_points)
+        maximum = max(maximum * 1.1, 0.000001)
+        first = min(p[0] for p in self.loss_points)
+        last = max(p[0] for p in self.loss_points)
+        for tick in range(5):
+            y = bottom - (bottom - top) * tick / 4
+            canvas.create_line(left, y, right, y, fill="#eeeeee")
+            canvas.create_text(left - 5, y, text=f"{maximum * tick / 4:.3g}", anchor="e")
+        for field, color, label in ((1, "#1675b9", "Train"), (2, "#d46a25", "Validation")):
+            coords = []
+            for point in self.loss_points:
+                x = left + (right - left) * (point[0] - first) / max(1, last - first)
+                y = bottom - (bottom - top) * point[field] / maximum
+                coords.extend((x, y))
+            if len(coords) >= 4:
+                canvas.create_line(*coords, fill=color, width=2)
+            else:
+                x, y = coords
+                canvas.create_oval(x-3, y-3, x+3, y+3, fill=color, outline=color)
+        canvas.create_text(left, bottom + 14, text=str(first), anchor="w")
+        canvas.create_text(right, bottom + 14, text=str(last), anchor="e")
+        canvas.create_text(right - 140, top, text="Train", fill="#1675b9")
+        canvas.create_text(right - 55, top, text="Validation", fill="#d46a25")
+
+    def _show_preview(self, event):
+        try:
+            files = [Path(event[key]) for key in ("input", "predicted", "difference")]
+            if not all(path.is_file() for path in files):
+                return
+            images = []
+            for path in files:
+                with Image.open(path) as source:
+                    img = source.convert("RGB")
+                    img.thumbnail((210, 170))
+                    images.append(ImageTk.PhotoImage(img))
+            for child in self.preview_frame.winfo_children():
+                child.destroy()
+            self.preview_photos = images
+            for title, photo in zip(("Input", "Prediction", "Difference"), images):
+                panel = ttk.Frame(self.preview_frame)
+                panel.pack(side="left", padx=5)
+                ttk.Label(panel, text=title).pack()
+                ttk.Label(panel, image=photo).pack()
+            self.preview_title.set("Epoch {} — {} prediction, session {}".format(event["epoch"], event["split"], event["session"]))
+        except (OSError, ValueError, KeyError) as exc:
+            self._append(self.log, "Preview error: " + str(exc))
 
     def browse(self, name):
         selected = filedialog.askdirectory(initialdir=self.vars[name].get() or str(ROOT))
@@ -220,6 +288,8 @@ class TrainingApp(tk.Tk):
             self.process = None
             return
         self._stop_requested = False
+        self.loss_points.clear()
+        self._draw_loss()
         self.status.set("Training")
         self.progress.start(15)
         self.notebook.select(1)
@@ -244,8 +314,18 @@ class TrainingApp(tk.Tk):
                     self._append(self.log, value)
                     try:
                         obj = json.loads(value)
-                        if isinstance(obj, dict) and obj.get("kind") in ("epoch", "progress", "profile"):
-                            self._append(self.metrics, json.dumps(obj, ensure_ascii=False)[:900])
+                        if isinstance(obj, dict):
+                            kind_name = obj.get("kind")
+                            if kind_name in ("epoch", "progress", "profile"):
+                                self._append(self.metrics, json.dumps(obj, ensure_ascii=False)[:900])
+                            if kind_name == "epoch":
+                                self.loss_points.append((int(obj["epoch"]), float(obj["train_loss"]), float(obj["val_loss"])))
+                                self._draw_loss()
+                                self.phase_text.set("Epoch {} / {} completed".format(obj["epoch"], obj["epochs"]))
+                            elif kind_name == "progress":
+                                self.phase_text.set("Epoch {} — {}: {}%".format(obj.get("epoch"), obj.get("phase"), obj.get("percent")))
+                            elif kind_name == "preview" and obj.get("split") == "val":
+                                self._show_preview(obj)
                     except (ValueError, TypeError):
                         pass
                 elif kind == "exit":
