@@ -110,6 +110,7 @@ def main():
             actions=[]
             elapsed=0.0
             key_predictions=k[0].detach().cpu()
+            key_count=0
             for row in key_predictions:
                 scores=(torch.softmax(row[:3],dim=0) if checkpoint.get("loss")=="composite" else torch.sigmoid(row[:3]))
                 typ=int(scores.argmax().item())
@@ -119,9 +120,11 @@ def main():
                 code=vocab[identity]
                 if (typ==1 and not code.startswith("k")) or (typ==2 and not code.startswith("b")):
                     continue
-                # Repeated inference replaces the action queue. Execute the first
-                # key transition immediately or it may never reach the game.
-                elapsed = 0.0
+                # Start the first transition immediately, then retain learned
+                # inter-action timing instead of collapsing every event to t=0.
+                predicted_interval = max(0.0, float(torch.sigmoid(row[3+len(vocab)]).item()) * 10)
+                elapsed = 0.0 if key_count == 0 else elapsed + predicted_interval
+                key_count += 1
                 actions.append({"kind":"key" if typ==1 else "button",
                                 "code":int(code[1:]),"confidence":float(scores[typ].item()),"down":bool(torch.sigmoid(row[4+len(vocab)]).item()>=0.5),
                                 "delay":elapsed})
@@ -132,10 +135,9 @@ def main():
             mouse_count=0
             for row in mouse_rows:
                 if float(torch.sigmoid(row[3]).item())<0.5: break
-                # The worker is queried repeatedly. Multi-second raw delays are
-                # cancelled before execution by the latest-prediction scheduler.
-                # Execute the first predicted movement in the current control tick.
-                elapsed = 0.0 if mouse_count == 0 else elapsed + min(0.2,max(0.0,float(torch.sigmoid(row[0]).item())*10))
+                # The first movement is immediate; later movements retain their
+                # predicted spacing, rather than all being assigned t=0.
+                elapsed = 0.0 if mouse_count == 0 else elapsed + max(0.0,float(torch.sigmoid(row[0]).item())*10)
                 mouse_count+=1
                 actions.append({"kind":"move","dx":float(torch.tanh(row[1]).item()),
                                 "dy":float(torch.tanh(row[2]).item()),"delay":elapsed})
