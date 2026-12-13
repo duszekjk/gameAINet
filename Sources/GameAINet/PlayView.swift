@@ -39,6 +39,13 @@ struct PlayView: View {
                 catch { hotkeyError = "F12: " + error.localizedDescription }
             }
         }
+        .onDisappear {
+            // A global hotkey must not remain registered after leaving Play.
+            startHotkey?.stop()
+            startHotkey = nil
+            stopHotkey?.stop()
+            stopHotkey = nil
+        }
         .onChange(of: player.selectedTargetID) { id in
             guard !player.running, !id.isEmpty,
                   let target = player.targets.first(where: { $0.id == id }) else { return }
