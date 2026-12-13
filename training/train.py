@@ -36,6 +36,13 @@ def memory_diagnostics(model):
                     stats[name]=round(method()/1024**3,2)
                 except (RuntimeError,NotImplementedError):
                     stats[name]="unavailable"
+    # These are tensor payload sizes, not additive to process RSS or MPS driver totals.
+    parameters=list(model.parameters())
+    stats["model_parameters_gib"]=round(sum(p.numel()*p.element_size() for p in parameters)/1024**3,3)
+    stats["model_gradients_gib"]=round(sum(p.grad.numel()*p.grad.element_size()
+        for p in parameters if p.grad is not None)/1024**3,3)
+    stats["model_buffers_gib"]=round(sum(b.numel()*b.element_size() for b in model.buffers())/1024**3,3)
+    stats["model_parameter_count"]=sum(p.numel() for p in parameters)
     stats["encoder_feature_cache_entries"]=sum(len(cache) for cache in model.feature_cache.values())
     stats["encoder_feature_cache_gib"]=round(sum(
         tensor.numel()*tensor.element_size()
@@ -1397,6 +1404,13 @@ def main():
         emit(kind="info",message=f"Persistent validation RAM cache: {len(ds.validation_cache)} images, {ds.validation_cache_bytes/1024**3:.2f} GiB / {args.validation_cache_gib:.2f} GiB cap")
         emit(kind="info",message=f"Encoder feature cache: {model.feature_cache_hits} hits, {model.feature_cache_misses} misses")
         emit(kind="info",message="Memory diagnostics: "+json.dumps(memory_diagnostics(model),sort_keys=True))
+        # Optimizer state contains AdamW's momentum/variance tensors.
+        optimizer_bytes=sum(t.numel()*t.element_size()
+            for state in optimizer.state.values() for t in state.values()
+            if isinstance(t,torch.Tensor))
+        emit(kind="info",message="Optimizer state memory: "+json.dumps({
+            "adamw_state_gib":round(optimizer_bytes/1024**3,3),
+            "adamw_parameter_groups":len(optimizer.param_groups)},sort_keys=True))
         latency=benchmark_inference()
         if latency is not None:
             emit(kind="inference_benchmark",epoch=epoch,**latency)
