@@ -975,7 +975,7 @@ def main():
         previews=[]
         stage_names=("prefetch_wait","prefetch_prepare","cpu_stack","device_transfer","augmentation","recurrent_assembly",
                      "encoder_and_feature_cache","feature_fusion","autoregressive_actions",
-                     "future_frame_head","loss_and_diagnostics","forward_and_loss","backward","optimizer")
+                     "future_frame_head","loss_and_diagnostics","forward_and_loss","backward","gradient_scaling","gradient_clipping","gradient_finite_check","optimizer_step","optimizer")
         profile_samples={name:[] for name in stage_names}
         profile_batches=0
         profiled_optimizer_updates=0
@@ -1183,10 +1183,29 @@ def main():
                             add_sample("backward",time.perf_counter()-backward_start)
                             optimizer_start=time.perf_counter()
                         # Accumulated gradients are sums of per-step batch means.
-                        for parameter in model.parameters():
-                            if parameter.grad is not None: parameter.grad.div_(accumulated)
+                        gradients=[p.grad for p in model.parameters() if p.grad is not None]
+                        # Batched MPS gradient scaling; retain an individual fallback.
+                        if gradients:
+                            try:
+                                torch._foreach_mul_(gradients,1.0/accumulated)
+                            except (RuntimeError,NotImplementedError):
+                                for grad in gradients:
+                                    grad.div_(accumulated)
+                        if optimizer_profile:
+                            synchronize()
+                            add_sample("gradient_scaling",time.perf_counter()-optimizer_start)
+                            clipping_start=time.perf_counter()
                         norm=nn.utils.clip_grad_norm_(model.parameters(),1.,error_if_nonfinite=False)
-                        if torch.isfinite(norm).item():
+                        if optimizer_profile:
+                            synchronize()
+                            add_sample("gradient_clipping",time.perf_counter()-clipping_start)
+                            finite_start=time.perf_counter()
+                        # Only one host scalar read is needed for the safety decision.
+                        gradients_finite=bool(torch.isfinite(norm).item())
+                        if optimizer_profile:
+                            add_sample("gradient_finite_check",time.perf_counter()-finite_start)
+                            step_start=time.perf_counter()
+                        if gradients_finite:
                             consecutive_nonfinite_updates=0
                             optimizer.step()
                         else:
@@ -1225,6 +1244,7 @@ def main():
                             continue
                     if optimizer_profile:
                         synchronize()
+                        add_sample("optimizer_step",time.perf_counter()-step_start)
                         add_sample("optimizer",time.perf_counter()-optimizer_start)
                         profiled_optimizer_updates+=1
                     # The next window must not reference the previous graph.
