@@ -8,6 +8,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from play_ui import windows_list
+from pynput import keyboard
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDER = ROOT / "education" / "racing-ai" / "windows_record.py"
@@ -18,6 +19,8 @@ class RecordingApp(ttk.Frame):
         super().__init__(master, padding=16)
         self.process = None
         self.events = queue.Queue()
+        self.hotkey_down = False
+        self.hotkey_listener = None
         self.output = tk.StringVar(value=str(ROOT / "recordings"))
         self.source = tk.StringVar(value="1")
         self.capture_area = tk.StringVar(value="Game window")
@@ -37,9 +40,26 @@ class RecordingApp(ttk.Frame):
         self._layout()
         self.after(100, self._poll)
         self.refresh_windows()
+        self.hotkey_listener = keyboard.Listener(on_press=self._hotkey_press,
+                                                on_release=self._hotkey_release)
+        self.hotkey_listener.start()
+
+    def _hotkey_press(self, key):
+        if key == keyboard.Key.f8 and not self.hotkey_down:
+            self.hotkey_down = True
+            self.events.put(("toggle", None))
+
+    def _hotkey_release(self, key):
+        if key == keyboard.Key.f8:
+            self.hotkey_down = False
+
+    def close(self):
+        if self.hotkey_listener is not None:
+            self.hotkey_listener.stop()
+            self.hotkey_listener = None
 
     def _layout(self):
-        ttk.Label(self, text="Record a game session", font=("Segoe UI", 16, "bold")).pack(anchor="w", pady=(0,12))
+        ttk.Label(self, text="Record a game session · F8 toggles recording", font=("Segoe UI", 16, "bold")).pack(anchor="w", pady=(0,12))
         toolbar = ttk.Frame(self)
         toolbar.pack(fill="x",pady=8)
         ttk.Button(toolbar,text="Start recording",command=self.start).pack(side="left",padx=4)
@@ -156,13 +176,22 @@ class RecordingApp(ttk.Frame):
     def stop(self):
         if self.process is not None and self.process.poll() is None:
             self.status.set("Stopping recording...")
-            self.process.send_signal(signal.CTRL_BREAK_EVENT)
+            try:
+                self.process.send_signal(signal.CTRL_BREAK_EVENT)
+            except Exception as exc:
+                self.status.set("Stop failed: "+str(exc))
+                self._append("STOP ERROR: "+repr(exc))
 
     def _poll(self):
         try:
             while True:
                 kind, value = self.events.get_nowait()
-                if kind == "log":
+                if kind == "toggle":
+                    if self.process is not None and self.process.poll() is None:
+                        self.stop()
+                    else:
+                        self.start()
+                elif kind == "log":
                     self._append(value)
                 elif kind == "exit":
                     self.status.set("Recording stopped (exit code "+str(value)+")")
