@@ -28,6 +28,7 @@ class GameAINetApp(TrainingApp):
             self.after(200, self._close)
             return
         self.recording.close()
+        self.play.close()
         super()._close()
 
 
