@@ -74,7 +74,7 @@ def source_at(sources, index):
 
 class Session:
     def __init__(self, base: Path, source: dict, fps: float, output_size, encoding: str,
-                 quality: int, keyboard_enabled: bool, mouse_enabled: bool):
+                 quality: int, keyboard_enabled: bool, mouse_enabled: bool,\n                 mode: str = "screenshots", yolo_weights: str = "yolo11n.pt",\n                 confidence: float = 0.25):
         self.base = base
         self.source = dict(source)
         self.fps = fps
@@ -93,10 +93,10 @@ class Session:
         self.frames_count = 0
         self.events_count = 0
         self.closed = False
-        self.key_listener = None
+        self.mode = mode\n        self.yolo_weights = yolo_weights\n        self.confidence = confidence\n        self.detections_file = None\n        self.detections_count = 0\n        self.key_listener = None
         self.mouse_listener = None
         self.base.mkdir(parents=True, exist_ok=False)
-        (self.base / "frames").mkdir()
+        if self.mode != "yolo":\n            (self.base / "frames").mkdir()
         metadata = {
             "format_version": 2, "log_format": "csv",
             "resize_mode": "stretch",
@@ -109,7 +109,7 @@ class Session:
                 "width": source["width"], "height": source["height"]},
             "output_width": output_size[0] if output_size else source["width"],
             "output_height": output_size[1] if output_size else source["height"],
-            "fps": fps, "image_format": encoding,
+            "fps": fps, "image_format": encoding,\n            "recording_mode": mode,\n            "detections": {"enabled": mode in ("yolo", "both"),\n                           "file": "detections.jsonl" if mode in ("yolo", "both") else None,\n                           "weights": yolo_weights if mode in ("yolo", "both") else None,\n                           "confidence": confidence},
             "recording_configuration": {
                 "keyboard": keyboard_enabled, "mouse_movement": mouse_enabled,
                 "mouse_buttons": mouse_enabled, "scroll": mouse_enabled},
@@ -120,8 +120,7 @@ class Session:
         self.event_writer = csv.DictWriter(self.event_file, fieldnames=EVENT_COLUMNS)
         self.frame_writer = csv.DictWriter(self.frame_file, fieldnames=FRAME_COLUMNS)
         self.event_writer.writeheader()
-        self.frame_writer.writeheader()
-
+        self.frame_writer.writeheader()\n        if mode in ("yolo", "both"):\n            self.detections_file = (self.base / "detections.jsonl").open("w", encoding="utf-8")\n
     def point(self, x, y):
         left, top = self.source["left"], self.source["top"]
         width, height = self.source["width"], self.source["height"]
@@ -223,21 +222,17 @@ class Session:
                 return
             if self.output_size:
                 frame = frame.resize(self.output_size, Image.Resampling.BILINEAR)
-            filename = f"{self.frames_count:06d}.{self.encoding}"
-            target = self.base / "frames" / filename
-            params = {"quality": self.quality} if self.encoding == "jpeg" else {}
-            frame.save(target, format="JPEG" if self.encoding == "jpeg" else "PNG", **params)
+            filename = f"{self.frames_count:06d}.{self.encoding}"\n            params = {"quality": self.quality} if self.encoding == "jpeg" else {}\n            if self.mode != "yolo":\n                target = self.base / "frames" / filename\n                frame.save(target, format="JPEG" if self.encoding == "jpeg" else "PNG", **params)
             self.frame_writer.writerow({
                 "t": relative(captured_at, self.start),
-                "index": self.frames_count, "file": "frames/" + filename,
+                "index": self.frames_count,\n                "file": "frames/" + filename if self.mode != "yolo" else "",
                 "width": frame.width, "height": frame.height,
                 "source_width": self.source["width"], "source_height": self.source["height"],
                 "buffer_width": self.source["width"], "buffer_height": self.source["height"],
                 "held_keys": ";".join(map(str, sorted(self.held_keys))),
                 "held_mouse_buttons": ";".join(map(str, sorted(self.held_buttons))),
             })
-            self.frames_count += 1
-
+            self.frames_count += 1\n            return self.frames_count - 1\n\n    def save_detections(self, index, detections, captured_at, width, height):\n        if self.detections_file is None:\n            return\n        with self.lock:\n            self.detections_file.write(json.dumps({\n                "index": index, "t": relative(captured_at, self.start),\n                "width": width, "height": height,\n                "detections": detections,\n            }, separators=(",", ":")) + "\\n")\n            self.detections_count += 1\n
     def close(self):
         self.stop_input()
         with self.lock:
@@ -246,11 +241,9 @@ class Session:
             self.flush_mouse()
             self.closed = True
             self.event_file.close()
-            self.frame_file.close()
+            self.frame_file.close()\n            if self.detections_file is not None:\n                self.detections_file.close()\n
 
-
-def record(args):
-    with mss() as screen:
+class DetectionModel:\n    """Lazy model load; screenshot-only recording has no YOLO dependency."""\n    def __init__(self, weights, confidence):\n        from ultralytics import YOLO\n        self.model = YOLO(weights)\n        self.confidence = confidence\n\n    def detect(self, frame):\n        result = self.model.predict(frame, verbose=False, conf=self.confidence)[0]\n        rows = []\n        if result.boxes is not None:\n            for box in result.boxes:\n                x1, y1, x2, y2 = box.xyxy[0].tolist()\n                rows.append({\n                    "class_id": int(box.cls.item()),\n                    "confidence": float(box.conf.item()),\n                    "xyxy": [float(x1), float(y1), float(x2), float(y2)],\n                })\n        return rows\n\n\ndef record(args):\n    with mss() as screen:
         if args.list_sources:
             for index, source in enumerate(screen.monitors[1:], 1):
                 print(f"{index}: {source['width']}x{source['height']} at ({source['left']}, {source['top']})")
@@ -260,8 +253,7 @@ def record(args):
         root = Path(args.output).expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
         session_name = "session_" + datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%SZ") + "_" + uuid.uuid4().hex[:6]
-        session = Session(root / session_name, source, args.fps, output_size, args.format,
-                          args.quality, not args.no_keyboard, not args.no_mouse)
+        detector = DetectionModel(args.yolo, args.confidence) if args.mode in ("yolo", "both") else None\n        session = Session(root / session_name, source, args.fps, output_size, args.format,\n                          args.quality, not args.no_keyboard, not args.no_mouse,\n                          mode=args.mode, yolo_weights=args.yolo, confidence=args.confidence)
         print(f"Recording display {args.source} into {session.base}; Ctrl+C to stop.")
         next_frame = time.monotonic()
         try:
@@ -274,8 +266,7 @@ def record(args):
                 shot = screen.grab(source)
                 timestamp = time.monotonic()
                 frame = Image.frombytes("RGB", shot.size, shot.rgb)
-                session.save_frame(frame, timestamp)
-                next_frame = max(next_frame + 1.0 / args.fps, time.monotonic())
+                index = session.save_frame(frame, timestamp)\n                if detector is not None:\n                    # Run detection on the same captured image. Preserve its frame\n                    # index and timestamp for exact alignment with input logs.\n                    inference_frame = frame.resize(output_size, Image.Resampling.BILINEAR) if output_size else frame\n                    session.save_detections(index, detector.detect(inference_frame), timestamp,\n                                            inference_frame.width, inference_frame.height)\n                next_frame = max(next_frame + 1.0 / args.fps, time.monotonic())
                 if session.frames_count % max(1, round(args.fps * 10)) == 0:
                     print(f"Frames: {session.frames_count} | Events: {session.events_count}", flush=True)
         except KeyboardInterrupt:
@@ -293,7 +284,7 @@ def main(argv=None):
     parser.add_argument("--seconds", type=float, default=0, help="0 means record until Ctrl+C")
     parser.add_argument("--fps", type=float, default=10)
     parser.add_argument("--size", type=int, nargs=2, metavar=("WIDTH", "HEIGHT"))
-    parser.add_argument("--format", choices=("jpeg", "png"), default="jpeg")
+    parser.add_argument("--mode", choices=("screenshots", "yolo", "both"),\n                        default="screenshots", help="Recording output streams")\n    parser.add_argument("--yolo", default="yolo11n.pt", help="YOLO weights for yolo/both modes")\n    parser.add_argument("--confidence", type=float, default=0.25)\n    parser.add_argument("--format", choices=("jpeg", "png"), default="jpeg")
     parser.add_argument("--quality", type=int, default=85)
     parser.add_argument("--no-keyboard", action="store_true")
     parser.add_argument("--no-mouse", action="store_true")
@@ -304,8 +295,7 @@ def main(argv=None):
         parser.error("--seconds must be nonnegative and finite")
     if args.size and (args.size[0] < 16 or args.size[1] < 16):
         parser.error("--size must be at least 16x16")
-    if args.quality < 1 or args.quality > 100:
-        parser.error("--quality must be in 1..100")
+    if not math.isfinite(args.confidence) or not 0 < args.confidence <= 1:\n        parser.error("--confidence must be in (0,1]")\n    if args.quality < 1 or args.quality > 100:\n        parser.error("--quality must be in 1..100")
     record(args)
 
 

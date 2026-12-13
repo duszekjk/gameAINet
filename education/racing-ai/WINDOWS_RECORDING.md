@@ -1,9 +1,7 @@
 # Windows recorder (GameAINet v2 dataset format)
 
-The Windows recording entry point is `windows_record.py`. It records screenshots,
-held keys, key transitions, mouse movement, clicks, and scrolling into the same
-session directory layout as the current macOS recorder. It **does not require
-YOLO, PyTorch or ONNX**. The earlier `app.py` YOLO → JSONL prototype remains
+The Windows recording entry point is `windows_record.py`. It records screenshots and/or YOLO detections (configurable),\nheld keys, key transitions, mouse movement, clicks, and scrolling into the same
+session directory layout as the current macOS recorder. Screenshots-only mode **does not require\nYOLO, PyTorch or ONNX**. YOLO modes require Ultralytics. The earlier `app.py` YOLO → JSONL prototype remains
 available for educational use but is not compatible with the main trainer.
 
 ## Installation (Windows 10/11, Python 3.10+)
@@ -16,14 +14,14 @@ py -m venv .venv
 .\.venv\Scripts\python.exe windows_record.py --source 1 --fps 10 --size 640 360 --output recordings
 ```
 
-By default recording continues until Ctrl+C. To record for 60 seconds, add
+Choose the recording output with `--mode screenshots` (default), `--mode yolo`,\nor `--mode both`. For YOLO modes, install `pip install ultralytics`, and\noptionally set `--yolo model.pt` and `--confidence 0.25`. `both` runs detection\non the very same captured frame, using the same index and timestamp.\n`yolo` saves feature detections without image files; the shared image-based\ntrainer requires screenshots or both.\n\nBy default recording continues until Ctrl+C. To record for 60 seconds, add
 `--seconds 60`. Add `--format png` for lossless screenshots.
 Mouse and keyboard listeners capture **global** input: focus the game after
 starting. Use `--no-keyboard` or `--no-mouse` to disable a stream.
 Check Windows privacy/security software if capture or input hooks are blocked.
 
 Each `recordings/session_*/` contains:
-- `frames/000000.jpeg`, etc. — screenshots;
+- `frames/000000.jpeg`, etc. — screenshots if enabled;\n- `detections.jsonl` — raw YOLO class, confidence and boxes if enabled;
 - `frames.csv` — relative monotonic seconds, image filenames, dimensions and held keys/buttons;
 - `events.csv` — timestamped key/button transitions, mouse movement and scroll;
 - `metadata.json` — format version 2, capture settings and Windows VK keycode namespace.
