@@ -414,7 +414,7 @@ class Model(nn.Module):
     def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None,current_frame_keep=None,control_history_keep=None,profile_timing=None):
         def mark(name, start):
             if profile_timing is not None:
-                if current.device.type == 'mps': torch.mps.synchronize()
+                if current.device.type == 'mps': torch.mps.synchronize()\n                elif current.device.type == 'cuda': torch.cuda.synchronize(current.device)
                 elif current.device.type == 'cuda': torch.cuda.synchronize()
                 profile_timing[name] = profile_timing.get(name, 0.0) + time.perf_counter() - start
                 return time.perf_counter()
@@ -850,7 +850,7 @@ def main():
         f"{name}: {count}/{training_frames} frames" for name,count in activity.most_common()))
     if args.batch < len(partitions):
         emit(kind="info",message="Batch size is limited by the number of sessions; sessions are processed in groups.")
-    device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    device=torch.device("cuda" if torch.cuda.is_available() else\n                        "mps" if torch.backends.mps.is_available() else "cpu")
     pretrained = checkpoint.get("pretrained", False) if checkpoint is not None else args.pretrained
     model=Model(args.backbone,len(vocab),pretrained=pretrained,
                 load_pretrained=pretrained and checkpoint is None).to(device)
@@ -924,7 +924,7 @@ def main():
         return rows,targets,usable,errors
 
     def synchronize():
-        if device.type=="mps": torch.mps.synchronize()
+        if device.type=="mps": torch.mps.synchronize()\n        elif device.type=="cuda": torch.cuda.synchronize(device)
         elif device.type=="cuda": torch.cuda.synchronize()
 
     def apply_color_jitter(images, factors):
