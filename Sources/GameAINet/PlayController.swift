@@ -342,6 +342,9 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 predictions += 1
                 lastPredictionTime = ProcessInfo.processInfo.systemUptime
                 predictionAge = "Just now"
+                // A single key/button cannot transition both ways at the same timestamp.
+                // Keep the last prediction for each control at that timestamp.
+                let actions = Self.resolveSimultaneousControlTransitions(actions)
                 plannedActions = actions
                 let signature = predictionSignature(actions)
                 if signature != previousPredictionSignature {
@@ -373,6 +376,25 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 status = response.message ?? "Inference error"
                 inferenceState = "Model error"
             }
+        }
+    }
+
+    private static func resolveSimultaneousControlTransitions(_ actions: [PlayAction]) -> [PlayAction] {
+        // Only collapse conflicting transitions of the same physical control.
+        // Different keys, mouse buttons, and movements remain independent.
+        var lastTransition: [String: Int] = [:]
+        for (index, action) in actions.enumerated() {
+            guard (action.kind == "key" || action.kind == "button"),
+                  let code = action.code, action.down != nil else { continue }
+            let timestamp = max(0, action.delay)
+            let identity = "\\(action.kind):\\(code):\\(timestamp)"
+            lastTransition[identity] = index
+        }
+        return actions.enumerated().compactMap { index, action in
+            guard (action.kind == "key" || action.kind == "button"),
+                  let code = action.code, action.down != nil else { return action }
+            let identity = "\\(action.kind):\\(code):\\(max(0, action.delay))"
+            return lastTransition[identity] == index ? action : nil
         }
     }
 
