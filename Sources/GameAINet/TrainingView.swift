@@ -98,7 +98,7 @@ struct TrainingView: View {
                         .textFieldStyle(.roundedBorder)
                     SecureField("Upload token", text: $trainer.epochSignalToken)
                         .textFieldStyle(.roundedBorder)
-                        .onSubmit { _ = trainer.saveEpochSignalToken() }
+                        
                     Button("Test EpochSignal connection") {
                         let slug = projects.project(id: selectedProjectID).map { Self.epochSignalSlug($0.name) } ?? trainer.epochSignalProject
                         Task { await trainer.testEpochSignalConnection(project: slug) }
