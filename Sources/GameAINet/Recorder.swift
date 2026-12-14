@@ -41,6 +41,10 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     private var frames: EventLog?
     private var input: InputMonitor?
     private var frameDirectory: URL?
+    private var streamFrameDirectories: [URL] = []
+    private var streamFrameLogs: [EventLog] = []
+    private var streamFrameCounts: [Int] = []
+    private var captureFrameIndex = 0
     private var sessionStart = 0.0
     private var frameIndex = 0
     private var lastFrameTime = -Double.infinity
@@ -184,7 +188,10 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             let streamConfig = SCStreamConfiguration()
             streamConfig.width = max(1, Int(rect.width))
             streamConfig.height = max(1, Int(rect.height))
-            streamConfig.minimumFrameInterval = CMTime(seconds: 1.0 / config.framesPerSecond, preferredTimescale: 60_000)
+            let streamCount = min(10, max(1, config.parallelRecordingStreams ?? 1))
+            let captureFPS = config.framesPerSecond * Double(streamCount)
+            guard captureFPS <= 120 else { throw RecorderError.configuration("Total capture FPS must not exceed 120.") }
+            streamConfig.minimumFrameInterval = CMTime(seconds: 1.0 / captureFPS, preferredTimescale: 60_000)
             streamConfig.pixelFormat = kCVPixelFormatType_32BGRA
             streamConfig.queueDepth = 3
             streamConfig.showsCursor = false
@@ -197,8 +204,16 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: true)
             let date = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
             let session = destination.appendingPathComponent("session_\(date)_\(UUID().uuidString.prefix(6))", isDirectory: true)
-            let frameDir = session.appendingPathComponent("frames", isDirectory: true)
-            try FileManager.default.createDirectory(at: frameDir, withIntermediateDirectories: true)
+            let groupID = UUID().uuidString
+            var sessions: [URL] = [session]
+            if streamCount > 1 {
+                sessions += (1..<streamCount).map { offset in
+                    destination.appendingPathComponent("session_\(date)_\(groupID.prefix(6))_stream_\(offset + 1)", isDirectory: true)
+                }
+            }
+            let frameDirs = sessions.map { $0.appendingPathComponent("frames", isDirectory: true) }
+            for dir in frameDirs { try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true) }
+            let frameDir = frameDirs[0]
 
             let startTime = ProcessInfo.processInfo.systemUptime
             let metadata: [String: Any] = [
@@ -217,6 +232,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 "output_width": Int(output.width),
                 "output_height": Int(output.height),
                 "fps": config.framesPerSecond,
+                "capture_fps": captureFPS,
+                "parallel_recording_streams": streamCount,
+                "recording_group_id": groupID,
                 "image_format": config.imageEncoding.fileExtension,
                 "audio": ["enabled": config.captureGameAudio, "file": "game_audio.m4a", "sample_rate": 16000, "channels": 1, "codec": "aac", "bitrate": 24000],
                 "recording_configuration": [
@@ -226,11 +244,23 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                     "scroll": config.captureScroll
                 ]
             ]
-            try JSONSerialization.data(withJSONObject: metadata, options: [.prettyPrinted, .sortedKeys])
-                .write(to: session.appendingPathComponent("metadata.json"), options: .atomic)
+            for (offset, folder) in sessions.enumerated() {
+                var streamMetadata = metadata
+                streamMetadata["recording_stream_index"] = offset
+                if offset > 0 { streamMetadata["audio"] = ["enabled": false] }
+                try JSONSerialization.data(withJSONObject: streamMetadata, options: [.prettyPrinted, .sortedKeys])
+                    .write(to: folder.appendingPathComponent("metadata.json"), options: .atomic)
+            }
 
             let eventLog = try EventLog(url: session.appendingPathComponent("events.csv"), startedAt: startTime, columns: EventLog.eventColumns)
-            let frameLog = try EventLog(url: session.appendingPathComponent("frames.csv"), startedAt: startTime, columns: EventLog.frameColumns)
+            let frameLogs = try sessions.map {
+                try EventLog(url: $0.appendingPathComponent("frames.csv"), startedAt: startTime, columns: EventLog.frameColumns)
+            }
+            let frameLog = frameLogs[0]
+            let extraEventLogs = try sessions.dropFirst().map {
+                try EventLog(url: $0.appendingPathComponent("events.csv"), startedAt: startTime, columns: EventLog.eventColumns)
+            }
+            for log in extraEventLogs { eventLog.addMirror(log) }
             let monitor = InputMonitor(log: eventLog, configuration: config, origin: captureOrigin, captureSize: captureSize, metrics: metrics)
             do { try monitor.start() } catch {
                 eventLog.close(); frameLog.close()
@@ -270,6 +300,10 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             self.input = monitor
             self.stream = stream
             self.frameDirectory = frameDir
+            self.streamFrameDirectories = frameDirs
+            self.streamFrameLogs = frameLogs
+            self.streamFrameCounts = Array(repeating: 0, count: streamCount)
+            self.captureFrameIndex = 0
             self.sessionStart = startTime
             self.frameIndex = 0
             self.lastFrameTime = -Double.infinity
@@ -308,7 +342,10 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         audioWriter = nil
         audioInput = nil
         events?.close()
-        frames?.close()
+        for log in streamFrameLogs { log.close() }
+        streamFrameLogs.removeAll()
+        streamFrameDirectories.removeAll()
+        streamFrameCounts.removeAll()
         events = nil
         frames = nil
         stream = nil
@@ -363,9 +400,11 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     }
 
     private func saveFrame(_ buffer: CVPixelBuffer, contentRect: CGRect?) {
-        guard isRecording, let frameDirectory, let frames else { return }
+        guard isRecording, !streamFrameDirectories.isEmpty, !streamFrameLogs.isEmpty else { return }
         let timestamp = ProcessInfo.processInfo.systemUptime
-        guard timestamp - lastFrameTime >= 1.0 / activeConfiguration.framesPerSecond * 0.9 else { return }
+        let streamCount = streamFrameDirectories.count
+        let captureFPS = activeConfiguration.framesPerSecond * Double(streamCount)
+        guard timestamp - lastFrameTime >= 1.0 / captureFPS * 0.9 else { return }
         lastFrameTime = timestamp
         let image = CIImage(cvPixelBuffer: buffer)
         // Crop ScreenCaptureKit padding before independently scaling each axis.
@@ -385,8 +424,10 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             .cropped(to: CGRect(origin: .zero, size: size))
         let color = CGColorSpaceCreateDeviceRGB()
         let extensionName = activeConfiguration.imageEncoding.fileExtension
-        let filename = String(format: "%06d.%@", frameIndex, extensionName)
-        let url = frameDirectory.appendingPathComponent(filename)
+        let streamIndex = captureFrameIndex % streamCount
+        let localIndex = streamFrameCounts[streamIndex]
+        let filename = String(format: "%06d.%@", localIndex, extensionName)
+        let url = streamFrameDirectories[streamIndex].appendingPathComponent(filename)
         do {
             switch activeConfiguration.imageEncoding {
             case .jpeg:
@@ -397,19 +438,21 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                     colorSpace: color)
             }
             let held = input?.heldState() ?? (keys: [Int](), buttons: [Int]())
-            frames.append(["source_width": .number(Double(content.extent.width)),
+            streamFrameLogs[streamIndex].append(["source_width": .number(Double(content.extent.width)),
                            "source_height": .number(Double(content.extent.height)),
                            "buffer_width": .number(Double(CVPixelBufferGetWidth(buffer))),
                            "buffer_height": .number(Double(CVPixelBufferGetHeight(buffer))),
                            "held_keys": .string(held.keys.map(String.init).joined(separator: ";")),
                            "held_mouse_buttons": .string(held.buttons.map(String.init).joined(separator: ";")),
                            "file": .string("frames/" + filename),
-                           "index": .number(Double(frameIndex)),
+                           "index": .number(Double(localIndex)),
                            "width": .number(Double(size.width)),
                            "height": .number(Double(size.height))], at: timestamp)
             let bytes = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value ?? 0
             metrics.recordFrame(bytes: bytes)
             frameIndex += 1
+            captureFrameIndex += 1
+            streamFrameCounts[streamIndex] += 1
         } catch {
             errorText = "Could not write frame: \(error.localizedDescription)"
         }
