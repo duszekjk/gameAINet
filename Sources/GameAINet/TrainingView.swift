@@ -275,7 +275,7 @@ struct TrainingView: View {
                     Slider(value: $trainer.totalCacheGiB, in: 0...TrainingController.maximumCacheGiB, step: 4) {
                         Text("Total image RAM cache: \(Int(trainer.totalCacheGiB)) GiB")
                     }
-                    Slider(value: $trainer.validationCacheGiB, in: 0...trainer.totalCacheGiB, step: 4) {
+                    Slider(value: $trainer.validationCacheGiB, in: 0...trainer.totalCacheGiB, step: 1) {
                         Text("Validation RAM: \(Int(trainer.validationCacheGiB)) GiB")
                     }
                     .onChange(of: trainer.totalCacheGiB) { total in
