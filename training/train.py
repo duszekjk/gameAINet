@@ -1132,6 +1132,20 @@ def main():
     model.historical_image_loader=load_historical_features
 
     tracemalloc.start(8)
+    def memory_probe(label, collect=False, release_mps=False):
+        if device.type=="mps": torch.mps.synchronize()
+        before=memory_diagnostics(model)
+        collected=gc.collect() if collect else None
+        if release_mps and device.type=="mps": torch.mps.empty_cache()
+        if device.type=="mps": torch.mps.synchronize()
+        after=memory_diagnostics(model)
+        fields=("macos_phys_footprint_gib","process_rss_gib","mps_tensor_gib",
+                "mps_driver_gib","python_traced_current_gib","encoder_feature_cache_gib")
+        delta={key:round(after[key]-before[key],4) for key in fields
+               if isinstance(before.get(key),(int,float)) and isinstance(after.get(key),(int,float))}
+        emit(kind="info",message="Memory boundary "+label+": "+json.dumps(
+            {"before":before,"after":after,"delta":delta,
+             "gc_collected":collected,"mps_cache_released":release_mps},sort_keys=True))
     memory_peak_footprint=[0]
     memory_last_log=[0.0]
     def memory_checkpoint(label, force=False):
@@ -1521,15 +1535,19 @@ def main():
         epoch_wall_start=time.perf_counter()
         disk_before=(ds.disk_cache_hits,ds.disk_cache_misses,ds.disk_cache_errors,ds.disk_cache_decode_seconds,ds.disk_cache_build_seconds)
         active_epoch=epoch
+        memory_probe(f"epoch {epoch} before train cache clear")
         ds.clear_image_cache()
         model.feature_cache.clear()
+        memory_probe(f"epoch {epoch} after train cache clear",collect=True,release_mps=True)
         train_result,training_states,train_preview=run_phase("train")
         # Prototype mode: validation inherits the final training memory for each session.
         # This deliberately leaks context across the split; do not treat it as an
         # independent estimate of generalization.
         with torch.no_grad():
+            memory_probe(f"epoch {epoch} before validation cache clear")
             ds.clear_image_cache()
             model.feature_cache.clear()
+            memory_probe(f"epoch {epoch} after validation cache clear",collect=True,release_mps=True)
             val_result,_,preview=run_phase("val",training_states)
         # Never publish an invalid epoch or overwrite the last good checkpoint.
         metric_names=("total_loss","keyboard_loss","mouse_loss","end_loss","future_loss","unweighted_mse")
@@ -1544,6 +1562,7 @@ def main():
             raise FloatingPointError(
                 f"Epoch {epoch} produced non-finite metrics; checkpoint and metrics.csv not updated. "
                 + ", ".join(invalid_metrics))
+        memory_probe(f"epoch {epoch} before previews")
         preview_dir=out/"previews"
         for split,samples in (("train",train_preview),("val",preview)):
           for index,input_image,predicted_grid,target_grid in samples:
@@ -1557,6 +1576,7 @@ def main():
                 Image.frombytes("RGB",(pixels.shape[1],pixels.shape[0]),bytes(pixels.flatten().tolist())).resize((size,size),Image.Resampling.LANCZOS).save(target)
                 paths[name]=str(target.resolve())
             emit(kind="preview",epoch=epoch,split=split,session=session_number,sample=sample_number,**paths)
+        memory_probe(f"epoch {epoch} after previews",collect=True)
         disk_after=(ds.disk_cache_hits,ds.disk_cache_misses,ds.disk_cache_errors,ds.disk_cache_decode_seconds,ds.disk_cache_build_seconds)
         disk_delta=[after-before for after,before in zip(disk_after,disk_before)]
         emit(kind="info",message=f"Epoch {epoch} wall time (train + val + previews): {time.perf_counter()-epoch_wall_start:.1f}s; disk image cache hits={disk_delta[0]}, misses={disk_delta[1]}, errors={disk_delta[2]}, lookup/decode={disk_delta[3]:.2f}s, original decode/resize/write={disk_delta[4]:.2f}s")
@@ -1574,7 +1594,9 @@ def main():
         emit(kind="info",message="Optimizer state memory: "+json.dumps({
             "adamw_state_gib":round(optimizer_bytes/1024**3,3),
             "adamw_parameter_groups":len(optimizer.param_groups)},sort_keys=True))
+        memory_probe(f"epoch {epoch} before inference benchmark")
         latency=benchmark_inference()
+        memory_probe(f"epoch {epoch} after inference benchmark",collect=True,release_mps=True)
         if latency is not None:
             emit(kind="inference_benchmark",epoch=epoch,**latency)
             with (out/"inference_latency.csv").open("a",newline="") as f:
@@ -1610,6 +1632,7 @@ def main():
             }, epoch_seconds=time.perf_counter()-epoch_wall_start,
                 preview=remote_preview, plots=remote_plot,
                 reset=(epoch == 1 and start_epoch == 0))
+        memory_probe(f"epoch {epoch} before checkpoint save")
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,"pretrained":pretrained,
                      "visual_projection":not isinstance(model.visual_projection,nn.Identity),"architecture_widths":widths,
@@ -1618,6 +1641,7 @@ def main():
         if val_result[0]<best:
             best=val_result[0]
             torch.save(checkpoint,out/"best.pt")
+        memory_probe(f"epoch {epoch} after checkpoint save",collect=True,release_mps=True)
     if monitor is not None:
         monitor.update(start_epoch + args.epochs, {}, status="finished")
         monitor.close()
