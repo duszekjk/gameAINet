@@ -388,7 +388,7 @@ class SequenceDataset(Dataset):
 
 
 class Model(nn.Module):
-    def __init__(self, backbone, vocab_size, horizon=30, pretrained=False, load_pretrained=False):
+    def __init__(self, backbone, vocab_size, horizon=30, pretrained=False, load_pretrained=False, visual_projection=True):
         super().__init__()
         encoders = {
             "mobilenet": mobilenet_v3_small,
@@ -414,9 +414,13 @@ class Model(nn.Module):
             dim = net.classifier[0].in_features if backbone.startswith("mobilenet") else net.classifier[-1].in_features
             net.classifier = nn.Identity()
         self.encoder=net
-        self.frame=nn.Sequential(nn.Linear(dim,1024),nn.ReLU())
-        self.frame_half=nn.Sequential(nn.Linear(dim,512),nn.ReLU())
-        self.frame_quarter=nn.Sequential(nn.Linear(dim,256),nn.ReLU())
+        # All new backbones feed a common trainable 1280-feature interface.
+        # Legacy checkpoints keep the original direct projections on resume.
+        self.visual_projection=nn.Sequential(nn.Linear(dim,1280),nn.ReLU()) if visual_projection else nn.Identity()
+        projected_dim=1280 if visual_projection else dim
+        self.frame=nn.Sequential(nn.Linear(projected_dim,1024),nn.ReLU())
+        self.frame_half=nn.Sequential(nn.Linear(projected_dim,512),nn.ReLU())
+        self.frame_quarter=nn.Sequential(nn.Linear(projected_dim,256),nn.ReLU())
         self.long_summary=nn.Sequential(nn.Linear(20*256,1024),nn.ReLU())
         # Encode all recorded and predicted control histories together.
         control_input_size=80+80+horizon*(3+vocab_size+2)+horizon*4
@@ -445,7 +449,7 @@ class Model(nn.Module):
             mean = image.new_tensor((0.485, 0.456, 0.406)).view(1, 3, 1, 1)
             std = image.new_tensor((0.229, 0.224, 0.225)).view(1, 3, 1, 1)
             image = (image - mean) / std
-        return self.encoder(image)
+        return self.visual_projection(self.encoder(image))
 
     def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None,current_frame_keep=None,control_history_keep=None,profile_timing=None):
         def mark(name, start):
@@ -889,7 +893,8 @@ def main():
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     pretrained = checkpoint.get("pretrained", False) if checkpoint is not None else args.pretrained
     model=Model(args.backbone,len(vocab),pretrained=pretrained,
-                load_pretrained=pretrained and checkpoint is None).to(device)
+                load_pretrained=pretrained and checkpoint is None,
+                visual_projection=checkpoint.get("visual_projection",False) if checkpoint is not None else True).to(device)
     model.state_clip=args.state_clip
     model.future_enabled=args.future_frames
     if not args.future_frames:
@@ -1458,6 +1463,7 @@ def main():
                 reset=(epoch == 1 and start_epoch == 0))
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,"pretrained":pretrained,
+                     "visual_projection":not isinstance(model.visual_projection,nn.Identity),
                     "mouse_mode":mode,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
         torch.save(checkpoint,out/"latest.pt")
         if val_result[0]<best:
