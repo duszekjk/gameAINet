@@ -801,7 +801,6 @@ struct TrainingView: View {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = false
         panel.canChooseFiles = true
-        panel.allowedContentTypes = [.init(filenameExtension: "pt")!]
         if panel.runModal() == .OK, let url = panel.url { update(url) }
     }
 
