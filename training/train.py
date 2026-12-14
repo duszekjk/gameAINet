@@ -14,11 +14,36 @@ from torch.utils.data import Dataset, DataLoader
 from torchvision.models import get_model_weights
 from torchvision.models import (mobilenet_v3_small, mobilenet_v3_large, resnet18, resnet34, resnet50, resnet101, efficientnet_b0, efficientnet_b2, efficientnet_b3, efficientnet_b4)
 
+def macos_memory_footprint():
+    """Mach TASK_VM_INFO physical footprint (Activity Monitor's Memory metric)."""
+    import sys
+    if sys.platform != "darwin":
+        return None
+    try:
+        import ctypes
+        lib=ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        # TASK_VM_INFO_REV1: 18 preceding uint64 slots, then phys_footprint.
+        # Allocate extra space for newer kernel revisions, request only REV1.
+        values=(ctypes.c_uint64*64)()
+        count=ctypes.c_uint32(38)  # 19 x 64-bit values, in 32-bit words
+        port=ctypes.c_uint32.in_dll(lib,"mach_task_self_").value
+        lib.task_info.argtypes=[ctypes.c_uint32,ctypes.c_int,
+                                ctypes.POINTER(ctypes.c_int32),ctypes.POINTER(ctypes.c_uint32)]
+        lib.task_info.restype=ctypes.c_int
+        status=lib.task_info(port,22,ctypes.cast(values,ctypes.POINTER(ctypes.c_int32)),ctypes.byref(count))
+        if status==0 and count.value>=38:
+            return int(values[18])
+    except (OSError,ValueError,AttributeError):
+        pass
+    return None
+
 def memory_diagnostics(model):
     """Report process and MPS memory separately from the image-cache counters."""
     import resource
     import platform
     stats={}
+    footprint=macos_memory_footprint()
+    stats["macos_phys_footprint_gib"]=round(footprint/1024**3,3) if footprint is not None else "unavailable"
     peak=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
     stats["process_peak_rss_gib"]=round(peak/(1024**3 if platform.system()=="Darwin" else 1024**2),2)
     try:
@@ -1024,9 +1049,28 @@ def main():
 
     model.historical_image_loader=load_historical_features
 
+    memory_peak_footprint=[0]
+    memory_last_log=[0.0]
+    def memory_checkpoint(label, force=False):
+        now=time.monotonic()
+        if not force and now-memory_last_log[0]<60:
+            return
+        memory_last_log[0]=now
+        footprint=macos_memory_footprint()
+        if footprint is not None:
+            memory_peak_footprint[0]=max(memory_peak_footprint[0],footprint)
+        stats=memory_diagnostics(model)
+        stats["sampled_peak_phys_footprint_gib"]=round(memory_peak_footprint[0]/1024**3,3)
+        stats["training_image_cache_gib"]=round(ds.training_cache_bytes/1024**3,3)
+        stats["validation_image_cache_gib"]=round(ds.validation_cache_bytes/1024**3,3)
+        stats["feature_cache_entries"]=sum(len(cache) for cache in model.feature_cache.values())
+        stats["note"]="Memory categories overlap; do not sum RSS, footprint and MPS driver"
+        emit(kind="info",message="Memory checkpoint "+label+": "+json.dumps(stats,sort_keys=True))
+
     def run_phase(phase, initial_states=None):
         nonlocal skipped
         phase_wall_start=time.perf_counter()
+        memory_checkpoint(phase+" start",force=True)
         training=phase=="train"
         model.train(training)
         totals=torch.zeros(6,dtype=torch.float64)
@@ -1319,12 +1363,14 @@ def main():
                     memories=[[value.detach() for value in history] for history in memories]
                     totals+=torch.stack(chunk_parts).sum(dim=0).detach().cpu().to(dtype=torch.float64)
                     total_frames+=accumulated
+                    memory_checkpoint(phase+" progress")
                     if total_frames-last_report>=max(1,phase_total//100) or total_frames==phase_total:
                         emit(kind="progress",epoch=active_epoch,epochs=start_epoch+args.epochs,phase=phase,frames=total_frames,total=phase_total,percent=round(100*total_frames/max(1,phase_total),1))
                         last_report=total_frames
             for slot,state in enumerate(states):
                 final_states[offset+slot]=(state.detach().clone(),[x.detach().clone() for x in memories[slot]],
                     previous_predictions[slot][0].detach().clone(),previous_predictions[slot][1].detach().clone())
+        memory_checkpoint(phase+" end",force=True)
         elapsed=time.perf_counter()-phase_wall_start
         emit(kind="info",message=f"{phase} epoch {active_epoch}: {total_frames} frames in {elapsed:.2f}s ({total_frames/max(elapsed,1e-9):.2f} frames/s), profiler sampled {profile_batches} batched steps")
         if profile_batches:
@@ -1434,7 +1480,7 @@ def main():
         emit(kind="info",message=f"Training RAM cache: {len(ds.training_cache)} images, {ds.training_cache_bytes/1024**3:.2f} GiB / {args.training_cache_gib:.2f} GiB cap")
         emit(kind="info",message=f"Persistent validation RAM cache: {len(ds.validation_cache)} images, {ds.validation_cache_bytes/1024**3:.2f} GiB / {args.validation_cache_gib:.2f} GiB cap")
         emit(kind="info",message=f"Encoder feature cache: {model.feature_cache_hits} hits, {model.feature_cache_misses} misses")
-        emit(kind="info",message="Memory diagnostics: "+json.dumps(memory_diagnostics(model),sort_keys=True))
+        memory_checkpoint("epoch "+str(epoch)+" summary",force=True)
         # Optimizer state contains AdamW's momentum/variance tensors.
         optimizer_bytes=sum(t.numel()*t.element_size()
             for state in optimizer.state.values() for t in state.values()
