@@ -411,7 +411,7 @@ class Model(nn.Module):
             dim = net.fc.in_features
             net.fc = nn.Identity()
         else:
-            dim = net.classifier[0].in_features if backbone == "mobilenet" else net.classifier[-1].in_features
+            dim = net.classifier[0].in_features if backbone.startswith("mobilenet") else net.classifier[-1].in_features
             net.classifier = nn.Identity()
         self.encoder=net
         self.frame=nn.Sequential(nn.Linear(dim,1024),nn.ReLU())
