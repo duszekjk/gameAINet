@@ -209,6 +209,16 @@ struct RecorderView: View {
                         Text(rate.formatted(.number.precision(.fractionLength(0...1))) + " FPS").tag(rate)
                     }
                 }
+                Picker("Parallel recording streams", selection: Binding(
+                    get: { recorder.configuration.parallelRecordingStreams ?? 1 },
+                    set: { recorder.configuration.parallelRecordingStreams = $0 }
+                )) {
+                    ForEach(1...10, id: \.self) { count in
+                        Text("\(count)").tag(count)
+                    }
+                }
+                Text("Total capture: \(recorder.configuration.framesPerSecond * Double(recorder.configuration.parallelRecordingStreams ?? 1), specifier: "%.1f") FPS; each session keeps \(recorder.configuration.framesPerSecond, specifier: "%.1f") FPS.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Picker("Image format", selection: $recorder.configuration.imageEncoding) {
                     ForEach(ImageEncoding.allCases) { Text($0.rawValue).tag($0) }
                 }
