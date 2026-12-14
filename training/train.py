@@ -323,9 +323,8 @@ class Sessions(Dataset):
     def __getitem__(self, index):
         root, previous, current, keyboard, mouse, keyboard_times, mouse_times = self.items[index]
         half2,half3,long_paths=self.context_frames[index]
-        context=[self.image_tensor(half2,self.image_size//2),self.image_tensor(half3,self.image_size//2)]
-        context.append(torch.stack([self.image_tensor(path,self.image_size//4) if path is not None
-                                    else torch.zeros(3,self.image_size//4,self.image_size//4) for path in long_paths]))
+        # Historical pixels are not needed: the model reads cached encoder features.
+        context=[torch.empty(3,1,1),torch.empty(3,1,1),torch.empty(20,3,1,1)]
         t = num(current,"t")
         ki = bisect_right(keyboard_times,t)
         mi = bisect_right(mouse_times,t)
@@ -365,7 +364,7 @@ class Sessions(Dataset):
             prefix="normalized_raw" if self.mouse_mode=="raw" else "normalized"
             mt[j]=torch.tensor([min(10.,max(0.,num(e,"t")-previous_time)),num(e,prefix+"_dx"),num(e,prefix+"_dy")])
             previous_time=num(e,"t"); mmask[j]=1
-        return (self.image_tensor(root / previous["file"],self.image_size),self.image_tensor(root / current["file"],self.image_size),*context,history_vector.flatten(),
+        return (torch.empty(3,1,1),self.image_tensor(root / current["file"],self.image_size),*context,history_vector.flatten(),
                 held,torch.tensor([num(current_mouse,"normalized_x",0.5),num(current_mouse,"normalized_y",0.5)],dtype=torch.float32),
                 kt,kid,kup,kd,kmask,
                 mt,mmask,mouse_history.flatten())
@@ -443,7 +442,8 @@ class Model(nn.Module):
         self.state_clip=1.0
         self.future_enabled=False
         self.feature_cache = {}
-        self.feature_cache_limit = 512
+        self.feature_cache_limit = 0
+        self.historical_image_loader = None
         self.feature_cache_hits = 0
         self.feature_cache_misses = 0
     def encode_image(self, image):
@@ -453,7 +453,7 @@ class Model(nn.Module):
             image = (image - mean) / std
         return self.visual_projection(self.encoder(image))
 
-    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None,current_frame_keep=None,control_history_keep=None,profile_timing=None):
+    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None,current_frame_keep=None,control_history_keep=None,profile_timing=None,historical_features=None):
         def mark(name, start):
             if profile_timing is not None:
                 if current.device.type == 'mps': torch.mps.synchronize()
@@ -465,8 +465,13 @@ class Model(nn.Module):
         state=state.clamp(-self.state_clip,self.state_clip)
         # Current frames train the shared encoder exactly once per step.
         # All historical encodings are detached and cached per session/path/size.
-        if frame_keys is None:
-            current_feature=self.encode_image(current)
+        current_feature=self.encode_image(current)
+        # Expose only detached features for the persistent Play history.
+        self.last_current_feature=current_feature.detach()
+        if historical_features is not None:
+            previous_feature,half2_feature,half3_feature,long_features=historical_features
+        elif frame_keys is None:
+            # Standalone benchmark compatibility.
             with torch.no_grad():
                 previous_feature=self.encode_image(previous)
                 half_features=self.encode_image(torch.cat((older2,older3),dim=0))
@@ -474,13 +479,12 @@ class Model(nn.Module):
             half2_feature,half3_feature=half_features.chunk(2,dim=0)
             long_features=long_features.reshape(current.size(0),20,-1)
         else:
-            current_feature=self.encode_image(current)
-            historical=[(previous,frame_keys[0],224),(older2,frame_keys[2],112),(older3,frame_keys[3],112)]
-            # Flatten all long-term images into a single historical batch.
-            long_keys=[key for sample in frame_keys[4] for key in sample]
-            historical.append((long_images.flatten(0,1),long_keys,56))
+            # Cache one full-resolution feature per physical frame. Historical
+            # features are detached, never backpropagated through the encoder.
+            all_keys=[frame_keys[0],frame_keys[2],frame_keys[3]]
+            all_keys.extend([[sample[n] for sample in frame_keys[4]] for n in range(20)])
             outputs=[]
-            for images,keys,resolution in historical:
+            for keys in all_keys:
                 found=[None]*len(keys)
                 missing=[]
                 for n,key in enumerate(keys):
@@ -488,35 +492,26 @@ class Model(nn.Module):
                         found[n]=torch.zeros_like(current_feature[:1]).detach()
                         continue
                     cache=self.feature_cache.setdefault(key[0],OrderedDict())
-                    cache_key=(key[1],resolution)
-                    if cache_key in cache:
-                        found[n]=cache[cache_key]
-                        cache.move_to_end(cache_key)
+                    if key[1] in cache:
+                        found[n]=cache[key[1]]
                         self.feature_cache_hits+=1
                     else:
-                        missing.append((n,key,cache_key))
+                        missing.append((n,key))
                         self.feature_cache_misses+=1
                 if missing:
+                    if self.historical_image_loader is None:
+                        raise RuntimeError("Historical feature cache miss without image loader")
                     with torch.no_grad():
-                        encoded=self.encode_image(torch.stack([images[n] for n,_,_ in missing]))
-                    for (n,key,cache_key),feature in zip(missing,encoded.split(1,dim=0)):
+                        images=self.historical_image_loader([key for _,key in missing],current.device)
+                        encoded=self.encode_image(images)
+                    for (n,key),feature in zip(missing,encoded.split(1,dim=0)):
                         found[n]=feature.detach()
-                        cache=self.feature_cache[key[0]]
-                        cache[cache_key]=feature.detach()
-                        cache.move_to_end(cache_key)
-                        while len(cache)>self.feature_cache_limit:
-                            cache.popitem(last=False)
+                        self.feature_cache[key[0]][key[1]]=feature.detach()
                 outputs.append(torch.cat(found,dim=0))
-            previous_feature,half2_feature,half3_feature,long_features=outputs
-            long_features=long_features.reshape(current.size(0),20,-1)
-            # Store the fresh current features for reuse at the next step.
+            previous_feature,half2_feature,half3_feature=outputs[:3]
+            long_features=torch.stack(outputs[3:],dim=1)
             for n,key in enumerate(frame_keys[1]):
-                cache=self.feature_cache.setdefault(key[0],OrderedDict())
-                cache_key=(key[1],224)
-                cache[cache_key]=current_feature[n:n+1].detach()
-                cache.move_to_end(cache_key)
-                while len(cache)>self.feature_cache_limit:
-                    cache.popitem(last=False)
+                self.feature_cache.setdefault(key[0],OrderedDict())[key[1]]=current_feature[n:n+1].detach()
         clock=mark('encoder_and_feature_cache',clock)
         a=self.frame(previous_feature)
         b=self.frame(current_feature)
@@ -1014,6 +1009,21 @@ def main():
             result=result+sharpness*(result-blurred)
         return result.clamp(0,1).reshape(original_shape)
 
+    augmentation_for_phase={}
+    def load_historical_features(keys, target_device):
+        # Cold-start context may precede the first current frame of a session.
+        # Decode and augment such frames once, then retain their feature vector.
+        images=[]
+        for stream_id,path in keys:
+            image=ds.image_tensor(Path(path),ds.image_size)
+            if stream_id in augmentation_for_phase:
+                image=apply_color_jitter(image.unsqueeze(0),
+                    augmentation_for_phase[stream_id].unsqueeze(0)).squeeze(0)
+            images.append(image)
+        return torch.stack(images).to(target_device)
+
+    model.historical_image_loader=load_historical_features
+
     def run_phase(phase, initial_states=None):
         nonlocal skipped
         phase_wall_start=time.perf_counter()
@@ -1060,6 +1070,8 @@ def main():
                     random.uniform(0,args.sharpness),
                     random.uniform(-args.hue,args.hue)*2*math.pi
                 ],device="cpu",dtype=torch.float32)
+        augmentation_for_phase.clear()
+        augmentation_for_phase.update(augmentation)
         max_streams=max(1,min(args.batch,len(streams)))
         emit(kind="info",message=f"{phase}: parallel recurrent streams={max_streams} (batch size={args.batch}, sessions={len(streams)})")
         for offset in range(0,len(streams),max_streams):
@@ -1084,7 +1096,7 @@ def main():
                     for j,(slot,index) in enumerate(usable):
                         factor=augmentation[offset+slot].unsqueeze(0)
                         row=list(rows[j])
-                        for image_index in (0,1,2,3,4):
+                        for image_index in (1,):
                             image=row[image_index]
                             row[image_index]=apply_color_jitter(image.unsqueeze(0),factor).squeeze(0)
                         rows[j]=tuple(row)
