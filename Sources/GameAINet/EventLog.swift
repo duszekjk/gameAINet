@@ -7,6 +7,7 @@ final class EventLog {
 
     private let queue = DispatchQueue(label: "gameainet.eventlog")
     private var handle: FileHandle?
+    private var mirrors: [EventLog] = []
     private let columns: [String]
     private let startedAt: TimeInterval
 
@@ -18,7 +19,10 @@ final class EventLog {
         handle?.write(Data((columns.joined(separator: ",") + "\n").utf8))
     }
 
+    func addMirror(_ mirror: EventLog) { mirrors.append(mirror) }
+
     func append(_ payload: [String: JSONValue], at timestamp: TimeInterval = ProcessInfo.processInfo.systemUptime) {
+        for mirror in mirrors { mirror.append(payload, at: timestamp) }
         queue.async { [self] in
             var value = payload
             value["t"] = .number(max(0, timestamp - startedAt))
@@ -40,6 +44,8 @@ final class EventLog {
     }
 
     func close() {
+        for mirror in mirrors { mirror.close() }
+        mirrors.removeAll()
         queue.sync {
             try? handle?.close()
             handle = nil
