@@ -28,7 +28,8 @@ def main():
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
     checkpoint=torch.load(args.checkpoint,map_location="cpu",weights_only=False)
     vocab=checkpoint["vocab"]
-    model=Model(checkpoint["backbone"],len(vocab),pretrained=checkpoint.get("pretrained",False)).to(device)
+    model=Model(checkpoint["backbone"],len(vocab),pretrained=checkpoint.get("pretrained",False),
+                visual_projection=checkpoint.get("visual_projection",False)).to(device)
     try:
         model.load_state_dict(checkpoint["model"])
     except RuntimeError as error:
