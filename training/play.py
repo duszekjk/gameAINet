@@ -39,7 +39,7 @@ def main():
     model.eval()
     state=torch.zeros(1,8192,device=device)
     memory=deque(maxlen=40)
-    frames=deque(maxlen=1000)
+    features=deque(maxlen=1000)
     times=deque(maxlen=1000)
     vocab_index={key:i for i,key in enumerate(vocab)}
     mouse_mode=checkpoint.get("mouse_mode","cursor")
@@ -58,7 +58,7 @@ def main():
                 state=torch.zeros_like(state)
                 memory.clear()
                 if not request.get("preserve_visual_history", False):
-                    frames.clear()
+                    features.clear()
                     times.clear()
                 previous_k=None
                 previous_m=None
@@ -68,16 +68,19 @@ def main():
                 image=source.convert("RGB")
             now=time.monotonic()
             current=tensor(image,224)
-            previous=frames[-1] if frames else current
-            older2=frames[-2] if len(frames)>=2 else previous
-            older3=frames[-3] if len(frames)>=3 else previous
-            long=[]
+            # Reuse the encoder output captured at each earlier prediction.
+            # No historical images are retained, resized, or re-encoded.
+            zero=torch.zeros(1,model.frame[0].in_features,device=device)
+            previous_feature=features[-1] if features else zero
+            older2_feature=features[-2] if len(features)>=2 else previous_feature
+            older3_feature=features[-3] if len(features)>=3 else previous_feature
+            long_features=[]
             for k in range(1,21):
                 target=now-180.0*k*(k+1)/(20*21)
                 index=next((i for i in range(len(times)-1,-1,-1) if times[i]<=target),None)
-                long.append(tensor(image,56) if index is None and not frames else
-                            torch.zeros(1,3,56,56,device=device) if index is None else
-                            torch.nn.functional.interpolate(frames[index],size=(56,56),mode="bilinear",align_corners=False))
+                long_features.append(features[index] if index is not None else zero)
+            historical_features=(previous_feature,older2_feature,older3_feature,
+                                 torch.stack([x[0] for x in long_features]).unsqueeze(0))
             history=np.zeros((20,4),dtype=np.float32)
             for i,event in enumerate(request.get("history",[])[-20:]):
                 history[i]=[vocab_index.get(event.get("code"),1)/max(1,len(vocab)),
@@ -94,19 +97,19 @@ def main():
             cursor=request.get("cursor",[0.5,0.5])
             delayed=[memory[-lag] if len(memory)>=lag else torch.zeros_like(state) for lag in (10,20,40)]
             with torch.inference_mode():
-                k,m,next_state,_=model(previous,current,
-                    torch.nn.functional.interpolate(older2,size=(112,112),mode="bilinear",align_corners=False),
-                    torch.nn.functional.interpolate(older3,size=(112,112),mode="bilinear",align_corners=False),
-                    torch.stack([x[0] for x in long]).unsqueeze(0),
+                k,m,next_state,_=model(current,current,
+                    current,current,current.unsqueeze(1).expand(-1,20,-1,-1,-1),
                     torch.from_numpy(history.flatten()).unsqueeze(0).to(device),
                     held,torch.tensor([cursor],dtype=torch.float32,device=device),
                     state,delayed,mouse_history=torch.from_numpy(mouse_history.flatten()).unsqueeze(0).to(device),
-                    previous_keyboard=previous_k,previous_mouse=previous_m)
+                    previous_keyboard=previous_k,previous_mouse=previous_m,
+                    historical_features=historical_features)
+                encoded_current=model.last_current_feature
             previous_k=k.detach()
             previous_m=m.detach()
             state=next_state.detach()
             memory.append(state)
-            frames.append(current)
+            features.append(encoded_current)
             times.append(now)
             actions=[]
             elapsed=0.0
