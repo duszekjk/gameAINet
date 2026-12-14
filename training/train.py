@@ -412,7 +412,7 @@ class SequenceDataset(Dataset):
 
 
 class Model(nn.Module):
-    def __init__(self, backbone, vocab_size, horizon=30, pretrained=False, load_pretrained=False, visual_projection=True):
+    def __init__(self, backbone, vocab_size, horizon=30, pretrained=False, load_pretrained=False, visual_projection=True, unified_controls=True):
         super().__init__()
         encoders = {
             "mobilenet": mobilenet_v3_small,
@@ -448,13 +448,19 @@ class Model(nn.Module):
         self.frame_half=nn.Sequential(nn.Linear(projected_dim,512),nn.ReLU(),nn.Dropout(0.01))
         self.frame_quarter=nn.Sequential(nn.Linear(projected_dim,256),nn.ReLU(),nn.Dropout(0.01))
         self.long_summary=nn.Sequential(nn.Linear(20*256,1024),nn.ReLU(),nn.Dropout(0.01))
+        self.unified_controls=unified_controls
         # Encode all recorded and predicted control histories together.
         control_input_size=80+80+horizon*(3+vocab_size+2)+horizon*4
         self.control_history=nn.Sequential(nn.Linear(control_input_size,512),nn.ReLU(),nn.Dropout(0.01))
         self.delayed_memory=nn.ModuleList([
             nn.Sequential(nn.Linear(8192,1024),nn.ReLU()) for _ in range(3)
         ])
-        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+512+vocab_size+2+1+8192+3*1024,4096),nn.ReLU(),nn.Dropout(0.01),nn.Linear(4096,4096),nn.ReLU(),nn.Dropout(0.01))
+        if unified_controls:
+            self.control_input=nn.Sequential(nn.Linear(512+vocab_size+2+1,512),nn.ReLU(),nn.Dropout(0.01))
+            fusion_input=2048+1024+1024+512+8192+3*1024
+        else:
+            fusion_input=2048+1024+1024+512+vocab_size+2+1+8192+3*1024
+        self.fusion=nn.Sequential(nn.Linear(fusion_input,4096),nn.ReLU(),nn.Dropout(0.01),nn.Linear(4096,4096),nn.ReLU(),nn.Dropout(0.01))
         self.state=nn.Linear(4096,8192)
         self.future_head=nn.Sequential(nn.Linear(4096,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
         self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
@@ -556,9 +562,13 @@ class Model(nn.Module):
             previous_keyboard.flatten(1),previous_mouse.flatten(1)),dim=-1))
         if current_frame_keep is not None:
             b=b*current_frame_keep
-        fused=self.fusion(torch.cat([a,b,c,d,long_summary,controls,
-                                    held,dimensions,control_available,state,
-                                    *[layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)]],dim=-1))
+        if self.unified_controls:
+            controller=self.control_input(torch.cat((controls,held,dimensions,control_available),dim=-1))
+            fusion_parts=[a,b,c,d,long_summary,controller,state]
+        else:
+            fusion_parts=[a,b,c,d,long_summary,controls,held,dimensions,control_available,state]
+        fused=self.fusion(torch.cat(fusion_parts+[
+            layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)],dim=-1))
         clock=mark('feature_fusion',clock)
         action_state=self.action_initial(fused)
         feedback=fused.new_zeros(fused.size(0),3+self.vocab_size+2+4)
@@ -661,6 +671,8 @@ def main():
     p.add_argument("--epochsignal-project",default=os.environ.get("EPOCHSIGNAL_PROJECT","gameainet"))
     p.add_argument("--epochsignal-version",default=os.environ.get("EPOCHSIGNAL_VERSION",""))
     p.add_argument("--resume",action="store_true",help="Continue from output/latest.pt; --epochs specifies additional epochs")
+    p.add_argument("--init-checkpoint",default="",help="Initialize a new run from a previous checkpoint")
+    p.add_argument("--init-mode",choices=["random","imagenet","core","full"],default="",help="Core transfers shared weights and resets controls")
     p.add_argument("--epochs",type=int,default=20);p.add_argument("--batch",type=int,default=2)
     p.add_argument("--lr",type=float,default=0.0001)
     p.add_argument("--sequence",type=int,default=8)
@@ -695,6 +707,13 @@ def main():
     p.add_argument("--video-streams",type=int,default=2)
     p.add_argument("--tbptt-frames",type=int,default=2)
     args=p.parse_args()
+    if args.resume and (args.init_checkpoint or args.init_mode):
+        p.error('--resume cannot be combined with checkpoint initialization')
+    init_mode=args.init_mode or ('full' if args.init_checkpoint else 'imagenet' if args.pretrained else 'random')
+    if init_mode in ('core','full') and not args.init_checkpoint:
+        p.error('--init-checkpoint is required for core/full')
+    if init_mode in ('random','imagenet') and args.init_checkpoint:
+        p.error('--init-checkpoint requires core or full mode')
     if args.video_fps<=0 or args.video_aspect_width<=0 or args.video_aspect_height<=0:
         p.error("Video FPS and aspect ratio dimensions must be positive")
     if args.video_streams < 0 or args.video_streams >= args.batch or args.tbptt_frames < 1:
@@ -913,10 +932,28 @@ def main():
     if args.batch < len(partitions):
         emit(kind="info",message="Batch size is limited by the number of sessions; sessions are processed in groups.")
     device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
-    pretrained = checkpoint.get("pretrained", False) if checkpoint is not None else args.pretrained
+    source=torch.load(args.init_checkpoint,map_location="cpu",weights_only=False) if args.init_checkpoint else None
+    if source is not None and source.get("backbone")!=args.backbone:
+        raise ValueError("Transfer requires the same visual backbone")
+    if source is not None and init_mode=="full" and (source["vocab"]!=vocab or source.get("mouse_mode")!=mode):
+        raise ValueError("Full transfer requires matching controls and mouse mode; use core mode otherwise")
+    pretrained = checkpoint.get("pretrained", False) if checkpoint is not None else (source.get("pretrained",False) if source is not None else init_mode=="imagenet")
     model=Model(args.backbone,len(vocab),pretrained=pretrained,
-                load_pretrained=pretrained and checkpoint is None,
-                visual_projection=checkpoint.get("visual_projection",False) if checkpoint is not None else True).to(device)
+                load_pretrained=init_mode=="imagenet" and checkpoint is None,
+                visual_projection=checkpoint.get("visual_projection",False) if checkpoint is not None else (source.get("visual_projection",True) if source is not None else True),
+                unified_controls=checkpoint.get("unified_controls",False) if checkpoint is not None else True).to(device)
+    if source is not None:
+        if not source.get("unified_controls",False):
+            raise ValueError("Transfer requires a unified-controller checkpoint; legacy checkpoints can still resume")
+        if init_mode=="full":
+            model.load_state_dict(source["model"],strict=True)
+        else:
+            prefixes=("control_history.","control_input.","action_initial.","action_cell.","keyboard.","mouse.")
+            shared={k:v for k,v in source["model"].items() if not k.startswith(prefixes)}
+            result=model.load_state_dict(shared,strict=False)
+            if result.unexpected_keys or any(not k.startswith(prefixes) for k in result.missing_keys):
+                raise ValueError(f"Incompatible shared weights: {result}")
+        emit(kind="info",message=f"Initialized {init_mode} from {args.init_checkpoint}; new vocabulary has {len(vocab)} keys")
     model.state_clip=args.state_clip
     model.future_enabled=args.future_frames
     if not args.future_frames:
@@ -961,7 +998,7 @@ def main():
         manifest_path.write_text(json.dumps({"version":1,"split_mode":"explicit" if explicit_validation else "chronological","sessions":manifest_sessions},indent=2))
     (out/"config.json").write_text(json.dumps({
         "vocab":vocab,"mouse_mode":mode,"mouse_recommendation":recommendation,
-        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","state_clip":args.state_clip,"future_frames":args.future_frames,
+        "backbone":args.backbone,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":args.tbptt_frames>1,"tbptt_frames":args.tbptt_frames,"video_streams":args.video_streams,"controlled_sessions":sum(partition_controlled),"video_only_sessions":len(partition_controlled)-sum(partition_controlled),"loss":args.loss,"action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","unified_controls":model.unified_controls,"init_mode":init_mode,"init_checkpoint":args.init_checkpoint,"state_clip":args.state_clip,"future_frames":args.future_frames,
         "validation_fraction":0.1,"session_count":len(partitions),
         "visual_context_resolutions":[224,224,112,112,56,56],"recurrent_state_size":8192,"delayed_memory_frames":[10,20,40],"delayed_memory_features":1024,
         "validation_inherits_training_state":True,"parallel_session_batching":True,
@@ -1527,7 +1564,7 @@ def main():
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
                     "epoch":epoch,"vocab":vocab,"backbone":args.backbone,"pretrained":pretrained,
                      "visual_projection":not isinstance(model.visual_projection,nn.Identity),
-                    "mouse_mode":mode,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
+                    "mouse_mode":mode,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","unified_controls":model.unified_controls,"action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
         torch.save(checkpoint,out/"latest.pt")
         if val_result[0]<best:
             best=val_result[0]
