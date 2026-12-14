@@ -122,9 +122,30 @@ struct TrainingView: View {
                         Text("EfficientNet-B3").tag("efficientnet_b3")
                         Text("EfficientNet-B4").tag("efficientnet_b4")
                     }
-                    Toggle("Initialize encoder with pretrained ImageNet weights", isOn: $trainer.usePretrainedWeights)
-                    Text("Downloads weights once on first use. Normalization is applied during training and gameplay. Existing checkpoints retain their original initialization.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Picker("Initialize weights", selection: $trainer.initializationMode) {
+                        Text("Random — all weights").tag("random")
+                        Text("ImageNet — visual encoder only").tag("imagenet")
+                        Text("Previous model — shared core, new controls").tag("core")
+                        Text("Previous model — all weights").tag("full")
+                    }
+                    .disabled(trainer.resumeTraining)
+                    if !trainer.resumeTraining && (trainer.initializationMode == "core" || trainer.initializationMode == "full") {
+                        HStack {
+                            Text(trainer.initializationCheckpoint.isEmpty ? "No source checkpoint selected" : trainer.initializationCheckpoint)
+                                .lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Button("Choose checkpoint…") { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } }
+                        }
+                        Text(trainer.initializationMode == "core"
+                             ? "Loads the visual encoder and shared network. Keyboard and mouse mappings are rebuilt from this project's recordings, and control layers start randomly initialized."
+                             : "Loads all model weights. The key vocabulary, mouse mode and visual encoder must match the source checkpoint.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if !trainer.resumeTraining {
+                        Text(trainer.initializationMode == "imagenet"
+                             ? "Downloads pretrained encoder weights when needed; the remaining layers start randomly initialized."
+                             : "Starts all model weights from random initialization.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Text("Larger encoders can extract richer visual features but increase training time and memory use. Changing encoder architecture requires starting a new model rather than resuming an incompatible checkpoint.")
                         .font(.caption).foregroundStyle(.secondary)
                     Toggle("Predict four future RGB frames (64×64 grid)", isOn: $trainer.predictFutureFrames)
@@ -774,6 +795,14 @@ struct TrainingView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .frame(height: 270)
+    }
+
+    private func chooseCheckpoint(_ update: (URL) -> Void) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.canChooseFiles = true
+        panel.allowedContentTypes = [.init(filenameExtension: "pt")!]
+        if panel.runModal() == .OK, let url = panel.url { update(url) }
     }
 
     private func chooseFolder(_ update: (URL) -> Void) {
