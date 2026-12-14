@@ -137,6 +137,9 @@ final class TrainingController: ObservableObject {
     @Published var sharpnessAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.sharpnessAugmentation") as? Double ?? 0.25
     @Published var hueAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.hueAugmentation") as? Double ?? 0.02
     static let maximumCacheGiB = max(4, Double(Int((Double(ProcessInfo.processInfo.physicalMemory) / Double(1024 * 1024 * 1024) * 0.8) / 4)) * 4)
+    @Published var fusionWidth = UserDefaults.standard.object(forKey: "GameAINet.training.fusionWidth") as? Int ?? 4096
+    @Published var actionWidth = UserDefaults.standard.object(forKey: "GameAINet.training.actionWidth") as? Int ?? 1024
+    @Published var summaryWidth = UserDefaults.standard.object(forKey: "GameAINet.training.summaryWidth") as? Int ?? 1024
     @Published var totalCacheGiB = UserDefaults.standard.object(forKey: "GameAINet.training.totalCacheGiB") as? Double ?? 40
     @Published var validationCacheGiB = UserDefaults.standard.object(forKey: "GameAINet.training.validationCacheGiB") as? Double ?? 4
     @Published var qualityMetric = UserDefaults.standard.string(forKey: "GameAINet.training.qualityMetric") ?? "mse"
@@ -244,6 +247,9 @@ final class TrainingController: ObservableObject {
         let values: [(String, AnyPublisher<Any, Never>)] = [
             ("qualityMetric", $qualityMetric.map { $0 as Any }.eraseToAnyPublisher()),
             ("qualityTarget", $qualityTarget.map { $0 as Any }.eraseToAnyPublisher()),
+            ("fusionWidth", $fusionWidth.map { $0 as Any }.eraseToAnyPublisher()),
+            ("actionWidth", $actionWidth.map { $0 as Any }.eraseToAnyPublisher()),
+            ("summaryWidth", $summaryWidth.map { $0 as Any }.eraseToAnyPublisher()),
             ("totalCacheGiB", $totalCacheGiB.map { $0 as Any }.eraseToAnyPublisher()),
             ("validationCacheGiB", $validationCacheGiB.map { $0 as Any }.eraseToAnyPublisher()),
             ("currentFrameDropout", $currentFrameDropout.map { $0 as Any }.eraseToAnyPublisher()),
@@ -361,6 +367,10 @@ final class TrainingController: ObservableObject {
             status = "Image cache allocation exceeds the selected total or the system RAM limit."
             return
         }
+        guard [1024,2048,3072,4096].contains(fusionWidth) && [256,512,768,1024].contains(actionWidth) && [256,512,768,1024].contains(summaryWidth) else {
+            status = "Invalid network width selection."
+            return
+        }
         guard prefetchSteps >= 0 && profileSteps >= 0 else {
             status = "Prefetch and profiling steps cannot be negative."
             return
@@ -411,6 +421,8 @@ final class TrainingController: ObservableObject {
         process.arguments = [interpreter, "-u", script.path,
                              "--dataset", dataset, "--output", output,
                              "--backbone", backbone, "--mouse", mouseMode,
+                             "--fusion-width", String(fusionWidth), "--action-width", String(actionWidth),
+                             "--summary-width", String(summaryWidth),
                              "--epochs", String(epochs), "--batch", String(batchSize),
                              "--lr", String(learningRate), "--sequence", String(sequenceLength),
                              "--loss", lossMode, "--action-loss-scale", String(actionLossScale),
