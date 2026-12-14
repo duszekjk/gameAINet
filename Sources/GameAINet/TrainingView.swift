@@ -148,6 +148,21 @@ struct TrainingView: View {
                     }
                     Text("Larger encoders can extract richer visual features but increase training time and memory use. Changing encoder architecture requires starting a new model rather than resuming an incompatible checkpoint.")
                         .font(.caption).foregroundStyle(.secondary)
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Dense network widths").font(.headline)
+                        Picker("Fusion layers", selection: $trainer.fusionWidth) {
+                            ForEach([1024,2048,3072,4096], id: \.self) { Text("\($0) units").tag($0) }
+                        }
+                        Picker("Action GRU", selection: $trainer.actionWidth) {
+                            ForEach([256,512,768,1024], id: \.self) { Text("\($0) units").tag($0) }
+                        }
+                        Picker("Long-context summary", selection: $trainer.summaryWidth) {
+                            ForEach([256,512,768,1024], id: \.self) { Text("\($0) units").tag($0) }
+                        }
+                        Text("Defaults preserve the existing architecture. Smaller widths reduce parameters and may improve speed. New widths require a fresh training run; resume restores checkpoint widths.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    .disabled(trainer.resumeTraining)
                     Toggle("Predict four future RGB frames (64×64 grid)", isOn: $trainer.predictFutureFrames)
                     Text("Predicts screenshots +3, +6, +9 and +12, each 32×32. Adds a 4096-unit dense layer, RGB projection and two 3×3 convolutions.")
                         .font(.caption).foregroundStyle(.secondary)
