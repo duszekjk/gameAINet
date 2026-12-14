@@ -134,17 +134,16 @@ class Sessions(Dataset):
         self.image_caches = {}
         self._cache_lock = threading.RLock()
         self.image_cache_limit = 25
-        self.training_cache = OrderedDict()
+        self.training_cache = {}
         self.training_cache_bytes = 0
         self.training_cache_limit = 0
         self.training_paths = set()
-        # Permanent, unaugmented uint8 images for validation. Never evicted
-        # between epochs; bounded independently from the training LRU.
+        # Persistent unaugmented dataset images, pinned across epochs.
         self.validation_paths = set()
         self.validation_cache = {}
         self.validation_cache_bytes = 0
         self.validation_cache_limit = 0
-        self.validation_cache_full = False
+        self.cache_plans = {}
         self.image_cache_hits = 0
         self.image_cache_misses = 0
         self.disk_cache_enabled = True
@@ -218,11 +217,10 @@ class Sessions(Dataset):
                         for step in (3,6,9,12)]
     def image_pixels(self,path):
         key=str(path)
-        # Shared LRU and byte accounting must remain consistent across workers.
+        # Persistent dataset images are pinned; only the small working cache is LRU.
         with self._cache_lock:
             key=str(path)
             if key in self.training_cache:
-                self.training_cache.move_to_end(key)
                 self.image_cache_hits+=1
                 return self.training_cache[key]
             if key in self.validation_cache:
@@ -279,7 +277,6 @@ class Sessions(Dataset):
         with self._cache_lock:
             # Another worker may have populated the same path while decoding.
             if key in self.training_cache:
-                self.training_cache.move_to_end(key)
                 self.image_cache_hits+=1
                 return self.training_cache[key]
             if key in self.validation_cache:
@@ -290,21 +287,15 @@ class Sessions(Dataset):
                 cache.move_to_end(key)
                 self.image_cache_hits+=1
                 return cache[key]
-            if key in self.validation_paths and not self.validation_cache_full:
-                size=pixels.numel()*pixels.element_size()
-                if self.validation_cache_bytes+size<=self.validation_cache_limit:
-                    self.validation_cache[key]=pixels
-                    self.validation_cache_bytes+=size
-                else:
-                    self.validation_cache_full=True
-            if key in self.training_paths and self.training_cache_limit:
-                size=pixels.numel()*pixels.element_size()
-                if size<=self.training_cache_limit:
-                    while self.training_cache and self.training_cache_bytes+size>self.training_cache_limit:
-                        _,evicted=self.training_cache.popitem(last=False)
-                        self.training_cache_bytes-=evicted.numel()*evicted.element_size()
-                    self.training_cache[key]=pixels
-                    self.training_cache_bytes+=size
+            size=pixels.numel()*pixels.element_size()
+            # Soft ceilings: permit the final image to cross the limit slightly.
+            # Once full, never evict a dataset image or admit another one.
+            if key in self.validation_paths and self.validation_cache_bytes<self.validation_cache_limit:
+                self.validation_cache[key]=pixels
+                self.validation_cache_bytes+=size
+            elif key in self.training_paths and self.training_cache_bytes<self.training_cache_limit:
+                self.training_cache[key]=pixels
+                self.training_cache_bytes+=size
             cache[key]=pixels
             self.image_cache_misses+=1
             if len(cache)>self.image_cache_limit:
@@ -322,28 +313,61 @@ class Sessions(Dataset):
     def clear_image_cache(self):
         self.image_caches.clear()
 
-    def configure_training_cache(self,indices,limit_gib):
-        self.training_cache_limit=int(limit_gib*1024**3)
-        if not self.training_cache_limit: return
+    def _session_paths(self,indices):
+        """Unique images actually referenced by a partition of one recording."""
+        paths=set()
         for index in indices:
             root,previous,current,*_=self.items[index]
             half2,half3,long_paths=self.context_frames[index]
-            paths=(root/previous["file"],root/current["file"],half2,half3,*long_paths)
+            references=(root/previous["file"],root/current["file"],half2,half3,*long_paths)
             if self.future_targets.get(index):
-                paths+=tuple(self.future_targets[index])
-            self.training_paths.update(str(path) for path in paths if path is not None)
+                references+=tuple(self.future_targets[index])
+            paths.update(str(path) for path in references if path is not None)
+        return paths
 
-    def configure_validation_cache(self,indices,limit_gib):
-        self.validation_cache_limit=int(limit_gib*1024**3)
-        if not self.validation_cache_limit:
-            return
-        for index in indices:
-            root,previous,current,*_=self.items[index]
-            half2,half3,long_paths=self.context_frames[index]
-            paths=(root/previous["file"],root/current["file"],half2,half3,*long_paths)
-            if self.future_targets.get(index):
-                paths+=tuple(self.future_targets[index])
-            self.validation_paths.update(str(path) for path in paths if path is not None)
+    def _configure_session_cache(self,partitions,limit_gib,split):
+        """Greedily pin longest fitting sessions; never evict their decoded images."""
+        limit=int(limit_gib*1024**3)
+        bytes_per_image=self.image_size*self.image_size*3
+        candidates=[]
+        for session_id,indices in enumerate(partitions):
+            if not indices:
+                continue
+            paths=self._session_paths(indices)
+            candidates.append((session_id,len(indices),paths,len(paths)*bytes_per_image))
+        # Prefer longest recordings; when a recording does not fit, try the next.
+        candidates.sort(key=lambda row:(-row[1],-row[3],row[0]))
+        selected=set()
+        selected_paths=set()
+        estimated=0
+        for session_id,frames,paths,size in candidates:
+            additional=paths-selected_paths
+            required=len(additional)*bytes_per_image
+            if estimated+required<=limit:
+                selected.add(session_id)
+                selected_paths.update(additional)
+                estimated+=required
+        if split=="train":
+            self.training_cache_limit=limit
+            self.training_paths=selected_paths
+        else:
+            self.validation_cache_limit=limit
+            self.validation_paths=selected_paths
+        plan={"split":split,"budget_gib":round(limit/1024**3,3),
+              "estimated_gib":round(estimated/1024**3,3),
+              "selected_sessions":len(selected),"total_sessions":len(candidates),
+              "selected_images":len(selected_paths),
+              "selected":[{"session":session_id,"frames":frames,
+                           "estimated_gib":round(size/1024**3,3)}
+                          for session_id,frames,paths,size in candidates if session_id in selected]}
+        self.cache_plans[split]=plan
+        return plan
+
+    def configure_session_caches(self,partitions,training_gib,validation_gib):
+        train=[train for train,_ in partitions]
+        val=[validation for _,validation in partitions]
+        return (self._configure_session_cache(train,training_gib,"train"),
+                self._configure_session_cache(val,validation_gib,"val"))
 
     def future_grid(self,index):
         images=[]
@@ -873,12 +897,9 @@ def main():
     if args.resume:
         emit(kind="info",message=f"Frozen validation: {len(manifest_sessions)} original recordings; {added_sessions} new recordings added to training only")
     ds.disk_cache_enabled = not args.no_disk_image_cache
-    ds.configure_training_cache(
-        (index for train_indices,_ in partitions for index in train_indices),
-        args.training_cache_gib)
-    ds.configure_validation_cache(
-        (index for _,val_indices in partitions for index in val_indices),
-        args.validation_cache_gib)
+    for cache_plan in ds.configure_session_caches(
+            partitions,args.training_cache_gib,args.validation_cache_gib):
+        emit(kind="info",message="Pinned dataset cache plan: "+json.dumps(cache_plan,sort_keys=True))
     # Prefer full recordings in every GPU batch, with video-only streams in
     # the remaining slots. A session is never mixed with another session's state.
     full=[i for i,controlled in enumerate(partition_controlled) if controlled]
