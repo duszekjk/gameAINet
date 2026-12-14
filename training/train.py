@@ -418,17 +418,19 @@ class Model(nn.Module):
         # Legacy checkpoints keep the original direct projections on resume.
         self.visual_projection=nn.Sequential(nn.Linear(dim,1280),nn.ReLU()) if visual_projection else nn.Identity()
         projected_dim=1280 if visual_projection else dim
-        self.frame=nn.Sequential(nn.Linear(projected_dim,1024),nn.ReLU())
-        self.frame_half=nn.Sequential(nn.Linear(projected_dim,512),nn.ReLU())
-        self.frame_quarter=nn.Sequential(nn.Linear(projected_dim,256),nn.ReLU())
-        self.long_summary=nn.Sequential(nn.Linear(20*256,1024),nn.ReLU())
+        # Gentle hidden-layer regularization; dropout is inactive in eval/Play.
+        # Keep the shared visual projection/cache deterministic.
+        self.frame=nn.Sequential(nn.Linear(projected_dim,1024),nn.ReLU(),nn.Dropout(0.01))
+        self.frame_half=nn.Sequential(nn.Linear(projected_dim,512),nn.ReLU(),nn.Dropout(0.01))
+        self.frame_quarter=nn.Sequential(nn.Linear(projected_dim,256),nn.ReLU(),nn.Dropout(0.01))
+        self.long_summary=nn.Sequential(nn.Linear(20*256,1024),nn.ReLU(),nn.Dropout(0.01))
         # Encode all recorded and predicted control histories together.
         control_input_size=80+80+horizon*(3+vocab_size+2)+horizon*4
-        self.control_history=nn.Sequential(nn.Linear(control_input_size,512),nn.ReLU())
+        self.control_history=nn.Sequential(nn.Linear(control_input_size,512),nn.ReLU(),nn.Dropout(0.01))
         self.delayed_memory=nn.ModuleList([
             nn.Sequential(nn.Linear(8192,1024),nn.ReLU()) for _ in range(3)
         ])
-        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+512+vocab_size+2+1+8192+3*1024,4096),nn.ReLU(),nn.Linear(4096,4096),nn.ReLU())
+        self.fusion=nn.Sequential(nn.Linear(2048+1024+1024+512+vocab_size+2+1+8192+3*1024,4096),nn.ReLU(),nn.Dropout(0.01),nn.Linear(4096,4096),nn.ReLU(),nn.Dropout(0.01))
         self.state=nn.Linear(4096,8192)
         self.future_head=nn.Sequential(nn.Linear(4096,4096),nn.ReLU(),nn.Linear(4096,3*64*64))
         self.future_refine=nn.Sequential(nn.Conv2d(3,16,3,padding=1),nn.ReLU(),nn.Conv2d(16,3,3,padding=1))
