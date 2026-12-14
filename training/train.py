@@ -1059,7 +1059,7 @@ def main():
                     random.uniform(1-args.saturation,1+args.saturation),
                     random.uniform(0,args.sharpness),
                     random.uniform(-args.hue,args.hue)*2*math.pi
-                ],device=device,dtype=torch.float32)
+                ],device="cpu",dtype=torch.float32)
         max_streams=max(1,min(args.batch,len(streams)))
         emit(kind="info",message=f"{phase}: parallel recurrent streams={max_streams} (batch size={args.batch}, sessions={len(streams)})")
         for offset in range(0,len(streams),max_streams):
@@ -1076,8 +1076,21 @@ def main():
             sample_indices={min(len(schedule)-1, int((i+.5)*len(schedule)/args.profile_steps)) for i in range(args.profile_steps)} if args.profile_steps else set()
             def timed_prepare(batch_schedule):
                 start=time.perf_counter()
-                result=prepare_step(batch_schedule)
-                return result,time.perf_counter()-start
+                rows,targets,usable,errors=prepare_step(batch_schedule)
+                # Perform augmentation inside the existing bounded CPU prefetch
+                # workers. Replace the prepared image tensors rather than holding
+                # an additional augmented batch alongside the original.
+                if augmentation:
+                    for j,(slot,index) in enumerate(usable):
+                        factor=augmentation[offset+slot].unsqueeze(0)
+                        row=list(rows[j])
+                        for image_index in (0,1,2,3,4):
+                            image=row[image_index]
+                            row[image_index]=apply_color_jitter(image.unsqueeze(0),factor).squeeze(0)
+                        rows[j]=tuple(row)
+                        if args.future_frames and targets[j] is not None:
+                            targets[j]=apply_color_jitter(targets[j].unsqueeze(0),factor).squeeze(0)
+                return (rows,targets,usable,errors),time.perf_counter()-start
             with ThreadPoolExecutor(max_workers=args.prefetch_workers,thread_name_prefix="gameainet-prefetch") as executor:
                 futures={}
                 def submit_ahead(cursor):
@@ -1125,16 +1138,6 @@ def main():
                             synchronize()
                             add_sample("device_transfer",time.perf_counter()-tick)
                             tick=time.perf_counter()
-                        if augmentation:
-                            factors=torch.stack([augmentation[offset+slot] for slot,_ in usable])
-                            for image_index in (0,1,2,3,4):
-                                batch[image_index]=apply_color_jitter(batch[image_index],factors)
-                            # Missing long-term frames remain black (no additive
-                            # brightness offset). The same transform is used for
-                            # future-frame supervision when enabled.
-                            if args.future_frames:
-                                targets=[apply_color_jitter(target.unsqueeze(0).to(device),factors[j:j+1]).squeeze(0)
-                                         if target is not None else None for j,target in enumerate(targets)]
                         if profiling:
                             synchronize()
                             add_sample("augmentation",time.perf_counter()-tick)
