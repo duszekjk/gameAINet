@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """GameAINet sequence imitation trainer. Requires torch, torchvision, pillow."""
-import argparse, csv, json, math, random, sys, time, threading, os, uuid, statistics
+import argparse, csv, json, math, random, sys, time, threading, os, uuid, statistics, gc, tracemalloc
 from pathlib import Path
 from epochsignal import EpochSignalUploader
 from epochsignal_visuals import comparison as epochsignal_comparison, loss_plot as epochsignal_loss_plot
@@ -73,7 +73,23 @@ def memory_diagnostics(model):
         tensor.numel()*tensor.element_size()
         for cache in model.feature_cache.values() for tensor in cache.values()
     )/1024**3,2)
+    stats["python_gc_counts"]=list(gc.get_count())
+    stats["python_gc_objects"]=len(gc.get_objects())
+    if tracemalloc.is_tracing():
+        current,peak=tracemalloc.get_traced_memory()
+        stats["python_traced_current_gib"]=round(current/1024**3,4)
+        stats["python_traced_peak_gib"]=round(peak/1024**3,4)
     return stats
+
+def epoch_memory_audit(model,label):
+    before=memory_diagnostics(model)
+    collected=gc.collect()
+    after=memory_diagnostics(model)
+    keys=("macos_phys_footprint_gib","process_rss_gib","mps_tensor_gib",
+          "mps_driver_gib","python_traced_current_gib","python_gc_objects")
+    delta={key:round(after[key]-before[key],4) for key in keys
+           if isinstance(before.get(key),(int,float)) and isinstance(after.get(key),(int,float))}
+    return {"label":label,"gc_collected":collected,"before":before,"after":after,"delta":delta}
 
 def read_csv(path):
     with path.open(newline="") as f:
@@ -122,7 +138,7 @@ class Sessions(Dataset):
         self.training_cache_bytes = 0
         self.training_cache_limit = 0
         self.training_paths = set()
-        # Permanent, unaugmented uint8 pyramids for validation. Never evicted
+        # Permanent, unaugmented uint8 images for validation. Never evicted
         # between epochs; bounded independently from the training LRU.
         self.validation_paths = set()
         self.validation_cache = {}
@@ -200,7 +216,7 @@ class Sessions(Dataset):
                     self.context_frames[index]=(adjacent(2),adjacent(3),tuple(long_paths))
                     self.future_targets[index]=[valid_paths[i+step] if i+step<len(frames) else None
                         for step in (3,6,9,12)]
-    def image_pyramid(self,path):
+    def image_pixels(self,path):
         key=str(path)
         # Shared LRU and byte accounting must remain consistent across workers.
         with self._cache_lock:
@@ -219,8 +235,7 @@ class Sessions(Dataset):
                 cache.move_to_end(key)
                 self.image_cache_hits+=1
                 return cached
-        # Only the 224px master is stored on disk; smaller levels remain derived
-        # from that master with the same bilinear filter as the original pipeline.
+        # Cache only the 224px image; resize smaller consumers on demand.
         # Versioned cache directory allows future resize changes without stale data.
         cache_path = path.parent.parent / ".gameainet-cache" / "224-bilinear-v1" / path.parent.name / (path.name + ".png")
         full = None
@@ -259,11 +274,8 @@ class Sessions(Dataset):
                         temporary.unlink(missing_ok=True)
                 with self._cache_lock:
                     self.disk_cache_build_seconds += time.perf_counter() - t0
-        half=full.resize((self.image_size//2,self.image_size//2),Image.Resampling.BILINEAR)
-        quarter=half.resize((self.image_size//4,self.image_size//4),Image.Resampling.BILINEAR)
-        pyramid=tuple(torch.tensor(bytearray(x.tobytes()),dtype=torch.uint8)
-                      .reshape(x.height,x.width,3).permute(2,0,1).contiguous()
-                      for x in (full,half,quarter))
+        pixels=torch.frombuffer(bytearray(full.tobytes()),dtype=torch.uint8).reshape(
+            self.image_size,self.image_size,3).permute(2,0,1).contiguous()
         with self._cache_lock:
             # Another worker may have populated the same path while decoding.
             if key in self.training_cache:
@@ -279,29 +291,32 @@ class Sessions(Dataset):
                 self.image_cache_hits+=1
                 return cache[key]
             if key in self.validation_paths and not self.validation_cache_full:
-                size=sum(level.numel()*level.element_size() for level in pyramid)
+                size=pixels.numel()*pixels.element_size()
                 if self.validation_cache_bytes+size<=self.validation_cache_limit:
-                    self.validation_cache[key]=pyramid
+                    self.validation_cache[key]=pixels
                     self.validation_cache_bytes+=size
                 else:
                     self.validation_cache_full=True
             if key in self.training_paths and self.training_cache_limit:
-                size=sum(level.numel()*level.element_size() for level in pyramid)
+                size=pixels.numel()*pixels.element_size()
                 if size<=self.training_cache_limit:
                     while self.training_cache and self.training_cache_bytes+size>self.training_cache_limit:
                         _,evicted=self.training_cache.popitem(last=False)
-                        self.training_cache_bytes-=sum(level.numel()*level.element_size() for level in evicted)
-                    self.training_cache[key]=pyramid
+                        self.training_cache_bytes-=evicted.numel()*evicted.element_size()
+                    self.training_cache[key]=pixels
                     self.training_cache_bytes+=size
-            cache[key]=pyramid
+            cache[key]=pixels
             self.image_cache_misses+=1
             if len(cache)>self.image_cache_limit:
                 cache.popitem(last=False)
-            return pyramid
+            return pixels
 
     def image_tensor(self,path,size):
-        level={self.image_size:0,self.image_size//2:1,self.image_size//4:2}[size]
-        pixels=self.image_pyramid(path)[level]
+        pixels=self.image_pixels(path)
+        if size!=self.image_size:
+            return torch.nn.functional.interpolate(
+                pixels.unsqueeze(0).float(),size=(size,size),mode="bilinear",
+                align_corners=False).squeeze(0).div_(255.)
         return pixels.to(dtype=torch.float32).div_(255.)
 
     def clear_image_cache(self):
@@ -335,11 +350,11 @@ class Sessions(Dataset):
         for path in self.future_targets[index]:
             if path is None or not path.is_file():
                 return None
-            pixels=self.image_pyramid(path)[2]
+            pixels=self.image_pixels(path)
             # PIL resize operates on the decoded uint8 buffer, then convert
             # directly into a torch tensor.
             small=Image.frombytes("RGB",(pixels.shape[2],pixels.shape[1]),
-                                  bytes(pixels.permute(1,2,0).contiguous().flatten().tolist())).resize(
+                                  pixels.permute(1,2,0).contiguous().numpy().tobytes()).resize(
                                       (32,32),Image.Resampling.BILINEAR)
             images.append(torch.tensor(bytearray(small.tobytes()),dtype=torch.uint8)
                           .reshape(32,32,3).permute(2,0,1).float().div_(255.))
@@ -696,7 +711,7 @@ def main():
     p.add_argument("--training-cache-gib",type=float,default=16.0,
                    help="Maximum GiB for decoded training image tensors")
     p.add_argument("--validation-cache-gib",type=float,default=4.0,
-                   help="Maximum RAM GiB for persistent validation image pyramids; 0 disables")
+                   help="Maximum RAM GiB for persistent validation image images; 0 disables")
     p.add_argument("--prefetch-steps",type=int,default=8)
     p.add_argument("--prefetch-workers",type=int,default=4,help="Parallel CPU batch preparation workers; 1 disables parallel preparation")
     p.add_argument("--profile-steps",type=int,default=8)
@@ -1086,6 +1101,7 @@ def main():
 
     model.historical_image_loader=load_historical_features
 
+    tracemalloc.start(8)
     memory_peak_footprint=[0]
     memory_last_log=[0.0]
     def memory_checkpoint(label, force=False):
@@ -1200,7 +1216,6 @@ def main():
                     chunk_parts=[]
                     window_losses=[]
                     diagnostic_samples=[]
-                    diagnostic_tensors=[]
                     for step in range(max(1,args.tbptt_frames if training else args.sequence)):
                         if cursor>=len(schedule): break
                         step_index=cursor
@@ -1307,7 +1322,7 @@ def main():
                                 previews.append((index,batch[1][j:j+1].detach().cpu(),future_preds[j:j+1].detach().cpu(),targets[j].unsqueeze(0).detach().cpu()))
                         if training:
                             diagnostic_samples.extend((str(ds.items[index][0]), str(ds.items[index][2].get("file")), index) for _,index in usable)
-                            diagnostic_tensors.append((loss.detach(), k.detach(), m.detach(), next_states.detach()))
+                            # Avoid retaining extra MPS tensors for routine diagnostics.
                             # Accumulate the complete temporal graph and backpropagate
                             # once at the end of the truncated sequence.
                             window_losses.append(loss * len(usable))
@@ -1368,9 +1383,11 @@ def main():
                                     if len(invalid)>=8: break
                             diagnostic=", ".join(invalid) if invalid else "no individually non-finite gradient (norm overflow)"
                             samples=diagnostic_samples[:6]
-                            finite_status=[]
-                            for name,position in (("loss",0),("keyboard_output",1),("mouse_output",2),("recurrent_state",3)):
-                                finite_status.append(f"{name}={all(torch.isfinite(row[position]).all().item() for row in diagnostic_tensors)}")
+                            finite_status=[
+                                f"{name}={bool(torch.isfinite(tensor).all().item())}"
+                                for name,tensor in (("loss",loss.detach()),("keyboard_output",k.detach()),
+                                                    ("mouse_output",m.detach()),("recurrent_state",next_states.detach()))
+                            ]
                             emit(kind="info",message=(
                                 f"Gradient failure context: epoch={active_epoch}, batch_frames={accumulated}, "
                                 f"samples={samples}, tensors=[{', '.join(finite_status)}], "
@@ -1518,6 +1535,8 @@ def main():
         emit(kind="info",message=f"Persistent validation RAM cache: {len(ds.validation_cache)} images, {ds.validation_cache_bytes/1024**3:.2f} GiB / {args.validation_cache_gib:.2f} GiB cap")
         emit(kind="info",message=f"Encoder feature cache: {model.feature_cache_hits} hits, {model.feature_cache_misses} misses")
         memory_checkpoint("epoch "+str(epoch)+" summary",force=True)
+        emit(kind="info",message="Epoch memory GC audit: "+json.dumps(
+            epoch_memory_audit(model,"epoch "+str(epoch)),sort_keys=True))
         # Optimizer state contains AdamW's momentum/variance tensors.
         optimizer_bytes=sum(t.numel()*t.element_size()
             for state in optimizer.state.values() for t in state.values()
