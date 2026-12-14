@@ -155,6 +155,8 @@ final class TrainingController: ObservableObject {
                                          split: "train")
     }
     @Published var resumeTraining = false
+    @Published var initializationMode = UserDefaults.standard.string(forKey: "GameAINet.training.initializationMode") ?? (UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true ? "imagenet" : "random")
+    @Published var initializationCheckpoint = UserDefaults.standard.string(forKey: "GameAINet.training.initializationCheckpoint") ?? ""
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
     @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
     @Published var prefetchWorkers = UserDefaults.standard.object(forKey: "GameAINet.training.prefetchWorkers") as? Int ?? 2
@@ -256,6 +258,8 @@ final class TrainingController: ObservableObject {
             ("output", $output.map { $0 as Any }.eraseToAnyPublisher()),
             ("python", $python.map { $0 as Any }.eraseToAnyPublisher()),
             ("backbone", $backbone.map { $0 as Any }.eraseToAnyPublisher()),
+            ("initializationMode", $initializationMode.map { $0 as Any }.eraseToAnyPublisher()),
+            ("initializationCheckpoint", $initializationCheckpoint.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochSignalURL", $epochSignalURL.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochSignalToken", $epochSignalToken.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochSignalProject", $epochSignalProject.map { $0 as Any }.eraseToAnyPublisher()),
@@ -365,6 +369,10 @@ final class TrainingController: ObservableObject {
             status = "Recurrent input clip must be positive and finite."
             return
         }
+        if !resumeTraining && (initializationMode == "core" || initializationMode == "full") && !FileManager.default.fileExists(atPath: initializationCheckpoint) {
+            status = "Choose an existing checkpoint file for transfer initialization."
+            return
+        }
         if resumeTraining && !FileManager.default.fileExists(atPath: URL(fileURLWithPath: output).appendingPathComponent("latest.pt").path) {
             status = "Cannot resume: latest.pt is missing from the output directory."
             return
@@ -422,7 +430,12 @@ final class TrainingController: ObservableObject {
                 "--epochsignal-project", epochSignalProject,
                 "--epochsignal-version", epochSignalVersion])
         }
-        if usePretrainedWeights { process.arguments?.append("--pretrained") }
+        if !resumeTraining {
+            process.arguments?.append(contentsOf: ["--init-mode", initializationMode])
+            if initializationMode == "core" || initializationMode == "full" {
+                process.arguments?.append(contentsOf: ["--init-checkpoint", initializationCheckpoint])
+            }
+        }
         if colorAugmentation {
             process.arguments?.append(contentsOf: ["--color-augmentation",
                 "--brightness",String(brightnessAugmentation),
