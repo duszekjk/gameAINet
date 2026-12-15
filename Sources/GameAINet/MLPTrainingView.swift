@@ -120,7 +120,7 @@ final class MLPTrainingController: ObservableObject {
     private var pipe: Pipe?
     private var buffer = Data()
 
-    func start(command: String, dataset: String, output: String, python: String, simple: Bool = false, monitor: TrainingController) {
+    func start(command: String, dataset: String, output: String, python: String, simple: Bool = false, monitor: TrainingController, forcePreprocess: Bool = false) {
         guard !running else { return }
         guard !dataset.isEmpty && !output.isEmpty else {
             status = "Choose a recording dataset and an output directory."
@@ -177,9 +177,10 @@ final class MLPTrainingController: ObservableObject {
             if simplePretrained { worker.arguments?.append("--pretrained") }
             if simpleFreeze { worker.arguments?.append("--freeze") }
         } else if detector == "custom" { worker.arguments?.append(contentsOf: ["--weights", customWeights]) }
+        if !simple && forcePreprocess { worker.arguments?.append("--force") }
         let simultaneous = UserDefaults.standard.object(forKey: "GameAINet.simple.simultaneous") as? Bool ?? true
         let includeNone = UserDefaults.standard.object(forKey: "GameAINet.simple.includeNone") as? Bool ?? true
-        if simple && !simultaneous {
+        if !simultaneous {
             worker.arguments?.append("--single-action")
             if !includeNone { worker.arguments?.append("--force-key") }
         }
