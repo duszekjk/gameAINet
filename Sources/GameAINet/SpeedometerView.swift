@@ -30,14 +30,7 @@ struct SpeedometerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Configure speedometers").font(.title2.bold())
-                Spacer()
-                Button("Close") { dismiss() }
-            }
             if !samples.isEmpty {
-                Text("Session \(index + 1) / \(samples.count) — \(samples[index].folder.lastPathComponent)")
-                Text(picking ? "Click a digit to sample its color." : "Drag a rectangle tightly around the speed digits.").foregroundStyle(.secondary)
                 HStack(alignment: .top, spacing: 16) {
                 GeometryReader { geo in
                     if let bitmap {
@@ -79,6 +72,11 @@ struct SpeedometerView: View {
                     Divider()
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
+                            Text("Configure speedometers").font(.headline)
+                            Text("Session \(index + 1) / \(samples.count)").font(.subheadline.bold())
+                            Text(samples[index].folder.lastPathComponent).font(.caption).textSelection(.enabled)
+                            Text(picking ? "Click a digit to sample its color." : "Drag a rectangle tightly around the speed digits.").foregroundStyle(.secondary)
+                            Divider()
                             Toggle("Filter text color", isOn: $filter)
                             ColorPicker("Text color", selection: $color, supportsOpacity: false)
                             Button("Pick from screenshot") { picking = true }
@@ -96,13 +94,20 @@ struct SpeedometerView: View {
                             Divider()
                             Button("No speedometer") { skip() }.disabled(testing)
                             Button("Continue") { save() }.disabled(region == nil || testing).keyboardShortcut(.defaultAction)
+                            Button("Close") { dismiss() }
+                            if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled) }
                         }.padding(.trailing, 4)
                     }.frame(width: 260)
                 }
+            } else {
+                HStack {
+                    Text(error.isEmpty ? "Loading sessions…" : error).textSelection(.enabled)
+                    Spacer()
+                    Button("Close") { dismiss() }
+                }
             }
-            if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled) }
         }
-        .padding(20).frame(minWidth: 850, idealWidth: 1400, minHeight: 650, idealHeight: 900)
+        .padding(8).frame(minWidth: 850, idealWidth: 1400, minHeight: 650, idealHeight: 900)
         .task { discover() }
         .onChange(of: color) { _ in refreshPreview() }
         .onChange(of: filter) { _ in refreshPreview() }
