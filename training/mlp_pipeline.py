@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 SLOTS = 15
-SCHEMA = 2
+SCHEMA = 3
 ROAD_SAMPLES = 5
 ROAD_FEATURES = ROAD_SAMPLES * 3  # left, right, valid for each sampled height
 PRESETS = {
@@ -325,7 +325,7 @@ def predict_features(model, frame, class_count: int, conf: float, device: str):
 def sessions_under(directory: Path):
     if (directory / "frames.csv").is_file():
         return [directory]
-    return sorted(p for p in directory.iterdir() if p.is_dir() and (p / "frames.csv").is_file())
+    return sorted(p.parent for p in directory.rglob("frames.csv"))
 
 
 def rows(path):
@@ -348,7 +348,7 @@ def recording_data(root: Path, keys: list[int]):
                 raise ValueError(f"{session}/frames.csv has no held_keys column")
             held = {int(k) for k in frame["held_keys"].split(";") if k.strip()}
             target = np.array([int(key in held) for key in keys], dtype=np.float32)
-            result.append((session.name, float(frame["t"]), path, target))
+            result.append((str(session.relative_to(root)), float(frame["t"]), path, target))
     result.sort(key=lambda x: (x[0], x[1]))
     if len(result) < 10:
         raise ValueError("At least ten labeled frames are required (frames.csv + events.csv).")
@@ -576,8 +576,12 @@ def train(args):
         raise ValueError("Preprocessed dataset has invalid dimensions.")
     # Chronological 90/10 split *within each session*: no random frame leakage.
     train_idx, val_idx = [], []
+    explicit = any((Path(args.dataset) / n).is_dir() for n in ("val", "validation"))
     for group in np.unique(groups):
         indices = np.flatnonzero(groups == group)
+        if explicit:
+            (val_idx if Path(group).parts[:1] in [("val",), ("validation",)] else train_idx).extend(indices.tolist())
+            continue
         if len(indices) < 4:
             train_idx.extend(indices.tolist())
             continue
@@ -609,7 +613,28 @@ def train(args):
     directory = Path(args.output) / "mlp"
     directory.mkdir(parents=True, exist_ok=True)
     best = float("inf")
-    for epoch in range(1, args.epochs + 1):
+    start_epoch = 0
+    checkpoint = directory / "latest.pt" if args.resume else Path(args.init_checkpoint) if args.init_checkpoint else None
+    if checkpoint is not None:
+        saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
+        if saved.get("mode") != "mlp" or saved.get("features") != metadata or saved.get("hidden") != hidden or saved.get("dropout") != args.dropout:
+            raise ValueError("Checkpoint configuration does not match this training run")
+        model.load_state_dict(saved["model"])
+        if args.resume:
+            if "optimizer" not in saved or "epoch" not in saved:
+                raise ValueError("Checkpoint has no optimizer/epoch state; use initialization instead")
+            optimizer.load_state_dict(saved["optimizer"])
+            for group in optimizer.param_groups:
+                group["lr"] = args.lr
+            start_epoch = saved["epoch"]
+            best = saved.get("best_loss", float("inf"))
+    end_epoch = start_epoch + args.epochs
+    args.reported_epoch = start_epoch
+    if args.monitor is not None:
+        args.monitor.target_epochs = end_epoch
+        args.monitor.update(start_epoch, {}, status="running")
+
+    for epoch in range(start_epoch+1,end_epoch+1):
         epoch_started = time.perf_counter()
         model.train()
         losses = []
@@ -644,7 +669,10 @@ def train(args):
             "features": metadata, "hidden": hidden, "dropout": args.dropout,
             "epoch": epoch, "validation_loss": validation,
         }
-        torch.save(state, directory / "latest.pt")
+        state.update(optimizer=optimizer.state_dict(), epoch=epoch, best_loss=min(best, validation))
+        temporary = directory / "latest.pt.tmp"
+        torch.save(state, temporary)
+        temporary.replace(directory / "latest.pt")
         if validation < best:
             best = validation
             torch.save(state, directory / "best.pt")
@@ -654,7 +682,7 @@ def train(args):
                 writer.writerow(("epoch", "train_loss", "val_loss", "val_accuracy"))
             writer.writerow((epoch, sum(losses) / len(losses), validation, accuracy))
         report_classifier_epoch(args, directory, epoch, sum(losses)/len(losses), validation, accuracy, time.perf_counter()-epoch_started)
-        announce("epoch", epoch=epoch, total=args.epochs,
+        announce("epoch", epoch=epoch, total=end_epoch,
                  train_loss=sum(losses) / len(losses),
                  val_loss=validation, accuracy=accuracy)
     announce("done", message=f"MLP trained. Checkpoints: {directory}/best.pt and latest.pt")
@@ -734,6 +762,8 @@ def cli():
     p.add_argument("--force", action="store_true")
     p.add_argument("--workers", type=int, default=20)
     p.add_argument("--detect-batch", type=int, default=16)
+    p.add_argument('--resume', action='store_true')
+    p.add_argument('--init-checkpoint', default='')
     add_monitor_arguments(p)
     args = p.parse_args()
     if not 1 <= args.workers <= 64 or not 1 <= args.detect_batch <= 64:
