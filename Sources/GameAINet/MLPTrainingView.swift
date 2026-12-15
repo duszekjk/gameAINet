@@ -489,6 +489,11 @@ struct MLPTrainingView: View {
                     Button("Preprocess dataset") {
                         controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
                     }
+                    if !simple {
+                        Button("Rebuild preprocessing") {
+                            controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: false, monitor: trainer, forcePreprocess: true)
+                        }
+                    }
                     Button(simple ? "Train classifier" : "Train MLP") {
                         controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
                     }
