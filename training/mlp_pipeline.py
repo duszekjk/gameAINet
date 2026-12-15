@@ -608,6 +608,9 @@ def train(args):
     for epoch in range(1, args.epochs + 1):
         model.train()
         losses = []
+        recorded = torch.zeros(4)
+        predicted = torch.zeros(4)
+        count = 0
         for step, (batch_x, batch_y) in enumerate(loader,1):
             predictions = model(batch_x.to(device))
             loss = criterion(predictions, batch_y.to(device))
@@ -615,13 +618,22 @@ def train(args):
             loss.backward()
             optimizer.step()
             losses.append(loss.item())
+            recorded += batch_y.detach().sum(0).cpu()
+            predicted += (predictions.detach()>=0).sum(0).cpu()
+            count += len(batch_y)
             if step == 1 or step % 10 == 0 or step == len(loader):
                 announce("batch",epoch=epoch,phase="train",completed=step,total=len(loader))
         model.eval()
         announce("batch",epoch=epoch,phase="val",completed=0,total=1)
         with torch.no_grad():
-            validation = criterion(model(val_x), val_y).item()
-            accuracy = ((torch.sigmoid(model(val_x)) >= .5) == val_y.bool()).float().mean().item()
+            val_logits = model(val_x)
+            validation = criterion(val_logits, val_y).item()
+            accuracy = ((val_logits >= 0) == val_y.bool()).float().mean().item()
+            announce("distribution", keys=metadata["keys"], series={
+                "train_recorded": (recorded*100/count).tolist(),
+                "train_predicted": (predicted*100/count).tolist(),
+                "validation_recorded": (val_y.float().mean(0)*100).cpu().tolist(),
+                "validation_predicted": ((val_logits>=0).float().mean(0)*100).cpu().tolist()})
         state = {
             "mode": "mlp", "schema": SCHEMA, "model": model.state_dict(),
             "features": metadata, "hidden": hidden, "dropout": args.dropout,
