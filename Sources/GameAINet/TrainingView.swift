@@ -14,6 +14,7 @@ struct TrainingView: View {
     @State private var galleryPhase = "train"
     @Binding var selectedTab: Int
     @State private var summaryMode: String? = nil
+    @State private var selectedDetectionPreview: String?
     private var isTraining: Bool { trainer.running || mlp.running }
     private var summaryCheckpoint: String {
         let folder = URL(fileURLWithPath: trainer.output)
@@ -52,7 +53,9 @@ struct TrainingView: View {
                     .padding(.bottom, 8)
             }
             Group {
-                if isTraining || summaryMode != nil {
+                if mlp.running && mlp.phase == "preprocess" {
+                    preprocessingDashboard
+                } else if isTraining || summaryMode != nil {
                     trainingDashboard
                 } else if modelMode == "simple" {
                     MLPTrainingView(controller: mlp, trainer: trainer, simple: true)
@@ -75,6 +78,14 @@ struct TrainingView: View {
         .onChange(of: modelMode) { _ in if !isTraining { summaryMode = nil } }
         .onChange(of: selectedProjectID) { _ in if !isTraining { summaryMode = nil } }
         .sheet(isPresented: $showGallery) { previewGallery }
+        .sheet(isPresented: Binding(get: { selectedDetectionPreview != nil }, set: { if !$0 { selectedDetectionPreview = nil } })) {
+            VStack {
+                if let path = selectedDetectionPreview, let image = NSImage(contentsOfFile: path) {
+                    Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                Button("Close") { selectedDetectionPreview = nil }.keyboardShortcut(.cancelAction)
+            }.padding().frame(minWidth: 850, minHeight: 600)
+        }
         .onAppear {
             learningRateText = String(trainer.learningRate)
             stateClipText = String(trainer.stateClip)
@@ -523,6 +534,52 @@ struct TrainingView: View {
             detectionPreviews: [], classification: false)
     }
 
+    private var preprocessingDashboard: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack {
+                    Label("Preprocessing dataset", systemImage: "photo.on.rectangle.angled").font(.title2.bold())
+                    Spacer()
+                    Button("Stop preprocessing") { mlp.stop() }.buttonStyle(.borderedProminent).tint(.red)
+                }
+                Text(mlp.status).foregroundStyle(.secondary)
+                progressCard("Preprocessing progress", progress: mlp.phaseProgress,
+                    subtitle: "\(mlp.preprocessCompleted) / \(mlp.preprocessTotal) frames")
+                HStack {
+                    metricValue("Frames per second", mlp.preprocessFPS > 0 ? mlp.preprocessFPS : nil)
+                    VStack(alignment: .leading) {
+                        Text("Elapsed").font(.caption)
+                        Text(etaText(mlp.preprocessElapsed)).monospacedDigit()
+                    }.frame(maxWidth: .infinity)
+                    VStack(alignment: .leading) {
+                        Text("Preprocessing ETA").font(.caption)
+                        Text(etaText(mlp.preprocessETA)).monospacedDigit()
+                    }.frame(maxWidth: .infinity)
+                }
+                if !mlp.previews.isEmpty { detectionGallery(mlp.previews) }
+                logCard.frame(height: 160)
+            }.padding(16)
+        }
+    }
+
+    private func detectionGallery(_ paths: [String]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("YOLO detection examples · \(paths.count)").font(.headline)
+            Text("Click any image to enlarge.").font(.caption).foregroundStyle(.secondary)
+            ScrollView(.horizontal) {
+                LazyHStack(spacing: 12) {
+                    ForEach(paths, id: \.self) { path in
+                        Button { selectedDetectionPreview = path } label: {
+                            if let image = NSImage(contentsOfFile: path) {
+                                Image(nsImage: image).resizable().scaledToFit().frame(height: 480)
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                }
+            }.frame(height: 490)
+        }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+    }
+
     private var trainingDashboard: some View {
         let data = dashboard
         return GeometryReader { area in
@@ -574,17 +631,7 @@ struct TrainingView: View {
                             Image(nsImage: image).resizable().scaledToFit()
                         }.frame(minHeight: 320)
                     }
-                    if !data.detectionPreviews.isEmpty {
-                        chartCard("YOLO detection examples") {
-                            ScrollView(.horizontal) {
-                                HStack { ForEach(data.detectionPreviews, id: \.self) { path in
-                                    if let image = NSImage(contentsOfFile: path) {
-                                        Image(nsImage: image).resizable().scaledToFit().frame(height: 160)
-                                    }
-                                } }
-                            }
-                        }.frame(minHeight: 190)
-                    }
+                    if !data.detectionPreviews.isEmpty { detectionGallery(data.detectionPreviews) }
                     if !trainer.dataset.isEmpty {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                             .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
