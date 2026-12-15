@@ -9,6 +9,7 @@ struct GameAINetApp: App {
     @StateObject private var player = PlayController()
     @StateObject private var projects = ProjectStore()
     @State private var selectedTab = 0
+    @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     @AppStorage("GameAINet.simple.simultaneous") private var simultaneous = true
     @AppStorage("GameAINet.simple.includeNone") private var includeNone = true
 
@@ -23,6 +24,22 @@ struct GameAINetApp: App {
                 if selectedTab != 3 {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
+                            Picker("Project", selection: $projects.selectedProjectID) {
+                                Text("Manual selection").tag("")
+                                ForEach(projects.projects) { Text($0.name).tag($0.id) }
+                            }
+                            Picker("Game window", selection: $player.selectedTargetID) {
+                                Text("Choose a window").tag("")
+                                ForEach(player.targets) { Text($0.name).tag($0.id) }
+                            }
+                            Button("Refresh") { Task { await player.refresh(); await recorder.refreshTargets() } }
+                        }
+                        Picker("Training approach", selection: $modelMode) {
+                            Text("Vision + controls (advanced)").tag("vision")
+                            Text("Vision + controls (simple)").tag("simple")
+                            Text("YOLO boxes → MLP").tag("mlp")
+                        }.pickerStyle(.segmented)
+                        HStack {
                             Text("Keyboard settings").font(.headline)
                             Toggle("Allow simultaneous keys", isOn: $simultaneous)
                             Toggle("Include no-key class", isOn: $includeNone).disabled(simultaneous)
@@ -32,7 +49,7 @@ struct GameAINetApp: App {
                     }
                     .padding(.horizontal)
                     .padding(.top, 8)
-                    .disabled(trainer.running || mlp.running || player.running)
+                    .disabled(recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running)
                 }
             TabView(selection: $selectedTab) {
                 RecorderView(recorder: recorder, projects: projects)
@@ -50,6 +67,21 @@ struct GameAINetApp: App {
             }
             }
             .frame(minWidth: 700, minHeight: 680)
+            .task { await player.refresh(); await recorder.refreshTargets() }
+            .onChange(of: player.selectedTargetID) { id in
+                guard !id.isEmpty, let target = player.targets.first(where: { $0.id == id }) else { return }
+                let projectID = "window-app:" + (target.name.components(separatedBy: " — ").first ?? target.name)
+                if projects.project(id: projectID) != nil { projects.selectedProjectID = projectID }
+                if recorder.availableTargets.contains(where: { $0.id == id }) { recorder.selectedTargetID = id }
+            }
+            .onChange(of: recorder.selectedTargetID) { id in
+                if player.targets.contains(where: { $0.id == id }) { player.selectedTargetID = id }
+            }
+            .onChange(of: projects.selectedProjectID) { id in
+                guard !id.isEmpty else { return }
+                if let target = player.targets.first(where: { "window-app:" + ($0.name.components(separatedBy: " — ").first ?? $0.name) == id }) { player.selectedTargetID = target.id }
+                else { player.selectedTargetID = "" }
+            }
             .onAppear {
                 NSApplication.shared.setActivationPolicy(.regular)
                 NSApplication.shared.activate(ignoringOtherApps: true)
