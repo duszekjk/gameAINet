@@ -236,9 +236,21 @@ struct MLPTrainingView: View {
                     TextField("0.001", value: $controller.learningRate, format: .number)
                         .textFieldStyle(.roundedBorder)
                 }
+            }
+            Section("Driving controls") {
+                HStack {
+                    Button("Arrow keys") { controller.keys = "126,125,123,124" }
+                    Button("WASD") { controller.keys = "13,1,0,2" }
+                    Button("IJKL") { controller.keys = "34,40,38,37" }
+                }
+                .buttonStyle(.bordered)
+                .disabled(controller.running)
                 TextField("Accelerate, brake, left, right (macOS keycodes)", text: $controller.keys)
                     .textFieldStyle(.roundedBorder)
-                Text("Default keycodes: ↑ 126, ↓ 125, ← 123, → 124. Outputs are four independent held-key probabilities, allowing simultaneous keys.")
+                    .disabled(controller.running)
+                Text("Arrow keys: ↑ 126, ↓ 125, ← 123, → 124. WASD: W 13, S 1, A 0, D 2. IJKL: I 34, K 40, J 38, L 37.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Text("Choose a preset or enter four custom keycodes in accelerate, brake, left, right order. Simultaneous keys are supported. Physical gamepads and joysticks are not supported by this keyboard-only MLP.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Preprocessing and training") {
