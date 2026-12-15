@@ -1205,6 +1205,9 @@ def main():
         stats["note"]="Memory categories overlap; do not sum RSS, footprint and MPS driver"
         emit(kind="info",message="Memory checkpoint "+label+": "+json.dumps(stats,sort_keys=True))
 
+    key_distribution = {}
+    distribution_keys = [int(v[1:]) for v in vocab if v.startswith("k")]
+    distribution_indices = {key:i for i,key in enumerate(distribution_keys)}
     def run_phase(phase, initial_states=None):
         nonlocal skipped
         phase_wall_start=time.perf_counter()
@@ -1239,6 +1242,10 @@ def main():
         # Each stream keeps its own state for the entire session partition.
         # Recurrent gradients cross frames within each truncated window.
         streams=[part[0 if training else 1] for part in partitions]
+        next_indices = {a:b for stream in streams for a,b in zip(stream,stream[1:]) if ds.items[a][0]==ds.items[b][0] and ds.items[a][2] is ds.items[b][1]}
+        recorded_counts = [0]*len(distribution_keys)
+        predicted_counts = [0]*len(distribution_keys)
+        distribution_frames = 0
         # Draw once per session stream per epoch, not once per frame. Thus
         # cached historical CNN features and the current frame see identical
         # augmentation even when a frame is revisited later.
@@ -1406,6 +1413,48 @@ def main():
                             add_sample("forward_and_loss",time.perf_counter()-tick)
                             add_sample("loss_and_diagnostics",time.perf_counter()-loss_start)
                             for name,duration in model_profile.items(): add_sample(name,duration)
+                        # Replay predicted key transitions up to the next recorded screenshot.
+                        # Match the playback decoder's action ordering and confidence threshold.
+                        if distribution_keys:
+                            with torch.no_grad():
+                                key_rows = k.detach().cpu()
+                                scores = (torch.softmax(key_rows[:,:,:3],dim=-1) if args.loss=="composite" else torch.sigmoid(key_rows[:,:,:3]))
+                                types = scores.argmax(-1)
+                                confidence = scores.max(-1).values
+                                identities = key_rows[:,:,3:3+len(vocab)].argmax(-1)
+                                delays = torch.sigmoid(key_rows[:,:,3+len(vocab)])*10
+                                downs = torch.sigmoid(key_rows[:,:,4+len(vocab)])>=.5
+                                for j,(_,index) in enumerate(usable):
+                                    nxt = next_indices.get(index)
+                                    if nxt is None or not ds.has_controls[index] or not ds.has_controls[nxt]:
+                                        continue
+                                    current_frame = ds.items[index][2]
+                                    next_frame = ds.items[nxt][2]
+                                    def held_codes(frame):
+                                        return {int(code) for code in (frame.get("held_keys") or "").replace("|",";").split(";") if code.strip()}
+                                    actual = held_codes(next_frame)
+                                    predicted = held_codes(current_frame)
+                                    interval = num(next_frame,"t")-num(current_frame,"t")
+                                    elapsed = 0.
+                                    accepted = 0
+                                    for row in range(types.shape[1]):
+                                        typ = int(types[j,row])
+                                        if typ==0: break
+                                        if float(confidence[j,row])<.7: continue
+                                        identity = vocab[int(identities[j,row])]
+                                        if (typ==1 and not identity.startswith("k")) or (typ==2 and not identity.startswith("b")): continue
+                                        elapsed = 0. if accepted==0 else elapsed+float(delays[j,row])
+                                        accepted += 1
+                                        if elapsed>interval: break
+                                        if typ==1:
+                                            code=int(identity[1:])
+                                            if bool(downs[j,row]): predicted.add(code)
+                                            else: predicted.discard(code)
+                                    for code in actual:
+                                        if code in distribution_indices: recorded_counts[distribution_indices[code]]+=1
+                                    for code in predicted:
+                                        if code in distribution_indices: predicted_counts[distribution_indices[code]]+=1
+                                    distribution_frames+=1
                         for j,(slot,index) in enumerate(usable):
                             states[slot]=next_states[j:j+1] if training and args.tbptt_frames>1 else next_states[j:j+1].detach()
                             previous_predictions[slot]=(k[j:j+1].detach(),m[j:j+1].detach())
@@ -1527,6 +1576,10 @@ def main():
         # Diversity metrics exclude steps with fewer than two valid predictions.
         totals[6:8] /= totals[8].clamp(min=1)
         totals[:6] /= max(1,total_frames)
+        split = "train" if training else "validation"
+        if distribution_frames:
+            key_distribution[split+"_recorded"] = [100*v/distribution_frames for v in recorded_counts]
+            key_distribution[split+"_predicted"] = [100*v/distribution_frames for v in predicted_counts]
         return totals[:8].tolist(),final_states,previews
 
     def benchmark_inference():
@@ -1602,6 +1655,8 @@ def main():
             memory_probe(f"epoch {epoch} after validation cache clear",collect=True,release_mps=True)
             val_result,_,preview=run_phase("val",training_states)
         # Never publish an invalid epoch or overwrite the last good checkpoint.
+        if key_distribution:
+            emit(kind="distribution",keys=distribution_keys,series=key_distribution)
         metric_names=("total_loss","keyboard_loss","mouse_loss","end_loss","future_loss","unweighted_mse","diversity_loss","diversity_mae")
         invalid_metrics=[
             f"{phase}.{name}={value!r}"
