@@ -21,6 +21,8 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument("--checkpoint",required=True)
     parser.add_argument("--key-threshold",type=float,default=0.7)
+    parser.add_argument("--exclusive-keys", action="store_true")
+    parser.add_argument("--force-key", action="store_true")
     args=parser.parse_args()
     if not 0 <= args.key_threshold <= 1:
         parser.error("--key-threshold must be in [0,1]")
@@ -28,11 +30,11 @@ def main():
     checkpoint=torch.load(args.checkpoint,map_location="cpu",weights_only=False)
     if checkpoint.get("mode") == "simple":
         from simple_vision import worker as simple_worker
-        simple_worker(checkpoint, args.key_threshold)
+        simple_worker(checkpoint, args.key_threshold, exclusive=args.exclusive_keys, force_key=args.force_key)
         return
     if checkpoint.get("mode") == "mlp":
         from mlp_pipeline import worker as mlp_worker
-        mlp_worker(args.checkpoint, threshold=args.key_threshold)
+        mlp_worker(args.checkpoint, threshold=args.key_threshold, exclusive=args.exclusive_keys, force_key=args.force_key)
         return
     from train import Model
     vocab=checkpoint["vocab"]
