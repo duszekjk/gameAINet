@@ -19,20 +19,19 @@ struct GameAINetApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Game AI Recorder") {
+        WindowGroup("Game AI Recorder — " + (projects.project(id: projects.selectedProjectID)?.name ?? "No project")) {
             VStack(spacing: 8) {
                 if selectedTab != 3 {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
-                            Picker("Project", selection: $projects.selectedProjectID) {
-                                Text("Manual selection").tag("")
-                                ForEach(projects.projects) { Text($0.name).tag($0.id) }
+                            Picker("Area", selection: $recorder.configuration.area) {
+                                ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
                             }
-                            Picker("Game window", selection: $player.selectedTargetID) {
-                                Text("Choose a window").tag("")
-                                ForEach(player.targets) { Text($0.name).tag($0.id) }
+                            Picker("Source", selection: $recorder.selectedTargetID) {
+                                Text("Choose a source").tag("")
+                                ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
                             }
-                            Button("Refresh windows") { Task { await player.refresh(); await recorder.refreshTargets() } }
+                            Button("Refresh sources") { Task { await recorder.refreshTargets() } }
                         }
                         Picker("Training approach", selection: $modelMode) {
                             Text("Vision + controls (advanced)").tag("vision")
@@ -51,6 +50,9 @@ struct GameAINetApp: App {
                     .padding(.top, 8)
                     .disabled(recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running)
                 }
+            if projects.selectedProjectID.isEmpty {
+                VStack { Text("Create or open a project to begin."); Button("New Project…") { projects.promptNew() }; Button("Open Project…") { projects.openPanel() } }.frame(maxHeight: .infinity)
+            } else {
             TabView(selection: $selectedTab) {
                 RecorderView(recorder: recorder, projects: projects)
                     .tabItem { Label("Recording", systemImage: "record.circle") }
@@ -66,22 +68,13 @@ struct GameAINetApp: App {
                     .tag(3)
             }
             }
+            }
             .frame(minWidth: 700, minHeight: 680)
             .task { await player.refresh(); await recorder.refreshTargets() }
-            .onChange(of: player.selectedTargetID) { id in
-                guard !id.isEmpty, let target = player.targets.first(where: { $0.id == id }) else { return }
-                let projectID = "window-app:" + (target.name.components(separatedBy: " — ").first ?? target.name)
-                if projects.project(id: projectID) != nil { projects.selectedProjectID = projectID }
-                if recorder.availableTargets.contains(where: { $0.id == id }) { recorder.selectedTargetID = id }
-            }
-            .onChange(of: recorder.selectedTargetID) { id in
-                if player.targets.contains(where: { $0.id == id }) { player.selectedTargetID = id }
-            }
-            .onChange(of: projects.selectedProjectID) { id in
-                guard !id.isEmpty else { return }
-                if let target = player.targets.first(where: { "window-app:" + ($0.name.components(separatedBy: " — ").first ?? $0.name) == id }) { player.selectedTargetID = target.id }
-                else { player.selectedTargetID = "" }
-            }
+            .onChange(of: recorder.configuration.area) { _ in Task { await recorder.refreshTargets() } }
+            .onChange(of: recorder.selectedTargetID) { id in player.selectedTargetID = id }
+            .onChange(of: projects.selectedProjectID) { _ in applyProject() }
+            .onAppear { applyProject() }
             .onAppear {
                 NSApplication.shared.setActivationPolicy(.regular)
                 NSApplication.shared.activate(ignoringOtherApps: true)
@@ -93,6 +86,34 @@ struct GameAINetApp: App {
             })
         }
         .windowResizability(.contentSize)
+        .commands {
+            CommandGroup(replacing: .newItem) {
+                Button("New Project…") { projects.promptNew() }.keyboardShortcut("n").disabled(busy)
+                Button("Open Project…") { projects.openPanel() }.keyboardShortcut("o").disabled(busy)
+                Menu("Open Recent") {
+                    ForEach(projects.projects) { p in Button(p.name) { projects.open(p.root) } }
+                }.disabled(busy)
+                Button("Close Project") { projects.selectedProjectID = "" }.disabled(busy)
+                Divider()
+                Button("Project Management…") { openManagement() }.disabled(busy)
+            }
+        }
+    }
+
+    private var busy: Bool { recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running || player.starting || player.stopping }
+    private func applyProject() {
+        guard let p = projects.project(id: projects.selectedProjectID) else { trainer.dataset = ""; trainer.output = ""; return }
+        recorder.configuration = p.configuration
+        trainer.dataset = p.destinationPath
+        trainer.output = p.checkpointPath
+        Task { await recorder.refreshTargets() }
+    }
+
+    private func openManagement() {
+        let window = NSWindow(contentViewController: NSHostingController(rootView: ProjectManagementView(store: projects)))
+        window.title = "Project Management"
+        window.isReleasedWhenClosed = false
+        window.makeKeyAndOrderFront(nil)
     }
 }
 
