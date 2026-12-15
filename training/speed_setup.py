@@ -12,10 +12,11 @@ import csv
 import json
 import tkinter as tk
 from pathlib import Path
-from tkinter import messagebox, ttk
+from tkinter import messagebox, ttk, colorchooser
+import numpy as np
 
 from PIL import Image, ImageTk
-from speed_ocr import REGION_FILE, load_region, read_speed
+from speed_ocr import REGION_FILE, load_region, read_speed, prepare_crop
 
 
 def sessions(root):
@@ -50,6 +51,10 @@ class SpeedSelector:
         self.drag_origin = None
         self.unit = tk.StringVar(value="km/h")
         self.status = tk.StringVar(value="")
+        self.color = "#ffffff"
+        self.filter_enabled = tk.BooleanVar(value=True)
+        self.tolerance = tk.IntVar(value=60)
+        self.picking = False
         bar = ttk.Frame(self.root)
         bar.pack(side="bottom", fill="x", padx=12, pady=8)
         ttk.Label(bar, textvariable=self.status).pack(side="left")
@@ -58,6 +63,26 @@ class SpeedSelector:
                      values=["km/h", "mph"], width=6).pack(side="left")
         ttk.Button(bar, text="No speedometer", command=self.skip).pack(side="right", padx=5)
         ttk.Button(bar, text="Continue →", command=self.advance).pack(side="right")
+        preview = ttk.Frame(self.root)
+        preview.pack(side="bottom", fill="x", padx=12, pady=8)
+        controls = ttk.Frame(preview)
+        controls.pack(side="left", padx=8)
+        ttk.Checkbutton(controls, text="Filter text color", variable=self.filter_enabled,
+                        command=self.update_preview).pack(anchor="w")
+        self.color_button = tk.Button(controls, text="Choose color", command=self.choose_color)
+        self.color_button.pack(fill="x")
+        ttk.Button(controls, text="Pick from screenshot", command=self.pick_color).pack(fill="x")
+        ttk.Label(controls, text="Color tolerance").pack(anchor="w")
+        tk.Scale(controls, from_=0, to=255, orient="horizontal", variable=self.tolerance,
+                 command=lambda _: self.update_preview()).pack(fill="x")
+        self.previews = []
+        for title in ("Original crop", "OCR input"):
+            panel = ttk.Frame(preview)
+            panel.pack(side="left", expand=True, fill="both", padx=8)
+            ttk.Label(panel, text=title).pack()
+            label = ttk.Label(panel)
+            label.pack()
+            self.previews.append(label)
         self.canvas = tk.Canvas(self.root)
         self.canvas.pack(side="top", fill="both", expand=True, padx=10, pady=10)
         self.canvas.bind("<ButtonPress-1>", self.press)
@@ -73,6 +98,9 @@ class SpeedSelector:
         if stored:
             self.box = stored["box"]
             self.unit.set(stored["unit"])
+            self.filter_enabled.set(stored.get("color") is not None)
+            self.color = stored.get("color") or "#ffffff"
+            self.tolerance.set(stored.get("tolerance",60))
         self.status.set(f"Session {self.index+1}/{len(self.items)}: {folder.name}")
         self.draw()
 
@@ -91,13 +119,59 @@ class SpeedSelector:
             x,y,bw,bh = self.box
             self.canvas.create_rectangle(x*w,y*h,(x+bw)*w,(y+bh)*h,
                                          outline="#00ff80",width=3)
+        self.update_preview()
 
     def coordinates(self,event):
         w,h = self.view_size
         return (max(0,min(1,event.x/max(1,w))),
                 max(0,min(1,event.y/max(1,h))))
 
+    def region(self):
+        return {"box": self.box, "unit": self.unit.get(),
+                "color": self.color if self.filter_enabled.get() else None,
+                "tolerance": self.tolerance.get(), "version": 2}
+
+    def choose_color(self):
+        _, color = colorchooser.askcolor(color=self.color, parent=self.root)
+        if color:
+            self.color = color
+            self.filter_enabled.set(True)
+            self.update_preview()
+
+    def pick_color(self):
+        self.picking = True
+        self.canvas.configure(cursor="crosshair")
+
+    def update_preview(self):
+        if not hasattr(self, "previews"):
+            return
+        self.color_button.configure(background=self.color)
+        if not hasattr(self, "image") or not self.box or min(self.box[2:]) <= 0:
+            for label in self.previews:
+                label.configure(image="")
+            return
+        original, prepared = prepare_crop(np.asarray(self.image), self.region())
+        if original is None:
+            return
+        for label, pixels in zip(self.previews, (original, prepared)):
+            image = Image.fromarray(pixels)
+            ratio = min(220/image.width, 95/image.height)
+            image = image.resize((max(1,round(image.width*ratio)),max(1,round(image.height*ratio))))
+            label.photo = ImageTk.PhotoImage(image)
+            label.configure(image=label.photo)
+
     def press(self,event):
+        if self.picking:
+            x,y = self.coordinates(event)
+            rgb = self.image.getpixel((min(self.image.width-1,int(x*self.image.width)),
+                                       min(self.image.height-1,int(y*self.image.height))))
+            self.color = "#%02x%02x%02x" % rgb
+            self.filter_enabled.set(True)
+            self.picking = False
+            self.canvas.configure(cursor="")
+            self.drag_origin = None
+            self.update_preview()
+            return
         self.drag_origin = self.coordinates(event)
 
     def drag(self,event):
@@ -119,8 +193,8 @@ class SpeedSelector:
         folder, _ = self.items[self.index]
         from numpy import asarray
         try:
-            value = read_speed(asarray(self.image), {"box":self.box,"unit":self.unit.get()})
-        except (RuntimeError, OSError) as exc:
+            value = read_speed(asarray(self.image), self.region())
+        except Exception as exc:
             messagebox.showerror("OCR unavailable",str(exc))
             return False
         if value is None:
@@ -131,7 +205,7 @@ class SpeedSelector:
             if not messagebox.askyesno("Confirm speed",
                         f"Detected {value:.0f} km/h. Is the reading plausible?"):
                 return False
-        payload = {"box":self.box,"unit":self.unit.get(),"version":1}
+        payload = self.region()
         (folder/REGION_FILE).write_text(json.dumps(payload,indent=2)+"\n",encoding="utf-8")
         return True
 
