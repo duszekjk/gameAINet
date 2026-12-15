@@ -228,6 +228,12 @@ struct RecorderView: View {
                     Text(error).foregroundStyle(.red).textSelection(.enabled)
                 }
             }
+            Section("Speedometer OCR (optional, YOLO + MLP)") {
+                Text("After recording, select a rectangle around the speed digits for each session. The wizard uses a middle frame and carries the box forward.")
+                    .font(.caption).foregroundStyle(.secondary)
+                Button("Configure speedometers for all sessions…") { launchSpeedWizard() }
+                    .disabled(projects.project(id: selectedProjectID) == nil)
+            }
             Section("Last recording") {
                 recordingDashboard
             }
@@ -337,6 +343,18 @@ struct RecorderView: View {
             Text(value).font(.headline).monospacedDigit()
             Text(label).font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    private func launchSpeedWizard() {
+        guard let project = projects.project(id: selectedProjectID) else { return }
+        let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
+        let script = root.appendingPathComponent("training/speed_setup.py")
+        let executable = root.appendingPathComponent(".venv/bin/python")
+        let task = Process()
+        task.executableURL = FileManager.default.fileExists(atPath: executable.path) ? executable : URL(fileURLWithPath: "/usr/bin/python3")
+        task.arguments = [script.path, "--dataset", project.destinationPath]
+        task.currentDirectoryURL = root
+        do { try task.run() } catch { recorder.errorText = "Speed wizard: \(error.localizedDescription)" }
     }
 
     private func projectID(for target: CaptureTarget) -> String {
