@@ -11,6 +11,33 @@ struct InputCount: Identifiable {
 }
 
 enum InputFrequencyReader {
+    static func keyboardPressCounts(_ root: URL) -> [Int: Int] {
+        let fm = FileManager.default
+        var files: [URL] = []
+        if let iterator = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            for case let file as URL in iterator {
+                if file.lastPathComponent == "events.csv" { files.append(file) }
+            }
+        }
+        var counts: [Int: Int] = [:]
+        for file in files {
+            guard let content = try? String(contentsOf: file, encoding: .utf8) else { continue }
+            let lines = content.split(whereSeparator: \.isNewline)
+            guard let header = lines.first?.split(separator: ",", omittingEmptySubsequences: false),
+                  let type = header.firstIndex(of: "type"),
+                  let key = header.firstIndex(of: "keycode") else { continue }
+            let repeatIndex = header.firstIndex(of: "autorepeat")
+            for line in lines.dropFirst() {
+                let cells = line.split(separator: ",", omittingEmptySubsequences: false)
+                guard cells.count > max(type,key), cells[type] == "key_down",
+                      let code = numericCode(cells[key]) else { continue }
+                if let index = repeatIndex, cells.count > index, (Double(cells[index]) ?? 0) != 0 { continue }
+                counts[code, default: 0] += 1
+            }
+        }
+        return counts
+    }
+
     static func read(_ root: URL) -> (counts: [InputCount], sessions: Int) {
         let fm = FileManager.default
         let directories: [URL]
