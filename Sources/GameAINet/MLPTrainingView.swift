@@ -49,11 +49,21 @@ final class MLPTrainingController: ObservableObject {
     @Published var simpleBackbone = UserDefaults.standard.string(forKey: "GameAINet.simple.backbone") ?? "mobilenet" {
         didSet { UserDefaults.standard.set(simpleBackbone, forKey: "GameAINet.simple.backbone") }
     }
-    @Published var simplePretrained = true
-    @Published var simpleFreeze = false
-    @Published var simpleEpochs = 20
-    @Published var simpleBatch = 32
-    @Published var simpleLR = 0.001
+    @Published var simplePretrained = UserDefaults.standard.object(forKey: "GameAINet.simple.pretrained") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(simplePretrained, forKey: "GameAINet.simple.pretrained") }
+    }
+    @Published var simpleFreeze = UserDefaults.standard.object(forKey: "GameAINet.simple.freeze") as? Bool ?? false {
+        didSet { UserDefaults.standard.set(simpleFreeze, forKey: "GameAINet.simple.freeze") }
+    }
+    @Published var simpleEpochs = UserDefaults.standard.object(forKey: "GameAINet.simple.epochs") as? Int ?? 20 {
+        didSet { UserDefaults.standard.set(simpleEpochs, forKey: "GameAINet.simple.epochs") }
+    }
+    @Published var simpleBatch = UserDefaults.standard.object(forKey: "GameAINet.simple.batch") as? Int ?? 32 {
+        didSet { UserDefaults.standard.set(simpleBatch, forKey: "GameAINet.simple.batch") }
+    }
+    @Published var simpleLR = UserDefaults.standard.object(forKey: "GameAINet.simple.lr") as? Double ?? 0.001 {
+        didSet { UserDefaults.standard.set(simpleLR, forKey: "GameAINet.simple.lr") }
+    }
     @Published var simpleBalance = UserDefaults.standard.object(forKey: "GameAINet.simple.balance") as? Bool ?? true {
         didSet { UserDefaults.standard.set(simpleBalance, forKey: "GameAINet.simple.balance") }
     }
