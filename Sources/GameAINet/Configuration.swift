@@ -72,7 +72,7 @@ enum CenterAspectRatio: String, CaseIterable, Identifiable, Codable {
     }
 }
 
-struct RecorderConfiguration: Codable {
+struct RecorderConfiguration: Codable, Equatable {
     static let frameRateOptions: [Double] = [0.1, 0.5, 1, 2, 3, 4, 5, 10, 15, 24, 30, 60, 120]
 
     var area: CaptureArea = .display
