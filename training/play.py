@@ -15,7 +15,6 @@ from pathlib import Path
 import numpy as np
 import torch
 from PIL import Image
-from train import Model
 
 
 def main():
@@ -35,6 +34,7 @@ def main():
         from mlp_pipeline import worker as mlp_worker
         mlp_worker(args.checkpoint, threshold=args.key_threshold)
         return
+    from train import Model
     vocab=checkpoint["vocab"]
     widths=checkpoint.get("architecture_widths",{})
     model=Model(checkpoint["backbone"],len(vocab),pretrained=checkpoint.get("pretrained",False),
@@ -163,4 +163,10 @@ def main():
 
 
 if __name__=="__main__":
-    main()
+    try:
+        main()
+    except Exception as error:
+        import traceback
+        print(json.dumps({"kind":"error","message":f"{type(error).__name__}: {error}"}),flush=True)
+        traceback.print_exc(file=sys.stderr)
+        sys.exit(1)
