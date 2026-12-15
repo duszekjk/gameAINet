@@ -9,6 +9,8 @@ struct GameAINetApp: App {
     @StateObject private var player = PlayController()
     @StateObject private var projects = ProjectStore()
     @State private var selectedTab = 0
+    @AppStorage("GameAINet.simple.simultaneous") private var simultaneous = true
+    @AppStorage("GameAINet.simple.includeNone") private var includeNone = true
 
     init() {
         // A SwiftPM executable launched from Terminal may otherwise remain non-activating.
@@ -17,6 +19,21 @@ struct GameAINetApp: App {
 
     var body: some Scene {
         WindowGroup("Game AI Recorder") {
+            VStack(spacing: 8) {
+                if selectedTab != 3 {
+                    VStack(alignment: .leading, spacing: 5) {
+                        HStack {
+                            Text("Keyboard settings").font(.headline)
+                            Toggle("Allow simultaneous keys", isOn: $simultaneous)
+                            Toggle("Include no-key class", isOn: $includeNone).disabled(simultaneous)
+                            Spacer()
+                        }
+                        Text("Use the same keyboard settings as the trained checkpoint during playback.").font(.caption).foregroundStyle(.secondary)
+                    }
+                    .padding(.horizontal)
+                    .padding(.top, 8)
+                    .disabled(trainer.running || mlp.running || player.running)
+                }
             TabView(selection: $selectedTab) {
                 RecorderView(recorder: recorder, projects: projects)
                     .tabItem { Label("Recording", systemImage: "record.circle") }
@@ -30,6 +47,7 @@ struct GameAINetApp: App {
                 ArchitectureComparisonView()
                     .tabItem { Label("Architecture", systemImage: "point.3.connected.trianglepath.dotted") }
                     .tag(3)
+            }
             }
             .frame(minWidth: 700, minHeight: 680)
             .onAppear {
