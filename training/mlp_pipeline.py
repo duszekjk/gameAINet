@@ -625,6 +625,24 @@ def prepare(args):
             elapsed = max(time.monotonic() - start, .001)
             announce("progress", phase="preprocess", completed=completed, total=len(frames),
                      elapsed=round(elapsed, 1), fps=round(completed / elapsed, 2))
+    # Persist frame-aligned OCR readings for diagnostics without changing frames.csv.
+    # The MLP still consumes the same values through the feature cache.
+    if uses_speed:
+        import csv as _csv
+        by_session = {}
+        for item, speed_pair in zip(frames, speed_vectors):
+            by_session.setdefault(item[2].parent, []).append((
+                item[2].relative_to(item[2].parent).as_posix(), item[1], speed_pair))
+        for session, readings in by_session.items():
+            temporary_csv = session / "speed.csv.tmp"
+            with temporary_csv.open("w", newline="", encoding="utf-8") as file:
+                writer = _csv.writer(file)
+                writer.writerow(("file", "t", "speed_kmh", "valid"))
+                for filename, t, pair in readings:
+                    writer.writerow((filename, t, round(float(pair[0])*200.0, 3) if pair[1] else "", int(pair[1])))
+            temporary_csv.replace(session / "speed.csv")
+        found = sum(1 for pair in speed_vectors if pair[1])
+        announce("info", message=f"Speed OCR: {found}/{len(speed_vectors)} frames readable")
     # Retain only class channels observed in the top-15 slots of any frame.
     # This is deliberately done after all frames have been detected.
     raw = np.asarray(feature_vectors, dtype=np.float32)
