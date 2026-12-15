@@ -388,6 +388,7 @@ class PlayEngine:
                     actions = result.get("actions", [])
                     keys = [a for a in actions if a.get("kind") in ("key", "button")]
                     self._emit(predictions=count, captured_frames=self.captured_frames,
+                               speed_kmh=result.get("speed_kmh"),
                                held_keys=sorted(self.keys), held_buttons=sorted(self.buttons),
                                planned_actions=actions[:12], predicted_actions=len(actions), predicted_keys=len(keys),
                                applied_actions=self.actions_applied,
@@ -447,6 +448,7 @@ class PlayApp(ttk.Frame):
         self.threshold = tk.DoubleVar(value=.7)
         self.status = tk.StringVar(value="Select a game window and checkpoint.")
         self.predictions = tk.StringVar(value="Predictions: 0")
+        self.speed_display = tk.StringVar(value="Speed: unknown")
         self.stage = tk.StringVar(value="Idle")
         self.action_stats = tk.StringVar(value="Predicted actions: 0 | keys: 0 | applied: 0")
         self.last_action = tk.StringVar(value="Last applied action: none")
@@ -485,6 +487,7 @@ class PlayApp(ttk.Frame):
         ttk.Scale(self, variable=self.threshold, from_=0, to=1, orient="horizontal").pack(fill="x")
         ttk.Label(self, textvariable=self.status, wraplength=650).pack(anchor="w", pady=12)
         ttk.Label(self, textvariable=self.predictions).pack(anchor="w")
+        ttk.Label(self, textvariable=self.speed_display).pack(anchor="w")
         ttk.Label(self, textvariable=self.stage).pack(anchor="w")
         ttk.Label(self, textvariable=self.action_stats).pack(anchor="w")
         ttk.Label(self, textvariable=self.last_action).pack(anchor="w")
@@ -595,6 +598,9 @@ class PlayApp(ttk.Frame):
                     self.status.set(event["status"])
                 if "predictions" in event:
                     self.predictions.set("Predictions: "+str(event["predictions"]))
+                if "speed_kmh" in event:
+                    speed = event["speed_kmh"]
+                    self.speed_display.set("Speed: {:.0f} km/h".format(speed) if speed is not None else "Speed: unknown")
                 if "stage" in event:
                     self.stage.set("Play stage: "+str(event["stage"]))
                 if "predicted_actions" in event:
