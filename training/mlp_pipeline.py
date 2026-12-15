@@ -416,6 +416,50 @@ def save_detection_preview(frame, vector, classes, path):
     image.thumbnail((1280,1280))
     image.save(path,quality=90)
 
+def epoch_prediction_preview(directory, epoch, samples, model, x, y, metadata, device, decode):
+    import torch
+    from PIL import Image, ImageDraw, ImageFont
+    folder = directory / "prediction_previews"
+    folder.mkdir(parents=True, exist_ok=True)
+    width, height = 640, 430
+    sheet = Image.new("RGB", (width*2, height*((len(samples)+1)//2)), "#17191d")
+    draw = ImageDraw.Draw(sheet)
+    try:
+        font = ImageFont.truetype("DejaVuSans.ttf", 20)
+    except OSError:
+        font = ImageFont.load_default()
+    names = {126:"Up",125:"Down",123:"Left",124:"Right",13:"W",0:"A",1:"S",2:"D",34:"I",40:"K",38:"J",37:"L"}
+    active = metadata["active_class_ids"]
+    classes = metadata["classes"]
+    n = len(active)
+    with torch.no_grad():
+        predictions = decode(model(torch.from_numpy(x[[i for _,i,_ in samples]]).to(device))).cpu().numpy()
+    for j, ((phase,index,path), predicted) in enumerate(zip(samples,predictions)):
+        compact = x[index]
+        slots = compact[:SLOTS*(n+6)].reshape(SLOTS,n+6)
+        full = np.zeros((SLOTS,len(classes)+6),dtype=np.float32)
+        full[:,active] = slots[:,:n]
+        full[:,len(classes):] = slots[:,n:]
+        vector = np.concatenate((full.reshape(-1),compact[SLOTS*(n+6):]))
+        annotated = folder / f"sample_{j}.jpg"
+        with Image.open(path) as image:
+            save_detection_preview(np.array(image.convert("RGB")),vector,classes,annotated)
+        ox,oy = (j%2)*width,(j//2)*height
+        with Image.open(annotated) as image:
+            image.thumbnail((width-20, height-100))
+            sheet.paste(image,(ox+(width-image.width)//2,oy+30))
+        draw.text((ox+10,oy+5),f"{phase} | Epoch {epoch} | Frame {index}",fill="white",font=font)
+        for k, (code,actual,pred) in enumerate(zip(metadata["keys"],y[index],predicted)):
+            left=ox+10+k*155
+            color="#2b8a57" if bool(actual)==bool(pred) else "#b54a48"
+            draw.rounded_rectangle((left,oy+height-65,left+145,oy+height-8),radius=6,fill=color)
+            draw.text((left+6,oy+height-63),names.get(code,str(code)),fill="white",font=font)
+            draw.text((left+6,oy+height-35),f"GT:{int(actual)}  AI:{int(pred)}",fill="white",font=font)
+    path = folder / f"epoch_{epoch:05d}.jpg"
+    sheet.save(path,quality=90)
+    return path
+
+
 def prepare(args):
     directory = Path(args.dataset).expanduser()
     if not directory.is_dir():
@@ -671,6 +715,8 @@ def train(args):
         args.monitor.target_epochs = end_epoch
         args.monitor.update(start_epoch, {}, status="running")
 
+    preview_frames = recording_data(Path(args.dataset).expanduser(), metadata["keys"])
+    preview_samples = [(phase, int(i), preview_frames[int(i)][2]) for phase, indices in (("Training",train_idx),("Validation",val_idx)) for i in np.asarray(indices)[np.linspace(0,len(indices)-1,min(3,len(indices)),dtype=int)]]
     for epoch in range(start_epoch+1,end_epoch+1):
         epoch_started = time.perf_counter()
         model.train()
@@ -718,7 +764,13 @@ def train(args):
             if epoch == 1:
                 writer.writerow(("epoch", "train_loss", "val_loss", "val_accuracy"))
             writer.writerow((epoch, sum(losses) / len(losses), validation, accuracy))
-        report_classifier_epoch(args, directory, epoch, sum(losses)/len(losses), validation, accuracy, time.perf_counter()-epoch_started)
+        preview = None
+        try:
+            preview = epoch_prediction_preview(directory, epoch, preview_samples, model, x, y, metadata, device, decode)
+            announce("prediction_preview", path=str(preview.resolve()))
+        except Exception as exc:
+            announce("info", message=f"Prediction preview failed: {exc}")
+        report_classifier_epoch(args, directory, epoch, sum(losses)/len(losses), validation, accuracy, time.perf_counter()-epoch_started, preview=preview)
         announce("epoch", epoch=epoch, total=end_epoch,
                  train_loss=sum(losses) / len(losses),
                  val_loss=validation, accuracy=accuracy)
