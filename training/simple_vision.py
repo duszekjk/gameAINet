@@ -166,6 +166,20 @@ def train(args):
     emit("info", message=f"{len(pairs)} training pairs, {len(validation)} validation pairs, keys {keys}")
     situations, counts, cap = balance_plan(pairs, keys, args.balance_top)
     if args.balance:
+        val_situations, val_counts, val_cap = balance_plan(validation, keys, args.balance_top)
+        val_indices, val_used = balanced_indices(val_situations, val_counts, val_cap, random.Random(args.seed))
+        original_val_count = len(validation)
+        validation = [validation[i] for i in sorted(val_indices)]
+        (out / "balanced_validation.json").write_text(json.dumps({
+            "seed": args.seed, "keys": keys, "top": args.balance_top, "cap": val_cap,
+            "original_count": original_val_count,
+            "validation": [[str(p), sorted(s & set(keys))] for p,s in validation]
+        }))
+        emit("info", message=f"Fixed balanced validation: {len(validation)}/{original_val_count} frames, target cap {val_cap}, no-key frames {val_used.get(None,0)}")
+    else:
+        (out / "balanced_validation.json").unlink(missing_ok=True)
+
+    if args.balance:
         indices, used = balanced_indices(situations, counts, cap, random.Random(args.seed))
         emit("info", message=f"Balancing: target cap {cap}, {len(indices)}/{len(pairs)} training frames retained; rare-key co-occurrences may exceed cap.")
     if args.command == "prepare":
