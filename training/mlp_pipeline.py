@@ -899,6 +899,7 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
                 features, len(classes), metadata["active_class_ids"],
                 road=bool(metadata["road_features"])
             )
+            speed = None
             if metadata.get("speed_features", 0):
                 session = request.get("speed_session", "")
                 if session not in region_cache:
@@ -928,7 +929,7 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
                     else:
                         held.discard(code)
             actions.sort(key=lambda action: action["down"])
-            announce("prediction", actions=actions)
+            announce("prediction", actions=actions, speed_kmh=speed)
         except Exception as error:
             announce("error", message=str(error))
 
