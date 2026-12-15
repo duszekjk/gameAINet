@@ -103,9 +103,7 @@ struct TrainingView: View {
         }
         .onChange(of: trainer.output) { path in
             trainer.restoreMetrics()
-            if !selectedProjectID.isEmpty && !path.isEmpty {
-                UserDefaults.standard.set(path, forKey: "GameAINet.projectOutput." + selectedProjectID)
-            }
+
         }
         .onChange(of: selectedProjectID) { id in
             applyActiveProject()
