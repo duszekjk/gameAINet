@@ -13,6 +13,8 @@ struct PlayView: View {
     @State private var startHotkey: GlobalHotkey?
     @State private var stopHotkey: GlobalHotkey?
     @State private var hotkeyError: String?
+    @State private var lastStartRequest = "No start request yet"
+    @State private var requestingStart = false
     @State private var showAllScheduledActions = false
 
     var body: some View {
@@ -26,8 +28,8 @@ struct PlayView: View {
             if startHotkey == nil {
                 let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F1), modifiers: 0, identifier: 3) {
                     Task { @MainActor in
-                        if player.humanTakeover { player.resumeAfterTakeover() }
-                        else { await startControl() }
+                        lastStartRequest = "F1 received at " + Date().formatted(date: .omitted, time: .standard)
+                        await startControl()
                     }
                 }
                 do { try shortcut.start(); startHotkey = shortcut }
@@ -115,6 +117,11 @@ struct PlayView: View {
                 }
                 Text("Only the selected window is captured. Keyboard and mouse events are system-level; keep the game focused.")
                     .font(.caption).foregroundStyle(.secondary)
+            }
+            Section("Playback status") {
+                Text(player.status).textSelection(.enabled)
+                Text(lastStartRequest).font(.caption).foregroundStyle(.secondary)
+                if player.starting || player.stopping { ProgressView() }
             }
             Section("Live AI diagnostics") {
                 LabeledContent("Capture frames", value: String(player.capturedFrames))
@@ -329,12 +336,19 @@ struct PlayView: View {
     }
 
     private func startControl() async {
-        if player.humanTakeover { player.resumeAfterTakeover(); return }
+        if player.running && player.humanTakeover { player.resumeAfterTakeover(); return }
+        guard !requestingStart, !player.starting, !player.stopping else {
+            lastStartRequest = "Start ignored: previous startup or cleanup still in progress"
+            return
+        }
         guard !player.running else { return }
+        requestingStart = true
+        defer { requestingStart = false }
         player.correctionDestination = projects.project(id: projectID).map { URL(fileURLWithPath: $0.destinationPath) }
         player.python = trainer.python
         if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
-        if player.selectedTargetID.isEmpty { await refreshProjectWindow() }
+        await player.refresh()
+        if player.selectedTargetID.isEmpty || !player.targets.contains(where: { $0.id == player.selectedTargetID }) { await refreshProjectWindow() }
         await player.start()
     }
 
