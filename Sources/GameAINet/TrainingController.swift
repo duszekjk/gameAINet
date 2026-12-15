@@ -175,6 +175,8 @@ final class TrainingController: ObservableObject {
     @Published var running = false
     @Published var status = "Ready"
     @Published var points: [TrainingPoint] = []
+    @Published private(set) var distributionKeys: [Int] = []
+    @Published private(set) var distributions: [String: [Double]] = [:]
     @Published var galleryPreviews: [TrainingPreview] = []
     @Published var trainingPreviewInput: NSImage?
     @Published var trainingPreviewPredicted: NSImage?
@@ -476,6 +478,8 @@ final class TrainingController: ObservableObject {
         self.process = process
         self.pipe = pipe
         pending = Data()
+        distributionKeys = []
+        distributions = [:]
         if resumeTraining { restoreMetrics() } else { points = [] }
         galleryPreviews = []
         trainingPreviewInput = nil
@@ -543,6 +547,9 @@ final class TrainingController: ObservableObject {
             if let payload = line.data(using: .utf8),
                let json = (try? JSONSerialization.jsonObject(with: payload)) as? [String: Any] {
                 switch json["kind"] as? String {
+                case "distribution":
+                    distributionKeys = json["keys"] as? [Int] ?? []
+                    distributions = json["series"] as? [String: [Double]] ?? [:]
                 case "epoch":
                     let point = TrainingPoint(epoch: json["epoch"] as? Int ?? 0,
                         train: json["train_loss"] as? Double ?? 0,
