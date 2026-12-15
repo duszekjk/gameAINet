@@ -688,7 +688,7 @@ def train(args):
     announce("done", message=f"MLP trained. Checkpoints: {directory}/best.pt and latest.pt")
 
 
-def worker(checkpoint, threshold=0.5):
+def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
     """JSON-lines inference worker compatible with macOS PlayController.
 
     Inputs include an image path; outputs key actions. YOLO is frozen at runtime.
@@ -724,7 +724,11 @@ def worker(checkpoint, threshold=0.5):
             )
             with torch.no_grad():
                 tensor = torch.from_numpy(features).unsqueeze(0).to(device)
-                states = (torch.sigmoid(model(tensor))[0].cpu().numpy() >= threshold)
+                probs = torch.sigmoid(model(tensor))[0].cpu().numpy()
+                states = probs >= threshold
+                if exclusive:
+                    winner = int(probs.argmax())
+                    states = np.arange(len(probs)) == winner if force_key or probs[winner]>=threshold else np.zeros(len(probs), dtype=bool)
             # Compare against what the macOS controller actually holds, not
             # against the previous requested state (focus changes can suppress input).
             held = {int(code) for code in request.get("held_keys", [])}
@@ -738,6 +742,7 @@ def worker(checkpoint, threshold=0.5):
                         held.add(code)
                     else:
                         held.discard(code)
+            actions.sort(key=lambda action: action["down"])
             announce("prediction", actions=actions)
         except Exception as error:
             announce("error", message=str(error))
