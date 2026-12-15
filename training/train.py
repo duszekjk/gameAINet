@@ -627,6 +627,24 @@ class Model(nn.Module):
         mark('future_frame_head',clock)
         return torch.stack(keyboard_steps,dim=1),torch.stack(mouse_steps,dim=1),self.state(fused),future
 
+def future_diversity_loss(predicted, weight=0.5, threshold=0.2, sample_pixels=128):
+    """Estimate batch-wide pairwise MAE using random disjoint pairs and pixels."""
+    batch_size, channels, height, width = predicted.shape
+    if batch_size < 2 or weight == 0:
+        zero = predicted.new_zeros(())
+        return zero, zero
+    device = predicted.device
+    pairs = batch_size // 2
+    order = torch.randperm(batch_size, device=device)
+    pixels = torch.randint(height * width, (sample_pixels,), device=device)
+    # Gather only sampled pixels before pairing; no full-image pair tensors.
+    sampled = predicted.flatten(2).index_select(2, pixels)
+    a = sampled.index_select(0, order[:pairs])
+    b = sampled.index_select(0, order[pairs:2 * pairs])
+    mae = (a - b).abs().mean()
+    return weight * (1 - mae / threshold).clamp(min=0), mae.detach()
+
+
 def loss_fn(k,m,batch,vocab_size,action_loss_scale=1.0,mouse_loss_scale=None):
     if mouse_loss_scale is None: mouse_loss_scale=action_loss_scale
     *_,kt,kid,kup,kd,kmask,mt,mmask=batch
@@ -727,6 +745,9 @@ def main():
     p.add_argument("--mouse-loss-scale",type=float,default=500.0,help="Mouse loss multiplier (default 500)")
     p.add_argument("--state-clip",type=float,default=1.0)
     p.add_argument("--future-frames",action="store_true")
+    p.add_argument("--future-diversity-weight",type=float,default=0.5)
+    p.add_argument("--future-diversity-threshold",type=float,default=0.2)
+    p.add_argument("--future-diversity-pixels",type=int,default=128)
     p.add_argument("--current-frame-dropout",type=float,default=0.005,help="Training-only probability of masking the current frame features (default 0.5%%)")
     p.add_argument("--control-history-dropout",type=float,default=0.005,help="Training-only probability of jointly masking keyboard and mouse history (default 0.5%%)")
     p.add_argument("--color-augmentation",action="store_true",
@@ -765,6 +786,12 @@ def main():
         p.error("Combined training and validation image caches must not exceed 80% of installed RAM (rounded down to 4 GiB)")
     if not math.isfinite(args.validation_cache_gib) or args.validation_cache_gib<0:
         p.error("--validation-cache-gib must be a nonnegative finite number")
+    if not math.isfinite(args.future_diversity_weight) or args.future_diversity_weight < 0:
+        p.error("--future-diversity-weight must be nonnegative and finite")
+    if not math.isfinite(args.future_diversity_threshold) or not 0 < args.future_diversity_threshold <= 1:
+        p.error("--future-diversity-threshold must be in (0,1]")
+    if args.future_diversity_pixels < 1:
+        p.error("--future-diversity-pixels must be positive")
     if not math.isfinite(args.action_loss_scale) or args.action_loss_scale <= 0:
         p.error("--action-loss-scale must be positive and finite")
     if not math.isfinite(args.mouse_loss_scale) or args.mouse_loss_scale <= 0:
@@ -1170,7 +1197,7 @@ def main():
         memory_checkpoint(phase+" start",force=True)
         training=phase=="train"
         model.train(training)
-        totals=torch.zeros(6,dtype=torch.float64)
+        totals=torch.zeros(9,dtype=torch.float64)
         total_frames=0
         phase_total=sum(len(part[0 if training else 1]) for part in partitions)
         last_report=0
@@ -1346,12 +1373,20 @@ def main():
                                 raw_mse=(mse_loss(k[controlled_indices].detach(),m[controlled_indices].detach(),controlled_batch,len(vocab))[0]
                                          if controlled_indices else torch.zeros((),device=device))
                             future_loss=torch.zeros((),device=device)
+                            diversity_loss=diversity_mae=diversity_count=future_loss
                             if args.future_frames and future_preds is not None:
                                 valid=[j for j,t in enumerate(targets) if t is not None]
                                 if valid:
                                     expected=torch.stack([targets[j] for j in valid]).to(device)
                                     future_loss=(nn.functional.l1_loss if args.loss=="mae" else nn.functional.mse_loss)(future_preds[valid],expected)
                                     loss=loss+future_loss
+                                    if args.future_diversity_weight > 0 and len(valid) >= 2:
+                                        diversity_loss,diversity_mae=future_diversity_loss(
+                                            future_preds[valid],args.future_diversity_weight,
+                                            args.future_diversity_threshold,args.future_diversity_pixels)
+                                        diversity_count=future_loss.new_ones(())
+                                        if training:
+                                            loss=loss+diversity_loss
                         if profiling:
                             synchronize()
                             add_sample("forward_and_loss",time.perf_counter()-tick)
@@ -1372,7 +1407,7 @@ def main():
                             window_losses.append(loss * len(usable))
                         accumulated+=len(usable)
                         if profiling: profile_batches+=1
-                        chunk_parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach(),raw_mse.detach()])*len(usable))
+                        chunk_parts.append(torch.stack([loss.detach(),kl,ml,el,future_loss.detach(),raw_mse.detach(),diversity_loss.detach(),diversity_mae,diversity_count])*len(usable))
                     if not accumulated: continue
                     if training and not any(value.requires_grad for value in window_losses):
                         states=[state.detach() for state in states]
@@ -1475,7 +1510,10 @@ def main():
             measured={key:summary(values) for key,values in profile_samples.items() if values}
             emit(kind="info",message=f"{phase} profiler distributed samples (synchronized; diagnostic only, milliseconds): {measured}")
             emit(kind="profile",epoch=active_epoch,phase=phase,sampled_batches=profile_batches,stages=measured)
-        return (totals/max(1,total_frames)).tolist(),final_states,previews
+        # Diversity metrics exclude steps with fewer than two valid predictions.
+        totals[6:8] /= totals[8].clamp(min=1)
+        totals[:6] /= max(1,total_frames)
+        return totals[:8].tolist(),final_states,previews
 
     def benchmark_inference():
         # Model-only, batch=1, no image decoding or input capture.
@@ -1550,7 +1588,7 @@ def main():
             memory_probe(f"epoch {epoch} after validation cache clear",collect=True,release_mps=True)
             val_result,_,preview=run_phase("val",training_states)
         # Never publish an invalid epoch or overwrite the last good checkpoint.
-        metric_names=("total_loss","keyboard_loss","mouse_loss","end_loss","future_loss","unweighted_mse")
+        metric_names=("total_loss","keyboard_loss","mouse_loss","end_loss","future_loss","unweighted_mse","diversity_loss","diversity_mae")
         invalid_metrics=[
             f"{phase}.{name}={value!r}"
             for phase,values in (("train",train_result),("val",val_result))
@@ -1603,12 +1641,16 @@ def main():
                 writer=csv.writer(f)
                 if f.tell()==0: writer.writerow(["epoch","median_ms","p95_ms","min_ms"])
                 writer.writerow([epoch,latency["median_ms"],latency["p95_ms"],latency["min_ms"]])
+        if args.future_frames and args.future_diversity_weight > 0:
+            emit(kind="info",message=f"Future diversity: train MAE={train_result[7]:.5f}, penalty={train_result[6]:.5f}; validation MAE={val_result[7]:.5f}, penalty={val_result[6]:.5f}")
         emit(kind="epoch",epoch=epoch,epochs=start_epoch+args.epochs,
              train_loss=train_result[0],val_loss=val_result[0],
              keyboard_loss=val_result[1],mouse_loss=val_result[2],
              train_keyboard_loss=train_result[1],train_mouse_loss=train_result[2],
              end_loss=val_result[3],future_loss=val_result[4],
-             train_unweighted_mse=train_result[5],val_unweighted_mse=val_result[5])
+             train_unweighted_mse=train_result[5],val_unweighted_mse=val_result[5],
+             train_future_diversity_loss=train_result[6],val_future_diversity_loss=val_result[6],
+             train_future_diversity_mae=train_result[7],val_future_diversity_mae=val_result[7])
         with metrics_path.open("a",newline="") as f:
             csv.writer(f).writerow([epoch,train_result[0],*val_result[:5],train_result[5],val_result[5],train_result[1],train_result[2]])
         if monitor is not None:
