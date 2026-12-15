@@ -38,6 +38,7 @@ struct SpeedometerView: View {
             if !samples.isEmpty {
                 Text("Session \(index + 1) / \(samples.count) — \(samples[index].folder.lastPathComponent)")
                 Text(picking ? "Click a digit to sample its color." : "Drag a rectangle tightly around the speed digits.").foregroundStyle(.secondary)
+                HStack(alignment: .top, spacing: 16) {
                 GeometryReader { geo in
                     if let bitmap {
                         let size = CGSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
@@ -75,32 +76,33 @@ struct SpeedometerView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }
                 }
-                HStack(alignment: .top, spacing: 20) {
-                    VStack(alignment: .leading) {
-                        Toggle("Filter text color", isOn: $filter)
-                        ColorPicker("Text color", selection: $color, supportsOpacity: false)
-                        Button("Pick from screenshot") { picking = true }
-                        HStack {
-                            Text("Tolerance")
-                            Slider(value: $tolerance, in: 0...255, step: 1)
-                            Text("\(Int(tolerance))").monospacedDigit()
-                        }
-                        Picker("Unit", selection: $unit) { Text("km/h").tag("km/h"); Text("mph").tag("mph") }
-                    }.frame(width: 280)
-                    cropView("Original crop", preview)
-                    cropView("OCR input", filtered)
-                }
-                HStack {
-                    Button("Test OCR") { testOCR() }.disabled(testing || region == nil)
-                    Text(reading).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("No speedometer") { skip() }.disabled(testing)
-                    Button("Continue") { save() }.disabled(region == nil || testing).keyboardShortcut(.defaultAction)
+                    Divider()
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            Toggle("Filter text color", isOn: $filter)
+                            ColorPicker("Text color", selection: $color, supportsOpacity: false)
+                            Button("Pick from screenshot") { picking = true }
+                            HStack {
+                                Text("Tolerance")
+                                Slider(value: $tolerance, in: 0...255, step: 1)
+                                Text("\(Int(tolerance))").monospacedDigit()
+                            }
+                            Picker("Unit", selection: $unit) { Text("km/h").tag("km/h"); Text("mph").tag("mph") }
+                            Divider()
+                            cropView("Original crop", preview)
+                            cropView("OCR input", filtered)
+                            Button("Test OCR") { testOCR() }.disabled(testing || region == nil)
+                            Text(reading).foregroundStyle(.secondary)
+                            Divider()
+                            Button("No speedometer") { skip() }.disabled(testing)
+                            Button("Continue") { save() }.disabled(region == nil || testing).keyboardShortcut(.defaultAction)
+                        }.padding(.trailing, 4)
+                    }.frame(width: 260)
                 }
             }
             if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled) }
         }
-        .padding(20).frame(minWidth: 850, idealWidth: 1100, minHeight: 650, idealHeight: 800)
+        .padding(20).frame(minWidth: 850, idealWidth: 1400, minHeight: 650, idealHeight: 900)
         .task { discover() }
         .onChange(of: color) { _ in refreshPreview() }
         .onChange(of: filter) { _ in refreshPreview() }
