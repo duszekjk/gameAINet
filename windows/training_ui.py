@@ -151,7 +151,10 @@ class TrainingApp(tk.Tk):
             ttk.Label(cell, text=label).pack(anchor="w")
             line = ttk.Frame(cell)
             line.pack(fill="x")
-            if kind == "choice":
+            if name == "epochs":
+                ttk.Combobox(line, textvariable=self.vars[name], values=[5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000],
+                             state="readonly").pack(side="left", fill="x", expand=True)
+            elif kind == "choice":
                 ttk.Combobox(line, textvariable=self.vars[name], values=CHOICES[name],
                              state="readonly").pack(side="left", fill="x", expand=True)
             else:
