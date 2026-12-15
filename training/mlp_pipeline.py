@@ -190,7 +190,58 @@ class YOLOPv2Adapter:
         return detections, road_features
 
 
+class PIDNetAdapter:
+    """YOLO11n objects plus pretrained PIDNet-S Cityscapes road segmentation."""
+    def __init__(self):
+        import onnxruntime as ort
+        from huggingface_hub import hf_hub_download
+        from ultralytics import YOLO
+        announce("info", message="Loading PIDNet-S; pretrained weights download on first use")
+        path = hf_hub_download("qualcomm/PidNet", "PidNet.onnx",
+                               revision="c3bd7c430aa38a95f8edb4247a174cf3861d837f")
+        providers = [p for p in ("CoreMLExecutionProvider", "CPUExecutionProvider")
+                     if p in ort.get_available_providers()]
+        self.session = ort.InferenceSession(path, providers=providers)
+        self.input = self.session.get_inputs()[0]
+        self.objects = YOLO("yolo11n.pt")
+        self.names = [str(self.objects.names[k]) for k in sorted(self.objects.names)]
+
+    def detect(self, frame, conf, device):
+        import cv2
+        height, width = frame.shape[:2]
+        shape = self.input.shape
+        nhwc = shape[-1] == 3
+        h, w = (shape[1:3] if nhwc else shape[2:4])
+        h = h if isinstance(h, int) else 512
+        w = w if isinstance(w, int) else 1024
+        image = cv2.resize(frame, (w,h)).astype(np.float32) / 255.
+        tensor = image[None] if nhwc else image.transpose(2,0,1)[None]
+        result = np.asarray(self.session.run(None, {self.input.name: tensor})[0])
+        if result.ndim == 4 and result.shape[1] == 19:
+            labels = result[0].argmax(axis=0)
+        elif result.ndim == 4 and result.shape[-1] == 19:
+            labels = result[0].argmax(axis=-1)
+        elif result.ndim in (3,4):
+            labels = result.squeeze()
+        else:
+            raise ValueError(f"Unexpected PIDNet output: {result.shape}")
+        if labels.ndim != 2:
+            raise ValueError(f"Unexpected PIDNet segmentation shape: {labels.shape}")
+        mask = cv2.resize((labels == 0).astype(np.uint8), (width,height), interpolation=cv2.INTER_NEAREST)
+        prediction = self.objects.predict(source=frame[:,:,::-1].copy(), conf=conf,
+                                          imgsz=640, device=device, verbose=False)[0]
+        boxes = []
+        if prediction.boxes is not None:
+            boxes = [(int(k),float(s),*xy) for k,s,xy in zip(
+                prediction.boxes.cls.cpu().tolist(), prediction.boxes.conf.cpu().tolist(),
+                prediction.boxes.xyxy.cpu().tolist())]
+        return boxes, road_boundaries(mask)
+
+
 def load_detector(preset: str, custom: str = ""):
+    if preset == "pidnet":
+        instance = PIDNetAdapter()
+        return instance, instance.names
     """Load pretrained weights only. Never invoke YOLO.train()."""
     if preset == "yolopv2":
         instance = YOLOPv2Adapter()
@@ -304,7 +355,7 @@ def encode_boxes(detections, width: int, height: int, n_classes: int):
 def predict_features(model, frame, class_count: int, conf: float, device: str):
     """frame: HxWx3 RGB numpy array; results from Ultralytics are in image pixels."""
     height, width = frame.shape[:2]
-    if isinstance(model, YOLOPv2Adapter):
+    if isinstance(model, (YOLOPv2Adapter, PIDNetAdapter)):
         detections, road = model.detect(frame, conf, device)
         return np.concatenate((
             encode_boxes(detections, width, height, class_count), road
@@ -368,7 +419,7 @@ def cache_signature(source, frames, preset, custom, conf, keys):
         "schema": SCHEMA, "group_schema": 2, "source": str(source.resolve()), "preset": preset,
         "custom": custom, "confidence": conf, "keys": keys
     }, sort_keys=True).encode())
-    if preset == "yolopv2":
+    if preset in ("yolopv2", "pidnet"):
         digest.update(repr(ROAD_SAMPLE_HEIGHTS).encode())
     if custom:
         stat = Path(custom).stat()
@@ -527,7 +578,7 @@ def prepare(args):
             chunk = frames[offset:offset + batch_size]
             images = [f.result() for f in pending]
             pending = [pool.submit(decode, item) for item in frames[offset + batch_size:offset + 2 * batch_size]]
-            if isinstance(model, YOLOPv2Adapter):
+            if isinstance(model, (YOLOPv2Adapter, PIDNetAdapter)):
                 # Official TorchScript adapter currently handles one frame per call.
                 vectors = [predict_features(model, image, len(classes), args.confidence, device) for image in images]
             else:
@@ -565,7 +616,7 @@ def prepare(args):
     full_count = len(classes)
     box_matrix = raw[:, :SLOTS * (full_count + 6)].reshape(-1, SLOTS, full_count + 6)
     active_ids = np.flatnonzero(np.any(box_matrix[:, :, :full_count] > 0, axis=(0, 1))).tolist()
-    has_road = args.detector == "yolopv2"
+    has_road = args.detector in ("yolopv2", "pidnet")
     compact = compact_features(raw, full_count, active_ids, road=has_road)
     announce("info", message=f"Retained {len(active_ids)} of {full_count} detected classes")
     cache_file.parent.mkdir(parents=True, exist_ok=True)
@@ -858,7 +909,7 @@ def cli():
     p.add_argument("command", choices=["prepare", "train", "worker"])
     p.add_argument("--dataset", default="")
     p.add_argument("--output", default="")
-    p.add_argument("--detector", default="bdd11n", choices=[*PRESETS, "yolopv2", "custom"])
+    p.add_argument("--detector", default="bdd11n", choices=[*PRESETS, "yolopv2", "pidnet", "custom"])
     p.add_argument("--weights", default="", help="Custom Ultralytics .pt weights")
     p.add_argument("--confidence", type=float, default=.25)
     p.add_argument("--keys", default="126,125,123,124",
