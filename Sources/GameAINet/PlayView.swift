@@ -343,6 +343,10 @@ struct PlayView: View {
         requestingStart = true
         defer { requestingStart = false }
         player.correctionDestination = projects.project(id: projectID).map { URL(fileURLWithPath: $0.destinationPath) }
+        if !speedSessionPath.isEmpty && !FileManager.default.fileExists(atPath: URL(fileURLWithPath: speedSessionPath).appendingPathComponent("speed_region.json").path) {
+            lastStartRequest = "Selected session has no speed_region.json. Configure its speedometer first or clear the selection."
+            return
+        }
         player.speedSession = speedSessionPath.isEmpty ? nil : URL(fileURLWithPath: speedSessionPath)
         player.python = trainer.python
         if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
