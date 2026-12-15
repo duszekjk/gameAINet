@@ -33,7 +33,8 @@ def read_rows(path):
 def held(row):
     return {int(k.strip()) for k in (row.get("held_keys") or "").replace("|", ";").split(";") if k.strip()}
 
-def prepare(root, selected_keys=None):
+def prepare(root, selected_keys=None, exclusive=False, force_key=False):
+    resolved = {}
     press_counts = {}
     train, val = [], []
     explicit = any((root / n).is_dir() for n in ("val", "validation"))
@@ -53,13 +54,24 @@ def prepare(root, selected_keys=None):
         if meta.is_file():
             cutoff = float(json.loads(meta.read_text()).get("correction", {}).get("context_only_until_seconds") or 0)
         pairs = []
+        presses = sorted((float(e["t"]), i, int(float(e["keycode"]))) for i,e in enumerate(event_rows) if e.get("type") == "key_down" and float(e.get("autorepeat") or 0) == 0)
+        last_press = {}
+        press_index = 0
         for current, following in zip(frames, frames[1:]):
             if float(current["t"]) < cutoff or float(following["t"]) <= float(current["t"]):
                 continue
             path = session / current.get("file", "")
             next_path = session / following.get("file", "")
             if path.is_file() and next_path.is_file():
-                pairs.append((path, held(following)))
+                target_time = float(following["t"])
+                while press_index < len(presses) and presses[press_index][0] <= target_time:
+                    t, order, key = presses[press_index]
+                    last_press[key] = (t, order)
+                    press_index += 1
+                keys_held = held(following)
+                if exclusive:
+                    resolved[path] = {k:last_press[k] for k in keys_held if k in last_press}
+                pairs.append((path, keys_held))
         if not (explicit and session.relative_to(root).parts[:1] in [("val",), ("validation",)]):
             limit = float("inf") if explicit or len(pairs)<3 else float(frames[0]["t"])
             if not explicit and len(pairs)>=3:
@@ -91,6 +103,29 @@ def prepare(root, selected_keys=None):
     unknown = set().union(*(s for _, s in val)) - set(keys)
     if unknown:
         emit("info", message=f"Validation-only keys ignored: {sorted(unknown)}")
+    if exclusive:
+        def filter_split(pairs, name):
+            result = []
+            empty = overlap = ambiguous = 0
+            for path, state in pairs:
+                state = state & set(keys)
+                if len(state) > 1:
+                    times = resolved.get(path, {})
+                    if not state.issubset(times):
+                        ambiguous += 1
+                        continue
+                    state = {max(state, key=times.__getitem__)}
+                    overlap += 1
+                if force_key and not state:
+                    empty += 1
+                    continue
+                result.append((path, state))
+            emit("info", message=f"{name}: resolved {overlap} overlapping targets, discarded {ambiguous} ambiguous and {empty} idle targets; retained {len(result)}/{len(pairs)}")
+            return result
+        train = filter_split(train, "Training")
+        val = filter_split(val, "Validation")
+        if not train or not val:
+            raise ValueError("Exclusive filtering left an empty training or validation split")
     return train, val, keys
 
 def transform(pretrained):
@@ -163,7 +198,7 @@ import time
 
 @monitored_classifier
 def train(args):
-    pairs, validation, keys = prepare(Path(args.dataset), None if args.keys is None else {int(k) for k in args.keys.split(',') if k.strip()})
+    pairs, validation, keys = prepare(Path(args.dataset), None if args.keys is None else {int(k) for k in args.keys.split(',') if k.strip()}, exclusive=args.single_action, force_key=args.force_key)
     single = args.single_action
     include_none = not args.force_key
     if args.force_key and not single:
