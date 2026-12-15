@@ -21,7 +21,7 @@ struct PlayView: View {
         }
         .onAppear {
             player.python = trainer.python
-            if player.checkpoint.isEmpty || modelMode == "mlp" { chooseCheckpoint("best.pt") }
+            if player.checkpoint.isEmpty || modelMode != "vision" { chooseCheckpoint("best.pt") }
             Task { await refreshProjectWindow() }
             if startHotkey == nil {
                 let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F1), modifiers: 0, identifier: 3) {
@@ -79,6 +79,11 @@ struct PlayView: View {
     private var configurationForm: some View {
         Form {
             Section("Project and model") {
+                Picker("Training approach", selection: $modelMode) {
+                    Text("Vision + controls (advanced)").tag("vision")
+                    Text("Vision + controls (simple)").tag("simple")
+                    Text("YOLO boxes → MLP").tag("mlp")
+                }
                 Picker("Project", selection: $projects.selectedProjectID) {
                     Text("Current training configuration").tag("")
                     ForEach(projects.projects) { project in
@@ -401,7 +406,7 @@ struct PlayView: View {
             player.checkpoint = ""
             return
         }
-        let filename = modelMode == "mlp" ? "mlp/" + name : name
+        let filename = modelMode == "simple" ? "simple/" + name : (modelMode == "mlp" ? "mlp/" + name : name)
         let candidate = URL(fileURLWithPath: folder).appendingPathComponent(filename).path
         player.checkpoint = candidate
     }
