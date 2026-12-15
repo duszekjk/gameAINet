@@ -61,6 +61,7 @@ final class MLPTrainingController: ObservableObject {
         didSet { UserDefaults.standard.set(simpleBalanceTop, forKey: "GameAINet.simple.balanceTop") }
     }
     @Published var selectedSimpleKeys: Set<Int>? = nil
+    @Published var simpleSelectionDataset: String? = nil
     @Published private(set) var distributionKeys: [Int] = []
     @Published private(set) var distributions: [String: [Double]] = [:]
     @Published private(set) var vocabularyKeys: [Int] = []
@@ -318,7 +319,7 @@ struct MLPTrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }.disabled(controller.running)
                 Section("Keyboard classes") {
-                    KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys)
+                    KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset)
                 }.disabled(controller.running)
             } else {
             Section("Frozen pretrained YOLO (feature preprocessing)") {
@@ -470,6 +471,7 @@ struct MLPTrainingView: View {
 private struct KeyboardSelectionView: View {
     let directory: String
     @Binding var selection: Set<Int>?
+    @Binding var selectionDataset: String?
     @State private var counts: [Int: Int] = [:]
     @State private var loading = false
 
@@ -514,7 +516,10 @@ private struct KeyboardSelectionView: View {
         }
         .task(id: directory) {
             counts = [:]
-            selection = nil
+            if selectionDataset != directory {
+                selection = nil
+                selectionDataset = directory
+            }
             guard !directory.isEmpty else { return }
             loading = true
             let path = directory
