@@ -1,0 +1,199 @@
+"""Single-frame, next-screenshot keyboard-state classifier."""
+import argparse
+import csv
+import json
+import math
+import sys
+from pathlib import Path
+
+import torch
+from torch import nn
+from torch.utils.data import Dataset, DataLoader
+from torchvision import models, transforms
+from PIL import Image
+
+BACKBONES = dict(mobilenet="mobilenet_v3_small", mobilenet_large="mobilenet_v3_large",
+                 resnet18="resnet18", resnet34="resnet34", resnet50="resnet50",
+                 resnet101="resnet101", efficientnet="efficientnet_b0",
+                 efficientnet_b2="efficientnet_b2", efficientnet_b3="efficientnet_b3",
+                 efficientnet_b4="efficientnet_b4")
+
+def emit(kind, **kwargs):
+    print(json.dumps(dict(kind=kind, **kwargs), allow_nan=False), flush=True)
+
+def device():
+    return torch.device("cuda" if torch.cuda.is_available() else
+                        "mps" if torch.backends.mps.is_available() else "cpu")
+
+def read_rows(path):
+    with path.open(newline="", encoding="utf-8-sig") as f:
+        return list(csv.DictReader(f))
+
+def held(row):
+    return {int(k.strip()) for k in (row.get("held_keys") or "").replace("|", ";").split(";") if k.strip()}
+
+def prepare(root):
+    train, val = [], []
+    explicit = any((root / n).is_dir() for n in ("val", "validation"))
+    for csv_path in sorted(root.rglob("frames.csv")):
+        session = csv_path.parent
+        events = session / "events.csv"
+        if not events.is_file() or not any(e.get("type") in ("key_down", "key_up") for e in read_rows(events)):
+            continue
+        frames = sorted(read_rows(csv_path), key=lambda r: float(r["t"]))
+        if not frames or "held_keys" not in frames[0]:
+            continue
+        cutoff = 0.
+        meta = session / "metadata.json"
+        if meta.is_file():
+            cutoff = float(json.loads(meta.read_text()).get("correction", {}).get("context_only_until_seconds") or 0)
+        pairs = []
+        for current, following in zip(frames, frames[1:]):
+            if float(current["t"]) < cutoff or float(following["t"]) <= float(current["t"]):
+                continue
+            path = session / current.get("file", "")
+            next_path = session / following.get("file", "")
+            if path.is_file() and next_path.is_file():
+                pairs.append((path, held(following)))
+        if explicit:
+            target = val if session.relative_to(root).parts[:1] in [("val",), ("validation",)] else train
+            target.extend(pairs)
+        elif len(pairs) >= 3:
+            split = max(1, min(len(pairs)-1, int(len(pairs)*.9)))
+            train.extend(pairs[:split])
+            val.extend(pairs[split:])
+        else:
+            train.extend(pairs)
+    if not train or not val:
+        raise ValueError("Need labeled training and validation frames (at least three pairs in a session, or explicit val/validation).")
+    keys = sorted(set().union(*(s for _, s in train)))
+    if not keys:
+        raise ValueError("No held keyboard keys in training targets.")
+    unknown = set().union(*(s for _, s in val)) - set(keys)
+    if unknown:
+        emit("info", message=f"Validation-only keys ignored: {sorted(unknown)}")
+    return train, val, keys
+
+def transform(pretrained):
+    steps = [transforms.Resize((224,224)), transforms.ToTensor()]
+    if pretrained:
+        steps.append(transforms.Normalize((.485,.456,.406),(.229,.224,.225)))
+    return transforms.Compose(steps)
+
+class Frames(Dataset):
+    def __init__(self, pairs, keys, pretrained):
+        self.pairs, self.keys, self.transform = pairs, keys, transform(pretrained)
+    def __len__(self):
+        return len(self.pairs)
+    def __getitem__(self, i):
+        path, states = self.pairs[i]
+        with Image.open(path) as image:
+            x = self.transform(image.convert("RGB"))
+        return x, torch.tensor([float(k in states) for k in self.keys])
+
+def build(backbone, count, pretrained=False, freeze=False):
+    factory = getattr(models, BACKBONES[backbone])
+    net = factory(weights=models.get_model_weights(factory).DEFAULT if pretrained else None)
+    if freeze:
+        for p in net.parameters():
+            p.requires_grad_(False)
+    if backbone.startswith("resnet"):
+        net.fc = nn.Linear(net.fc.in_features, count)
+        head = net.fc
+    else:
+        dim = net.classifier[0].in_features if backbone.startswith("mobilenet") else net.classifier[-1].in_features
+        net.classifier = nn.Linear(dim, count)
+        head = net.classifier
+    return net, head
+
+def train(args):
+    pairs, validation, keys = prepare(Path(args.dataset))
+    out = Path(args.output) / "simple"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "labels.json").write_text(json.dumps({"keys":keys,"train":[[str(p),sorted(s)] for p,s in pairs],"validation":[[str(p),sorted(s)] for p,s in validation]}))
+    emit("info", message=f"{len(pairs)} training pairs, {len(validation)} validation pairs, keys {keys}")
+    if args.command == "prepare":
+        emit("done", message="Next-frame labels prepared")
+        return
+    if args.freeze and not args.pretrained:
+        raise ValueError("Freezing requires pretrained weights.")
+    d = device()
+    net, head = build(args.backbone, len(keys), args.pretrained, args.freeze)
+    net.to(d)
+    opt = torch.optim.AdamW((p for p in net.parameters() if p.requires_grad), lr=args.lr)
+    criterion = nn.BCEWithLogitsLoss()
+    loaders = [DataLoader(Frames(p, keys, args.pretrained), batch_size=args.batch, shuffle=i==0) for i,p in enumerate((pairs,validation))]
+    best = math.inf
+    for epoch in range(1,args.epochs+1):
+        results = []
+        for i, loader in enumerate(loaders):
+            net.train(i==0)
+            if args.freeze and i==0:
+                net.eval()
+                head.train()
+            loss_sum = correct = total = 0
+            with torch.set_grad_enabled(i==0):
+                for x,y in loader:
+                    x,y = x.to(d),y.to(d)
+                    if i==0: opt.zero_grad(set_to_none=True)
+                    logits = net(x)
+                    loss = criterion(logits,y)
+                    if i==0:
+                        loss.backward()
+                        opt.step()
+                    loss_sum += float(loss.detach())*len(x)
+                    correct += int(((logits.detach()>=0)==(y>=.5)).sum())
+                    total += y.numel()
+            results.append((loss_sum/len(loader.dataset),correct/total))
+        state = dict(mode="simple",schema=1,backbone=args.backbone,keys=keys,pretrained=args.pretrained,model=net.state_dict())
+        torch.save(state,out/"latest.pt")
+        if results[1][0]<best:
+            best=results[1][0]
+            torch.save(state,out/"best.pt")
+        emit("epoch",epoch=epoch,total=args.epochs,train_loss=results[0][0],val_loss=results[1][0],accuracy=results[1][1])
+
+def worker(state, threshold):
+    d=device()
+    net,_=build(state["backbone"],len(state["keys"]))
+    net.load_state_dict(state["model"])
+    net.to(d).eval()
+    convert=transform(state["pretrained"])
+    emit("ready",mouse_mode="cursor")
+    for line in sys.stdin:
+        try:
+            request=json.loads(line)
+            if request.get("kind")=="reset":
+                emit("reset")
+                continue
+            with Image.open(request["image"]) as image:
+                x=convert(image.convert("RGB")).unsqueeze(0).to(d)
+            with torch.inference_mode():
+                probs=net(x).sigmoid()[0].cpu().tolist()
+            held_keys={int(k) for k in request.get("held_keys",[])}
+            actions=[]
+            for key,p in zip(state["keys"],probs):
+                down=p>=threshold
+                if down != (key in held_keys):
+                    actions.append(dict(kind="key",code=key,down=down,delay=0.,confidence=p if down else 1-p))
+            emit("prediction",actions=actions,mouse_probability=0.,mouse_raw_delay=0.,mouse_count=0)
+        except Exception as e:
+            emit("error",message=str(e))
+
+if __name__=="__main__":
+    p=argparse.ArgumentParser()
+    p.add_argument("command",choices=["prepare","train"])
+    p.add_argument("--dataset",required=True)
+    p.add_argument("--output",required=True)
+    p.add_argument("--backbone",choices=BACKBONES,default="mobilenet")
+    p.add_argument("--pretrained",action="store_true")
+    p.add_argument("--freeze",action="store_true")
+    p.add_argument("--epochs",type=int,default=20)
+    p.add_argument("--batch",type=int,default=32)
+    p.add_argument("--lr",type=float,default=.001)
+    args=p.parse_args()
+    if min(args.epochs,args.batch,args.lr)<=0: p.error("Positive epochs, batch and learning rate required")
+    try:
+        train(args)
+    except Exception as e:
+        emit("error",message=str(e))
+        raise
