@@ -707,7 +707,7 @@ def worker(checkpoint, threshold=0.5):
     if classes != metadata["classes"]:
         raise ValueError("YOLO class vocabulary changed since preprocessing.")
     held = set()
-    announce("ready", mouse_mode="cursor", message="MLP + frozen YOLO ready")
+    announce("ready", mouse_mode="disabled", message="MLP + frozen YOLO ready")
     for line in sys.stdin:
         try:
             request = json.loads(line)
