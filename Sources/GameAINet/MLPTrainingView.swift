@@ -54,6 +54,7 @@ final class MLPTrainingController: ObservableObject {
     @Published private(set) var validationLoss: Double?
     @Published private(set) var validationAccuracy: Double?
     @Published private(set) var lines: [String] = []
+    @Published private(set) var previews: [String] = []
 
     private var process: Process?
     private var pipe: Pipe?
@@ -118,6 +119,7 @@ final class MLPTrainingController: ObservableObject {
         buffer = Data()
         progress = 0
         lines = []
+        if !simple { previews = [] }
         trainLoss = nil
         validationLoss = nil
         validationAccuracy = nil
@@ -178,6 +180,8 @@ final class MLPTrainingController: ObservableObject {
                     lines.append(String(format: "Epoch %d/%d — train %.4f, validation %.4f, accuracy %.1f%%",
                         current, total, trainLoss ?? 0, validationLoss ?? 0,
                         (validationAccuracy ?? 0) * 100))
+                case "preview":
+                    if let path = json["path"] as? String, !previews.contains(path) { previews.append(path) }
                 case "prepared":
                     lines.append("Prepared \(json["frames"] ?? 0) frames, \(json["features"] ?? 0) inputs.")
                 case "info", "done", "error":
@@ -199,6 +203,7 @@ struct MLPTrainingView: View {
     @ObservedObject var controller: MLPTrainingController
     @ObservedObject var trainer: TrainingController
     var simple = false
+    @State private var selectedPreview: String? = nil
 
     var body: some View {
         Form {
@@ -333,6 +338,27 @@ struct MLPTrainingView: View {
                 Text(simple ? "Uses existing PyTorch training dependencies." : "Run once: .venv/bin/python -m pip install -r training/mlp-requirements.txt. On Apple Silicon, PyTorch uses MPS when available.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if !simple && !controller.previews.isEmpty {
+                Section("YOLO detection examples") {
+                    Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 8) {
+                        ForEach(controller.previews, id: \.self) { path in
+                            if let image = NSImage(contentsOfFile: path) {
+                                Button { selectedPreview = path } label: {
+                                    Image(nsImage: image).resizable().scaledToFit()
+                                }
+                                .buttonStyle(.plain)
+                            }
+                        }
+                    }
+                    Button("Show exported previews in Finder") {
+                        if let first = controller.previews.first {
+                            NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: first)])
+                        }
+                    }
+                }
+            }
             if !controller.lines.isEmpty {
                 Section("Process output") {
                     ForEach(controller.lines.indices, id: \.self) { index in
@@ -343,6 +369,15 @@ struct MLPTrainingView: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: Binding(get: { selectedPreview != nil }, set: { if !$0 { selectedPreview = nil } })) {
+            VStack {
+                if let path = selectedPreview, let image = NSImage(contentsOfFile: path) {
+                    Image(nsImage: image).resizable().scaledToFit()
+                }
+                Button("Close") { selectedPreview = nil }
+            }
+            .padding().frame(minWidth: 700, minHeight: 450)
+        }
     }
 
     private func chooseFolder(_ update: (URL) -> Void) {
