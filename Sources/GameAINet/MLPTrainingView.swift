@@ -49,6 +49,12 @@ final class MLPTrainingController: ObservableObject {
     @Published var simpleBackbone = UserDefaults.standard.string(forKey: "GameAINet.simple.backbone") ?? "mobilenet" {
         didSet { UserDefaults.standard.set(simpleBackbone, forKey: "GameAINet.simple.backbone") }
     }
+    @Published var simpleSimultaneous = UserDefaults.standard.object(forKey: "GameAINet.simple.simultaneous") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(simpleSimultaneous, forKey: "GameAINet.simple.simultaneous") }
+    }
+    @Published var mlpSimultaneous = UserDefaults.standard.object(forKey: "GameAINet.mlp.simultaneous") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(mlpSimultaneous, forKey: "GameAINet.mlp.simultaneous") }
+    }
     @Published var simplePretrained = UserDefaults.standard.object(forKey: "GameAINet.simple.pretrained") as? Bool ?? true {
         didSet { UserDefaults.standard.set(simplePretrained, forKey: "GameAINet.simple.pretrained") }
     }
@@ -165,6 +171,7 @@ final class MLPTrainingController: ObservableObject {
             if simplePretrained { worker.arguments?.append("--pretrained") }
             if simpleFreeze { worker.arguments?.append("--freeze") }
         } else if detector == "custom" { worker.arguments?.append(contentsOf: ["--weights", customWeights]) }
+        if !(simple ? simpleSimultaneous : mlpSimultaneous) { worker.arguments?.append("--single-action") }
         if command == "train" {
             if monitor.resumeTraining {
                 worker.arguments?.append("--resume")
@@ -346,6 +353,7 @@ struct MLPTrainingView: View {
                             Text(name).tag(name)
                         }
                     }
+                    Toggle("Allow simultaneous keys", isOn: $controller.simpleSimultaneous)
                     Toggle("Pretrained weights", isOn: $controller.simplePretrained)
                     Toggle("Freeze encoder", isOn: $controller.simpleFreeze)
                         .disabled(!controller.simplePretrained)
@@ -402,6 +410,7 @@ struct MLPTrainingView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Dense MLP") {
+                Toggle("Allow simultaneous keys", isOn: $controller.mlpSimultaneous)
                 TextField("Hidden units (comma-separated)", text: $controller.hidden)
                     .textFieldStyle(.roundedBorder)
                 Picker("Dropout", selection: $controller.dropout) {
