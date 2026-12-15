@@ -386,6 +386,36 @@ def choose_device():
     return "mps" if torch.backends.mps.is_available() else "cpu"
 
 
+def save_detection_preview(frame, vector, classes, path):
+    from PIL import Image, ImageDraw
+    image = Image.fromarray(frame)
+    draw = ImageDraw.Draw(image)
+    width, height = image.size
+    count = len(classes)
+    size = SLOTS * (count + 6)
+    for row in vector[:size].reshape(SLOTS, count + 6):
+        cx, cy, w, h, confidence, valid = row[count:]
+        if not valid:
+            continue
+        label = f"{classes[int(row[:count].argmax())]} {confidence:.0%}"
+        x1, y1 = int((cx-w/2)*width), int((cy-h/2)*height)
+        x2, y2 = int((cx+w/2)*width), int((cy+h/2)*height)
+        draw.rectangle((x1,y1,x2,y2), outline="#00ff80", width=max(2,width//500))
+        tx, ty = max(0,x1), max(0,y1-14)
+        bounds = draw.textbbox((tx,ty),label)
+        draw.rectangle(bounds, fill="black")
+        draw.text((tx,ty),label,fill="white")
+    if len(vector) == size + ROAD_FEATURES:
+        for fraction, (left,right,valid) in zip((.9,.75,.6,.45,.3),vector[size:].reshape(-1,3)):
+            if valid:
+                y = round((height-1)*fraction)
+                draw.line((left*width,y,right*width,y),fill="#00d9ff",width=max(2,width//400))
+                for x in (left*width,right*width):
+                    draw.ellipse((x-4,y-4,x+4,y+4),fill="#00d9ff")
+    path.parent.mkdir(parents=True,exist_ok=True)
+    image.thumbnail((1280,1280))
+    image.save(path,quality=90)
+
 def prepare(args):
     directory = Path(args.dataset).expanduser()
     if not directory.is_dir():
@@ -395,9 +425,31 @@ def prepare(args):
     frames = recording_data(directory, keys)
     signature = cache_signature(directory, frames, args.detector, args.weights, args.confidence, keys)
     cache_file, meta_file = location(output, signature)
+    preview_dir = cache_file.parent / (signature + "_previews")
+    preview_indices = set(np.linspace(0, len(frames)-1, min(12,len(frames)), dtype=int).tolist())
     if cache_file.is_file() and meta_file.is_file() and not args.force:
         metadata = json.loads(meta_file.read_text())
         announce("info", message="Reusing preprocessed detection cache", frames=len(frames))
+        # Older caches have no previews: reconstruct the original class channels
+        # from compact features, without running the detector again.
+        if len(list(preview_dir.glob("*.jpg"))) != len(preview_indices):
+            from PIL import Image
+            classes = metadata["classes"]
+            active = metadata["active_class_ids"]
+            count = len(classes)
+            with np.load(cache_file, allow_pickle=False) as data:
+                for index in sorted(preview_indices):
+                    compact = data["x"][index]
+                    n = len(active)
+                    slots = compact[:SLOTS*(n+6)].reshape(SLOTS,n+6)
+                    full = np.zeros((SLOTS,count+6),dtype=np.float32)
+                    full[:,active] = slots[:,:n]
+                    full[:,count:] = slots[:,n:]
+                    vector = np.concatenate((full.reshape(-1),compact[SLOTS*(n+6):]))
+                    with Image.open(frames[index][2]) as image:
+                        save_detection_preview(np.array(image.convert("RGB")),vector,classes,preview_dir/f"{index:08d}.jpg")
+        for path in sorted(preview_dir.glob("*.jpg")):
+            announce("preview", path=str(path.resolve()))
         announce("prepared", cache=str(cache_file), metadata=str(meta_file),
                  features=metadata["feature_count"], frames=len(frames))
         return cache_file, metadata
@@ -440,6 +492,12 @@ def prepare(args):
                         scores = result.boxes.conf.cpu().tolist()
                         boxes = [(int(k), float(s), *coords) for k, s, coords in zip(ids, scores, xyxy)]
                     vectors.append(encode_boxes(boxes, width, height, len(classes)))
+            for j, (image, vector) in enumerate(zip(images,vectors)):
+                index = offset+j
+                if index in preview_indices:
+                    path = preview_dir / f"{index:08d}.jpg"
+                    save_detection_preview(image,vector,classes,path)
+                    announce("preview",path=str(path.resolve()))
             feature_vectors.extend(vectors)
             labels.extend(item[3] for item in chunk)
             groups.extend(item[0] for item in chunk)
