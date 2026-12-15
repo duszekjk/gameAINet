@@ -164,6 +164,18 @@ import time
 @monitored_classifier
 def train(args):
     pairs, validation, keys = prepare(Path(args.dataset), None if args.keys is None else {int(k) for k in args.keys.split(',') if k.strip()})
+    single = args.single_action
+    include_none = not args.force_key
+    if args.force_key and not single:
+        raise ValueError("--force-key requires --single-action")
+    if single and any(len(s & set(keys)) > 1 for _, s in pairs + validation):
+        raise ValueError("Exclusive mode requires at most one selected key per frame")
+    if single and not include_none:
+        pairs = [(p,s) for p,s in pairs if s & set(keys)]
+        validation = [(p,s) for p,s in validation if s & set(keys)]
+        if not pairs or not validation:
+            raise ValueError("Forced-key mode requires active-key frames in both splits")
+    offset = int(single and include_none)
     out = Path(args.output) / "simple"
     out.mkdir(parents=True, exist_ok=True)
     (out / "labels.json").write_text(json.dumps({"keys":keys,"train":[[str(p),sorted(s)] for p,s in pairs],"validation":[[str(p),sorted(s)] for p,s in validation]}))
@@ -195,7 +207,7 @@ def train(args):
     if single and any(len(s & set(keys)) > 1 for _, s in pairs + validation):
         raise ValueError("Single-action mode requires at most one selected key per frame. Disable single-action mode or correct overlapping labels.")
     d = device()
-    net, head = build(args.backbone, len(keys) + int(single), args.pretrained, args.freeze)
+    net, head = build(args.backbone, len(keys) + offset, args.pretrained, args.freeze)
     net.to(d)
     opt = torch.optim.AdamW((p for p in net.parameters() if p.requires_grad), lr=args.lr)
     criterion = nn.CrossEntropyLoss() if single else nn.BCEWithLogitsLoss()
@@ -206,7 +218,7 @@ def train(args):
     checkpoint = out / "latest.pt" if args.resume else Path(args.init_checkpoint) if args.init_checkpoint else None
     if checkpoint is not None:
         saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
-        if saved.get("mode") != "simple" or saved.get("keys") != keys or saved.get("backbone") != args.backbone or saved.get("pretrained") != args.pretrained or saved.get("single_action", False) != single:
+        if saved.get("mode") != "simple" or saved.get("keys") != keys or saved.get("backbone") != args.backbone or saved.get("pretrained") != args.pretrained or saved.get("single_action", False) != single or (single and saved.get("include_none", True) != include_none):
             raise ValueError("Checkpoint configuration does not match this training run")
         net.load_state_dict(saved["model"])
         if args.resume:
@@ -248,9 +260,9 @@ def train(args):
                     if i==0: opt.zero_grad(set_to_none=True)
                     logits = net(x)
                     if single:
-                        target = torch.where(y.any(dim=1), y.argmax(dim=1)+1, 0)
+                        target = torch.where(y.any(dim=1), y.argmax(dim=1)+1, 0) if include_none else y.argmax(dim=1)
                         loss = criterion(logits,target)
-                        prediction = torch.nn.functional.one_hot(logits.argmax(dim=1), len(keys)+1)[:,1:].bool()
+                        prediction = torch.nn.functional.one_hot(logits.argmax(dim=1), len(keys)+offset)[:,offset:].bool()
                     else:
                         loss = criterion(logits,y)
                         prediction = logits.detach() >= 0
@@ -268,7 +280,7 @@ def train(args):
             split = "train" if i==0 else "validation"
             distributions[split+"_recorded"] = (actual*100/len(loader.dataset)).tolist()
             distributions[split+"_predicted"] = (predicted*100/len(loader.dataset)).tolist()
-        state = dict(mode="simple",schema=1,backbone=args.backbone,keys=keys,pretrained=args.pretrained,single_action=single,model=net.state_dict())
+        state = dict(mode="simple",schema=1,backbone=args.backbone,keys=keys,pretrained=args.pretrained,single_action=single,include_none=include_none,model=net.state_dict())
         state.update(optimizer=opt.state_dict(), epoch=epoch, best_loss=min(best, results[1][0]))
         temporary = out / "latest.pt.tmp"
         torch.save(state, temporary)
@@ -288,7 +300,8 @@ def train(args):
 def worker(state, threshold):
     d=device()
     single = state.get("single_action", False)
-    net,_=build(state["backbone"],len(state["keys"])+int(single))
+    offset = int(single and state.get("include_none", True))
+    net,_=build(state["backbone"],len(state["keys"])+offset)
     net.load_state_dict(state["model"])
     net.to(d).eval()
     convert=transform(state["pretrained"])
@@ -306,12 +319,12 @@ def worker(state, threshold):
                 if single:
                     scores=logits.softmax(dim=0)
                     winner=int(scores.argmax())
-                    probs=scores[1:].cpu().tolist()
+                    probs=scores[offset:].cpu().tolist()
                 else:
                     probs=logits.sigmoid().cpu().tolist()
             held_keys={int(k) for k in request.get("held_keys",[])}
             actions=[]
-            for index,(key,p) in enumerate(zip(state["keys"],probs),1):
+            for index,(key,p) in enumerate(zip(state["keys"],probs),offset):
                 down=index==winner if single else p>=threshold
                 if down != (key in held_keys):
                     actions.append(dict(kind="key",code=key,down=down,delay=0.,confidence=p if down else 1-p))
@@ -331,6 +344,7 @@ if __name__=="__main__":
     p.add_argument("--batch",type=int,default=32)
     p.add_argument("--keys", default=None, help="Comma-separated selected keyboard codes; omitted means all observed keys")
     p.add_argument("--single-action", action="store_true")
+    p.add_argument("--force-key", action="store_true")
     p.add_argument("--balance", action="store_true")
     p.add_argument("--balance-top", type=int, default=4)
     p.add_argument("--seed", type=int, default=42)
