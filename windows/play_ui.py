@@ -119,6 +119,8 @@ class PlayEngine:
             raise RuntimeError("Already running.")
         if not Path(checkpoint).is_file():
             raise ValueError("Select an existing .pt checkpoint.")
+        if speed_session and not (Path(speed_session) / "speed_region.json").is_file():
+            raise ValueError("Selected speed session has no speed_region.json. Configure the speedometer first.")
         self.hwnd = int(hwnd)
         rect_for(self.hwnd)
         self.correction_root = Path(correction_root) if correction_root else None
