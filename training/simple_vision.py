@@ -32,13 +32,17 @@ def read_rows(path):
 def held(row):
     return {int(k.strip()) for k in (row.get("held_keys") or "").replace("|", ";").split(";") if k.strip()}
 
-def prepare(root):
+def prepare(root, minimum_frequency=1.):
+    press_counts = {}
     train, val = [], []
     explicit = any((root / n).is_dir() for n in ("val", "validation"))
     for csv_path in sorted(root.rglob("frames.csv")):
         session = csv_path.parent
         events = session / "events.csv"
-        if not events.is_file() or not any(e.get("type") in ("key_down", "key_up") for e in read_rows(events)):
+        if not events.is_file():
+            continue
+        event_rows = read_rows(events)
+        if not any(e.get("type") in ("key_down", "key_up") for e in event_rows):
             continue
         frames = sorted(read_rows(csv_path), key=lambda r: float(r["t"]))
         if not frames or "held_keys" not in frames[0]:
@@ -55,6 +59,17 @@ def prepare(root):
             next_path = session / following.get("file", "")
             if path.is_file() and next_path.is_file():
                 pairs.append((path, held(following)))
+        if not (explicit and session.relative_to(root).parts[:1] in [("val",), ("validation",)]):
+            limit = float("inf") if explicit or len(pairs)<3 else float(frames[0]["t"])
+            if not explicit and len(pairs)>=3:
+                split_index = max(1,min(len(pairs)-1,int(len(pairs)*.9)))
+                # Use the timestamp of the last training input, not validation events.
+                by_path = {session / f["file"]:float(f["t"]) for f in frames if f.get("file")}
+                limit = by_path[pairs[split_index-1][0]]
+            for e in event_rows:
+                if e.get("type")=="key_down" and float(e.get("autorepeat") or 0)==0 and cutoff<=float(e["t"])<=limit:
+                    key=int(float(e["keycode"]))
+                    press_counts[key]=press_counts.get(key,0)+1
         if explicit:
             target = val if session.relative_to(root).parts[:1] in [("val",), ("validation",)] else train
             target.extend(pairs)
@@ -66,7 +81,10 @@ def prepare(root):
             train.extend(pairs)
     if not train or not val:
         raise ValueError("Need labeled training and validation frames (at least three pairs in a session, or explicit val/validation).")
-    keys = sorted(set().union(*(s for _, s in train)))
+    observed = sorted(set().union(*(s for _, s in train)))
+    total_presses = sum(press_counts.values())
+    keys = [k for k in observed if minimum_frequency == 0 or (total_presses and 100*press_counts.get(k,0)/total_presses >= minimum_frequency)]
+    emit("vocabulary", keys=keys, excluded=[k for k in observed if k not in keys], frequencies={str(k):100*press_counts.get(k,0)/max(1,total_presses) for k in observed})
     if not keys:
         raise ValueError("No held keyboard keys in training targets.")
     unknown = set().union(*(s for _, s in val)) - set(keys)
@@ -107,7 +125,7 @@ def build(backbone, count, pretrained=False, freeze=False):
     return net, head
 
 def train(args):
-    pairs, validation, keys = prepare(Path(args.dataset))
+    pairs, validation, keys = prepare(Path(args.dataset), args.min_key_frequency)
     out = Path(args.output) / "simple"
     out.mkdir(parents=True, exist_ok=True)
     (out / "labels.json").write_text(json.dumps({"keys":keys,"train":[[str(p),sorted(s)] for p,s in pairs],"validation":[[str(p),sorted(s)] for p,s in validation]}))
@@ -126,12 +144,15 @@ def train(args):
     best = math.inf
     for epoch in range(1,args.epochs+1):
         results = []
+        distributions = {}
         for i, loader in enumerate(loaders):
             net.train(i==0)
             if args.freeze and i==0:
                 net.eval()
                 head.train()
             loss_sum = correct = total = 0
+            actual = torch.zeros(len(keys))
+            predicted = torch.zeros(len(keys))
             with torch.set_grad_enabled(i==0):
                 for step,(x,y) in enumerate(loader,1):
                     x,y = x.to(d),y.to(d)
@@ -144,14 +165,20 @@ def train(args):
                     loss_sum += float(loss.detach())*len(x)
                     correct += int(((logits.detach()>=0)==(y>=.5)).sum())
                     total += y.numel()
+                    actual += y.detach().sum(0).cpu()
+                    predicted += (logits.detach()>=0).sum(0).cpu()
                     if step == 1 or step % 10 == 0 or step == len(loader):
                         emit("batch",epoch=epoch,phase="train" if i==0 else "val",completed=step,total=len(loader))
             results.append((loss_sum/len(loader.dataset),correct/total))
+            split = "train" if i==0 else "validation"
+            distributions[split+"_recorded"] = (actual*100/len(loader.dataset)).tolist()
+            distributions[split+"_predicted"] = (predicted*100/len(loader.dataset)).tolist()
         state = dict(mode="simple",schema=1,backbone=args.backbone,keys=keys,pretrained=args.pretrained,model=net.state_dict())
         torch.save(state,out/"latest.pt")
         if results[1][0]<best:
             best=results[1][0]
             torch.save(state,out/"best.pt")
+        emit("distribution",keys=keys,series=distributions)
         emit("epoch",epoch=epoch,total=args.epochs,train_loss=results[0][0],val_loss=results[1][0],accuracy=results[1][1])
 
 def worker(state, threshold):
@@ -191,6 +218,7 @@ if __name__=="__main__":
     p.add_argument("--freeze",action="store_true")
     p.add_argument("--epochs",type=int,default=20)
     p.add_argument("--batch",type=int,default=32)
+    p.add_argument("--min-key-frequency",type=float,default=1.)
     p.add_argument("--lr",type=float,default=.001)
     args=p.parse_args()
     if min(args.epochs,args.batch,args.lr)<=0: p.error("Positive epochs, batch and learning rate required")
