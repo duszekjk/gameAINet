@@ -9,6 +9,6 @@ else
   PY=.venv/bin/python
 fi
 "$PY" -m pip install --upgrade pip
-"$PY" -m pip install -r training/requirements.txt
-"$PY" -c 'import torch, torchvision, numpy, PIL; print("PyTorch",torch.__version__,"MPS available:",torch.backends.mps.is_available())'
+"$PY" -m pip install -r training/mlp-requirements.txt
+"$PY" -c 'import torch, torchvision, numpy, PIL, ultralytics, cv2, huggingface_hub, onnxruntime; print("PyTorch",torch.__version__,"MPS available:",torch.backends.mps.is_available())'
 echo "Ready. Launch with: swift run GameAINet"
