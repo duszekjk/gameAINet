@@ -119,8 +119,14 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         } catch { status = "Screen Recording permission required: \(error.localizedDescription)" }
     }
 
+    @Published private(set) var starting = false
+    @Published private(set) var stopping = false
     func start() async {
-        guard !running else { return }
+        guard !running, !starting, !stopping else { return }
+        starting = true
+        defer { starting = false }
+        status = "Starting playback…"
+        workerError = ""
         guard checkpoint.hasSuffix(".pt"), FileManager.default.fileExists(atPath: checkpoint) else {
             status = "Select an existing .pt checkpoint."; return
         }
@@ -204,6 +210,10 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             try capture.addStreamOutput(self, type: .screen, sampleHandlerQueue: DispatchQueue(label: "gameainet.play.capture"))
             stream = capture
             try await capture.startCapture()
+            guard generation == token, !stopping else {
+                try? await capture.stopCapture()
+                return
+            }
             running = true
             humanTakeover = false
             installTakeoverMonitor()
@@ -218,13 +228,18 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 }
             }
         } catch {
-            status = "Cannot start: \(error.localizedDescription)"
+            let message = "Cannot start: \(error.localizedDescription)"
             await stop()
+            status = message
         }
     }
 
     func stop() async {
+        guard !stopping else { return }
+        stopping = true
+        defer { stopping = false }
         finishCorrection()
+        humanTakeover = false
         removeTakeoverMonitor()
         generation += 1
         running = false
@@ -247,7 +262,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         input?.closeFile()
         input = nil
         output = nil
-        process?.terminate()
+        if let process, process.isRunning { process.terminate() }
         process = nil
         if let frameURL { try? FileManager.default.removeItem(at: frameURL) }
         frameURL = nil
@@ -256,7 +271,11 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
-        Task { @MainActor in await self.stop() }
+        Task { @MainActor in
+            guard self.stream === stream, !self.stopping else { return }
+            await self.stop()
+            self.status = "Capture stopped: \(error.localizedDescription)"
+        }
     }
 
     nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
