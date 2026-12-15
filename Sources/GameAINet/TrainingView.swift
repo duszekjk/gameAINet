@@ -492,12 +492,12 @@ struct TrainingView: View {
                     Spacer()
                     Button("Copy all logs") {
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString((mlp.running ? mlp.lines : trainer.logLines).joined(separator: "\n"), forType: .string)
+                        NSPasteboard.general.setString(dashboard.logs.joined(separator: "\n"), forType: .string)
                     }
-                    .disabled((mlp.running ? mlp.lines : trainer.logLines).isEmpty)
+                    .disabled(dashboard.logs.isEmpty)
                 }
                 ScrollView {
-                    Text((mlp.running ? mlp.lines : trainer.logLines).joined(separator: "\n"))
+                    Text(dashboard.logs.joined(separator: "\n"))
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -508,39 +508,58 @@ struct TrainingView: View {
         .formStyle(.grouped)
     }
 
+    private var dashboard: DashboardMetrics {
+        if mlp.running {
+            return DashboardMetrics(status: mlp.status, epoch: mlp.currentEpoch, epochs: mlp.targetEpoch,
+                phase: mlp.phase, phaseProgress: mlp.phaseProgress, overallProgress: mlp.progress,
+                epochETA: mlp.epochETA, totalETA: mlp.totalETA,
+                points: mlp.points.map { DashboardEpoch(epoch: $0.epoch, train: $0.train, validation: $0.validation, accuracy: $0.accuracy) },
+                keys: mlp.distributionKeys, distributions: mlp.distributions, logs: mlp.lines,
+                detectionPreviews: mlp.previews, classification: true)
+        }
+        return DashboardMetrics(status: trainer.status, epoch: trainer.currentEpoch, epochs: trainer.targetEpoch,
+            phase: trainer.phase, phaseProgress: trainer.phaseProgress, overallProgress: trainer.overallProgress,
+            epochETA: trainer.epochETA, totalETA: trainer.totalETA,
+            points: trainer.points.map { DashboardEpoch(epoch: $0.epoch, train: $0.train, validation: $0.validation,
+                keyboard: $0.keyboard, mouse: $0.mouse, trainKeyboard: $0.trainKeyboard, trainMouse: $0.trainMouse,
+                trainMSE: $0.trainMSE, validationMSE: $0.validationMSE) },
+            keys: trainer.distributionKeys, distributions: trainer.distributions, logs: trainer.logLines,
+            detectionPreviews: [], classification: false)
+    }
+
     private var trainingDashboard: some View {
-        GeometryReader { area in
-            let wide = area.size.width >= 780
+        let data = dashboard
+        return GeometryReader { area in
             let compact = area.size.height < 680
+            let height: CGFloat = compact ? 190 : 260
             ScrollView(.vertical) {
-              VStack(spacing: compact ? 8 : 12) {
-                HStack {
-                    Label("Training in progress", systemImage: "cpu").font(.title2.bold())
-                    Text(mlp.running ? mlp.status : trainer.status).lineLimit(1).foregroundStyle(.secondary)
-                    Spacer()
-                    Button("Stop training") { if mlp.running { mlp.stop() } else { trainer.stop() } }
-                        .buttonStyle(.borderedProminent).tint(.red)
-                }
-                HStack(spacing: 10) {
-                    progressCard("Current epoch", progress: mlp.running ? mlp.phaseProgress : trainer.phaseProgress,
-                                 subtitle: mlp.running ? "Epoch \(mlp.currentEpoch)/\(mlp.targetEpoch) · \(mlp.phase) · ETA \(etaText(mlp.epochETA))" : "Epoch \(trainer.currentEpoch)/\(trainer.targetEpoch) · \(trainer.phase) · ETA \(etaText(trainer.epochETA))")
-                    progressCard("Overall progress", progress: mlp.running ? mlp.progress : trainer.overallProgress,
-                                 subtitle: "ETA \(etaText(mlp.running ? mlp.totalETA : trainer.totalETA))")
-                }
-                if mlp.running {
-                    if wide {
-                        HStack(spacing: 10) {
-                            trainingLossCard
-                            classifierAccuracyCard
-                        }.frame(minHeight: compact ? 190 : 260)
-                    } else {
-                        trainingLossCard.frame(minHeight: 220)
-                        classifierAccuracyCard.frame(minHeight: 220)
+                VStack(spacing: compact ? 8 : 12) {
+                    HStack {
+                        Label("Training in progress", systemImage: "cpu").font(.title2.bold())
+                        Text(data.status).lineLimit(1).foregroundStyle(.secondary)
+                        Spacer()
+                        Button("Stop training") { if mlp.running { mlp.stop() } else { trainer.stop() } }
+                            .buttonStyle(.borderedProminent).tint(.red)
                     }
-                    if modelMode == "mlp" && !mlp.previews.isEmpty {
+                    HStack(spacing: 10) {
+                        progressCard("Current epoch", progress: data.phaseProgress,
+                            subtitle: "Epoch \(data.epoch)/\(data.epochs) · \(data.phase) · ETA \(etaText(data.epochETA))")
+                        progressCard("Overall progress", progress: data.overallProgress,
+                            subtitle: "ETA \(etaText(data.totalETA))")
+                    }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: area.size.width >= 780 ? 2 : 1), spacing: 10) {
+                        trainingLossCard.frame(minHeight: height)
+                        if data.classification { classifierAccuracyCard.frame(minHeight: height) }
+                        if !data.classification {
+                            actionLossCard.frame(minHeight: height)
+                            mseCard.frame(minHeight: height)
+                            previewCard.frame(minHeight: height)
+                        }
+                    }
+                    if !data.detectionPreviews.isEmpty {
                         chartCard("YOLO detection examples") {
                             ScrollView(.horizontal) {
-                                HStack { ForEach(mlp.previews, id: \.self) { path in
+                                HStack { ForEach(data.detectionPreviews, id: \.self) { path in
                                     if let image = NSImage(contentsOfFile: path) {
                                         Image(nsImage: image).resizable().scaledToFit().frame(height: 160)
                                     }
@@ -548,46 +567,20 @@ struct TrainingView: View {
                             }
                         }.frame(minHeight: 190)
                     }
-                } else if wide {
-                    HStack(spacing: 10) {
-                        trainingLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
-                        actionLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                    if !trainer.dataset.isEmpty {
+                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset))
+                            .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
                     }
-                    .frame(maxHeight: .infinity)
-                    HStack(spacing: 10) {
-                        mseCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
-                        previewCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
+                    if !data.distributions.isEmpty {
+                        chartCard("Keyboard held-state distribution · recorded vs predicted") {
+                            KeyboardDistributionChart(keys: data.keys, series: data.distributions)
+                        }.frame(minHeight: 260)
                     }
-                    .frame(maxHeight: .infinity)
-                } else {
-                    trainingLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
-                    actionLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
-                    HStack(spacing: 10) {
-                        mseCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
-                        previewCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
-                    }
-                    .frame(maxHeight: .infinity)
-                }
-                if !trainer.dataset.isEmpty {
-                    InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset))
-                        .padding(12)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
-                }
-                let distribution = mlp.running ? mlp.distributions : trainer.distributions
-                let keys = mlp.running ? mlp.distributionKeys : trainer.distributionKeys
-                if !distribution.isEmpty {
-                    chartCard("Keyboard held-state distribution · recorded vs predicted") {
-                        KeyboardDistributionChart(keys: keys, series: distribution)
-                    }.frame(minHeight: 260)
-                }
-                latestMetricsCard.frame(minHeight: 112)
-                if !mlp.running { qualityCard.frame(minHeight: compact ? 90 : 118) }
-                logCard.frame(height: compact ? 120 : 160)
-              }
-              .padding(compact ? 10 : 16)
-              .frame(maxWidth: .infinity)
-            }
-            .frame(width: area.size.width, height: area.size.height)
+                    latestMetricsCard.frame(minHeight: 112)
+                    if !data.classification { qualityCard.frame(minHeight: compact ? 90 : 118) }
+                    logCard.frame(height: compact ? 120 : 160)
+                }.padding(compact ? 10 : 16).frame(maxWidth: .infinity)
+            }.frame(width: area.size.width, height: area.size.height)
         }
     }
 
@@ -620,26 +613,19 @@ struct TrainingView: View {
 
     private var latestMetricsCard: some View {
         chartCard("Latest completed epoch · exact metrics") {
-            if let p = trainer.points.last {
-                Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 5) {
-                    GridRow {
-                        metricValue("Training loss", p.train)
-                        metricValue("Validation loss", p.validation)
-                        metricValue("Train MSE", p.trainMSE)
-                        metricValue("Validation MSE", p.validationMSE)
-                    }
-                    GridRow {
-                        metricValue("Keyboard · train", p.trainKeyboard)
-                        metricValue("Keyboard · validation", p.keyboard)
-                        metricValue("Mouse · train", p.trainMouse)
-                        metricValue("Mouse · validation", p.mouse)
-                    }
+            if let p = dashboard.points.last {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), alignment: .leading) {
+                    metricValue("Training loss", p.train)
+                    metricValue("Validation loss", p.validation)
+                    if let accuracy = p.accuracy { metricValue("Validation key accuracy (%)", accuracy * 100) }
+                    if let value = p.trainMSE { metricValue("Train MSE", value) }
+                    if let value = p.validationMSE { metricValue("Validation MSE", value) }
+                    if let value = p.trainKeyboard { metricValue("Keyboard · train", value) }
+                    if let value = p.keyboard { metricValue("Keyboard · validation", value) }
+                    if let value = p.trainMouse { metricValue("Mouse · train", value) }
+                    if let value = p.mouse { metricValue("Mouse · validation", value) }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            } else {
-                Text("Exact losses available after the first completed epoch")
-                    .foregroundStyle(.secondary)
-            }
+            } else { Text("Exact losses available after the first completed epoch").foregroundStyle(.secondary) }
         }
     }
 
@@ -655,28 +641,14 @@ struct TrainingView: View {
     }
 
     private var trainingLossCard: some View {
-        chartCard(mlp.running ? "Classification loss · training / validation" : "Weighted objective · training / validation") {
-            if mlp.running {
-                if mlp.points.isEmpty { Text("Loss curves available after epoch 1").foregroundStyle(.secondary) }
-                else {
-                    Chart {
-                        ForEach(mlp.points) { p in
-                            LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.train)).foregroundStyle(by: .value("Series", "Train"))
-                            LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.validation)).foregroundStyle(by: .value("Series", "Validation"))
-                        }
-                    }
-                    .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-                    .chartYAxis { AxisMarks(values: .automatic(desiredCount: 8)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-                }
-            } else if trainer.points.isEmpty {
+        chartCard(dashboard.classification ? "Classification loss · training / validation" : "Weighted objective · training / validation") {
+            if dashboard.points.isEmpty {
                 Text("Loss curves available after epoch 1").foregroundStyle(.secondary)
             } else {
                 Chart {
-                    ForEach(trainer.points) { p in
-                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.train))
-                            .foregroundStyle(by: .value("Series", "Train"))
-                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.validation))
-                            .foregroundStyle(by: .value("Series", "Validation"))
+                    ForEach(dashboard.points) { p in
+                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.train)).foregroundStyle(by: .value("Series", "Train"))
+                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.validation)).foregroundStyle(by: .value("Series", "Validation"))
                     }
                 }
                 .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
@@ -687,9 +659,9 @@ struct TrainingView: View {
 
     private var classifierAccuracyCard: some View {
         chartCard("Keyboard accuracy · validation") {
-            if mlp.points.isEmpty { Text("Accuracy available after epoch 1").foregroundStyle(.secondary) }
+            if dashboard.points.isEmpty { Text("Accuracy available after epoch 1").foregroundStyle(.secondary) }
             else {
-                Chart { ForEach(mlp.points) { p in
+                Chart { ForEach(dashboard.points) { p in
                     if let accuracy = p.accuracy {
                         LineMark(x: .value("Epoch", p.epoch), y: .value("Accuracy (%)", accuracy * 100))
                     }
@@ -833,12 +805,12 @@ struct TrainingView: View {
                 Spacer()
                 Button("Copy logs") {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString((mlp.running ? mlp.lines : trainer.logLines).joined(separator: "\n"), forType: .string)
+                    NSPasteboard.general.setString(dashboard.logs.joined(separator: "\n"), forType: .string)
                 }
                 .disabled(trainer.logLines.isEmpty)
             }
             ScrollView {
-                Text((mlp.running ? mlp.lines : trainer.logLines).joined(separator: "\n"))
+                Text(dashboard.logs.joined(separator: "\n"))
                     .font(.caption.monospaced())
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -965,4 +937,35 @@ private struct KeyboardDistributionChart: View {
         }
         .chartYScale(domain: 0...100)
     }
+}
+
+private struct DashboardEpoch: Identifiable {
+    var id: Int { epoch }
+    let epoch: Int
+    let train: Double
+    let validation: Double
+    var accuracy: Double? = nil
+    var keyboard: Double? = nil
+    var mouse: Double? = nil
+    var trainKeyboard: Double? = nil
+    var trainMouse: Double? = nil
+    var trainMSE: Double? = nil
+    var validationMSE: Double? = nil
+}
+
+private struct DashboardMetrics {
+    let status: String
+    let epoch: Int
+    let epochs: Int
+    let phase: String
+    let phaseProgress: Double
+    let overallProgress: Double
+    let epochETA: Double?
+    let totalETA: Double?
+    let points: [DashboardEpoch]
+    let keys: [Int]
+    let distributions: [String: [Double]]
+    let logs: [String]
+    let detectionPreviews: [String]
+    let classification: Bool
 }
