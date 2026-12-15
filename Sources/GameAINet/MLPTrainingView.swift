@@ -177,9 +177,11 @@ final class MLPTrainingController: ObservableObject {
             if simplePretrained { worker.arguments?.append("--pretrained") }
             if simpleFreeze { worker.arguments?.append("--freeze") }
         } else if detector == "custom" { worker.arguments?.append(contentsOf: ["--weights", customWeights]) }
-        if simple && !simpleSimultaneous {
+        let simultaneous = UserDefaults.standard.object(forKey: "GameAINet.simple.simultaneous") as? Bool ?? true
+        let includeNone = UserDefaults.standard.object(forKey: "GameAINet.simple.includeNone") as? Bool ?? true
+        if simple && !simultaneous {
             worker.arguments?.append("--single-action")
-            if !simpleIncludeNone { worker.arguments?.append("--force-key") }
+            if !includeNone { worker.arguments?.append("--force-key") }
         }
         if command == "train" {
             if monitor.resumeTraining {
@@ -370,11 +372,6 @@ struct MLPTrainingView: View {
                             Text(name).tag(name)
                         }
                     }
-                    Toggle("Allow simultaneous keys", isOn: $controller.simpleSimultaneous)
-                    if !controller.simpleSimultaneous {
-                        Toggle("Include no-key class", isOn: $controller.simpleIncludeNone)
-                        Text(controller.simpleIncludeNone ? "Allow idle predictions." : "Exclude idle frames and always select one key.").font(.caption)
-                    }
                     Toggle("Pretrained weights", isOn: $controller.simplePretrained)
                     Toggle("Freeze encoder", isOn: $controller.simpleFreeze)
                         .disabled(!controller.simplePretrained)
@@ -431,7 +428,6 @@ struct MLPTrainingView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Dense MLP") {
-                Toggle("Allow simultaneous keys", isOn: $controller.mlpSimultaneous).disabled(true)
                 TextField("Hidden units (comma-separated)", text: $controller.hidden)
                     .textFieldStyle(.roundedBorder)
                 Picker("Dropout", selection: $controller.dropout) {
