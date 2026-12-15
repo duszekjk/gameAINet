@@ -177,7 +177,7 @@ def _monitor_message(kind, **fields):
     print(json.dumps(dict(kind=kind, **fields)), flush=True)
 
 
-def report_classifier_epoch(args, directory, epoch, train_loss, val_loss, accuracy, epoch_seconds):
+def report_classifier_epoch(args, directory, epoch, train_loss, val_loss, accuracy, epoch_seconds, preview=None):
     args.reported_epoch = epoch
     if args.monitor is None:
         return
@@ -189,4 +189,4 @@ def report_classifier_epoch(args, directory, epoch, train_loss, val_loss, accura
         _monitor_message("info", message=f"EpochSignal visualization failed: {exc}")
     args.monitor.update(epoch, {"train_loss": train_loss, "val_loss": val_loss,
                                "val_accuracy": accuracy}, epoch_seconds=epoch_seconds,
-                        plots=plots, reset=(epoch == 1))
+                        preview=preview, plots=plots, reset=(epoch == 1))
