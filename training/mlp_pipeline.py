@@ -426,9 +426,11 @@ def cache_signature(source, frames, preset, custom, conf, keys):
     if custom:
         stat = Path(custom).stat()
         digest.update(str((stat.st_size, stat.st_mtime_ns)).encode())
-    for name, t, path, target in frames:
-        region = load_region(path.parent)
+    regions = {path.parent: load_region(path.parent) for _, _, path, _ in frames}
+    for session, region in sorted(regions.items()):
+        digest.update(str(session).encode())
         digest.update(json.dumps(region, sort_keys=True).encode() if region else b"no-speed-region")
+    for name, t, path, target in frames:
         stat = path.stat()
         digest.update(f"{name}|{t}|{path}|{stat.st_size}|{stat.st_mtime_ns}|{target.tolist()}\n".encode())
     return digest.hexdigest()[:20]
