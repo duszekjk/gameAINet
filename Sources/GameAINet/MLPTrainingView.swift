@@ -54,6 +54,12 @@ final class MLPTrainingController: ObservableObject {
     @Published var simpleEpochs = 20
     @Published var simpleBatch = 32
     @Published var simpleLR = 0.001
+    @Published var simpleBalance = UserDefaults.standard.object(forKey: "GameAINet.simple.balance") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(simpleBalance, forKey: "GameAINet.simple.balance") }
+    }
+    @Published var simpleBalanceTop = UserDefaults.standard.object(forKey: "GameAINet.simple.balanceTop") as? Int ?? 4 {
+        didSet { UserDefaults.standard.set(simpleBalanceTop, forKey: "GameAINet.simple.balanceTop") }
+    }
     @Published var selectedSimpleKeys: Set<Int>? = nil
     @Published private(set) var distributionKeys: [Int] = []
     @Published private(set) var distributions: [String: [Double]] = [:]
@@ -132,6 +138,7 @@ final class MLPTrainingController: ObservableObject {
                                 "--backbone", simpleBackbone, "--epochs", String(simpleEpochs),
                                 "--batch", String(simpleBatch), "--lr", String(simpleLR)]
             if let keys = selectedSimpleKeys { worker.arguments?.append(contentsOf: ["--keys", keys.sorted().map(String.init).joined(separator: ",")]) }
+            if simpleBalance { worker.arguments?.append(contentsOf: ["--balance", "--balance-top", String(simpleBalanceTop)]) }
             if simplePretrained { worker.arguments?.append("--pretrained") }
             if simpleFreeze { worker.arguments?.append("--freeze") }
         } else if detector == "custom" { worker.arguments?.append(contentsOf: ["--weights", customWeights]) }
@@ -303,6 +310,13 @@ struct MLPTrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .disabled(controller.running)
+                Section("Dataset balancing") {
+                    Toggle("Balance training frames", isOn: $controller.simpleBalance)
+                    Stepper("Average of top \(controller.simpleBalanceTop) keys", value: $controller.simpleBalanceTop, in: 1...20)
+                        .disabled(!controller.simpleBalance)
+                    Text("Training frames are shuffled every epoch. Balancing randomly limits common held-key and no-key situations to the average frame count of the most common selected keys. Rare keys are preserved; validation is unchanged.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }.disabled(controller.running)
                 Section("Keyboard classes") {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys)
                 }.disabled(controller.running)
