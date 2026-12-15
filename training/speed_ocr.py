@@ -57,8 +57,11 @@ def read_speed(image, region):
     attempts = (gray, cv2.bitwise_not(gray),
                 cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1])
     for candidate in attempts:
-        raw = pytesseract.image_to_string(Image.fromarray(candidate),
-                    config="--psm 7 -c tessedit_char_whitelist=0123456789")
+        try:
+            raw = pytesseract.image_to_string(Image.fromarray(candidate),
+                        config="--psm 7 -c tessedit_char_whitelist=0123456789")
+        except pytesseract.TesseractNotFoundError as exc:
+            raise RuntimeError("Tesseract executable not found. Install Tesseract and add it to PATH.") from exc
         groups = re.findall(r"\d{1,3}", raw)
         if len(groups) != 1:
             continue
