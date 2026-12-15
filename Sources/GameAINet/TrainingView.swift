@@ -5,6 +5,8 @@ import AppKit
 struct TrainingView: View {
     @ObservedObject var trainer: TrainingController
     @ObservedObject var projects: ProjectStore
+    @ObservedObject var mlp: MLPTrainingController
+    @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     private var selectedProjectID: String { projects.selectedProjectID }
     @State private var learningRateText = ""
     @State private var stateClipText = ""
@@ -12,8 +14,27 @@ struct TrainingView: View {
     @State private var galleryPhase = "train"
 
     var body: some View {
-        Group {
-            if trainer.running { trainingDashboard } else { configurationForm }
+        VStack(spacing: 0) {
+            HStack {
+                Text("Training approach").font(.headline)
+                Picker("Training approach", selection: $modelMode) {
+                    Text("Vision + controls (advanced)").tag("vision")
+                    Text("YOLO boxes → MLP").tag("mlp")
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .disabled(trainer.running || mlp.running)
+            }
+            .padding()
+            Group {
+                if modelMode == "mlp" {
+                    MLPTrainingView(controller: mlp, trainer: trainer)
+                } else if trainer.running {
+                    trainingDashboard
+                } else {
+                    configurationForm
+                }
+            }
         }
         .sheet(isPresented: $showGallery) { previewGallery }
         .onAppear {
