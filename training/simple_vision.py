@@ -299,7 +299,7 @@ def worker(state, threshold):
                 down=p>=threshold
                 if down != (key in held_keys):
                     actions.append(dict(kind="key",code=key,down=down,delay=0.,confidence=p if down else 1-p))
-            emit("prediction",actions=actions)
+            emit("prediction",actions=actions,key_probabilities={str(k):p for k,p in zip(state["keys"],probs)})
         except Exception as e:
             emit("error",message=str(e))
 
