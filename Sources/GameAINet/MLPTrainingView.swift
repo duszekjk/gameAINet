@@ -375,13 +375,13 @@ struct MLPTrainingView: View {
                     Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
                         .lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Button("Choose recordings…") { chooseFolder { trainer.dataset = $0.path } }
+
                 }
                 HStack {
                     Text(trainer.output.isEmpty ? "No output selected" : trainer.output)
                         .lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Button("Choose output…") { chooseFolder { trainer.output = $0.path } }
+
                 }
                 Text(simple ? "Simple checkpoints and labels are stored under output/simple/." : "The original frames and advanced best.pt/latest.pt are never modified. MLP files are stored under output/mlp/.")
                     .font(.caption).foregroundStyle(.secondary)
