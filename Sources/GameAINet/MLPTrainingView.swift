@@ -102,6 +102,11 @@ final class MLPTrainingController: ObservableObject {
     @Published private(set) var currentEpoch = 0
     @Published private(set) var targetEpoch = 0
     @Published private(set) var phase = "preprocess"
+    @Published private(set) var preprocessCompleted = 0
+    @Published private(set) var preprocessTotal = 0
+    @Published private(set) var preprocessFPS = 0.0
+    @Published private(set) var preprocessElapsed = 0.0
+    var preprocessETA: Double? { preprocessFPS > 0 ? Double(max(0, preprocessTotal - preprocessCompleted)) / preprocessFPS : nil }
     @Published private(set) var phaseProgress = 0.0
     @Published private(set) var epochETA: Double?
     @Published private(set) var totalETA: Double?
@@ -212,6 +217,10 @@ final class MLPTrainingController: ObservableObject {
         currentEpoch = 0
         targetEpoch = command == "prepare" ? 0 : (simple ? simpleEpochs : epochs)
         phase = "preprocess"
+        preprocessCompleted = 0
+        preprocessTotal = 0
+        preprocessFPS = 0
+        preprocessElapsed = 0
         phaseProgress = 0
         epochETA = nil
         totalETA = nil
@@ -283,10 +292,15 @@ final class MLPTrainingController: ObservableObject {
                     phaseProgress = min(1, count / max(1, total))
                     if targetEpoch == 0 { progress = phaseProgress }
                     let fps = json["fps"] as? Double ?? 0
+                    preprocessCompleted = Int(count)
+                    preprocessTotal = Int(total)
+                    preprocessFPS = fps
+                    preprocessElapsed = json["elapsed"] as? Double ?? 0
                     status = "Preprocessing YOLO: \(Int(count)) / \(Int(total)) frames · \(String(format: "%.1f", fps)) FPS"
                 case "batch":
                     let epoch = json["epoch"] as? Int ?? 1
                     let nextPhase = json["phase"] as? String ?? "train"
+                    if phase == "preprocess" { trainingStarted = Date() }
                     if epoch != currentEpoch || nextPhase != phase { epochStarted = Date() }
                     currentEpoch = epoch
                     phase = nextPhase
@@ -329,6 +343,9 @@ final class MLPTrainingController: ObservableObject {
                 case "preview":
                     if let path = json["path"] as? String, !previews.contains(path) { previews.append(path) }
                 case "prepared":
+                    preprocessTotal = json["frames"] as? Int ?? preprocessTotal
+                    preprocessCompleted = preprocessTotal
+                    phaseProgress = 1
                     lines.append("Prepared \(json["frames"] ?? 0) frames, \(json["features"] ?? 0) inputs.")
                 case "info", "done", "error":
                     lines.append(json["message"] as? String ?? message)
