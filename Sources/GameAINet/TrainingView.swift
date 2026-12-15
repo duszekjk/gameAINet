@@ -16,6 +16,19 @@ struct TrainingView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack {
+                Text("Project").font(.headline)
+                Picker("Project", selection: $projects.selectedProjectID) {
+                    Text("Manual selection").tag("")
+                    ForEach(projects.projects) { project in
+                        Text(project.name).tag(project.id)
+                    }
+                }
+                .labelsHidden()
+                .disabled(trainer.running || mlp.running)
+            }
+            .padding(.horizontal)
+            .padding(.top)
+            HStack {
                 Text("Training approach").font(.headline)
                 Picker("Training approach", selection: $modelMode) {
                     Text("Vision + controls (advanced)").tag("vision")
@@ -79,14 +92,6 @@ struct TrainingView: View {
                     .font(.caption).monospacedDigit()
                 }
             } else {
-                Section("Project") {
-                    Picker("Project", selection: $projects.selectedProjectID) {
-                        Text("Manual selection").tag("")
-                        ForEach(projects.projects) { project in
-                            Text(project.name).tag(project.id)
-                        }
-                    }
-                }
                 Section("Dataset and checkpoints") {
                     HStack {
                         Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
