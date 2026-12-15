@@ -38,7 +38,7 @@ enum InputFrequencyReader {
         return counts
     }
 
-    static func read(_ root: URL) -> (counts: [InputCount], sessions: Int) {
+    static func read(_ root: URL, selectedKeys: Set<Int>? = nil) -> (counts: [InputCount], sessions: Int) {
         let fm = FileManager.default
         let directories: [URL]
         if fm.fileExists(atPath: root.appendingPathComponent("events.csv").path) {
@@ -71,8 +71,10 @@ enum InputFrequencyReader {
                 let down: Bool
                 if type == "key_down" || type == "key_up" {
                     guard let code = numericCode(cells[keyIndex]) else { continue }
+                    if let selectedKeys, !selectedKeys.contains(code) { continue }
                     label = keyName(code)
                     down = type == "key_down"
+                } else if selectedKeys != nil { continue
                 } else if type == "mouse_down" || type == "mouse_up" {
                     guard let code = numericCode(cells[buttonIndex]) else { continue }
                     label = code == 0 ? "Mouse left" : code == 1 ? "Mouse right" : "Mouse \(code)"
@@ -124,6 +126,7 @@ enum InputFrequencyReader {
 
 struct InputFrequencyChart: View {
     let directory: URL
+    var selectedKeys: Set<Int>? = nil
     @State private var counts: [InputCount] = []
     @State private var sessions = 0
     @State private var loading = true
@@ -170,17 +173,18 @@ struct InputFrequencyChart: View {
                 }
             }
         }
-        .task(id: directory.path) { reload() }
+        .task(id: directory.path + ":" + (selectedKeys?.sorted().map(String.init).joined(separator: ",") ?? "all")) { reload() }
     }
 
     private func reload() {
         loading = true
         let url = directory
+        let keys = selectedKeys
         Task {
             let result = await Task.detached(priority: .utility) {
-                InputFrequencyReader.read(url)
+                InputFrequencyReader.read(url, selectedKeys: keys)
             }.value
-            guard url == directory else { return }
+            guard url == directory, keys == selectedKeys else { return }
             counts = result.counts
             sessions = result.sessions
             loading = false
