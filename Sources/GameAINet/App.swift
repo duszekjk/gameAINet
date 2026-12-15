@@ -5,6 +5,7 @@ import AppKit
 struct GameAINetApp: App {
     @StateObject private var recorder = Recorder()
     @StateObject private var trainer = TrainingController()
+    @StateObject private var mlp = MLPTrainingController()
     @StateObject private var player = PlayController()
     @StateObject private var projects = ProjectStore()
     @State private var selectedTab = 0
@@ -20,7 +21,7 @@ struct GameAINetApp: App {
                 RecorderView(recorder: recorder, projects: projects)
                     .tabItem { Label("Recording", systemImage: "record.circle") }
                     .tag(0)
-                TrainingView(trainer: trainer, projects: projects)
+                TrainingView(trainer: trainer, projects: projects, mlp: mlp)
                     .tabItem { Label("Training", systemImage: "chart.xyaxis.line") }
                     .tag(1)
                 PlayView(player: player, trainer: trainer, projects: projects)
@@ -37,6 +38,7 @@ struct GameAINetApp: App {
             }
             .background(WindowCloseObserver {
                 trainer.stopForWindowClose()
+                mlp.stopForWindowClose()
                 Task { await player.stop() }
             })
         }
