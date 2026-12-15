@@ -160,7 +160,7 @@ final class TrainingController: ObservableObject {
                                          metric: qualityMetric, secondsPerEpoch: duration,
                                          split: "train")
     }
-    @Published var resumeTraining = false
+    @Published var resumeTraining = UserDefaults.standard.bool(forKey: "GameAINet.training.resumeTraining")
     @Published var initializationMode = UserDefaults.standard.string(forKey: "GameAINet.training.initializationMode") ?? (UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true ? "imagenet" : "random")
     @Published var initializationCheckpoint = UserDefaults.standard.string(forKey: "GameAINet.training.initializationCheckpoint") ?? ""
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
@@ -270,6 +270,8 @@ final class TrainingController: ObservableObject {
             ("python", $python.map { $0 as Any }.eraseToAnyPublisher()),
             ("backbone", $backbone.map { $0 as Any }.eraseToAnyPublisher()),
             ("initializationMode", $initializationMode.map { $0 as Any }.eraseToAnyPublisher()),
+            ("resumeTraining", $resumeTraining.map { $0 as Any }.eraseToAnyPublisher()),
+            ("usePretrainedWeights", $usePretrainedWeights.map { $0 as Any }.eraseToAnyPublisher()),
             ("initializationCheckpoint", $initializationCheckpoint.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochSignalURL", $epochSignalURL.map { $0 as Any }.eraseToAnyPublisher()),
             ("epochSignalToken", $epochSignalToken.map { $0 as Any }.eraseToAnyPublisher()),
