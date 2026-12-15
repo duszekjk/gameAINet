@@ -426,7 +426,7 @@ def cache_signature(source, frames, preset, custom, conf, keys):
     if custom:
         stat = Path(custom).stat()
         digest.update(str((stat.st_size, stat.st_mtime_ns)).encode())
-    regions = {path.parent: load_region(path.parent) for _, _, path, _ in frames}
+    regions = {path.parent.parent: load_region(path.parent.parent) for _, _, path, _ in frames}
     for session, region in sorted(regions.items()):
         digest.update(str(session).encode())
         digest.update(json.dumps(region, sort_keys=True).encode() if region else b"no-speed-region")
@@ -534,7 +534,7 @@ def prepare(args):
     signature = cache_signature(directory, frames, args.detector, args.weights, args.confidence, keys)
     cache_file, meta_file = location(output, signature)
     from speed_ocr import load_region, read_speed, speed_features
-    regions = {p.parent: load_region(p.parent) for _, _, p, _ in frames}
+    regions = {p.parent.parent: load_region(p.parent.parent) for _, _, p, _ in frames}
     uses_speed = any(region is not None for region in regions.values())
     preview_dir = cache_file.parent / (signature + "_previews")
     preview_indices = set(np.linspace(0, len(frames)-1, min(24,len(frames)), dtype=int).tolist())
@@ -617,7 +617,7 @@ def prepare(args):
             feature_vectors.extend(vectors)
             if uses_speed:
                 for item, image in zip(chunk, images):
-                    speed = read_speed(image, regions[item[2].parent]) if regions[item[2].parent] else None
+                    speed = read_speed(image, regions[item[2].parent.parent]) if regions[item[2].parent.parent] else None
                     speed_vectors.append(speed_features(speed))
             labels.extend(item[3] for item in chunk)
             groups.extend(item[0] for item in chunk)
@@ -631,8 +631,8 @@ def prepare(args):
         import csv as _csv
         by_session = {}
         for item, speed_pair in zip(frames, speed_vectors):
-            by_session.setdefault(item[2].parent, []).append((
-                item[2].relative_to(item[2].parent).as_posix(), item[1], speed_pair))
+            by_session.setdefault(item[2].parent.parent, []).append((
+                item[2].relative_to(item[2].parent.parent).as_posix(), item[1], speed_pair))
         for session, readings in by_session.items():
             temporary_csv = session / "speed.csv.tmp"
             with temporary_csv.open("w", newline="", encoding="utf-8") as file:
