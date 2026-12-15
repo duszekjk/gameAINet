@@ -8,6 +8,7 @@ struct PlayView: View {
     @ObservedObject var player: PlayController
     @ObservedObject var trainer: TrainingController
     @ObservedObject var projects: ProjectStore
+    @ObservedObject var recorder: Recorder
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     private var projectID: String { projects.selectedProjectID }
     @State private var startHotkey: GlobalHotkey?
@@ -23,7 +24,7 @@ struct PlayView: View {
         }
         .onAppear {
             player.python = trainer.python
-            if player.checkpoint.isEmpty || modelMode != "vision" { chooseCheckpoint("best.pt") }
+            chooseCheckpoint("best.pt")
             Task { await refreshProjectWindow() }
             if startHotkey == nil {
                 let shortcut = GlobalHotkey(keyCode: UInt32(kVK_F1), modifiers: 0, identifier: 3) {
@@ -323,8 +324,8 @@ struct PlayView: View {
         player.correctionDestination = projects.project(id: projectID).map { URL(fileURLWithPath: $0.destinationPath) }
         player.python = trainer.python
         if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
-        await player.refresh()
-        if player.selectedTargetID.isEmpty || !player.targets.contains(where: { $0.id == player.selectedTargetID }) { await refreshProjectWindow() }
+        player.captureConfiguration = recorder.configuration
+        player.selectedTargetID = recorder.selectedTargetID
         await player.start()
     }
 
