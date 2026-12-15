@@ -573,20 +573,11 @@ struct TrainingView: View {
                         .padding(12)
                         .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
                 }
-                if mlp.running && !mlp.distributions.isEmpty {
+                let distribution = mlp.running ? mlp.distributions : trainer.distributions
+                let keys = mlp.running ? mlp.distributionKeys : trainer.distributionKeys
+                if !distribution.isEmpty {
                     chartCard("Keyboard held-state distribution · recorded vs predicted") {
-                        Chart {
-                            ForEach(mlp.distributions.keys.sorted(), id: \.self) { series in
-                                ForEach(Array(mlp.distributionKeys.enumerated()), id: \.offset) { index, key in
-                                    if let values = mlp.distributions[series], index < values.count {
-                                        BarMark(x: .value("Key", InputFrequencyReader.keyName(key)),
-                                                y: .value("Frames (%)", values[index]))
-                                            .foregroundStyle(by: .value("Series", series))
-                                            .position(by: .value("Series", series))
-                                    }
-                                }
-                            }
-                        }.chartYScale(domain: 0...100)
+                        KeyboardDistributionChart(keys: keys, series: distribution)
                     }.frame(minHeight: 260)
                 }
                 latestMetricsCard.frame(minHeight: 112)
@@ -953,5 +944,25 @@ struct TrainingView: View {
         panel.canChooseFiles = false
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url { update(url) }
+    }
+}
+
+private struct KeyboardDistributionChart: View {
+    let keys: [Int]
+    let series: [String: [Double]]
+    var body: some View {
+        Chart {
+            ForEach(series.keys.sorted(), id: \.self) { name in
+                ForEach(keys.indices, id: \.self) { index in
+                    if let values = series[name], index < values.count {
+                        BarMark(x: .value("Key", InputFrequencyReader.keyName(keys[index])),
+                                y: .value("Frames (%)", values[index]))
+                            .foregroundStyle(by: .value("Series", name.replacingOccurrences(of: "_", with: " ")))
+                            .position(by: .value("Series", name))
+                    }
+                }
+            }
+        }
+        .chartYScale(domain: 0...100)
     }
 }
