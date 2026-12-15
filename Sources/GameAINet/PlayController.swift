@@ -41,6 +41,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var humanTakeover = false
     @Published var correctionSessionURL: URL?
     var correctionDestination: URL?
+    var speedSession: URL?
     private var takeoverTap: CFMachPort?
     private var takeoverSource: CFRunLoopSource?
     private var correctionEvents: EventLog?
@@ -350,6 +351,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let x = (mouse.x-windowFrame.minX)/max(1,windowFrame.width)
             let y = (mouse.y-windowFrame.minY)/max(1,windowFrame.height)
             let request: [String: Any] = [
+                "speed_session": speedSession?.path ?? "",
                 "image": url.path, "held_keys": Array(heldKeys), "held_buttons": Array(heldButtons),
                 "cursor": [x,y],
                 "mouse_history": mouseHistory.suffix(20).map { ["dx": $0.dx, "dy": $0.dy, "age": max(0,now-$0.time)] },
@@ -617,6 +619,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let name = "session_correction_\(ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-"))_\(UUID().uuidString.prefix(6))"
             let session = destination.appendingPathComponent(name, isDirectory: true)
             let frameDir = session.appendingPathComponent("frames", isDirectory: true)
+            if let speedSession {
+                let source = speedSession.appendingPathComponent("speed_region.json")
+                if FileManager.default.fileExists(atPath: source.path) {
+                    try FileManager.default.copyItem(at: source, to: session.appendingPathComponent("speed_region.json"))
+                }
+            }
             try FileManager.default.createDirectory(at: frameDir, withIntermediateDirectories: true)
             let buffered = visualPreRoll
             let startTime = buffered.first?.time ?? ProcessInfo.processInfo.systemUptime
