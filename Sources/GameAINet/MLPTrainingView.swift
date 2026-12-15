@@ -299,11 +299,13 @@ struct MLPTrainingView: View {
                         ForEach([8,16,32,64,128], id: \.self) { n in Text(String(n)).tag(n) }
                     }
                     TextField("Learning rate", value: $controller.simpleLR, format: .number)
-                    KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys)
                     Text("Each screenshot predicts all held keyboard keys at the next screenshot. Vocabulary is extracted from training data.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .disabled(controller.running)
+                Section("Keyboard classes") {
+                    KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys)
+                }.disabled(controller.running)
             } else {
             Section("Frozen pretrained YOLO (feature preprocessing)") {
                 Picker("Detector", selection: $controller.detector) {
@@ -468,7 +470,7 @@ private struct KeyboardSelectionView: View {
             if loading { ProgressView("Reading recorded keys…") }
             else if counts.isEmpty { Text("No recorded keyboard keys found.").foregroundStyle(.secondary) }
             else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))], spacing: 8) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 116), spacing: 12)], spacing: 12) {
                     ForEach(counts.keys.sorted(), id: \.self) { key in
                         let enabled = selection?.contains(key) ?? true
                         Button {
@@ -476,16 +478,22 @@ private struct KeyboardSelectionView: View {
                             if enabled { next.remove(key) } else { next.insert(key) }
                             selection = next
                         } label: {
-                            VStack(spacing: 3) {
-                                Text(InputFrequencyReader.keyName(key)).font(.headline)
-                                Text("\(counts[key] ?? 0) presses").font(.caption2)
-                            }.frame(maxWidth: .infinity)
+                            VStack(spacing: 6) {
+                                Text(InputFrequencyReader.keyName(key)).font(.title3.bold())
+                                Text("\((counts[key] ?? 0).formatted()) presses").font(.caption).monospacedDigit()
+                                Image(systemName: enabled ? "checkmark.circle.fill" : "circle").font(.caption)
+                            }
+                            .foregroundStyle(enabled ? Color.primary : Color.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 82)
+                            .padding(6)
+                            .background(enabled ? Color.accentColor.opacity(0.13) : Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(enabled ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: 1))
+                            .contentShape(Rectangle())
                         }
-                        .buttonStyle(.bordered)
-                        .tint(enabled ? Color.accentColor : Color.gray)
-                        .opacity(enabled ? 1 : 0.45)
+                        .buttonStyle(.plain)
                     }
                 }
+                .padding(.vertical, 8)
                 Text("\(selection?.intersection(Set(counts.keys)).count ?? counts.count) of \(counts.count) keys selected. Only selected keys observed in training targets become output classes.")
                     .font(.caption).foregroundStyle(.secondary)
             }
