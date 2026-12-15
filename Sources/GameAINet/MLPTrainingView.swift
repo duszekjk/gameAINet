@@ -3,6 +3,14 @@ import AppKit
 
 // Deliberately separate from TrainingController: never modifies the advanced model
 // configuration, image checkpoints, or trainer's running process.
+struct ClassifierEpoch: Identifiable {
+    var id: Int { epoch }
+    let epoch: Int
+    let train: Double
+    let validation: Double
+    let accuracy: Double?
+}
+
 @MainActor
 final class MLPTrainingController: ObservableObject {
     @Published var detector = UserDefaults.standard.string(forKey: "GameAINet.mlp.detector") ?? "bdd11n" {
@@ -47,6 +55,15 @@ final class MLPTrainingController: ObservableObject {
     @Published var simpleBatch = 32
     @Published var simpleLR = 0.001
     private var simpleRun = false
+    @Published private(set) var points: [ClassifierEpoch] = []
+    @Published private(set) var currentEpoch = 0
+    @Published private(set) var targetEpoch = 0
+    @Published private(set) var phase = "preprocess"
+    @Published private(set) var phaseProgress = 0.0
+    @Published private(set) var epochETA: Double?
+    @Published private(set) var totalETA: Double?
+    private var epochStarted = Date()
+    private var trainingStarted = Date()
     @Published private(set) var running = false
     @Published private(set) var status = "Ready"
     @Published private(set) var progress = 0.0
@@ -118,6 +135,15 @@ final class MLPTrainingController: ObservableObject {
         pipe = outputPipe
         buffer = Data()
         progress = 0
+        points = []
+        currentEpoch = 0
+        targetEpoch = command == "prepare" ? 0 : (simple ? simpleEpochs : epochs)
+        phase = "preprocess"
+        phaseProgress = 0
+        epochETA = nil
+        totalETA = nil
+        trainingStarted = Date()
+        epochStarted = Date()
         lines = []
         if !simple { previews = [] }
         trainLoss = nil
@@ -166,9 +192,23 @@ final class MLPTrainingController: ObservableObject {
                 case "progress":
                     let count = json["completed"] as? Double ?? Double(json["completed"] as? Int ?? 0)
                     let total = json["total"] as? Double ?? Double(json["total"] as? Int ?? 1)
-                    progress = min(1, count / max(1, total))
+                    phase = "preprocess"
+                    phaseProgress = min(1, count / max(1, total))
+                    if targetEpoch == 0 { progress = phaseProgress }
                     let fps = json["fps"] as? Double ?? 0
                     status = "Preprocessing YOLO: \(Int(count)) / \(Int(total)) frames · \(String(format: "%.1f", fps)) FPS"
+                case "batch":
+                    let epoch = json["epoch"] as? Int ?? 1
+                    let nextPhase = json["phase"] as? String ?? "train"
+                    if epoch != currentEpoch || nextPhase != phase { epochStarted = Date() }
+                    currentEpoch = epoch
+                    phase = nextPhase
+                    let completed = json["completed"] as? Int ?? 0
+                    let total = json["total"] as? Int ?? 1
+                    phaseProgress = min(1, Double(completed) / Double(max(1,total)))
+                    let elapsed = Date().timeIntervalSince(epochStarted)
+                    epochETA = completed > 0 ? elapsed * Double(max(0,total-completed)) / Double(completed) : nil
+                    status = "Epoch \(epoch)/\(targetEpoch) · \(phase)"
                 case "epoch":
                     let current = json["epoch"] as? Int ?? 0
                     let total = json["total"] as? Int ?? 1
@@ -176,6 +216,13 @@ final class MLPTrainingController: ObservableObject {
                     trainLoss = json["train_loss"] as? Double
                     validationLoss = json["val_loss"] as? Double
                     validationAccuracy = json["accuracy"] as? Double
+                    currentEpoch = current
+                    targetEpoch = total
+                    phaseProgress = 1
+                    if let train = trainLoss, let val = validationLoss {
+                        points.append(ClassifierEpoch(epoch: current, train: train, validation: val, accuracy: validationAccuracy))
+                    }
+                    totalETA = Date().timeIntervalSince(trainingStarted) / Double(max(1,current)) * Double(max(0,total-current))
                     status = "\(simpleRun ? "Simple vision" : "MLP") epoch \(current)/\(total)"
                     lines.append(String(format: "Epoch %d/%d — train %.4f, validation %.4f, accuracy %.1f%%",
                         current, total, trainLoss ?? 0, validationLoss ?? 0,
