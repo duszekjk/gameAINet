@@ -115,6 +115,7 @@ final class MLPTrainingController: ObservableObject {
     @Published private(set) var validationAccuracy: Double?
     @Published private(set) var lines: [String] = []
     @Published private(set) var previews: [String] = []
+    @Published private(set) var predictionPreview: String?
 
     private var process: Process?
     private var pipe: Pipe?
@@ -323,6 +324,8 @@ final class MLPTrainingController: ObservableObject {
                 case "distribution":
                     distributionKeys = json["keys"] as? [Int] ?? []
                     distributions = json["series"] as? [String: [Double]] ?? [:]
+                case "prediction_preview":
+                    predictionPreview = json["path"] as? String
                 case "preview":
                     if let path = json["path"] as? String, !previews.contains(path) { previews.append(path) }
                 case "prepared":
