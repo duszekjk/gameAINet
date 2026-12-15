@@ -141,6 +141,9 @@ final class MLPTrainingController: ObservableObject {
             return
         }
         }
+        resumeMonitor = monitor
+        resumeCheckpointPath = URL(fileURLWithPath: output).appendingPathComponent(simple ? "simple" : "mlp").appendingPathComponent("latest.pt").path
+        autoResumePending = command == "train" && !monitor.resumeTraining
         simpleRun = simple
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
@@ -256,6 +259,10 @@ final class MLPTrainingController: ObservableObject {
         return parsed
     }
 
+    private weak var resumeMonitor: TrainingController?
+    private var resumeCheckpointPath = ""
+    private var autoResumePending = false
+
     private func consume(_ data: Data) {
         buffer.append(data)
         while let boundary = buffer.firstIndex(of: 10) {
@@ -287,6 +294,10 @@ final class MLPTrainingController: ObservableObject {
                     status = "Epoch \(epoch)/\(targetEpoch) · \(phase)"
                 case "epoch":
                     let current = json["epoch"] as? Int ?? 0
+                    if autoResumePending && current > 0 && FileManager.default.fileExists(atPath: resumeCheckpointPath) {
+                        resumeMonitor?.resumeTraining = true
+                        autoResumePending = false
+                    }
                     let total = json["total"] as? Int ?? 1
                     progress = min(1, Double(current) / Double(max(1, total)))
                     trainLoss = json["train_loss"] as? Double
