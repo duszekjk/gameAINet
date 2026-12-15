@@ -231,6 +231,7 @@ struct PlayView: View {
                     metric("Predictions", String(player.predictions))
                     metric("Actions sent", String(player.executedActions))
                     metric("Last prediction", player.predictionAge)
+                    metric("Speed", player.speedKmh.map { String(format: "%.0f km/h", $0) } ?? "Unknown")
                 }
                 if wide {
                     HStack(alignment: .top, spacing: 12) {
