@@ -720,6 +720,20 @@ def physical_memory_gib():
     if sys.platform == "darwin":
         import subprocess
         return int(subprocess.check_output(["/usr/sbin/sysctl", "-n", "hw.memsize"]).strip()) / 1024**3
+    if sys.platform == "win32":
+        import ctypes
+        from ctypes import wintypes
+        class MEMORYSTATUSEX(ctypes.Structure):
+            _fields_ = [("dwLength", wintypes.DWORD), ("dwMemoryLoad", wintypes.DWORD),
+                        ("ullTotalPhys", ctypes.c_ulonglong), ("ullAvailPhys", ctypes.c_ulonglong),
+                        ("ullTotalPageFile", ctypes.c_ulonglong), ("ullAvailPageFile", ctypes.c_ulonglong),
+                        ("ullTotalVirtual", ctypes.c_ulonglong), ("ullAvailVirtual", ctypes.c_ulonglong),
+                        ("ullAvailExtendedVirtual", ctypes.c_ulonglong)]
+        status = MEMORYSTATUSEX()
+        status.dwLength = ctypes.sizeof(status)
+        if not ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(status)):
+            raise OSError("GlobalMemoryStatusEx failed")
+        return status.ullTotalPhys / 1024**3
     return os.sysconf("SC_PHYS_PAGES") * os.sysconf("SC_PAGE_SIZE") / 1024**3
 
 def main():
@@ -998,7 +1012,7 @@ def main():
         f"{name}: {count}/{training_frames} frames" for name,count in activity.most_common()))
     if args.batch < len(partitions):
         emit(kind="info",message="Batch size is limited by the number of sessions; sessions are processed in groups.")
-    device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    device=torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
     source=torch.load(args.init_checkpoint,map_location="cpu",weights_only=False) if args.init_checkpoint else None
     if source is not None and source.get("backbone")!=args.backbone:
         raise ValueError("Transfer requires the same visual backbone")

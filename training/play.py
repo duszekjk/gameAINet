@@ -25,7 +25,7 @@ def main():
     args=parser.parse_args()
     if not 0 <= args.key_threshold <= 1:
         parser.error("--key-threshold must be in [0,1]")
-    device=torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+    device=torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
     checkpoint=torch.load(args.checkpoint,map_location="cpu",weights_only=False)
     vocab=checkpoint["vocab"]
     widths=checkpoint.get("architecture_widths",{})
