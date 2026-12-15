@@ -40,6 +40,34 @@ struct TrainingView: View {
                 .disabled(trainer.running || mlp.running)
             }
             .padding()
+            if !trainer.running && !mlp.running {
+                DisclosureGroup("EpochSignal · remote training monitor") {
+                    TextField("Server URL (HTTPS)", text: $trainer.epochSignalURL)
+                        .textFieldStyle(.roundedBorder)
+                    if let project = projects.project(id: selectedProjectID) {
+                        LabeledContent("Project slug", value: Self.epochSignalSlug(project.name))
+                    } else {
+                        TextField("Project slug", text: $trainer.epochSignalProject)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    TextField("Version slug (blank = output folder name)", text: $trainer.epochSignalVersion)
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("Upload token", text: $trainer.epochSignalToken)
+                        .textFieldStyle(.roundedBorder)
+                        
+                    Button("Test EpochSignal connection") {
+                        let slug = projects.project(id: selectedProjectID).map { Self.epochSignalSlug($0.name) } ?? trainer.epochSignalProject
+                        Task { await trainer.testEpochSignalConnection(project: slug) }
+                    }
+                    .disabled(trainer.epochSignalURL.isEmpty || trainer.epochSignalToken.isEmpty)
+                    Text(trainer.epochSignalConnectionStatus)
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("The saved token is passed to the training process through its environment. Uploads are asynchronous and optional.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                    .padding(.horizontal)
+                    .padding(.bottom, 8)
+            }
             Group {
                 if trainer.running || mlp.running {
                     trainingDashboard
@@ -115,30 +143,6 @@ struct TrainingView: View {
                     Section("Dataset input distribution") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                     }
-                }
-                Section("EpochSignal · remote training monitor") {
-                    TextField("Server URL (HTTPS)", text: $trainer.epochSignalURL)
-                        .textFieldStyle(.roundedBorder)
-                    if let project = projects.project(id: selectedProjectID) {
-                        LabeledContent("Project slug", value: Self.epochSignalSlug(project.name))
-                    } else {
-                        TextField("Project slug", text: $trainer.epochSignalProject)
-                            .textFieldStyle(.roundedBorder)
-                    }
-                    TextField("Version slug (blank = output folder name)", text: $trainer.epochSignalVersion)
-                        .textFieldStyle(.roundedBorder)
-                    SecureField("Upload token", text: $trainer.epochSignalToken)
-                        .textFieldStyle(.roundedBorder)
-                        
-                    Button("Test EpochSignal connection") {
-                        let slug = projects.project(id: selectedProjectID).map { Self.epochSignalSlug($0.name) } ?? trainer.epochSignalProject
-                        Task { await trainer.testEpochSignalConnection(project: slug) }
-                    }
-                    .disabled(trainer.epochSignalURL.isEmpty || trainer.epochSignalToken.isEmpty)
-                    Text(trainer.epochSignalConnectionStatus)
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text("The token is stored in macOS Keychain and passed only to the training process. Uploads are asynchronous and optional.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
                 Section("Network") {
                     Picker("Image encoder", selection: $trainer.backbone) {
