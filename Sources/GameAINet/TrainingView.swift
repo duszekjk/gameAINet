@@ -568,6 +568,27 @@ struct TrainingView: View {
                     }
                     .frame(maxHeight: .infinity)
                 }
+                if !trainer.dataset.isEmpty {
+                    InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset))
+                        .padding(12)
+                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                }
+                if mlp.running && !mlp.distributions.isEmpty {
+                    chartCard("Keyboard held-state distribution · recorded vs predicted") {
+                        Chart {
+                            ForEach(mlp.distributions.keys.sorted(), id: \.self) { series in
+                                ForEach(Array(mlp.distributionKeys.enumerated()), id: \.offset) { index, key in
+                                    if let values = mlp.distributions[series], index < values.count {
+                                        BarMark(x: .value("Key", InputFrequencyReader.keyName(key)),
+                                                y: .value("Frames (%)", values[index]))
+                                            .foregroundStyle(by: .value("Series", series))
+                                            .position(by: .value("Series", series))
+                                    }
+                                }
+                            }
+                        }.chartYScale(domain: 0...100)
+                    }.frame(minHeight: 260)
+                }
                 latestMetricsCard.frame(minHeight: 112)
                 if !mlp.running { qualityCard.frame(minHeight: compact ? 90 : 118) }
                 logCard.frame(height: compact ? 120 : 160)
