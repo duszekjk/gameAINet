@@ -32,7 +32,7 @@ struct GameAINetApp: App {
                                 Text("Choose a window").tag("")
                                 ForEach(player.targets) { Text($0.name).tag($0.id) }
                             }
-                            Button("Refresh") { Task { await player.refresh(); await recorder.refreshTargets() } }
+                            Button("Refresh windows") { Task { await player.refresh(); await recorder.refreshTargets() } }
                         }
                         Picker("Training approach", selection: $modelMode) {
                             Text("Vision + controls (advanced)").tag("vision")
