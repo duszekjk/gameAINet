@@ -949,6 +949,8 @@ def main():
     # the remaining slots. A session is never mixed with another session's state.
     full=[i for i,controlled in enumerate(partition_controlled) if controlled]
     video=[i for i,controlled in enumerate(partition_controlled) if not controlled]
+    full.sort(key=lambda i: sum(map(len, partitions[i])), reverse=True)
+    video.sort(key=lambda i: sum(map(len, partitions[i])), reverse=True)
     order=[]
     while full or video:
         selected=full[:max(1,args.batch-args.video_streams)]+video[:args.video_streams]
