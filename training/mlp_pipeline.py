@@ -608,14 +608,17 @@ def train(args):
     for epoch in range(1, args.epochs + 1):
         model.train()
         losses = []
-        for batch_x, batch_y in loader:
+        for step, (batch_x, batch_y) in enumerate(loader,1):
             predictions = model(batch_x.to(device))
             loss = criterion(predictions, batch_y.to(device))
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
             losses.append(loss.item())
+            if step == 1 or step % 10 == 0 or step == len(loader):
+                announce("batch",epoch=epoch,phase="train",completed=step,total=len(loader))
         model.eval()
+        announce("batch",epoch=epoch,phase="val",completed=0,total=1)
         with torch.no_grad():
             validation = criterion(model(val_x), val_y).item()
             accuracy = ((torch.sigmoid(model(val_x)) >= .5) == val_y.bool()).float().mean().item()
