@@ -15,6 +15,7 @@ struct TrainingView: View {
     @Binding var selectedTab: Int
     @State private var summaryMode: String? = nil
     @State private var selectedDetectionPreview: String?
+    @State private var previewExportError: String?
     private var isTraining: Bool { trainer.running || mlp.running }
     private var summaryCheckpoint: String {
         let folder = URL(fileURLWithPath: trainer.output)
@@ -82,8 +83,16 @@ struct TrainingView: View {
             VStack {
                 if let path = selectedDetectionPreview, let image = NSImage(contentsOfFile: path) {
                     Image(nsImage: image).resizable().scaledToFit().frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .onDrag { NSItemProvider(contentsOf: URL(fileURLWithPath: path)) ?? NSItemProvider(object: image) }
+                    HStack {
+                        Button("Save as…") { saveDetectionPreview(path) }
+                        ShareLink(item: URL(fileURLWithPath: path))
+                        Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                        Spacer()
+                        Button("Close") { selectedDetectionPreview = nil }.keyboardShortcut(.cancelAction)
+                    }
+                    if let previewExportError { Text(previewExportError).foregroundStyle(.red) }
                 }
-                Button("Close") { selectedDetectionPreview = nil }.keyboardShortcut(.cancelAction)
             }.padding().frame(minWidth: 850, minHeight: 600)
         }
         .onAppear {
@@ -562,6 +571,19 @@ struct TrainingView: View {
         }
     }
 
+    private func saveDetectionPreview(_ path: String) {
+        let source = URL(fileURLWithPath: path)
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = source.lastPathComponent
+        guard panel.runModal() == .OK, let destination = panel.url else { return }
+        do {
+            if source.standardizedFileURL != destination.standardizedFileURL {
+                try Data(contentsOf: source).write(to: destination, options: .atomic)
+            }
+            previewExportError = nil
+        } catch { previewExportError = error.localizedDescription }
+    }
+
     private func detectionGallery(_ paths: [String]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("YOLO detection examples · \(paths.count)").font(.headline)
@@ -574,9 +596,16 @@ struct TrainingView: View {
                                 Image(nsImage: image).resizable().scaledToFit().frame(height: 480)
                             }
                         }.buttonStyle(.plain)
+                        .onDrag { NSItemProvider(contentsOf: URL(fileURLWithPath: path)) ?? NSItemProvider(object: URL(fileURLWithPath: path) as NSURL) }
+                        .contextMenu {
+                            Button("Save as…") { saveDetectionPreview(path) }
+                            ShareLink(item: URL(fileURLWithPath: path))
+                            Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+                        }
                     }
                 }
             }.frame(height: 490)
+            if let previewExportError { Text(previewExportError).foregroundStyle(.red) }
         }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
 
