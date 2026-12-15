@@ -386,6 +386,14 @@ struct MLPTrainingView: View {
                 Text(simple ? "Simple checkpoints and labels are stored under output/simple/." : "The original frames and advanced best.pt/latest.pt are never modified. MLP files are stored under output/mlp/.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            Section("Training duration") {
+                Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: simple ? $controller.simpleEpochs : $controller.epochs) {
+                    ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in
+                        Text(n.formatted()).tag(n)
+                    }
+                }
+                .pickerStyle(.menu)
+            }.disabled(controller.running)
             if simple {
                 Section("Image classifier") {
                     Picker("Encoder", selection: $controller.simpleBackbone) {
@@ -396,7 +404,6 @@ struct MLPTrainingView: View {
                     Toggle("Pretrained weights", isOn: $controller.simplePretrained)
                     Toggle("Freeze encoder", isOn: $controller.simpleFreeze)
                         .disabled(!controller.simplePretrained)
-                    Stepper("Epochs: \(controller.simpleEpochs)", value: $controller.simpleEpochs, in: 1...1000)
                     Picker("Batch size", selection: $controller.simpleBatch) {
                         ForEach([8,16,32,64,128], id: \.self) { n in Text(String(n)).tag(n) }
                     }
@@ -457,7 +464,6 @@ struct MLPTrainingView: View {
                         Text("\(Int(value * 100))%").tag(value)
                     }
                 }
-                Stepper("Epochs: \(controller.epochs)", value: $controller.epochs, in: 1...1000)
                 Picker("Batch size", selection: $controller.batch) {
                     ForEach([16,32,64,128,256], id: \.self) { n in
                         Text(String(n)).tag(n)
