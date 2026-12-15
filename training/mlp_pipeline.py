@@ -558,6 +558,10 @@ def build_mlp(feature_count: int, hidden: list[int], dropout: float):
     return nn.Sequential(*layers)
 
 
+from epochsignal import add_monitor_arguments, monitored_classifier, report_classifier_epoch
+import time
+
+@monitored_classifier
 def train(args):
     import torch
     from torch import nn
@@ -606,6 +610,7 @@ def train(args):
     directory.mkdir(parents=True, exist_ok=True)
     best = float("inf")
     for epoch in range(1, args.epochs + 1):
+        epoch_started = time.perf_counter()
         model.train()
         losses = []
         recorded = torch.zeros(4)
@@ -648,6 +653,7 @@ def train(args):
             if epoch == 1:
                 writer.writerow(("epoch", "train_loss", "val_loss", "val_accuracy"))
             writer.writerow((epoch, sum(losses) / len(losses), validation, accuracy))
+        report_classifier_epoch(args, directory, epoch, sum(losses)/len(losses), validation, accuracy, time.perf_counter()-epoch_started)
         announce("epoch", epoch=epoch, total=args.epochs,
                  train_loss=sum(losses) / len(losses),
                  val_loss=validation, accuracy=accuracy)
@@ -728,6 +734,7 @@ def cli():
     p.add_argument("--force", action="store_true")
     p.add_argument("--workers", type=int, default=20)
     p.add_argument("--detect-batch", type=int, default=16)
+    add_monitor_arguments(p)
     args = p.parse_args()
     if not 1 <= args.workers <= 64 or not 1 <= args.detect_batch <= 64:
         p.error("Workers and detection batch must be between 1 and 64")
