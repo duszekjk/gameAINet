@@ -165,6 +165,13 @@ final class MLPTrainingController: ObservableObject {
             if simplePretrained { worker.arguments?.append("--pretrained") }
             if simpleFreeze { worker.arguments?.append("--freeze") }
         } else if detector == "custom" { worker.arguments?.append(contentsOf: ["--weights", customWeights]) }
+        if command == "train" {
+            if monitor.resumeTraining {
+                worker.arguments?.append("--resume")
+            } else if monitor.initializationMode == "full" {
+                worker.arguments?.append(contentsOf: ["--init-checkpoint", monitor.initializationCheckpoint])
+            }
+        }
         if command == "train", !monitor.epochSignalURL.isEmpty {
             worker.arguments?.append(contentsOf: ["--epochsignal-url", monitor.epochSignalURL,
                 "--epochsignal-project", monitor.epochSignalProject,
@@ -179,7 +186,7 @@ final class MLPTrainingController: ObservableObject {
         pipe = outputPipe
         buffer = Data()
         progress = 0
-        points = []
+        if command == "train" && monitor.resumeTraining { restoreMetrics(output: output, simple: simple) } else { points = [] }
         distributionKeys = []
         distributions = [:]
         currentEpoch = 0
@@ -216,6 +223,16 @@ final class MLPTrainingController: ObservableObject {
         } catch {
             process = nil
             status = "Could not launch Python: \(error.localizedDescription)"
+        }
+    }
+
+    func restoreMetrics(output: String, simple: Bool) {
+        let path = URL(fileURLWithPath: output).appendingPathComponent(simple ? "simple" : "mlp").appendingPathComponent("metrics.csv")
+        guard !output.isEmpty, let content = try? String(contentsOf: path, encoding: .utf8) else { points = []; return }
+        points = content.split(whereSeparator: \.isNewline).dropFirst().compactMap { line in
+            let columns = line.split(separator: ",")
+            guard columns.count >= 4, let epoch = Int(columns[0]), let train = Double(columns[1]), let val = Double(columns[2]) else { return nil }
+            return ClassifierEpoch(epoch: epoch, train: train, validation: val, accuracy: Double(columns[3]))
         }
     }
 
@@ -420,6 +437,25 @@ struct MLPTrainingView: View {
                 Text("Choose a preset or enter four custom keycodes in accelerate, brake, left, right order. Simultaneous keys are supported. Physical gamepads and joysticks are not supported by this keyboard-only MLP.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            }
+            Section("Checkpoint continuation") {
+                Toggle("Resume from latest.pt (additional epochs)", isOn: $trainer.resumeTraining)
+                if !trainer.resumeTraining {
+                    Toggle("Initialize from compatible checkpoint", isOn: Binding(
+                        get: { trainer.initializationMode == "full" },
+                        set: { trainer.initializationMode = $0 ? "full" : "imagenet" }))
+                    if trainer.initializationMode == "full" {
+                        TextField("Checkpoint path", text: $trainer.initializationCheckpoint)
+                        Button("Choose checkpoint…") {
+                            let panel = NSOpenPanel()
+                            panel.canChooseFiles = true
+                            panel.canChooseDirectories = false
+                            if panel.runModal() == .OK, let url = panel.url {
+                                trainer.initializationCheckpoint = url.path
+                            }
+                        }
+                    }
+                }
             }
             Section("Preprocessing and training") {
                 HStack {
