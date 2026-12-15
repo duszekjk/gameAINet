@@ -27,6 +27,10 @@ def main():
         parser.error("--key-threshold must be in [0,1]")
     device=torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
     checkpoint=torch.load(args.checkpoint,map_location="cpu",weights_only=False)
+    if checkpoint.get("mode") == "simple":
+        from simple_vision import worker as simple_worker
+        simple_worker(checkpoint, args.key_threshold)
+        return
     if checkpoint.get("mode") == "mlp":
         from mlp_pipeline import worker as mlp_worker
         mlp_worker(args.checkpoint, threshold=args.key_threshold)
