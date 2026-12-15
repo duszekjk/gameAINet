@@ -55,7 +55,7 @@ struct GameAINetApp: App {
                 RecorderView(recorder: recorder, projects: projects)
                     .tabItem { Label("Recording", systemImage: "record.circle") }
                     .tag(0)
-                TrainingView(trainer: trainer, projects: projects, mlp: mlp)
+                TrainingView(trainer: trainer, projects: projects, mlp: mlp, selectedTab: $selectedTab)
                     .tabItem { Label("Training", systemImage: "chart.xyaxis.line") }
                     .tag(1)
                 PlayView(player: player, trainer: trainer, projects: projects)
