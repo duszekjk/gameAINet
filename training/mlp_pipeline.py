@@ -406,16 +406,47 @@ def prepare(args):
     device = choose_device()
     feature_vectors, labels, groups = [], [], []
     from PIL import Image
+    from concurrent.futures import ThreadPoolExecutor
+    def decode(item):
+        with Image.open(item[2]) as image:
+            return np.array(image.convert("RGB"))
+    workers = args.workers
+    batch_size = args.detect_batch
     start = time.monotonic()
-    for i, (session, _, path, target) in enumerate(frames):
-        with Image.open(path) as image:
-            frame = np.array(image.convert("RGB"))
-        feature_vectors.append(predict_features(model, frame, len(classes), args.confidence, device))
-        labels.append(target)
-        groups.append(session)
-        if i % 25 == 0 or i + 1 == len(frames):
-            announce("progress", phase="preprocess", completed=i + 1, total=len(frames),
-                     elapsed=round(time.monotonic() - start, 1))
+    announce("info", message=f"YOLO preprocessing: {workers} image workers, batch {batch_size}, device {device}")
+    # Bound decoded images in memory; overlap the next batch's loading with inference.
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = [pool.submit(decode, item) for item in frames[:batch_size]]
+        for offset in range(0, len(frames), batch_size):
+            chunk = frames[offset:offset + batch_size]
+            images = [f.result() for f in pending]
+            pending = [pool.submit(decode, item) for item in frames[offset + batch_size:offset + 2 * batch_size]]
+            if isinstance(model, YOLOPv2Adapter):
+                # Official TorchScript adapter currently handles one frame per call.
+                vectors = [predict_features(model, image, len(classes), args.confidence, device) for image in images]
+            else:
+                predictions = model.predict(source=[image[:, :, ::-1].copy() for image in images],
+                                            conf=args.confidence, imgsz=640, device=device, verbose=False,
+                                            batch=len(images))
+                if len(predictions) != len(images):
+                    raise RuntimeError("YOLO returned an unexpected number of results")
+                vectors = []
+                for image, result in zip(images, predictions):
+                    height, width = image.shape[:2]
+                    boxes = []
+                    if result.boxes is not None:
+                        xyxy = result.boxes.xyxy.cpu().tolist()
+                        ids = result.boxes.cls.cpu().tolist()
+                        scores = result.boxes.conf.cpu().tolist()
+                        boxes = [(int(k), float(s), *coords) for k, s, coords in zip(ids, scores, xyxy)]
+                    vectors.append(encode_boxes(boxes, width, height, len(classes)))
+            feature_vectors.extend(vectors)
+            labels.extend(item[3] for item in chunk)
+            groups.extend(item[0] for item in chunk)
+            completed = offset + len(chunk)
+            elapsed = max(time.monotonic() - start, .001)
+            announce("progress", phase="preprocess", completed=completed, total=len(frames),
+                     elapsed=round(elapsed, 1), fps=round(completed / elapsed, 2))
     # Retain only class channels observed in the top-15 slots of any frame.
     # This is deliberately done after all frames have been detected.
     raw = np.asarray(feature_vectors, dtype=np.float32)
@@ -622,7 +653,11 @@ def cli():
     p.add_argument("--dropout", type=float, default=.1)
     p.add_argument("--checkpoint", default="")
     p.add_argument("--force", action="store_true")
+    p.add_argument("--workers", type=int, default=20)
+    p.add_argument("--detect-batch", type=int, default=16)
     args = p.parse_args()
+    if not 1 <= args.workers <= 64 or not 1 <= args.detect_batch <= 64:
+        p.error("Workers and detection batch must be between 1 and 64")
     if args.command == "worker":
         if not args.checkpoint:
             p.error("--checkpoint is required")
