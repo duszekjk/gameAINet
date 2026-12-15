@@ -354,7 +354,7 @@ struct RecorderView: View {
         task.executableURL = FileManager.default.fileExists(atPath: executable.path) ? executable : URL(fileURLWithPath: "/usr/bin/python3")
         task.arguments = [script.path, "--dataset", project.destinationPath]
         task.currentDirectoryURL = root
-        do { try task.run() } catch { recorder.errorText = "Speed wizard: \(error.localizedDescription)" }
+        do { try task.run() } catch { NSLog("GameAINet speed wizard: %@", error.localizedDescription) }
     }
 
     private func projectID(for target: CaptureTarget) -> String {
