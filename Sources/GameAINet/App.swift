@@ -60,7 +60,7 @@ struct GameAINetApp: App {
                 TrainingView(trainer: trainer, projects: projects, mlp: mlp, selectedTab: $selectedTab)
                     .tabItem { Label("Training", systemImage: "chart.xyaxis.line") }
                     .tag(1)
-                PlayView(player: player, trainer: trainer, projects: projects)
+                PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder)
                     .tabItem { Label("Play", systemImage: "gamecontroller") }
                     .tag(2)
                 ArchitectureComparisonView()
@@ -70,9 +70,12 @@ struct GameAINetApp: App {
             }
             }
             .frame(minWidth: 700, minHeight: 680)
-            .task { await player.refresh(); await recorder.refreshTargets() }
+            .task { await recorder.refreshTargets() }
             .onChange(of: recorder.configuration.area) { _ in Task { await recorder.refreshTargets() } }
             .onChange(of: recorder.selectedTargetID) { id in player.selectedTargetID = id }
+            .onChange(of: recorder.configuration) { config in
+                if let p = projects.project(id: projects.selectedProjectID) { projects.save(id: p.id, name: p.name, configuration: config, destination: URL(fileURLWithPath: p.destinationPath)) }
+            }
             .onChange(of: projects.selectedProjectID) { _ in applyProject() }
             .onAppear { applyProject() }
             .onAppear {
