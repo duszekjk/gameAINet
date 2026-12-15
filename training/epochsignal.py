@@ -69,7 +69,12 @@ class EpochSignalUploader:
 
     def _worker(self):
         while True:
-            item = self.pending.get()
+            try:
+                item = self.pending.get(timeout=0.25)
+            except queue.Empty:
+                if self.closed.is_set():
+                    return
+                continue
             try:
                 if item is None:
                     return
@@ -114,3 +119,74 @@ class EpochSignalUploader:
         self.closed.set()
         # Flush queued updates without delaying training shutdown indefinitely.
         self.thread.join(timeout=12)
+
+
+def add_monitor_arguments(parser):
+    parser.add_argument("--epochsignal-url", default=os.environ.get("EPOCHSIGNAL_URL", ""))
+    parser.add_argument("--epochsignal-project", default=os.environ.get("EPOCHSIGNAL_PROJECT", "gameainet"))
+    parser.add_argument("--epochsignal-version", default=os.environ.get("EPOCHSIGNAL_VERSION", ""))
+
+
+def open_monitor(args, emit, start_epoch=0):
+    import re
+    import unicodedata
+    if not args.epochsignal_url:
+        return None
+    token = os.environ.get("EPOCHSIGNAL_TOKEN", "")
+    name = unicodedata.normalize("NFKD", Path(args.output).name).encode("ascii", "ignore").decode().lower()
+    version = args.epochsignal_version or re.sub(r"[^a-z0-9]+", "-", name).strip("-") or "training"
+    project = args.epochsignal_project
+    try:
+        if not token:
+            raise ValueError("Missing upload token")
+        if not all(re.fullmatch(r"[a-zA-Z0-9_-]+", v) for v in (project, version)):
+            raise ValueError("Project/version must be URL-safe slugs")
+        monitor = EpochSignalUploader(args.epochsignal_url, project, version, token, start_epoch + args.epochs)
+        monitor.update(start_epoch, {}, status="running")
+        emit("info", message=f"EpochSignal enabled: {project}/{version}")
+        return monitor
+    except Exception as exc:
+        emit("info", message=f"EpochSignal disabled: {exc}")
+        return None
+
+
+def monitored_classifier(train):
+    """Shared lifecycle for independent-frame classifiers, including preprocessing."""
+    from functools import wraps
+    @wraps(train)
+    def run(args):
+        monitor = open_monitor(args, _monitor_message) if args.command == "train" else None
+        args.monitor = monitor
+        args.reported_epoch = 0
+        status = "failed"
+        try:
+            result = train(args)
+            status = "finished"
+            return result
+        except KeyboardInterrupt:
+            status = "stopped"
+            raise
+        finally:
+            if monitor is not None:
+                monitor.update(args.reported_epoch, {}, status=status)
+                monitor.close()
+    return run
+
+
+def _monitor_message(kind, **fields):
+    print(json.dumps(dict(kind=kind, **fields)), flush=True)
+
+
+def report_classifier_epoch(args, directory, epoch, train_loss, val_loss, accuracy, epoch_seconds):
+    args.reported_epoch = epoch
+    if args.monitor is None:
+        return
+    plots = None
+    try:
+        from epochsignal_visuals import loss_plot
+        plots = loss_plot(directory / "metrics.csv", directory, epoch)
+    except Exception as exc:
+        _monitor_message("info", message=f"EpochSignal visualization failed: {exc}")
+    args.monitor.update(epoch, {"train_loss": train_loss, "val_loss": val_loss,
+                               "val_accuracy": accuracy}, epoch_seconds=epoch_seconds,
+                        plots=plots, reset=(epoch == 1))
