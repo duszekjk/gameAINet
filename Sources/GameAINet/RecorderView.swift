@@ -10,6 +10,7 @@ struct RecorderView: View {
 
 
     private var selectedProjectID: String { projects.selectedProjectID }
+    @State private var showSpeedometers = false
     @State private var restoringProject = false
     @State private var hotkey: GlobalHotkey?
     @State private var hotkeyError: String?
@@ -17,6 +18,9 @@ struct RecorderView: View {
     var body: some View {
         Group {
             if recorder.isRecording || recorder.isWaiting { liveDashboard } else { configurationForm }
+        }
+        .sheet(isPresented: $showSpeedometers) {
+            SpeedometerView(dataset: URL(fileURLWithPath: projects.project(id: selectedProjectID)?.destinationPath ?? destination.path))
         }
         .task {
             await recorder.refreshTargets()
@@ -231,7 +235,7 @@ struct RecorderView: View {
             Section("Speedometer OCR (optional, YOLO + MLP)") {
                 Text("After recording, select a rectangle around the speed digits for each session. The wizard uses a middle frame and carries the box forward.")
                     .font(.caption).foregroundStyle(.secondary)
-                Button("Configure speedometers for all sessions…") { launchSpeedWizard() }
+                Button("Configure speedometers for all sessions…") { showSpeedometers = true }
                 Button("Equalize dataset…") { launchSpeedWizard(scriptName: "equalize_dataset.py") }
                     .disabled(projects.project(id: selectedProjectID) == nil)
             }
