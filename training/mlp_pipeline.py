@@ -414,7 +414,7 @@ def recording_data(root: Path, keys: list[int]):
 
 
 def cache_signature(source, frames, preset, custom, conf, keys):
-    from speed_ocr import load_region
+    from speed_ocr import load_region, OCR_VERSION
     """Dataset changed? Invalidate only the MLP cache, never original frames."""
     digest = hashlib.sha256()
     digest.update(json.dumps({
@@ -427,6 +427,8 @@ def cache_signature(source, frames, preset, custom, conf, keys):
         stat = Path(custom).stat()
         digest.update(str((stat.st_size, stat.st_mtime_ns)).encode())
     regions = {path.parent.parent: load_region(path.parent.parent) for _, _, path, _ in frames}
+    if any(region is not None for region in regions.values()):
+        digest.update(OCR_VERSION.encode())
     for session, region in sorted(regions.items()):
         digest.update(str(session).encode())
         digest.update(json.dumps(region, sort_keys=True).encode() if region else b"no-speed-region")
