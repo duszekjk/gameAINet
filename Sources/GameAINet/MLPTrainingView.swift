@@ -54,6 +54,11 @@ final class MLPTrainingController: ObservableObject {
     @Published var simpleEpochs = 20
     @Published var simpleBatch = 32
     @Published var simpleLR = 0.001
+    @Published var minimumKeyFrequency = 1.0
+    @Published private(set) var distributionKeys: [Int] = []
+    @Published private(set) var distributions: [String: [Double]] = [:]
+    @Published private(set) var vocabularyKeys: [Int] = []
+    @Published private(set) var excludedKeys: [Int] = []
     private var simpleRun = false
     @Published private(set) var points: [ClassifierEpoch] = []
     @Published private(set) var currentEpoch = 0
@@ -125,7 +130,7 @@ final class MLPTrainingController: ObservableObject {
         if simple {
             worker.arguments = ["-u", script.path, command, "--dataset", dataset, "--output", output,
                                 "--backbone", simpleBackbone, "--epochs", String(simpleEpochs),
-                                "--batch", String(simpleBatch), "--lr", String(simpleLR)]
+                                "--batch", String(simpleBatch), "--lr", String(simpleLR), "--min-key-frequency", String(minimumKeyFrequency)]
             if simplePretrained { worker.arguments?.append("--pretrained") }
             if simpleFreeze { worker.arguments?.append("--freeze") }
         } else if detector == "custom" { worker.arguments?.append(contentsOf: ["--weights", customWeights]) }
@@ -136,6 +141,8 @@ final class MLPTrainingController: ObservableObject {
         buffer = Data()
         progress = 0
         points = []
+        distributionKeys = []
+        distributions = [:]
         currentEpoch = 0
         targetEpoch = command == "prepare" ? 0 : (simple ? simpleEpochs : epochs)
         phase = "preprocess"
@@ -227,6 +234,12 @@ final class MLPTrainingController: ObservableObject {
                     lines.append(String(format: "Epoch %d/%d — train %.4f, validation %.4f, accuracy %.1f%%",
                         current, total, trainLoss ?? 0, validationLoss ?? 0,
                         (validationAccuracy ?? 0) * 100))
+                case "vocabulary":
+                    vocabularyKeys = json["keys"] as? [Int] ?? []
+                    excludedKeys = json["excluded"] as? [Int] ?? []
+                case "distribution":
+                    distributionKeys = json["keys"] as? [Int] ?? []
+                    distributions = json["series"] as? [String: [Double]] ?? [:]
                 case "preview":
                     if let path = json["path"] as? String, !previews.contains(path) { previews.append(path) }
                 case "prepared":
@@ -285,6 +298,17 @@ struct MLPTrainingView: View {
                         ForEach([8,16,32,64,128], id: \.self) { n in Text(String(n)).tag(n) }
                     }
                     TextField("Learning rate", value: $controller.simpleLR, format: .number)
+                    HStack {
+                        Text("Minimum key press frequency (%)")
+                        TextField("1", value: $controller.minimumKeyFrequency, format: .number)
+                    }
+                    Text("0 disables filtering. Use Preprocess dataset to refresh the exact training vocabulary.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if !controller.vocabularyKeys.isEmpty || !controller.excludedKeys.isEmpty {
+                        Text("Retained: " + controller.vocabularyKeys.map { InputFrequencyReader.keyName($0) }.joined(separator: ", "))
+                        Text("Excluded: " + controller.excludedKeys.map { InputFrequencyReader.keyName($0) }.joined(separator: ", "))
+                            .foregroundStyle(.secondary)
+                    }
                     Text("Each screenshot predicts all held keyboard keys at the next screenshot. Vocabulary is extracted from training data.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
