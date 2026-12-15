@@ -111,7 +111,7 @@ final class MLPTrainingController: ObservableObject {
     private var pipe: Pipe?
     private var buffer = Data()
 
-    func start(command: String, dataset: String, output: String, python: String, simple: Bool = false) {
+    func start(command: String, dataset: String, output: String, python: String, simple: Bool = false, monitor: TrainingController) {
         guard !running else { return }
         guard !dataset.isEmpty && !output.isEmpty else {
             status = "Choose a recording dataset and an output directory."
@@ -165,6 +165,14 @@ final class MLPTrainingController: ObservableObject {
             if simplePretrained { worker.arguments?.append("--pretrained") }
             if simpleFreeze { worker.arguments?.append("--freeze") }
         } else if detector == "custom" { worker.arguments?.append(contentsOf: ["--weights", customWeights]) }
+        if command == "train", !monitor.epochSignalURL.isEmpty {
+            worker.arguments?.append(contentsOf: ["--epochsignal-url", monitor.epochSignalURL,
+                "--epochsignal-project", monitor.epochSignalProject,
+                "--epochsignal-version", monitor.epochSignalVersion])
+            var environment = ProcessInfo.processInfo.environment
+            environment["EPOCHSIGNAL_TOKEN"] = monitor.epochSignalToken
+            worker.environment = environment
+        }
         worker.standardOutput = outputPipe
         worker.standardError = outputPipe
         process = worker
@@ -416,10 +424,10 @@ struct MLPTrainingView: View {
             Section("Preprocessing and training") {
                 HStack {
                     Button("Preprocess dataset") {
-                        controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple)
+                        controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
                     }
                     Button(simple ? "Train classifier" : "Train MLP") {
-                        controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple)
+                        controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
                     }
                     .buttonStyle(.borderedProminent)
                 }
