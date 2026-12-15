@@ -124,6 +124,9 @@ final class TrainingController: ObservableObject {
     @Published var usePretrainedWeights = UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true
     @Published var stateClip = UserDefaults.standard.object(forKey: "GameAINet.training.stateClip") as? Double ?? 1.0
     @Published var predictFutureFrames = UserDefaults.standard.bool(forKey: "GameAINet.training.predictFutureFrames")
+    @Published var futureDiversityWeight = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityWeight") as? Double ?? 0.5
+    @Published var futureDiversityThreshold = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityThreshold") as? Double ?? 0.2
+    @Published var futureDiversityPixels = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityPixels") as? Int ?? 128
     @Published var mouseLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.mouseLossScale") as? Double ?? 500.0
     @Published var actionLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.actionLossScale") as? Double ?? 100.0
     @Published var lossMode = UserDefaults.standard.string(forKey: "GameAINet.training.lossMode") ?? "mse"
@@ -272,6 +275,9 @@ final class TrainingController: ObservableObject {
             ("epochSignalVersion", $epochSignalVersion.map { $0 as Any }.eraseToAnyPublisher()),
             ("stateClip", $stateClip.map { $0 as Any }.eraseToAnyPublisher()),
             ("predictFutureFrames", $predictFutureFrames.map { $0 as Any }.eraseToAnyPublisher()),
+            ("futureDiversityWeight", $futureDiversityWeight.map { $0 as Any }.eraseToAnyPublisher()),
+            ("futureDiversityThreshold", $futureDiversityThreshold.map { $0 as Any }.eraseToAnyPublisher()),
+            ("futureDiversityPixels", $futureDiversityPixels.map { $0 as Any }.eraseToAnyPublisher()),
             ("mouseLossScale", $mouseLossScale.map { $0 as Any }.eraseToAnyPublisher()),
             ("actionLossScale", $actionLossScale.map { $0 as Any }.eraseToAnyPublisher()),
             ("prefetchWorkers", $prefetchWorkers.map { $0 as Any }.eraseToAnyPublisher()),
@@ -456,7 +462,14 @@ final class TrainingController: ObservableObject {
                 "--sharpness",String(sharpnessAugmentation),
                 "--hue",String(hueAugmentation)])
         }
-        if predictFutureFrames { process.arguments?.append("--future-frames") }
+        if predictFutureFrames {
+            process.arguments?.append(contentsOf: [
+                "--future-frames",
+                "--future-diversity-weight", String(futureDiversityWeight),
+                "--future-diversity-threshold", String(futureDiversityThreshold),
+                "--future-diversity-pixels", String(futureDiversityPixels)
+            ])
+        }
         if resumeTraining { process.arguments?.append("--resume") }
         process.standardOutput = pipe
         process.standardError = pipe

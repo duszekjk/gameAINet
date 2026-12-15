@@ -166,6 +166,29 @@ struct TrainingView: View {
                     Toggle("Predict four future RGB frames (64×64 grid)", isOn: $trainer.predictFutureFrames)
                     Text("Predicts screenshots +3, +6, +9 and +12, each 32×32. Adds a 4096-unit dense layer, RGB projection and two 3×3 convolutions.")
                         .font(.caption).foregroundStyle(.secondary)
+                    if trainer.predictFutureFrames {
+                        Picker("Future diversity loss weight", selection: $trainer.futureDiversityWeight) {
+                            Text("Off").tag(0.0)
+                            ForEach([0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0], id: \.self) {
+                                Text(String($0)).tag($0)
+                            }
+                        }
+                        Group {
+                            Picker("Future diversity MAE threshold", selection: $trainer.futureDiversityThreshold) {
+                                ForEach([0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5], id: \.self) {
+                                    Text(String($0)).tag($0)
+                                }
+                            }
+                            Picker("Sampled pixels per image", selection: $trainer.futureDiversityPixels) {
+                                ForEach([16, 32, 64, 128, 256, 512, 1024], id: \.self) {
+                                    Text(String($0)).tag($0)
+                                }
+                            }
+                        }
+                        .disabled(trainer.futureDiversityWeight == 0)
+                        Text("Penalizes low average MAE between randomly paired predictions. Samples new RGB pixel positions each batch. Defaults: weight 0.5, threshold 0.2, 128 pixels. Validation loss is unchanged.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Picker("Mouse signal", selection: $trainer.mouseMode) {
                         Text("Automatic detection").tag("auto")
                         Text("Cursor displacement").tag("cursor")
