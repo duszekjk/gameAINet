@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
@@ -29,47 +30,66 @@ def load_region(session: Path):
     unit = data.get("unit", "km/h")
     if unit not in ("km/h", "mph"):
         raise ValueError(f"{path}: unit must be km/h or mph")
-    return {"box": [x, y, w, h], "unit": unit}
+    color = data.get("color")
+    if color is not None and not re.fullmatch(r"#[0-9a-fA-F]{6}", str(color)):
+        raise ValueError(f"{path}: expected RGB hex color")
+    tolerance = int(data.get("tolerance", 60))
+    if not 0 <= tolerance <= 255:
+        raise ValueError(f"{path}: invalid color tolerance")
+    return {"box": [x, y, w, h], "unit": unit, "color": color, "tolerance": tolerance}
+
+
+OCR_VERSION = "ppocr-onnx-color-v1"
+
+
+def prepare_crop(image, region):
+    """Return original RGB crop and exact recognition input (RGB)."""
+    import cv2
+    height, width = image.shape[:2]
+    x, y, w, h = region["box"]
+    left, top = round(x*width), round(y*height)
+    right, bottom = round((x+w)*width), round((y+h)*height)
+    crop = np.ascontiguousarray(image[top:bottom, left:right, :3])
+    if not crop.size:
+        return None, None
+    color = region.get("color")
+    if color:
+        target = np.array([int(color[i:i+2],16) for i in (1,3,5)], dtype=np.int16)
+        distance = np.max(np.abs(crop.astype(np.int16)-target), axis=2)
+        mask = np.where(distance <= region.get("tolerance",60), 0, 255).astype(np.uint8)
+        prepared = cv2.cvtColor(mask, cv2.COLOR_GRAY2RGB)
+    else:
+        prepared = crop
+    scale = max(1.0, 48 / prepared.shape[0])
+    prepared = cv2.resize(prepared, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
+    return crop, prepared
+
+
+@lru_cache(maxsize=1)
+def recognizer():
+    # RapidOCR runs pretrained PaddleOCR recognition weights through ONNX Runtime,
+    # avoiding platform-specific PaddlePaddle installations.
+    from rapidocr_onnxruntime import RapidOCR
+    return RapidOCR()
 
 
 def read_speed(image, region):
-    """Read HUD digits from RGB numpy image; return km/h or None."""
     if region is None:
         return None
     import cv2
-    from PIL import Image
-    try:
-        import pytesseract
-    except ImportError as exc:
-        raise RuntimeError("Speed OCR requires pytesseract and the Tesseract executable") from exc
-    height, width = image.shape[:2]
-    x, y, w, h = region["box"]
-    left, top = int(round(x * width)), int(round(y * height))
-    right, bottom = int(round((x+w) * width)), int(round((y+h) * height))
-    if right <= left or bottom <= top:
+    _, prepared = prepare_crop(image, region)
+    if prepared is None:
         return None
-    crop = np.ascontiguousarray(image[top:bottom, left:right, :3])
-    if not crop.size:
+    result, _ = recognizer()(cv2.cvtColor(prepared, cv2.COLOR_RGB2BGR),
+                             use_det=False, use_cls=False, use_rec=True)
+    if not result or len(result) != 1:
         return None
-    gray = cv2.cvtColor(crop, cv2.COLOR_RGB2GRAY)
-    scale = max(2, min(6, int(80 / max(1, gray.shape[0]))))
-    gray = cv2.resize(gray, None, fx=scale, fy=scale, interpolation=cv2.INTER_CUBIC)
-    attempts = (gray, cv2.bitwise_not(gray),
-                cv2.threshold(gray, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)[1])
-    for candidate in attempts:
-        try:
-            raw = pytesseract.image_to_string(Image.fromarray(candidate),
-                        config="--psm 7 -c tessedit_char_whitelist=0123456789")
-        except pytesseract.TesseractNotFoundError as exc:
-            raise RuntimeError("Tesseract executable not found. Install Tesseract and add it to PATH.") from exc
-        groups = re.findall(r"\d{1,3}", raw)
-        if len(groups) != 1:
-            continue
-        value = int(groups[0])
-        if value > 400:
-            continue
-        return float(value) * (1.609344 if region["unit"] == "mph" else 1.0)
-    return None
+    text, confidence = result[0]
+    text = str(text).strip()
+    if float(confidence) < 0.75 or not re.fullmatch(r"[0-9]{1,3}", text):
+        return None
+    value = int(text) * (1.609344 if region["unit"] == "mph" else 1.0)
+    return float(value) if value <= 400 else None
 
 
 def speed_features(value):
