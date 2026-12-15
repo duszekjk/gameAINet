@@ -12,10 +12,18 @@ struct TrainingView: View {
     @State private var stateClipText = ""
     @State private var showGallery = false
     @State private var galleryPhase = "train"
+    @Binding var selectedTab: Int
+    @State private var summaryMode: String? = nil
+    private var isTraining: Bool { trainer.running || mlp.running }
+    private var summaryCheckpoint: String {
+        let folder = URL(fileURLWithPath: trainer.output)
+        let mode = summaryMode ?? modelMode
+        return (mode == "vision" ? folder : folder.appendingPathComponent(mode)).appendingPathComponent("best.pt").path
+    }
 
     var body: some View {
         VStack(spacing: 0) {
-            if !trainer.running && !mlp.running {
+            if !isTraining && summaryMode == nil {
                 DisclosureGroup("EpochSignal · remote training monitor") {
                     TextField("Server URL (HTTPS)", text: $trainer.epochSignalURL)
                         .textFieldStyle(.roundedBorder)
@@ -44,7 +52,7 @@ struct TrainingView: View {
                     .padding(.bottom, 8)
             }
             Group {
-                if trainer.running || mlp.running {
+                if isTraining || summaryMode != nil {
                     trainingDashboard
                 } else if modelMode == "simple" {
                     MLPTrainingView(controller: mlp, trainer: trainer, simple: true)
@@ -57,6 +65,15 @@ struct TrainingView: View {
                 }
             }
         }
+        .onChange(of: trainer.running) { running in
+            if running { summaryMode = "vision" }
+        }
+        .onChange(of: mlp.running) { running in
+            if running { summaryMode = modelMode }
+            else if mlp.currentEpoch == 0 { summaryMode = nil }
+        }
+        .onChange(of: modelMode) { _ in if !isTraining { summaryMode = nil } }
+        .onChange(of: selectedProjectID) { _ in if !isTraining { summaryMode = nil } }
         .sheet(isPresented: $showGallery) { previewGallery }
         .onAppear {
             learningRateText = String(trainer.learningRate)
@@ -488,7 +505,7 @@ struct TrainingView: View {
     }
 
     private var dashboard: DashboardMetrics {
-        if mlp.running {
+        if mlp.running || (!trainer.running && summaryMode != nil && summaryMode != "vision") {
             return DashboardMetrics(status: mlp.status, epoch: mlp.currentEpoch, epochs: mlp.targetEpoch,
                 phase: mlp.phase, phaseProgress: mlp.phaseProgress, overallProgress: mlp.progress,
                 epochETA: mlp.epochETA, totalETA: mlp.totalETA,
@@ -514,18 +531,35 @@ struct TrainingView: View {
             ScrollView(.vertical) {
                 VStack(spacing: compact ? 8 : 12) {
                     HStack {
-                        Label("Training in progress", systemImage: "cpu").font(.title2.bold())
+                        Label(isTraining ? "Training in progress" : "Training summary", systemImage: isTraining ? "cpu" : "chart.bar.xaxis").font(.title2.bold())
                         Text(data.status).lineLimit(1).foregroundStyle(.secondary)
                         Spacer()
-                        Button("Stop training") { if mlp.running { mlp.stop() } else { trainer.stop() } }
-                            .buttonStyle(.borderedProminent).tint(.red)
+                        if isTraining {
+                            Button("Stop training") { if mlp.running { mlp.stop() } else { trainer.stop() } }
+                                .buttonStyle(.borderedProminent).tint(.red)
+                        } else {
+                            Button("Back to training settings") { summaryMode = nil }
+                            Button("Test model in Play") { selectedTab = 2 }
+                                .buttonStyle(.borderedProminent)
+                                .disabled(data.points.isEmpty || !FileManager.default.fileExists(atPath: summaryCheckpoint))
+                        }
                     }
-                    HStack(spacing: 10) {
+                    if !isTraining {
+                        chartCard("Run summary") {
+                            HStack {
+                                metricValue("Completed epoch", data.points.last.map { Double($0.epoch) })
+                                metricValue("Best validation loss", data.points.map(\.validation).min())
+                                metricValue("Final training loss", data.points.last?.train)
+                                metricValue("Final validation loss", data.points.last?.validation)
+                            }
+                        }.frame(minHeight: 90)
+                    }
+                    if isTraining { HStack(spacing: 10) {
                         progressCard("Current epoch", progress: data.phaseProgress,
                             subtitle: "Epoch \(data.epoch)/\(data.epochs) · \(data.phase) · ETA \(etaText(data.epochETA))")
                         progressCard("Overall progress", progress: data.overallProgress,
                             subtitle: "ETA \(etaText(data.totalETA))")
-                    }
+                    } }
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: area.size.width >= 780 ? 2 : 1), spacing: 10) {
                         trainingLossCard.frame(minHeight: height)
                         if data.classification { classifierAccuracyCard.frame(minHeight: height) }
