@@ -168,7 +168,7 @@ struct SpeedometerView: View {
     }
     private func load() {
         error = ""; reading = ""
-        bitmap = NSBitmapImageRep(contentsOf: samples[index].image)
+        bitmap = (try? Data(contentsOf: samples[index].image)).flatMap { NSBitmapImageRep(data: $0) }
         if bitmap == nil { error = "Cannot open screenshot: \(samples[index].image.path)" }
         let url = samples[index].folder.appendingPathComponent("speed_region.json")
         if let data = try? Data(contentsOf: url), let r = try? JSONDecoder().decode(Region.self, from: data), r.box.count == 4 {
@@ -191,7 +191,7 @@ struct SpeedometerView: View {
         let rep = NSBitmapImageRep(cgImage: crop)
         preview = image(rep)
         guard filter else { filtered = preview; return }
-        guard let out = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:w,pixelsHigh:h,bitsPerSample:8,samplesPerPixel:3,hasAlpha:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0) else { return }
+        guard let out = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:w,pixelsHigh:h,bitsPerSample:8,samplesPerPixel:3,hasAlpha:false,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0) else { return }
         let target = NSColor(color).usingColorSpace(.sRGB) ?? .white
         for yy in 0..<h { for xx in 0..<w {
             guard let c = rep.colorAt(x:xx,y:yy)?.usingColorSpace(.sRGB) else { continue }
