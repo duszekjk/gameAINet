@@ -85,6 +85,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private var output: FileHandle?
     private var pending = Data()
     private var waitingForPrediction = false
+    private var workerReady = false
     private var generation = 0
     private var scheduled: Task<Void, Never>?
     private var scheduledPendingCount = 0
@@ -166,6 +167,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             output = fromWorker.fileHandleForReading
             pending = Data()
             waitingForPrediction = false
+            workerReady = false
             predictions = 0
             previousPredictionSignature = nil
             unchangedSince = 0
@@ -263,7 +265,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             saveCorrectionFrame(buffer)
             return
         }
-        guard !waitingForPrediction, process?.isRunning == true else { return }
+        guard workerReady, !waitingForPrediction, process?.isRunning == true else { return }
         let now = ProcessInfo.processInfo.systemUptime
         guard now-lastCapture >= 0.19 else { return }
         lastCapture = now
@@ -332,8 +334,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         while let end = pending.firstIndex(of: 10) {
             let line = Data(pending.prefix(upTo: end))
             pending.removeSubrange(...end)
-            guard let response = try? JSONDecoder().decode(PlayResponse.self, from: line) else { continue }
+            guard let response = try? JSONDecoder().decode(PlayResponse.self, from: line) else {
+                workerError = String(String(decoding: line, as: UTF8.self).suffix(600))
+                continue
+            }
             if response.kind == "ready" {
+                workerReady = true
                 mouseMode = response.mouse_mode ?? "cursor"
                 inferenceState = "Model ready"
             } else if response.kind == "prediction", let actions = response.actions {
@@ -690,7 +696,13 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 recoveryActions += 1
             }
         }
-        if waitingForPrediction {
+        if process?.isRunning != true {
+            waitingForPrediction = false
+            workerReady = false
+            inferenceState = "Python worker exited" + (workerError.isEmpty ? "" : " — " + workerError)
+        } else if !workerReady {
+            inferenceState = "Loading model" + (workerError.isEmpty ? "" : " — " + workerError)
+        } else if waitingForPrediction {
             let age = now-lastRequestTime
             if age > 5 {
                 inferenceState = String(format: "Model stalled (%.1f s)", age)
