@@ -50,14 +50,6 @@ struct PlayView: View {
             stopHotkey?.stop()
             stopHotkey = nil
         }
-        .onChange(of: player.selectedTargetID) { id in
-            guard !player.running, !id.isEmpty,
-                  let target = player.targets.first(where: { $0.id == id }) else { return }
-            let idForWindow = projectID(for: target)
-            if projects.project(id: idForWindow) != nil && projectID != idForWindow {
-                projects.selectedProjectID = idForWindow
-            }
-        }
         .onChange(of: projectID) { _ in
             chooseCheckpoint("best.pt")
             Task { await refreshProjectWindow() }
@@ -68,14 +60,7 @@ struct PlayView: View {
         .onChange(of: trainer.output) { _ in
             chooseCheckpoint("best.pt")
         }
-        .task(id: projectID) {
-            while !Task.isCancelled {
-                if !player.running && !projectID.isEmpty && !player.targets.contains(where: { projectID(for: $0) == projectID }) {
-                    await refreshProjectWindow()
-                }
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
-            }
-        }
+
     }
 
     private var configurationForm: some View {
@@ -107,15 +92,6 @@ struct PlayView: View {
                         .monospacedDigit().frame(width: 48)
                 }
                 Text("Multiple confident key transitions can occur in the same prediction tick. Applies on next play session.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Game window") {
-                if !projectID.isEmpty, let project = projects.project(id: projectID),
-                   !player.targets.contains(where: { projectID(for: $0) == projectID }) {
-                    Text("Waiting for " + project.name + " window — no other window will be selected.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Text("Only the selected window is captured. Keyboard and mouse events are system-level; keep the game focused.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Playback status") {
@@ -357,13 +333,7 @@ struct PlayView: View {
     }
 
     private func refreshProjectWindow() async {
-        await player.refresh()
-        guard !projectID.isEmpty else { return }
-        if let match = player.targets.first(where: { projectID(for: $0) == projectID }) {
-            player.selectedTargetID = match.id
-        } else {
-            player.selectedTargetID = ""
-        }
+        // Capture source is selected in the shared header.
     }
 
     private func keyLabel(_ code: Int) -> String {
@@ -390,14 +360,7 @@ struct PlayView: View {
     }
 
     private func chooseCheckpoint(_ name: String) {
-        let folder: String
-        if projectID.isEmpty {
-            folder = trainer.output
-        } else if let saved = UserDefaults.standard.string(forKey: "GameAINet.projectOutput." + projectID) {
-            folder = saved
-        } else {
-            folder = ""
-        }
+        let folder = projects.project(id: projectID)?.checkpointPath ?? ""
         guard !folder.isEmpty else {
             player.checkpoint = ""
             return
