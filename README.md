@@ -1,24 +1,75 @@
 # GameAINet
 
-**GameAINet** is an experimental macOS application for learning to play games from recorded human gameplay. It combines a native **SwiftUI** interface with **ScreenCaptureKit**, system input-event capture, and a **PyTorch** recurrent imitation-learning model. Its workflow is **Record → Train → Play**.
+**GameAINet** is an experimental macOS and Windows application for learning to play games from recorded human gameplay. It combines a native **SwiftUI** interface with **ScreenCaptureKit**, system input-event capture, and a **PyTorch** recurrent imitation-learning model. Its workflow is **Record → Train → Play**.
 
 This is a research prototype, not a general-purpose game-playing agent. Successful autonomous gameplay is not guaranteed; behavior depends heavily on recording quality, action distribution, model training and the game's input handling.
 
-## Requirements and installation
+## Installation — macOS and Windows
 
-- macOS 13 or later; Xcode / Swift toolchain for the macOS SDK.
-- Python environment with PyTorch, torchvision, Pillow and NumPy; Apple Silicon uses the MPS backend when available.
-- Screen Recording and Input Monitoring permissions for recording; Accessibility permission for synthetic inputs during Play.
-- Optional: `ffmpeg` for importing gameplay MP4 videos (`brew install ffmpeg`).
+Students should use the current `master` branch. GameAINet is the recorder/trainer/player, not the game itself: install a separate game of your choice. Both platforms use the shared Python training code, but have different graphical frontends.
+
+### Before installing
+
+- Install [Git](https://git-scm.com/downloads) and [Python](https://www.python.org/downloads/). Python 3.11 (64-bit) is a recommended starting point for dependency compatibility.
+- Allow sufficient disk space for recordings, checkpoints, Python packages and downloaded pretrained models.
+- Internet access is needed for installation and the first use of pretrained models.
+- A GPU is optional; CPU training can be considerably slower.
+
+### macOS (13 or later)
+
+Install Xcode or a compatible Swift 5.9+ toolchain with the macOS SDK. If needed, install command-line tools using `xcode-select --install`.
+
+Open Terminal and run:
 
 ```bash
 git clone https://github.com/duszekjk/gameAINet.git
 cd gameAINet
 bash training/setup.sh
+.venv/bin/python -m pip install -r training/mlp-requirements.txt
 swift run GameAINet
 ```
 
-Open `Package.swift` in Xcode as an alternative to `swift run`. The setup script creates a repository-local `.venv`. The Training and Play tabs normally use `.venv/bin/python`. If permissions change, macOS may require restarting the app. Some games—especially exclusive-fullscreen or raw-HID-input games—may not accept synthetic input.
+The local virtual environment is `.venv`. You can alternatively open Package.swift in Xcode. Grant Screen Recording, Input Monitoring and Accessibility permissions in System Settings → Privacy & Security to the app or launching terminal as appropriate. Restart after permission changes. Apple Silicon uses MPS for supported PyTorch operations.
+
+### Windows (10/11, 64-bit)
+
+Install Python with the Python launcher and Tcl/Tk support (included in the standard python.org installer). No Xcode or Swift is needed. Open PowerShell:
+
+```powershell
+git clone https://github.com/duszekjk/gameAINet.git
+cd gameAINet
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --upgrade pip
+.\.venv\Scripts\python.exe -m pip install -r training\mlp-requirements.txt pynput
+.\.venv\Scripts\python.exe windows\app.py
+```
+
+These commands do not require activating the environment or changing PowerShell execution policy. For NVIDIA GPU training, install the appropriate CUDA-enabled PyTorch build using the [official PyTorch installer](https://pytorch.org/get-started/locally/) in this same environment. See [Windows notes](windows/README.md) for capture and input limitations. The Windows frontend currently has its own controls and may not expose every macOS training option.
+
+### Check the installation
+
+Run the following with the repository's Python executable (`.venv/bin/python` on macOS, `.\.venv\Scripts\python.exe` on Windows):
+
+```text
+-m pip check
+-c "import torch, torchvision, PIL, numpy, ultralytics, cv2, huggingface_hub, onnxruntime; print(torch.__version__); print('CUDA:', torch.cuda.is_available()); print('MPS:', torch.backends.mps.is_available())"
+```
+
+Append each line separately to the Python executable. On Windows also check `import tkinter, pynput`.
+
+### First recording and training
+
+1. Open a game in windowed or borderless mode.
+2. Launch GameAINet and select the game window and a writable dataset directory in Record.
+3. Record a short demonstration with keyboard inputs, then stop and check that screenshots and CSV files were saved.
+4. Choose the dataset and an output directory in Training. On macOS, choose advanced vision, simple vision or YOLO + MLP. Pretrained weights are downloaded on demand; YOLO and PIDNet require no manual weight installation when their download sources are available.
+5. In Play, select the trained checkpoint and game window. On macOS F1 starts play; on Windows F9 is the start control and F8 toggles recording. F12 is the emergency stop on both.
+
+Windows and macOS use different keyboard codes; train and play on the same platform unless codes are explicitly remapped. Do not assume all games accept synthetic input.
+
+### Updating and troubleshooting
+
+Run `git pull` from the repository root, repeat the platform's dependency installation commands, and relaunch. If an import fails, check that pip and the application use the same local Python environment. If a pretrained download fails, check internet access and the model provider; use another detector if necessary. Optional MP4 import requires FFmpeg (macOS: `brew install ffmpeg`; Windows: install FFmpeg and add it to PATH). Graph rendering may require the Graphviz system executable in addition to the Python package.
 
 ## Shared projects
 
