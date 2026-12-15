@@ -191,11 +191,14 @@ def train(args):
         return
     if args.freeze and not args.pretrained:
         raise ValueError("Freezing requires pretrained weights.")
+    single = args.single_action
+    if single and any(len(s & set(keys)) > 1 for _, s in pairs + validation):
+        raise ValueError("Single-action mode requires at most one selected key per frame. Disable single-action mode or correct overlapping labels.")
     d = device()
-    net, head = build(args.backbone, len(keys), args.pretrained, args.freeze)
+    net, head = build(args.backbone, len(keys) + int(single), args.pretrained, args.freeze)
     net.to(d)
     opt = torch.optim.AdamW((p for p in net.parameters() if p.requires_grad), lr=args.lr)
-    criterion = nn.BCEWithLogitsLoss()
+    criterion = nn.CrossEntropyLoss() if single else nn.BCEWithLogitsLoss()
     train_data = Frames(pairs, keys, args.pretrained)
     val_loader = DataLoader(Frames(validation, keys, args.pretrained), batch_size=args.batch, shuffle=False)
     best = math.inf
@@ -203,7 +206,7 @@ def train(args):
     checkpoint = out / "latest.pt" if args.resume else Path(args.init_checkpoint) if args.init_checkpoint else None
     if checkpoint is not None:
         saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
-        if saved.get("mode") != "simple" or saved.get("keys") != keys or saved.get("backbone") != args.backbone or saved.get("pretrained") != args.pretrained:
+        if saved.get("mode") != "simple" or saved.get("keys") != keys or saved.get("backbone") != args.backbone or saved.get("pretrained") != args.pretrained or saved.get("single_action", False) != single:
             raise ValueError("Checkpoint configuration does not match this training run")
         net.load_state_dict(saved["model"])
         if args.resume:
@@ -244,22 +247,28 @@ def train(args):
                     x,y = x.to(d),y.to(d)
                     if i==0: opt.zero_grad(set_to_none=True)
                     logits = net(x)
-                    loss = criterion(logits,y)
+                    if single:
+                        target = torch.where(y.any(dim=1), y.argmax(dim=1)+1, 0)
+                        loss = criterion(logits,target)
+                        prediction = torch.nn.functional.one_hot(logits.argmax(dim=1), len(keys)+1)[:,1:].bool()
+                    else:
+                        loss = criterion(logits,y)
+                        prediction = logits.detach() >= 0
                     if i==0:
                         loss.backward()
                         opt.step()
                     loss_sum += float(loss.detach())*len(x)
-                    correct += int(((logits.detach()>=0)==(y>=.5)).sum())
-                    total += y.numel()
+                    correct += int((prediction == (y>=.5)).all(dim=1).sum())
+                    total += len(y)
                     actual += y.detach().sum(0).cpu()
-                    predicted += (logits.detach()>=0).sum(0).cpu()
+                    predicted += prediction.sum(0).cpu()
                     if step == 1 or step % 10 == 0 or step == len(loader):
                         emit("batch",epoch=epoch,phase="train" if i==0 else "val",completed=step,total=len(loader))
             results.append((loss_sum/len(loader.dataset),correct/total))
             split = "train" if i==0 else "validation"
             distributions[split+"_recorded"] = (actual*100/len(loader.dataset)).tolist()
             distributions[split+"_predicted"] = (predicted*100/len(loader.dataset)).tolist()
-        state = dict(mode="simple",schema=1,backbone=args.backbone,keys=keys,pretrained=args.pretrained,model=net.state_dict())
+        state = dict(mode="simple",schema=1,backbone=args.backbone,keys=keys,pretrained=args.pretrained,single_action=single,model=net.state_dict())
         state.update(optimizer=opt.state_dict(), epoch=epoch, best_loss=min(best, results[1][0]))
         temporary = out / "latest.pt.tmp"
         torch.save(state, temporary)
@@ -278,7 +287,8 @@ def train(args):
 
 def worker(state, threshold):
     d=device()
-    net,_=build(state["backbone"],len(state["keys"]))
+    single = state.get("single_action", False)
+    net,_=build(state["backbone"],len(state["keys"])+int(single))
     net.load_state_dict(state["model"])
     net.to(d).eval()
     convert=transform(state["pretrained"])
@@ -292,11 +302,17 @@ def worker(state, threshold):
             with Image.open(request["image"]) as image:
                 x=convert(image.convert("RGB")).unsqueeze(0).to(d)
             with torch.inference_mode():
-                probs=net(x).sigmoid()[0].cpu().tolist()
+                logits=net(x)[0]
+                if single:
+                    scores=logits.softmax(dim=0)
+                    winner=int(scores.argmax())
+                    probs=scores[1:].cpu().tolist()
+                else:
+                    probs=logits.sigmoid().cpu().tolist()
             held_keys={int(k) for k in request.get("held_keys",[])}
             actions=[]
-            for key,p in zip(state["keys"],probs):
-                down=p>=threshold
+            for index,(key,p) in enumerate(zip(state["keys"],probs),1):
+                down=index==winner if single else p>=threshold
                 if down != (key in held_keys):
                     actions.append(dict(kind="key",code=key,down=down,delay=0.,confidence=p if down else 1-p))
             emit("prediction",actions=actions,key_probabilities={str(k):p for k,p in zip(state["keys"],probs)})
@@ -314,6 +330,7 @@ if __name__=="__main__":
     p.add_argument("--epochs",type=int,default=20)
     p.add_argument("--batch",type=int,default=32)
     p.add_argument("--keys", default=None, help="Comma-separated selected keyboard codes; omitted means all observed keys")
+    p.add_argument("--single-action", action="store_true")
     p.add_argument("--balance", action="store_true")
     p.add_argument("--balance-top", type=int, default=4)
     p.add_argument("--seed", type=int, default=42)
