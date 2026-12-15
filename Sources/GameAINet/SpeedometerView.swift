@@ -1,0 +1,238 @@
+import SwiftUI
+import AppKit
+
+struct SpeedometerView: View {
+    let dataset: URL
+    @Environment(\.dismiss) private var dismiss
+    private struct Sample { let folder: URL; let image: URL }
+    private struct Region: Codable {
+        var box: [Double]
+        var unit: String
+        var color: String?
+        var tolerance: Int
+        var version = 2
+    }
+    @State private var samples: [Sample] = []
+    @State private var index = 0
+    @State private var bitmap: NSBitmapImageRep?
+    @State private var box: CGRect?
+    @State private var origin: CGPoint?
+    @State private var unit = "km/h"
+    @State private var color = Color.white
+    @State private var filter = true
+    @State private var tolerance = 60.0
+    @State private var picking = false
+    @State private var error = ""
+    @State private var preview: NSImage?
+    @State private var filtered: NSImage?
+    @State private var reading = ""
+    @State private var testing = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Configure speedometers").font(.title2.bold())
+                Spacer()
+                Button("Close") { dismiss() }
+            }
+            if !samples.isEmpty {
+                Text("Session \(index + 1) / \(samples.count) — \(samples[index].folder.lastPathComponent)")
+                Text(picking ? "Click a digit to sample its color." : "Drag a rectangle tightly around the speed digits.").foregroundStyle(.secondary)
+                GeometryReader { geo in
+                    if let bitmap {
+                        let size = CGSize(width: bitmap.pixelsWide, height: bitmap.pixelsHigh)
+                        let scale = min(geo.size.width / size.width, geo.size.height / size.height)
+                        let w = size.width * scale
+                        let h = size.height * scale
+                        ZStack(alignment: .topLeading) {
+                            Image(nsImage: image(bitmap)).resizable().frame(width: w, height: h)
+                            if let box {
+                                Rectangle().stroke(Color.green, lineWidth: 2)
+                                    .frame(width: box.width*w, height: box.height*h)
+                                    .offset(x: box.minX*w, y: box.minY*h)
+                            }
+                        }
+                        .frame(width: w, height: h)
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(minimumDistance: 0).onChanged { value in
+                            guard !picking else { return }
+                            let p = normalized(value.location, w, h)
+                            let start = origin ?? normalized(value.startLocation, w, h)
+                            origin = start
+                            box = CGRect(x: min(start.x,p.x), y: min(start.y,p.y), width: abs(start.x-p.x), height: abs(start.y-p.y))
+                        }.onEnded { value in
+                            if picking {
+                                let p = normalized(value.location,w,h)
+                                if let c = bitmap.colorAt(x: min(bitmap.pixelsWide-1,Int(p.x*CGFloat(bitmap.pixelsWide))), y: min(bitmap.pixelsHigh-1,Int(p.y*CGFloat(bitmap.pixelsHigh)))) {
+                                    color = Color(nsColor: c)
+                                    filter = true
+                                }
+                                picking = false
+                            }
+                            origin = nil
+                            refreshPreview()
+                        })
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                }
+                HStack(alignment: .top, spacing: 20) {
+                    VStack(alignment: .leading) {
+                        Toggle("Filter text color", isOn: $filter)
+                        ColorPicker("Text color", selection: $color, supportsOpacity: false)
+                        Button("Pick from screenshot") { picking = true }
+                        HStack {
+                            Text("Tolerance")
+                            Slider(value: $tolerance, in: 0...255, step: 1)
+                            Text("\(Int(tolerance))").monospacedDigit()
+                        }
+                        Picker("Unit", selection: $unit) { Text("km/h").tag("km/h"); Text("mph").tag("mph") }
+                    }.frame(width: 280)
+                    cropView("Original crop", preview)
+                    cropView("OCR input", filtered)
+                }
+                HStack {
+                    Button("Test OCR") { testOCR() }.disabled(testing || region == nil)
+                    Text(reading).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("No speedometer") { skip() }.disabled(testing)
+                    Button("Continue") { save() }.disabled(region == nil || testing).keyboardShortcut(.defaultAction)
+                }
+            }
+            if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+        }
+        .padding(20).frame(minWidth: 850, idealWidth: 1100, minHeight: 650, idealHeight: 800)
+        .task { discover() }
+        .onChange(of: color) { _ in refreshPreview() }
+        .onChange(of: filter) { _ in refreshPreview() }
+        .onChange(of: tolerance) { _ in refreshPreview() }
+        .onChange(of: unit) { _ in reading = "" }
+    }
+
+    private func image(_ rep: NSBitmapImageRep) -> NSImage {
+        let result = NSImage(size: NSSize(width: rep.pixelsWide, height: rep.pixelsHigh))
+        result.addRepresentation(rep)
+        return result
+    }
+    private func cropView(_ title: String, _ img: NSImage?) -> some View {
+        VStack {
+            Text(title).font(.caption)
+            if let img { Image(nsImage: img).resizable().scaledToFit() }
+            else { Text("Select a region").foregroundStyle(.secondary) }
+        }.frame(maxWidth: .infinity).frame(height: 130)
+    }
+    private func normalized(_ p: CGPoint, _ w: CGFloat, _ h: CGFloat) -> CGPoint {
+        CGPoint(x: max(0,min(1,p.x/w)), y: max(0,min(1,p.y/h)))
+    }
+    private var hex: String {
+        let c = NSColor(color).usingColorSpace(.sRGB) ?? .white
+        return String(format: "#%02x%02x%02x", Int((c.redComponent*255).rounded()), Int((c.greenComponent*255).rounded()), Int((c.blueComponent*255).rounded()))
+    }
+    private var region: Region? {
+        guard let b = box, b.width >= 0.003, b.height >= 0.003 else { return nil }
+        return Region(box: [Double(b.minX),Double(b.minY),Double(min(b.width,1-b.minX)),Double(min(b.height,1-b.minY))], unit: unit, color: filter ? hex : nil, tolerance: Int(tolerance))
+    }
+    private func discover() {
+        let fm = FileManager.default
+        var files: [URL] = []
+        let direct = dataset.appendingPathComponent("frames.csv")
+        if fm.fileExists(atPath: direct.path) { files = [direct] }
+        else if let entries = fm.enumerator(at: dataset, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
+            for case let url as URL in entries where url.lastPathComponent == "frames.csv" { files.append(url) }
+        }
+        samples = files.sorted { $0.path < $1.path }.compactMap { csv in
+            guard let text = try? String(contentsOf: csv, encoding: .utf8) else { return nil }
+            let rows = text.split(whereSeparator: \.isNewline)
+            guard let header = rows.first, let col = fields(String(header)).firstIndex(of: "file") else { return nil }
+            let folder = csv.deletingLastPathComponent()
+            let paths = rows.dropFirst().compactMap { row -> URL? in
+                let values = fields(String(row))
+                guard col < values.count else { return nil }
+                let url = folder.appendingPathComponent(values[col])
+                return fm.fileExists(atPath: url.path) ? url : nil
+            }
+            guard !paths.isEmpty else { return nil }
+            return Sample(folder: folder, image: paths[paths.count/2])
+        }
+        if samples.isEmpty { error = "No recording sessions with saved screenshots in \(dataset.path)" }
+        else { load() }
+    }
+    private func fields(_ line: String) -> [String] {
+        var result: [String] = []; var value = ""; var quoted = false
+        for c in line {
+            if c == "\"" { quoted.toggle() }
+            else if c == "," && !quoted { result.append(value); value = "" }
+            else { value.append(c) }
+        }
+        result.append(value)
+        return result.map { $0.replacingOccurrences(of: "\u{FEFF}", with: "") }
+    }
+    private func load() {
+        error = ""; reading = ""
+        bitmap = NSBitmapImageRep(contentsOf: samples[index].image)
+        if bitmap == nil { error = "Cannot open screenshot: \(samples[index].image.path)" }
+        let url = samples[index].folder.appendingPathComponent("speed_region.json")
+        if let data = try? Data(contentsOf: url), let r = try? JSONDecoder().decode(Region.self, from: data), r.box.count == 4 {
+            box = CGRect(x:r.box[0],y:r.box[1],width:r.box[2],height:r.box[3])
+            unit = r.unit; tolerance = Double(r.tolerance); filter = r.color != nil
+            if let h = r.color, let n = UInt32(h.dropFirst(),radix:16) {
+                color = Color(red:Double((n>>16)&255)/255,green:Double((n>>8)&255)/255,blue:Double(n&255)/255)
+            }
+        }
+        refreshPreview()
+    }
+    private func refreshPreview() {
+        reading = ""
+        guard let b = bitmap, let r = region else { preview = nil; filtered = nil; return }
+        let x = Int((r.box[0]*Double(b.pixelsWide)).rounded())
+        let y = Int((r.box[1]*Double(b.pixelsHigh)).rounded())
+        let w = Int(((r.box[0]+r.box[2])*Double(b.pixelsWide)).rounded())-x
+        let h = Int(((r.box[1]+r.box[3])*Double(b.pixelsHigh)).rounded())-y
+        guard w > 0, h > 0, let crop = b.cgImage?.cropping(to: CGRect(x:x,y:y,width:w,height:h)) else { preview = nil; filtered = nil; return }
+        let rep = NSBitmapImageRep(cgImage: crop)
+        preview = image(rep)
+        guard filter else { filtered = preview; return }
+        guard let out = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:w,pixelsHigh:h,bitsPerSample:8,samplesPerPixel:3,hasAlpha:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0) else { return }
+        let target = NSColor(color).usingColorSpace(.sRGB) ?? .white
+        for yy in 0..<h { for xx in 0..<w {
+            guard let c = rep.colorAt(x:xx,y:yy)?.usingColorSpace(.sRGB) else { continue }
+            let distance = max(abs(c.redComponent-target.redComponent),max(abs(c.greenComponent-target.greenComponent),abs(c.blueComponent-target.blueComponent)))*255
+            out.setColor(distance <= tolerance ? .black : .white, atX:xx,y:yy)
+        }}
+        filtered = image(out)
+    }
+    private func save() {
+        guard let r = region else { return }
+        do { try JSONEncoder().encode(r).write(to:samples[index].folder.appendingPathComponent("speed_region.json"),options:.atomic); next() }
+        catch { self.error = error.localizedDescription }
+    }
+    private func skip() {
+        let url = samples[index].folder.appendingPathComponent("speed_region.json")
+        do {
+            if FileManager.default.fileExists(atPath:url.path) { try FileManager.default.removeItem(at:url) }
+            box = nil; next()
+        } catch { self.error = error.localizedDescription }
+    }
+    private func next() {
+        if index+1 == samples.count { dismiss() }
+        else { index += 1; load() }
+    }
+    private func testOCR() {
+        guard let r = region, let data = try? JSONEncoder().encode(r), let json = String(data:data,encoding:.utf8) else { return }
+        let root = URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
+        let python = root.appendingPathComponent(".venv/bin/python")
+        let path = samples[index].image.path
+        testing = true; reading = "Testing…"
+        Task {
+            let result = await Task.detached { () -> String in
+                let p = Process(); let pipe = Pipe()
+                p.executableURL = FileManager.default.fileExists(atPath:python.path) ? python : URL(fileURLWithPath:"/usr/bin/python3")
+                p.currentDirectoryURL = root.appendingPathComponent("training")
+                p.arguments = ["-c","import sys,json,numpy as np; from PIL import Image; from speed_ocr import read_speed; v=read_speed(np.asarray(Image.open(sys.argv[1]).convert('RGB')),json.loads(sys.argv[2])); print('No digits detected' if v is None else str(round(v,1))+' km/h')",path,json]
+                p.standardOutput = pipe; p.standardError = pipe
+                do { try p.run(); let output = pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return String(data:output,encoding:.utf8)?.trimmingCharacters(in:.whitespacesAndNewlines) ?? "OCR failed" }
+                catch { return error.localizedDescription }
+            }.value
+            reading = result; testing = false
+        }
+    }
+}
