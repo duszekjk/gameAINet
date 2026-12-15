@@ -419,6 +419,7 @@ struct MLPTrainingView: View {
             Section("Frozen pretrained YOLO (feature preprocessing)") {
                 Picker("Detector", selection: $controller.detector) {
                     Text("Driving: YOLOPv2 (objects + road + lanes)").tag("yolopv2")
+                    Text("Driving: YOLO11n + PIDNet-S (objects + road)").tag("pidnet")
                     Text("Driving: BDD100K YOLO11 Nano").tag("bdd11n")
                     Text("Driving: BDD100K YOLO11 Small").tag("bdd11s")
                     Text("Driving: CARLA YOLO11 Small").tag("carla11s")
