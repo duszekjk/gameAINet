@@ -60,8 +60,20 @@ final class MLPTrainingController: ObservableObject {
     @Published var simpleBalanceTop = UserDefaults.standard.object(forKey: "GameAINet.simple.balanceTop") as? Int ?? 4 {
         didSet { UserDefaults.standard.set(simpleBalanceTop, forKey: "GameAINet.simple.balanceTop") }
     }
-    @Published var selectedSimpleKeys: Set<Int>? = nil
-    @Published var simpleSelectionDataset: String? = nil
+    @Published var selectedSimpleKeys: Set<Int>? = (UserDefaults.standard.array(forKey: "GameAINet.simple.selectedKeys") as? [Int]).map { Set($0) } {
+        didSet {
+            if let keys = selectedSimpleKeys {
+                UserDefaults.standard.set(keys.sorted(), forKey: "GameAINet.simple.selectedKeys")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "GameAINet.simple.selectedKeys")
+            }
+        }
+    }
+    @Published var simpleSelectionDataset: String? = UserDefaults.standard.string(forKey: "GameAINet.simple.selectionDataset") {
+        didSet {
+            UserDefaults.standard.set(simpleSelectionDataset, forKey: "GameAINet.simple.selectionDataset")
+        }
+    }
     @Published private(set) var distributionKeys: [Int] = []
     @Published private(set) var distributions: [String: [Double]] = [:]
     @Published private(set) var vocabularyKeys: [Int] = []
