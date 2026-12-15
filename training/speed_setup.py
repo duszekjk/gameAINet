@@ -45,7 +45,13 @@ class SpeedSelector:
             raise ValueError("No recording sessions with saved screenshots.")
         self.root = tk.Tk()
         self.root.title("GameAINet — speedometer location")
-        self.root.minsize(720, 520)
+        self.root.minsize(800, 600)
+        self.root.geometry("1100x800")
+        self.root.configure(background="#e9e9e9")
+        style = ttk.Style(self.root)
+        if "clam" in style.theme_names():
+            style.theme_use("clam")
+        self.root.report_callback_exception = self.report_error
         self.index = 0
         self.box = None
         self.drag_origin = None
@@ -89,11 +95,15 @@ class SpeedSelector:
         self.canvas.bind("<B1-Motion>", self.drag)
         self.canvas.bind("<ButtonRelease-1>", self.release)
         self.canvas.bind("<Configure>", lambda _: self.draw())
-        self.show()
+        self.root.after_idle(self.show)
+
+    def report_error(self, kind, value, traceback):
+        messagebox.showerror("Speedometer configuration error", f"{kind.__name__}: {value}", parent=self.root)
 
     def show(self):
         folder, frame = self.items[self.index]
-        self.image = Image.open(frame).convert("RGB")
+        with Image.open(frame) as source:
+            self.image = source.convert("RGB")
         stored = load_region(folder)
         if stored:
             self.box = stored["box"]
@@ -102,6 +112,7 @@ class SpeedSelector:
             self.color = stored.get("color") or "#ffffff"
             self.tolerance.set(stored.get("tolerance",60))
         self.status.set(f"Session {self.index+1}/{len(self.items)}: {folder.name}")
+        self.root.update_idletasks()
         self.draw()
 
     def draw(self):
@@ -145,7 +156,7 @@ class SpeedSelector:
     def update_preview(self):
         if not hasattr(self, "previews"):
             return
-        self.color_button.configure(background=self.color)
+        self.color_button.configure(background=self.color, foreground="#000000" if sum(int(self.color[i:i+2],16) for i in (1,3,5)) > 380 else "#ffffff")
         if not hasattr(self, "image") or not self.box or min(self.box[2:]) <= 0:
             for label in self.previews:
                 label.configure(image="")
@@ -234,4 +245,10 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dataset",required=True)
     args = parser.parse_args()
-    SpeedSelector(args.dataset).run()
+    try:
+        SpeedSelector(args.dataset).run()
+    except Exception as exc:
+        root = tk._default_root or tk.Tk()
+        root.withdraw()
+        messagebox.showerror("Speedometer configuration error", f"{type(exc).__name__}: {exc}", parent=root)
+        root.destroy()
