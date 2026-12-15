@@ -367,8 +367,11 @@ final class TrainingController: ObservableObject {
         return token
     }
 
+    private var autoResumePending = false
+
     func start() {
         guard !running else { return }
+        autoResumePending = !resumeTraining
         guard videoStreams >= 0 && videoStreams < batchSize && tbpttFrames >= 1 else {
             status = "Video-only streams must be fewer than batch size; TBPTT must be positive."
             return
@@ -562,6 +565,10 @@ final class TrainingController: ObservableObject {
                         trainMouse: json["train_mouse_loss"] as? Double,
                         trainMSE: json["train_unweighted_mse"] as? Double,
                         validationMSE: json["val_unweighted_mse"] as? Double)
+                    if autoResumePending && point.epoch > 0 && FileManager.default.fileExists(atPath: URL(fileURLWithPath: output).appendingPathComponent("latest.pt").path) {
+                        resumeTraining = true
+                        autoResumePending = false
+                    }
                     targetEpoch = json["epochs"] as? Int ?? targetEpoch
                     let now = Date()
                     completedEpochTimes.append(now.timeIntervalSince(epochStart))
