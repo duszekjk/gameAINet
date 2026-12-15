@@ -314,7 +314,7 @@ struct MLPTrainingView: View {
                     Toggle("Balance training frames", isOn: $controller.simpleBalance)
                     Stepper("Average of top \(controller.simpleBalanceTop) keys", value: $controller.simpleBalanceTop, in: 1...20)
                         .disabled(!controller.simpleBalance)
-                    Text("Training frames are shuffled every epoch. Balancing randomly limits common held-key and no-key situations to the average frame count of the most common selected keys. Rare keys are preserved; validation is unchanged.")
+                    Text("Training frames are shuffled every epoch. Balancing randomly limits common held-key and no-key situations to the average frame count of the most common selected keys. Rare keys are preserved. Validation is balanced once and its selected frames remain fixed across epochs.")
                         .font(.caption).foregroundStyle(.secondary)
                 }.disabled(controller.running)
                 Section("Keyboard classes") {
