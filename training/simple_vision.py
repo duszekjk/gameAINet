@@ -158,6 +158,10 @@ def balanced_indices(situations, counts, cap, rng):
     rng.shuffle(keep)
     return keep, used
 
+from epochsignal import add_monitor_arguments, monitored_classifier, report_classifier_epoch
+import time
+
+@monitored_classifier
 def train(args):
     pairs, validation, keys = prepare(Path(args.dataset), None if args.keys is None else {int(k) for k in args.keys.split(',') if k.strip()})
     out = Path(args.output) / "simple"
@@ -196,6 +200,7 @@ def train(args):
     val_loader = DataLoader(Frames(validation, keys, args.pretrained), batch_size=args.batch, shuffle=False)
     best = math.inf
     for epoch in range(1,args.epochs+1):
+        epoch_started = time.perf_counter()
         if args.balance:
             indices, used = balanced_indices(situations, counts, cap, random.Random(args.seed + epoch))
             epoch_data = torch.utils.data.Subset(train_data, indices)
@@ -238,6 +243,12 @@ def train(args):
         if results[1][0]<best:
             best=results[1][0]
             torch.save(state,out/"best.pt")
+        with (out / "metrics.csv").open("a" if epoch > 1 else "w") as stream:
+            writer = csv.writer(stream)
+            if epoch == 1:
+                writer.writerow(("epoch", "train_loss", "val_loss", "val_accuracy"))
+            writer.writerow((epoch, results[0][0], results[1][0], results[1][1]))
+        report_classifier_epoch(args, out, epoch, results[0][0], results[1][0], results[1][1], time.perf_counter()-epoch_started)
         emit("distribution",keys=keys,series=distributions)
         emit("epoch",epoch=epoch,total=args.epochs,train_loss=results[0][0],val_loss=results[1][0],accuracy=results[1][1])
 
@@ -283,6 +294,7 @@ if __name__=="__main__":
     p.add_argument("--balance-top", type=int, default=4)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--lr",type=float,default=.001)
+    add_monitor_arguments(p)
     args=p.parse_args()
     if args.balance_top < 1: p.error("balance-top must be positive")
     if min(args.epochs,args.batch,args.lr)<=0: p.error("Positive epochs, batch and learning rate required")
