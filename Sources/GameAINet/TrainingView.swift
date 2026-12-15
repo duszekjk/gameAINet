@@ -113,7 +113,7 @@ struct TrainingView: View {
                 }
                 if !trainer.dataset.isEmpty {
                     Section("Dataset input distribution") {
-                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset))
+                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                     }
                 }
                 Section("EpochSignal · remote training monitor") {
@@ -568,7 +568,7 @@ struct TrainingView: View {
                         }.frame(minHeight: 190)
                     }
                     if !trainer.dataset.isEmpty {
-                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset))
+                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                             .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
                     }
                     if !data.distributions.isEmpty {
