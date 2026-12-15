@@ -545,7 +545,7 @@ def parse_keys(value):
     return keys
 
 
-def build_mlp(feature_count: int, hidden: list[int], dropout: float):
+def build_mlp(feature_count: int, hidden: list[int], dropout: float, outputs=4):
     import torch.nn as nn
     layers = []
     previous = feature_count
@@ -554,7 +554,7 @@ def build_mlp(feature_count: int, hidden: list[int], dropout: float):
         if dropout > 0:
             layers.append(nn.Dropout(dropout))
         previous = units
-    layers.append(nn.Linear(previous, 4))
+    layers.append(nn.Linear(previous, outputs))
     return nn.Sequential(*layers)
 
 
@@ -588,6 +588,39 @@ def train(args):
         cut = max(1, min(len(indices) - 1, int(len(indices) * .9)))
         train_idx.extend(indices[:cut].tolist())
         val_idx.extend(indices[cut:].tolist())
+    single = args.single_action
+    offset = int(single and not args.force_key)
+    if args.force_key and not single:
+        raise ValueError("--force-key requires --single-action")
+    if single:
+        frames = recording_data(Path(args.dataset), metadata["keys"])
+        if len(frames) != len(y):
+            raise ValueError("Cached frame count mismatch; rebuild preprocessing with --force")
+        keep = np.ones(len(y), dtype=bool)
+        last_group = None
+        for i,(group,t,path,target) in enumerate(frames):
+            if group != last_group:
+                events = sorted((float(e["t"]), j, int(float(e["keycode"]))) for j,e in enumerate(rows(path.parent / "events.csv")) if e.get("type") == "key_down" and float(e.get("autorepeat") or 0)==0)
+                cursor = 0
+                recent = {}
+                last_group = group
+            while cursor < len(events) and events[cursor][0] <= t:
+                stamp, order, key = events[cursor]
+                recent[key] = (stamp, order)
+                cursor += 1
+            active = np.flatnonzero(y[i])
+            if len(active)>1:
+                if any(metadata["keys"][k] not in recent for k in active):
+                    keep[i] = False
+                    continue
+                winner = max(active, key=lambda k:recent[metadata["keys"][k]])
+                y[i] = 0
+                y[i,winner] = 1
+            elif not len(active) and args.force_key:
+                keep[i] = False
+        train_idx = [i for i in train_idx if keep[i]]
+        val_idx = [i for i in val_idx if keep[i]]
+        announce("info", message=f"Exclusive filtering retained {len(train_idx)} training and {len(val_idx)} validation frames")
     if not train_idx or not val_idx:
         raise ValueError("Need at least one recording of four or more frames for validation.")
     hidden = [int(v) for v in args.hidden.split(",") if v.strip()]
@@ -597,13 +630,17 @@ def train(args):
         raise ValueError("Dropout must be in [0,1).")
     torch.manual_seed(7)
     device = torch.device(choose_device())
-    model = build_mlp(metadata["feature_count"], hidden, args.dropout).to(device)
+    model = build_mlp(metadata["feature_count"], hidden, args.dropout, 4+offset).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
     pos = y[train_idx].sum(axis=0)
     neg = len(train_idx) - pos
     weights = np.minimum(8.0, neg / np.maximum(pos, 1.0)).astype(np.float32)
     weights[pos == 0] = 1.0
-    criterion = nn.BCEWithLogitsLoss(pos_weight=torch.tensor(weights, device=device))
+    criterion = nn.CrossEntropyLoss() if single else nn.BCEWithLogitsLoss(pos_weight=torch.tensor(weights, device=device))
+    def target(y):
+        return (torch.where(y.any(dim=1), y.argmax(dim=1)+1, 0) if offset else y.argmax(dim=1)) if single else y
+    def decode(logits):
+        return torch.nn.functional.one_hot(logits.argmax(dim=1), 4+offset)[:,offset:].bool() if single else logits>=0
     loader = DataLoader(
         TensorDataset(torch.from_numpy(x[train_idx]), torch.from_numpy(y[train_idx])),
         batch_size=args.batch, shuffle=True
@@ -617,7 +654,7 @@ def train(args):
     checkpoint = directory / "latest.pt" if args.resume else Path(args.init_checkpoint) if args.init_checkpoint else None
     if checkpoint is not None:
         saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
-        if saved.get("mode") != "mlp" or saved.get("features") != metadata or saved.get("hidden") != hidden or saved.get("dropout") != args.dropout:
+        if saved.get("mode") != "mlp" or saved.get("features") != metadata or saved.get("hidden") != hidden or saved.get("dropout") != args.dropout or saved.get("single_action", False) != single or (single and saved.get("include_none", True) != bool(offset)):
             raise ValueError("Checkpoint configuration does not match this training run")
         model.load_state_dict(saved["model"])
         if args.resume:
@@ -643,13 +680,13 @@ def train(args):
         count = 0
         for step, (batch_x, batch_y) in enumerate(loader,1):
             predictions = model(batch_x.to(device))
-            loss = criterion(predictions, batch_y.to(device))
+            loss = criterion(predictions, target(batch_y.to(device)))
             optimizer.zero_grad()
             loss.backward()
             optimizer.step()
             losses.append(loss.item())
             recorded += batch_y.detach().sum(0).cpu()
-            predicted += (predictions.detach()>=0).sum(0).cpu()
+            predicted += decode(predictions.detach()).sum(0).cpu()
             count += len(batch_y)
             if step == 1 or step % 10 == 0 or step == len(loader):
                 announce("batch",epoch=epoch,phase="train",completed=step,total=len(loader))
@@ -657,15 +694,15 @@ def train(args):
         announce("batch",epoch=epoch,phase="val",completed=0,total=1)
         with torch.no_grad():
             val_logits = model(val_x)
-            validation = criterion(val_logits, val_y).item()
-            accuracy = ((val_logits >= 0) == val_y.bool()).float().mean().item()
+            validation = criterion(val_logits, target(val_y)).item()
+            accuracy = (decode(val_logits) == val_y.bool()).all(dim=1).float().mean().item()
             announce("distribution", keys=metadata["keys"], series={
                 "train_recorded": (recorded*100/count).tolist(),
                 "train_predicted": (predicted*100/count).tolist(),
                 "validation_recorded": (val_y.float().mean(0)*100).cpu().tolist(),
-                "validation_predicted": ((val_logits>=0).float().mean(0)*100).cpu().tolist()})
+                "validation_predicted": (decode(val_logits).float().mean(0)*100).cpu().tolist()})
         state = {
-            "mode": "mlp", "schema": SCHEMA, "model": model.state_dict(),
+            "mode": "mlp", "schema": SCHEMA, "model": model.state_dict(), "single_action": single, "include_none": bool(offset),
             "features": metadata, "hidden": hidden, "dropout": args.dropout,
             "epoch": epoch, "validation_loss": validation,
         }
@@ -699,7 +736,9 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
     if state.get("mode") != "mlp" or state.get("schema") != SCHEMA:
         raise ValueError("Not a compatible MLP checkpoint.")
     metadata = state["features"]
-    model = build_mlp(metadata["feature_count"], state["hidden"], state["dropout"])
+    single = state.get("single_action", False)
+    offset = int(single and state.get("include_none", True))
+    model = build_mlp(metadata["feature_count"], state["hidden"], state["dropout"], 4+offset)
     model.load_state_dict(state["model"])
     device = choose_device()
     model.to(device).eval()
@@ -724,9 +763,10 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
             )
             with torch.no_grad():
                 tensor = torch.from_numpy(features).unsqueeze(0).to(device)
-                probs = torch.sigmoid(model(tensor))[0].cpu().numpy()
-                states = probs >= threshold
-                if exclusive:
+                logits = model(tensor)[0]
+                probs = (logits.softmax(0)[offset:] if single else logits.sigmoid()).cpu().numpy()
+                states = np.arange(4)+offset == int(logits.argmax()) if single else probs >= threshold
+                if exclusive and (force_key or not single):
                     winner = int(probs.argmax())
                     states = np.arange(len(probs)) == winner if force_key or probs[winner]>=threshold else np.zeros(len(probs), dtype=bool)
             # Compare against what the macOS controller actually holds, not
@@ -767,6 +807,8 @@ def cli():
     p.add_argument("--force", action="store_true")
     p.add_argument("--workers", type=int, default=20)
     p.add_argument("--detect-batch", type=int, default=16)
+    p.add_argument('--single-action', action='store_true')
+    p.add_argument('--force-key', action='store_true')
     p.add_argument('--resume', action='store_true')
     p.add_argument('--init-checkpoint', default='')
     add_monitor_arguments(p)
