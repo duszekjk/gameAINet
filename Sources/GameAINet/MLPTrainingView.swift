@@ -32,6 +32,12 @@ final class MLPTrainingController: ObservableObject {
     @Published var learningRate = UserDefaults.standard.object(forKey: "GameAINet.mlp.lr") as? Double ?? 0.001 {
         didSet { UserDefaults.standard.set(learningRate, forKey: "GameAINet.mlp.lr") }
     }
+    @Published var detectionWorkers = UserDefaults.standard.object(forKey: "GameAINet.mlp.workers") as? Int ?? 20 {
+        didSet { UserDefaults.standard.set(detectionWorkers, forKey: "GameAINet.mlp.workers") }
+    }
+    @Published var detectionBatch = UserDefaults.standard.object(forKey: "GameAINet.mlp.detectBatch") as? Int ?? 16 {
+        didSet { UserDefaults.standard.set(detectionBatch, forKey: "GameAINet.mlp.detectBatch") }
+    }
     @Published var simpleBackbone = UserDefaults.standard.string(forKey: "GameAINet.simple.backbone") ?? "mobilenet" {
         didSet { UserDefaults.standard.set(simpleBackbone, forKey: "GameAINet.simple.backbone") }
     }
@@ -96,7 +102,8 @@ final class MLPTrainingController: ObservableObject {
                             "--detector", detector, "--confidence", String(confidence),
                             "--keys", keys, "--hidden", hidden,
                             "--epochs", String(epochs), "--batch", String(batch),
-                            "--lr", String(learningRate), "--dropout", String(dropout)]
+                            "--lr", String(learningRate), "--dropout", String(dropout),
+                            "--workers", String(detectionWorkers), "--detect-batch", String(detectionBatch)]
         if simple {
             worker.arguments = ["-u", script.path, command, "--dataset", dataset, "--output", output,
                                 "--backbone", simpleBackbone, "--epochs", String(simpleEpochs),
@@ -158,7 +165,8 @@ final class MLPTrainingController: ObservableObject {
                     let count = json["completed"] as? Double ?? Double(json["completed"] as? Int ?? 0)
                     let total = json["total"] as? Double ?? Double(json["total"] as? Int ?? 1)
                     progress = min(1, count / max(1, total))
-                    status = "Preprocessing YOLO: \(Int(count)) / \(Int(total)) frames"
+                    let fps = json["fps"] as? Double ?? 0
+                    status = "Preprocessing YOLO: \(Int(count)) / \(Int(total)) frames · \(String(format: "%.1f", fps)) FPS"
                 case "epoch":
                     let current = json["epoch"] as? Int ?? 0
                     let total = json["total"] as? Int ?? 1
@@ -251,6 +259,12 @@ struct MLPTrainingView: View {
                     Text("Minimum confidence: \(Int(controller.confidence * 100))%")
                     Slider(value: $controller.confidence, in: 0.05...0.9, step: 0.05)
                 }
+                Stepper("Image loading workers: \(controller.detectionWorkers)", value: $controller.detectionWorkers, in: 1...64)
+                    .disabled(controller.running)
+                Stepper("Detection batch: \(controller.detectionBatch)", value: $controller.detectionBatch, in: 1...64)
+                    .disabled(controller.running)
+                Text("Parallel image decoding overlaps inference. Ultralytics detectors use batched inference; YOLOPv2 currently processes one image per model call.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Text("15 boxes per frame, sorted by confidence; only classes actually observed in the dataset remain in the one-hot inputs. Each box has normalized center/size, confidence and presence. YOLOPv2 adds 5 road cross-sections (left/right edge + validity = 15 values). Missing boxes are zero. YOLO weights remain frozen.")
                     .font(.caption).foregroundStyle(.secondary)
                 Text("YOLOPv2 converts the road mask to compact boundary samples and lane markings to approximate boxes. Other driving detectors identify traffic objects, not lane geometry. YOLOPv2 uses a dedicated TorchScript adapter and may fall back to CPU on macOS.")
