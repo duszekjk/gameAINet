@@ -3,6 +3,7 @@ import argparse
 import csv
 import json
 import math
+import random
 import sys
 from pathlib import Path
 
@@ -124,12 +125,49 @@ def build(backbone, count, pretrained=False, freeze=False):
         head = net.classifier
     return net, head
 
+def balance_plan(pairs, keys, top_n):
+    selected = set(keys)
+    counts = dict.fromkeys(keys, 0)
+    situations = []
+    for _, held_keys in pairs:
+        active = held_keys & selected
+        situation = tuple(sorted(active)) if active else (None,)
+        situations.append(situation)
+        for key in active:
+            counts[key] += 1
+    common = sorted((n for n in counts.values() if n > 0), reverse=True)[:top_n]
+    cap = max(1, round(sum(common) / len(common))) if common else len(pairs)
+    return situations, counts, cap
+
+def balanced_indices(situations, counts, cap, rng):
+    # Prioritize frames containing rare keys, then randomly fill remaining capacity.
+    # A simultaneous press consumes capacity for every selected key it contains.
+    order = list(range(len(situations)))
+    rng.shuffle(order)
+    order.sort(key=lambda i: min(counts.get(k, len(situations)) for k in situations[i]))
+    used = {}
+    keep = []
+    for i in order:
+        labels = situations[i]
+        # Preserve rare keys even if they co-occur with an already saturated key.
+        rare = any(k is not None and counts[k] <= cap for k in labels)
+        if rare or all(used.get(k, 0) < cap for k in labels):
+            keep.append(i)
+            for k in labels:
+                used[k] = used.get(k, 0) + 1
+    rng.shuffle(keep)
+    return keep, used
+
 def train(args):
     pairs, validation, keys = prepare(Path(args.dataset), None if args.keys is None else {int(k) for k in args.keys.split(',') if k.strip()})
     out = Path(args.output) / "simple"
     out.mkdir(parents=True, exist_ok=True)
     (out / "labels.json").write_text(json.dumps({"keys":keys,"train":[[str(p),sorted(s)] for p,s in pairs],"validation":[[str(p),sorted(s)] for p,s in validation]}))
     emit("info", message=f"{len(pairs)} training pairs, {len(validation)} validation pairs, keys {keys}")
+    situations, counts, cap = balance_plan(pairs, keys, args.balance_top)
+    if args.balance:
+        indices, used = balanced_indices(situations, counts, cap, random.Random(args.seed))
+        emit("info", message=f"Balancing: target cap {cap}, {len(indices)}/{len(pairs)} training frames retained; rare-key co-occurrences may exceed cap.")
     if args.command == "prepare":
         emit("done", message="Next-frame labels prepared")
         return
@@ -140,9 +178,17 @@ def train(args):
     net.to(d)
     opt = torch.optim.AdamW((p for p in net.parameters() if p.requires_grad), lr=args.lr)
     criterion = nn.BCEWithLogitsLoss()
-    loaders = [DataLoader(Frames(p, keys, args.pretrained), batch_size=args.batch, shuffle=i==0) for i,p in enumerate((pairs,validation))]
+    train_data = Frames(pairs, keys, args.pretrained)
+    val_loader = DataLoader(Frames(validation, keys, args.pretrained), batch_size=args.batch, shuffle=False)
     best = math.inf
     for epoch in range(1,args.epochs+1):
+        if args.balance:
+            indices, used = balanced_indices(situations, counts, cap, random.Random(args.seed + epoch))
+            epoch_data = torch.utils.data.Subset(train_data, indices)
+            emit("info", message=f"Epoch {epoch}: balanced training subset {len(indices)}/{len(pairs)} frames, target cap {cap}, no-key frames {used.get(None,0)}")
+        else:
+            epoch_data = train_data
+        loaders = [DataLoader(epoch_data, batch_size=args.batch, shuffle=True, generator=torch.Generator().manual_seed(args.seed + epoch)), val_loader]
         results = []
         distributions = {}
         for i, loader in enumerate(loaders):
@@ -219,8 +265,12 @@ if __name__=="__main__":
     p.add_argument("--epochs",type=int,default=20)
     p.add_argument("--batch",type=int,default=32)
     p.add_argument("--keys", default=None, help="Comma-separated selected keyboard codes; omitted means all observed keys")
+    p.add_argument("--balance", action="store_true")
+    p.add_argument("--balance-top", type=int, default=4)
+    p.add_argument("--seed", type=int, default=42)
     p.add_argument("--lr",type=float,default=.001)
     args=p.parse_args()
+    if args.balance_top < 1: p.error("balance-top must be positive")
     if min(args.epochs,args.batch,args.lr)<=0: p.error("Positive epochs, batch and learning rate required")
     try:
         train(args)
