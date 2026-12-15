@@ -18,7 +18,7 @@ from pathlib import Path
 import numpy as np
 
 SLOTS = 15
-SCHEMA = 3
+SCHEMA = 2
 ROAD_SAMPLES = 5
 ROAD_FEATURES = ROAD_SAMPLES * 3  # left, right, valid for each sampled height
 PRESETS = {
@@ -364,7 +364,7 @@ def cache_signature(source, frames, preset, custom, conf, keys):
     """Dataset changed? Invalidate only the MLP cache, never original frames."""
     digest = hashlib.sha256()
     digest.update(json.dumps({
-        "schema": SCHEMA, "source": str(source.resolve()), "preset": preset,
+        "schema": SCHEMA, "group_schema": 2, "source": str(source.resolve()), "preset": preset,
         "custom": custom, "confidence": conf, "keys": keys
     }, sort_keys=True).encode())
     if custom:
