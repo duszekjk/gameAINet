@@ -297,7 +297,7 @@ def train(args):
         emit("distribution",keys=keys,series=distributions)
         emit("epoch",epoch=epoch,total=end_epoch,train_loss=results[0][0],val_loss=results[1][0],accuracy=results[1][1])
 
-def worker(state, threshold):
+def worker(state, threshold, exclusive=False, force_key=False):
     d=device()
     single = state.get("single_action", False)
     offset = int(single and state.get("include_none", True))
@@ -322,12 +322,18 @@ def worker(state, threshold):
                     probs=scores[offset:].cpu().tolist()
                 else:
                     probs=logits.sigmoid().cpu().tolist()
+            if exclusive and (force_key or not single):
+                selected = max(range(len(probs)), key=probs.__getitem__)
+                desired = {state["keys"][selected]} if force_key or probs[selected]>=threshold else set()
+            else:
+                desired = None
             held_keys={int(k) for k in request.get("held_keys",[])}
             actions=[]
             for index,(key,p) in enumerate(zip(state["keys"],probs),offset):
-                down=index==winner if single else p>=threshold
+                down=key in desired if desired is not None else (index==winner if single else p>=threshold)
                 if down != (key in held_keys):
                     actions.append(dict(kind="key",code=key,down=down,delay=0.,confidence=p if down else 1-p))
+            actions.sort(key=lambda action: action["down"])
             emit("prediction",actions=actions,key_probabilities={str(k):p for k,p in zip(state["keys"],probs)})
         except Exception as e:
             emit("error",message=str(e))
