@@ -139,7 +139,6 @@ struct RecorderView: View {
                         .foregroundStyle(.secondary)
                 }
                 HStack {
-                    Button("Refresh sources") { Task { await recorder.refreshTargets() } }
                     Spacer()
                     Text("Choose the game window or display before recording.")
                         .foregroundStyle(.secondary)
