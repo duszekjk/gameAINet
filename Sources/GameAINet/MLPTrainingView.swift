@@ -54,7 +54,7 @@ final class MLPTrainingController: ObservableObject {
     @Published var simpleEpochs = 20
     @Published var simpleBatch = 32
     @Published var simpleLR = 0.001
-    @Published var minimumKeyFrequency = 1.0
+    @Published var selectedSimpleKeys: Set<Int>? = nil
     @Published private(set) var distributionKeys: [Int] = []
     @Published private(set) var distributions: [String: [Double]] = [:]
     @Published private(set) var vocabularyKeys: [Int] = []
@@ -130,7 +130,8 @@ final class MLPTrainingController: ObservableObject {
         if simple {
             worker.arguments = ["-u", script.path, command, "--dataset", dataset, "--output", output,
                                 "--backbone", simpleBackbone, "--epochs", String(simpleEpochs),
-                                "--batch", String(simpleBatch), "--lr", String(simpleLR), "--min-key-frequency", String(minimumKeyFrequency)]
+                                "--batch", String(simpleBatch), "--lr", String(simpleLR)]
+            if let keys = selectedSimpleKeys { worker.arguments?.append(contentsOf: ["--keys", keys.sorted().map(String.init).joined(separator: ",")]) }
             if simplePretrained { worker.arguments?.append("--pretrained") }
             if simpleFreeze { worker.arguments?.append("--freeze") }
         } else if detector == "custom" { worker.arguments?.append(contentsOf: ["--weights", customWeights]) }
@@ -298,17 +299,7 @@ struct MLPTrainingView: View {
                         ForEach([8,16,32,64,128], id: \.self) { n in Text(String(n)).tag(n) }
                     }
                     TextField("Learning rate", value: $controller.simpleLR, format: .number)
-                    HStack {
-                        Text("Minimum key press frequency (%)")
-                        TextField("1", value: $controller.minimumKeyFrequency, format: .number)
-                    }
-                    Text("0 disables filtering. Use Preprocess dataset to refresh the exact training vocabulary.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    if !controller.vocabularyKeys.isEmpty || !controller.excludedKeys.isEmpty {
-                        Text("Retained: " + controller.vocabularyKeys.map { InputFrequencyReader.keyName($0) }.joined(separator: ", "))
-                        Text("Excluded: " + controller.excludedKeys.map { InputFrequencyReader.keyName($0) }.joined(separator: ", "))
-                            .foregroundStyle(.secondary)
-                    }
+                    KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys)
                     Text("Each screenshot predicts all held keyboard keys at the next screenshot. Vocabulary is extracted from training data.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
@@ -457,5 +448,60 @@ struct MLPTrainingView: View {
         panel.canChooseFiles = false
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url { update(url) }
+    }
+}
+
+private struct KeyboardSelectionView: View {
+    let directory: String
+    @Binding var selection: Set<Int>?
+    @State private var counts: [Int: Int] = [:]
+    @State private var loading = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Keyboard classes").font(.headline)
+                Spacer()
+                Button("Select all") { selection = Set(counts.keys) }
+                Button("Deselect all") { selection = [] }
+            }
+            if loading { ProgressView("Reading recorded keys…") }
+            else if counts.isEmpty { Text("No recorded keyboard keys found.").foregroundStyle(.secondary) }
+            else {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 88))], spacing: 8) {
+                    ForEach(counts.keys.sorted(), id: \.self) { key in
+                        let enabled = selection?.contains(key) ?? true
+                        Button {
+                            var next = selection ?? Set(counts.keys)
+                            if enabled { next.remove(key) } else { next.insert(key) }
+                            selection = next
+                        } label: {
+                            VStack(spacing: 3) {
+                                Text(InputFrequencyReader.keyName(key)).font(.headline)
+                                Text("\(counts[key] ?? 0) presses").font(.caption2)
+                            }.frame(maxWidth: .infinity)
+                        }
+                        .buttonStyle(.bordered)
+                        .tint(enabled ? Color.accentColor : Color.gray)
+                        .opacity(enabled ? 1 : 0.45)
+                    }
+                }
+                Text("\(selection?.intersection(Set(counts.keys)).count ?? counts.count) of \(counts.count) keys selected. Only selected keys observed in training targets become output classes.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .task(id: directory) {
+            counts = [:]
+            selection = nil
+            guard !directory.isEmpty else { return }
+            loading = true
+            let path = directory
+            let result = await Task.detached(priority: .utility) {
+                InputFrequencyReader.keyboardPressCounts(URL(fileURLWithPath: path))
+            }.value
+            guard !Task.isCancelled else { return }
+            counts = result
+            loading = false
+        }
     }
 }
