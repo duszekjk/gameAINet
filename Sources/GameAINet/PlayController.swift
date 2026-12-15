@@ -148,6 +148,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             worker.executableURL = executable.path.hasPrefix("/") ? executable :
                 URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(python)
             worker.arguments = ["training/play.py", "--checkpoint", checkpoint, "--key-threshold", String(keyConfidenceThreshold)]
+            let simultaneous = UserDefaults.standard.object(forKey: "GameAINet.simple.simultaneous") as? Bool ?? true
+            let includeNone = UserDefaults.standard.object(forKey: "GameAINet.simple.includeNone") as? Bool ?? true
+            if !simultaneous {
+                worker.arguments?.append("--exclusive-keys")
+                if !includeNone { worker.arguments?.append("--force-key") }
+            }
             UserDefaults.standard.set(keyConfidenceThreshold, forKey: "GameAINet.play.keyConfidenceThreshold")
             worker.currentDirectoryURL = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
             let toWorker = Pipe(), fromWorker = Pipe()
