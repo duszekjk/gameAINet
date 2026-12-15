@@ -59,6 +59,7 @@ class RecordingApp(ttk.Frame):
             self.hotkey_listener = None
 
     def _layout(self):
+        ttk.Button(self, text="Configure speedometers…", command=self.configure_speed).pack(anchor="w", pady=6)
         ttk.Label(self, text="Record a game session · F8 toggles recording", font=("Segoe UI", 16, "bold")).pack(anchor="w", pady=(0,12))
         toolbar = ttk.Frame(self)
         toolbar.pack(fill="x",pady=8)
@@ -142,6 +143,10 @@ class RecordingApp(ttk.Frame):
             self._launch(["--list-sources"])
         except Exception as exc:
             messagebox.showerror("Displays",str(exc))
+
+    def configure_speed(self):
+        subprocess.Popen([sys.executable, str(ROOT / "training" / "speed_setup.py"),
+                          "--dataset", self.output.get()], cwd=str(ROOT))
 
     def start(self):
         try:
