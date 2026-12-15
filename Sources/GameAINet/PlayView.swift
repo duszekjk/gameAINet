@@ -108,7 +108,6 @@ struct PlayView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Game window") {
-                Button("Refresh game windows") { Task { await refreshProjectWindow() } }
                 if !projectID.isEmpty, let project = projects.project(id: projectID),
                    !player.targets.contains(where: { projectID(for: $0) == projectID }) {
                     Text("Waiting for " + project.name + " window — no other window will be selected.")
