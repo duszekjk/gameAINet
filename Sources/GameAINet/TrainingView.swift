@@ -142,13 +142,13 @@ struct TrainingView: View {
                         Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
                             .lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Button("Choose dataset…") { chooseFolder { trainer.dataset = $0.path } }
+
                     }
                     HStack {
                         Text(trainer.output.isEmpty ? "No checkpoint directory" : trainer.output)
                             .lineLimit(1).truncationMode(.middle)
                         Spacer()
-                        Button("Choose output…") { chooseFolder { trainer.output = $0.path } }
+
                     }
                 }
                 if !trainer.dataset.isEmpty {
@@ -928,12 +928,7 @@ struct TrainingView: View {
         guard !trainer.running, let project = projects.project(id: selectedProjectID) else { return }
         trainer.epochSignalProject = Self.epochSignalSlug(project.name)
         trainer.dataset = project.destinationPath
-        if let saved = UserDefaults.standard.string(forKey: "GameAINet.projectOutput." + selectedProjectID), !saved.isEmpty {
-            trainer.output = saved
-        } else {
-            // Legacy projects may not have an output path saved yet. Do not invent one.
-            trainer.output = ""
-        }
+        trainer.output = project.checkpointPath
     }
 
     private var previewGallery: some View {
