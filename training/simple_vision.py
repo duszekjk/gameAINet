@@ -282,7 +282,7 @@ def worker(state, threshold):
     net.load_state_dict(state["model"])
     net.to(d).eval()
     convert=transform(state["pretrained"])
-    emit("ready",mouse_mode="cursor")
+    emit("ready",mouse_mode="disabled")
     for line in sys.stdin:
         try:
             request=json.loads(line)
@@ -299,7 +299,7 @@ def worker(state, threshold):
                 down=p>=threshold
                 if down != (key in held_keys):
                     actions.append(dict(kind="key",code=key,down=down,delay=0.,confidence=p if down else 1-p))
-            emit("prediction",actions=actions,mouse_probability=0.,mouse_raw_delay=0.,mouse_count=0)
+            emit("prediction",actions=actions)
         except Exception as e:
             emit("error",message=str(e))
 
