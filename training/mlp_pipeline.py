@@ -20,7 +20,8 @@ import numpy as np
 SLOTS = 15
 SCHEMA = 2
 SPEED_FEATURES = 2  # normalized value and validity flag; present only for speed-enabled checkpoints
-ROAD_SAMPLE_HEIGHTS = (.44, .40, .36, .32, .28)
+ROAD_SAMPLE_HEIGHTS = (.58, .54, .50, .46, .42, .38, .34, .30, .26)
+ROAD_GEOMETRY_VERSION = 2
 ROAD_SAMPLES = len(ROAD_SAMPLE_HEIGHTS)
 ROAD_FEATURES = ROAD_SAMPLES * 3  # left, right, valid for each sampled height
 PRESETS = {
@@ -176,7 +177,7 @@ class YOLOPv2Adapter:
         lines = lane_prob.cpu().numpy() >= .5
         road_features = road_boundaries(cv2.resize(
             area.astype("uint8"), (width, height), interpolation=cv2.INTER_NEAREST
-        ))
+        ), detections)
         for class_id, mask in ((80, lines),):
             full = cv2.resize(mask.astype("uint8"), (width, height),
                               interpolation=cv2.INTER_NEAREST)
@@ -236,7 +237,7 @@ class PIDNetAdapter:
             boxes = [(int(k),float(s),*xy) for k,s,xy in zip(
                 prediction.boxes.cls.cpu().tolist(), prediction.boxes.conf.cpu().tolist(),
                 prediction.boxes.xyxy.cpu().tolist())]
-        return boxes, road_boundaries(mask)
+        return boxes, road_boundaries(mask, boxes)
 
 
 def load_detector(preset: str, custom: str = ""):
@@ -266,30 +267,46 @@ def load_detector(preset: str, custom: str = ""):
     return model, names
 
 
-def road_boundaries(mask):
-    """Five near-to-far road cross sections: left, right, presence.
-
-    For disjoint road pixels in one row, choose the contiguous region containing
-    the image center, or the largest region when none contains it.
-    """
+def road_boundaries(mask, detections=()):
+    """Fixed image-space sections with ego-occlusion rejection and curve continuity."""
     binary = np.asarray(mask, dtype=bool)
     if binary.ndim != 2 or not all(binary.shape):
         raise ValueError("Expected a nonempty 2D drivable-area mask.")
     height, width = binary.shape
     values = np.zeros((ROAD_SAMPLES, 3), dtype=np.float32)
+    # Large central foreground vehicle, independent of exact vehicle class.
+    ego = [box for box in detections if int(box[0]) in (2, 3, 5, 7)
+           and box[4] - box[2] >= .20 * width
+           and box[5] >= .78 * height
+           and box[2] <= .60 * width and box[4] >= .40 * width
+           and box[3] >= .35 * height]
+    ego_top = min((box[3] for box in ego), default=height)
+    previous = None
     for i, fraction in enumerate(ROAD_SAMPLE_HEIGHTS):
         y = min(height - 1, round((height - 1) * fraction))
-        xs = np.flatnonzero(binary[y])
+        if y >= ego_top - .015 * height:
+            continue
+        # Majority across a narrow vertical band suppresses isolated mask noise.
+        radius = max(1, round(height * .004))
+        band = binary[max(0, y-radius):min(height, y+radius+1)]
+        xs = np.flatnonzero(band.mean(axis=0) >= .5)
         if not len(xs):
             continue
-        boundaries = np.flatnonzero(np.diff(xs) > 1)
-        starts = np.r_[0, boundaries + 1]
-        ends = np.r_[boundaries, len(xs) - 1]
-        candidates = [(int(xs[a]), int(xs[b])) for a, b in zip(starts, ends)]
-        center = (width - 1) / 2
-        left, right = max(candidates, key=lambda span: (
-            span[0] <= center <= span[1], span[1] - span[0]
-        ))
+        splits = np.flatnonzero(np.diff(xs) > max(1, round(width * .008)))
+        starts = np.r_[0, splits + 1]
+        ends = np.r_[splits, len(xs) - 1]
+        candidates = [(int(xs[a]), int(xs[b])) for a, b in zip(starts, ends)
+                      if xs[b] - xs[a] >= max(2, width * .015)]
+        if not candidates:
+            continue
+        center = (width - 1) / 2 if previous is None else sum(previous) / 2
+        def score(span):
+            left, right = span
+            overlap = 0 if previous is None else max(0, min(right, previous[1]) - max(left, previous[0]))
+            distance = abs((left + right) / 2 - center)
+            return (overlap + .35 * (right-left) - .55 * distance)
+        left, right = max(candidates, key=score)
+        previous = (left, right)
         values[i] = (left / width, (right + 1) / width, 1)
     return values.reshape(-1)
 
@@ -422,7 +439,7 @@ def cache_signature(source, frames, preset, custom, conf, keys):
         "custom": custom, "confidence": conf, "keys": keys
     }, sort_keys=True).encode())
     if preset in ("yolopv2", "pidnet"):
-        digest.update(repr(ROAD_SAMPLE_HEIGHTS).encode())
+        digest.update(repr((ROAD_GEOMETRY_VERSION, ROAD_SAMPLE_HEIGHTS)).encode())
     if custom:
         stat = Path(custom).stat()
         digest.update(str((stat.st_size, stat.st_mtime_ns)).encode())
