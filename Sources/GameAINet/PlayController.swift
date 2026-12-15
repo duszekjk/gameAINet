@@ -98,7 +98,8 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private var visualPreRoll: [(time: TimeInterval, jpeg: Data)] = []
     private let visualPreRollSeconds: TimeInterval = 180
     private let visualPreRollMaximumFrames = 900
-    private var windowID: CGWindowID = 0
+    var captureConfiguration = RecorderConfiguration()
+    private var activeCaptureArea: CaptureArea = .window
     private var gamePID: pid_t = 0
     private var startedAt: TimeInterval = 0
     private var windowFrame = CGRect.zero
@@ -130,24 +131,47 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         guard checkpoint.hasSuffix(".pt"), FileManager.default.fileExists(atPath: checkpoint) else {
             status = "Select an existing .pt checkpoint."; return
         }
-        guard case .window(let id)? = targets.first(where: { $0.id == selectedTargetID })?.kind else {
-            status = "Select a game window."; return
-        }
+        let settings = captureConfiguration
+        let foreground = NSWorkspace.shared.frontmostApplication
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-            guard let window = content.windows.first(where: { $0.windowID == id }) else {
-                status = "Game window is no longer available."; return
-            }
-            windowID = id
-            gamePID = window.owningApplication?.processID ?? 0
-            windowFrame = window.frame
-            let filter = SCContentFilter(desktopIndependentWindow: window)
+            let filter: SCContentFilter
+            let size: CGSize
             let config = SCStreamConfiguration()
-            config.width = max(1, Int(window.frame.width))
-            config.height = max(1, Int(window.frame.height))
+            activeCaptureArea = settings.area
+            if settings.area == .window {
+                guard let window = content.windows.first(where: { "window:\($0.windowID)" == selectedTargetID }),
+                      let owner = window.owningApplication else {
+                    status = "Select an available game window."; return
+                }
+                gamePID = owner.processID
+                windowFrame = window.frame
+                let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 1
+                size = CGSize(width: ceil(window.frame.width * scale), height: ceil(window.frame.height * scale))
+                filter = SCContentFilter(desktopIndependentWindow: window)
+            } else {
+                guard let display = content.displays.first(where: { "display:\($0.displayID)" == selectedTargetID }) else {
+                    status = "Select an available display."; return
+                }
+                guard let foreground, foreground.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+                    status = "Focus the game and press F1 to start display playback."; return
+                }
+                gamePID = foreground.processIdentifier
+                filter = SCContentFilter(display: display, excludingWindows: [])
+                let fullSize = CGSize(width: display.width, height: display.height)
+                let rect = settings.area == .center ? settings.centerCrop(for: fullSize) : CGRect(origin: .zero, size: fullSize)
+                if settings.area == .center { config.sourceRect = rect }
+                size = rect.size
+                let sx = display.frame.width / max(1, fullSize.width)
+                let sy = display.frame.height / max(1, fullSize.height)
+                windowFrame = CGRect(x: display.frame.minX + rect.minX * sx, y: display.frame.minY + rect.minY * sy, width: rect.width * sx, height: rect.height * sy)
+            }
+            let outputSize = settings.outputDimensions(for: size)
+            config.width = max(1, Int(outputSize.width))
+            config.height = max(1, Int(outputSize.height))
             config.minimumFrameInterval = CMTime(value: 1, timescale: 5)
             config.pixelFormat = kCVPixelFormatType_32BGRA
-            config.showsCursor = true
+            config.showsCursor = false
             config.capturesAudio = false
             let executable = URL(fileURLWithPath: python)
             let worker = Process()
@@ -601,7 +625,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 "format_version": 2, "log_format": "csv", "resize_mode": "stretch",
                 "clock": "process_system_uptime", "started_at_utc": ISO8601DateFormatter().string(from: Date()),
                 "capture_target": "AI takeover: selected game window",
-                "capture_area": CaptureArea.window.rawValue,
+                "capture_area": activeCaptureArea.rawValue,
                 "capture_requested_width": Int(windowFrame.width), "capture_requested_height": Int(windowFrame.height),
                 "output_width": 960, "output_height": 540, "fps": 5,
                 "image_format": "jpg", "audio": ["enabled": false],
