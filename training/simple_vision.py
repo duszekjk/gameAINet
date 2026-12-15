@@ -133,7 +133,7 @@ def train(args):
                 head.train()
             loss_sum = correct = total = 0
             with torch.set_grad_enabled(i==0):
-                for x,y in loader:
+                for step,(x,y) in enumerate(loader,1):
                     x,y = x.to(d),y.to(d)
                     if i==0: opt.zero_grad(set_to_none=True)
                     logits = net(x)
@@ -144,6 +144,8 @@ def train(args):
                     loss_sum += float(loss.detach())*len(x)
                     correct += int(((logits.detach()>=0)==(y>=.5)).sum())
                     total += y.numel()
+                    if step == 1 or step % 10 == 0 or step == len(loader):
+                        emit("batch",epoch=epoch,phase="train" if i==0 else "val",completed=step,total=len(loader))
             results.append((loss_sum/len(loader.dataset),correct/total))
         state = dict(mode="simple",schema=1,backbone=args.backbone,keys=keys,pretrained=args.pretrained,model=net.state_dict())
         torch.save(state,out/"latest.pt")
