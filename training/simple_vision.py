@@ -32,7 +32,7 @@ def read_rows(path):
 def held(row):
     return {int(k.strip()) for k in (row.get("held_keys") or "").replace("|", ";").split(";") if k.strip()}
 
-def prepare(root, minimum_frequency=1.):
+def prepare(root, selected_keys=None):
     press_counts = {}
     train, val = [], []
     explicit = any((root / n).is_dir() for n in ("val", "validation"))
@@ -83,7 +83,7 @@ def prepare(root, minimum_frequency=1.):
         raise ValueError("Need labeled training and validation frames (at least three pairs in a session, or explicit val/validation).")
     observed = sorted(set().union(*(s for _, s in train)))
     total_presses = sum(press_counts.values())
-    keys = [k for k in observed if minimum_frequency == 0 or (total_presses and 100*press_counts.get(k,0)/total_presses >= minimum_frequency)]
+    keys = [k for k in observed if selected_keys is None or k in selected_keys]
     emit("vocabulary", keys=keys, excluded=[k for k in observed if k not in keys], frequencies={str(k):100*press_counts.get(k,0)/max(1,total_presses) for k in observed})
     if not keys:
         raise ValueError("No held keyboard keys in training targets.")
@@ -125,7 +125,7 @@ def build(backbone, count, pretrained=False, freeze=False):
     return net, head
 
 def train(args):
-    pairs, validation, keys = prepare(Path(args.dataset), args.min_key_frequency)
+    pairs, validation, keys = prepare(Path(args.dataset), None if args.keys is None else {int(k) for k in args.keys.split(',') if k.strip()})
     out = Path(args.output) / "simple"
     out.mkdir(parents=True, exist_ok=True)
     (out / "labels.json").write_text(json.dumps({"keys":keys,"train":[[str(p),sorted(s)] for p,s in pairs],"validation":[[str(p),sorted(s)] for p,s in validation]}))
@@ -218,7 +218,7 @@ if __name__=="__main__":
     p.add_argument("--freeze",action="store_true")
     p.add_argument("--epochs",type=int,default=20)
     p.add_argument("--batch",type=int,default=32)
-    p.add_argument("--min-key-frequency",type=float,default=1.)
+    p.add_argument("--keys", default=None, help="Comma-separated selected keyboard codes; omitted means all observed keys")
     p.add_argument("--lr",type=float,default=.001)
     args=p.parse_args()
     if min(args.epochs,args.batch,args.lr)<=0: p.error("Positive epochs, batch and learning rate required")
