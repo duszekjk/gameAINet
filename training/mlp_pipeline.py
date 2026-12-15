@@ -89,15 +89,15 @@ class YOLOPv2Adapter:
         self.device = "cpu"
 
     def detect(self, frame, conf, device):
+        return self.detect_batch([frame], conf, device)[0]
+
+    def _prepare(self, frame):
         import cv2
         import torch
-        import torchvision
-        from torch.nn import functional as F
-
         height, width = frame.shape[:2]
         ratio = min(640 / height, 640 / width)
         new_w, new_h = round(width * ratio), round(height * ratio)
-        dw, dh = (640 - new_w) % 32, (640 - new_h) % 32
+        dw, dh = 640 - new_w, 640 - new_h
         left, top = round(dw / 2 - .1), round(dh / 2 - .1)
         right, bottom = round(dw / 2 + .1), round(dh / 2 + .1)
         resized = cv2.resize(frame, (new_w, new_h))
@@ -108,24 +108,41 @@ class YOLOPv2Adapter:
         tensor = torch.from_numpy(
             np.ascontiguousarray(padded.transpose(2, 0, 1))
         ).unsqueeze(0).float().div_(255)
-        if device != self.device:
-            try:
+        return tensor, (height, width, ratio, new_w, new_h, left, top, padded.shape[:2])
+
+    def detect_batch(self, frames, conf, device):
+        import torch
+        prepared = [self._prepare(frame) for frame in frames]
+        tensor = torch.cat([item[0] for item in prepared])
+        if getattr(self, "_failed_device", None) == device:
+            device = "cpu"
+        try:
+            if device != self.device:
                 self.model.to(device)
                 self.device = device
-            except RuntimeError:
-                self.model.to("cpu")
-                self.device = "cpu"
-        try:
-            with torch.no_grad():
+            with torch.inference_mode():
                 (pred, anchors), drivable, lane = self.model(tensor.to(self.device))
-        except RuntimeError:
-            if self.device == "cpu":
+        except RuntimeError as exc:
+            if len(frames) > 1:
+                mid = len(frames)//2
+                return self.detect_batch(frames[:mid], conf, device) + self.detect_batch(frames[mid:], conf, device)
+            if device == "cpu":
                 raise
+            announce("info", message=f"YOLOPv2 falling back to CPU: {exc}")
+            self._failed_device = device
             self.model.to("cpu")
             self.device = "cpu"
-            with torch.no_grad():
-                (pred, anchors), drivable, lane = self.model(tensor)
+            return self.detect_batch(frames, conf, "cpu")
+        return [self._decode([p[i:i+1] for p in pred], anchors,
+                             drivable[i:i+1], lane[i:i+1], conf, item[1])
+                for i, item in enumerate(prepared)]
 
+    def _decode(self, pred, anchors, drivable, lane, conf, geometry):
+        import cv2
+        import torch
+        import torchvision
+        from torch.nn import functional as F
+        height, width, ratio, new_w, new_h, left, top, padded_shape = geometry
         decoded = []
         for i, stride in enumerate((8, 16, 32)):
             bs, _, ny, nx = pred[i].shape
@@ -165,7 +182,7 @@ class YOLOPv2Adapter:
 
         def project_mask(mask):
             mask = F.interpolate(
-                mask.float(), size=padded.shape[:2], mode="bilinear",
+                mask.float(), size=padded_shape, mode="bilinear",
                 align_corners=False
             )[0]
             return mask[:, top:top + new_h, left:left + new_w]
