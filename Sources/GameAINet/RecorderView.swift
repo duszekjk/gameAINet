@@ -232,6 +232,7 @@ struct RecorderView: View {
                 Text("After recording, select a rectangle around the speed digits for each session. The wizard uses a middle frame and carries the box forward.")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("Configure speedometers for all sessions…") { launchSpeedWizard() }
+                Button("Equalize dataset…") { launchSpeedWizard(scriptName: "equalize_dataset.py") }
                     .disabled(projects.project(id: selectedProjectID) == nil)
             }
             Section("Last recording") {
@@ -345,10 +346,10 @@ struct RecorderView: View {
         }
     }
 
-    private func launchSpeedWizard() {
+    private func launchSpeedWizard(scriptName: String = "speed_setup.py") {
         guard let project = projects.project(id: selectedProjectID) else { return }
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
-        let script = root.appendingPathComponent("training/speed_setup.py")
+        let script = root.appendingPathComponent("training/\(scriptName)")
         let executable = root.appendingPathComponent(".venv/bin/python")
         let task = Process()
         task.executableURL = FileManager.default.fileExists(atPath: executable.path) ? executable : URL(fileURLWithPath: "/usr/bin/python3")
