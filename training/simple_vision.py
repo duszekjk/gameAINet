@@ -199,7 +199,28 @@ def train(args):
     train_data = Frames(pairs, keys, args.pretrained)
     val_loader = DataLoader(Frames(validation, keys, args.pretrained), batch_size=args.batch, shuffle=False)
     best = math.inf
-    for epoch in range(1,args.epochs+1):
+    start_epoch = 0
+    checkpoint = out / "latest.pt" if args.resume else Path(args.init_checkpoint) if args.init_checkpoint else None
+    if checkpoint is not None:
+        saved = torch.load(checkpoint, map_location="cpu", weights_only=False)
+        if saved.get("mode") != "simple" or saved.get("keys") != keys or saved.get("backbone") != args.backbone or saved.get("pretrained") != args.pretrained:
+            raise ValueError("Checkpoint configuration does not match this training run")
+        net.load_state_dict(saved["model"])
+        if args.resume:
+            if "optimizer" not in saved or "epoch" not in saved:
+                raise ValueError("Checkpoint has no optimizer/epoch state; use initialization instead")
+            opt.load_state_dict(saved["optimizer"])
+            for group in opt.param_groups:
+                group["lr"] = args.lr
+            start_epoch = saved["epoch"]
+            best = saved.get("best_loss", float("inf"))
+    end_epoch = start_epoch + args.epochs
+    args.reported_epoch = start_epoch
+    if args.monitor is not None:
+        args.monitor.target_epochs = end_epoch
+        args.monitor.update(start_epoch, {}, status="running")
+
+    for epoch in range(start_epoch+1,end_epoch+1):
         epoch_started = time.perf_counter()
         if args.balance:
             indices, used = balanced_indices(situations, counts, cap, random.Random(args.seed + epoch))
@@ -239,7 +260,10 @@ def train(args):
             distributions[split+"_recorded"] = (actual*100/len(loader.dataset)).tolist()
             distributions[split+"_predicted"] = (predicted*100/len(loader.dataset)).tolist()
         state = dict(mode="simple",schema=1,backbone=args.backbone,keys=keys,pretrained=args.pretrained,model=net.state_dict())
-        torch.save(state,out/"latest.pt")
+        state.update(optimizer=opt.state_dict(), epoch=epoch, best_loss=min(best, results[1][0]))
+        temporary = out / "latest.pt.tmp"
+        torch.save(state, temporary)
+        temporary.replace(out / "latest.pt")
         if results[1][0]<best:
             best=results[1][0]
             torch.save(state,out/"best.pt")
@@ -250,7 +274,7 @@ def train(args):
             writer.writerow((epoch, results[0][0], results[1][0], results[1][1]))
         report_classifier_epoch(args, out, epoch, results[0][0], results[1][0], results[1][1], time.perf_counter()-epoch_started)
         emit("distribution",keys=keys,series=distributions)
-        emit("epoch",epoch=epoch,total=args.epochs,train_loss=results[0][0],val_loss=results[1][0],accuracy=results[1][1])
+        emit("epoch",epoch=epoch,total=end_epoch,train_loss=results[0][0],val_loss=results[1][0],accuracy=results[1][1])
 
 def worker(state, threshold):
     d=device()
@@ -294,6 +318,8 @@ if __name__=="__main__":
     p.add_argument("--balance-top", type=int, default=4)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--lr",type=float,default=.001)
+    p.add_argument('--resume', action='store_true')
+    p.add_argument('--init-checkpoint', default='')
     add_monitor_arguments(p)
     args=p.parse_args()
     if args.balance_top < 1: p.error("balance-top must be positive")
