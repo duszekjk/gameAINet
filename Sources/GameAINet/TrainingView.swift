@@ -340,7 +340,10 @@ struct TrainingView: View {
                          ? "Epochs specifies additional epochs. Loads model and AdamW optimizer from the selected output folder; keeps existing metrics and previews."
                          : "Starts a new model. Existing checkpoints in the selected output folder will be overwritten.")
                         .font(.caption).foregroundStyle(.secondary)
-                    Stepper(trainer.resumeTraining ? "Additional epochs: \(trainer.epochs)" : "Epochs: \(trainer.epochs)", value: $trainer.epochs, in: 1...1000)
+                    Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: $trainer.epochs) {
+                        ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in Text(n.formatted()).tag(n) }
+                    }
+                    .pickerStyle(.menu)
                     Picker("Batch size", selection: $trainer.batchSize) {
                         ForEach([1,2,4,8,16,32,64,128], id: \.self) { Text(String($0)).tag($0) }
                     }
