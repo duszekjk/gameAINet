@@ -19,6 +19,7 @@ import numpy as np
 
 SLOTS = 15
 SCHEMA = 2
+SPEED_FEATURES = 2  # normalized value and validity flag; present only for speed-enabled checkpoints
 ROAD_SAMPLE_HEIGHTS = (.44, .40, .36, .32, .28)
 ROAD_SAMPLES = len(ROAD_SAMPLE_HEIGHTS)
 ROAD_FEATURES = ROAD_SAMPLES * 3  # left, right, valid for each sampled height
@@ -413,6 +414,7 @@ def recording_data(root: Path, keys: list[int]):
 
 
 def cache_signature(source, frames, preset, custom, conf, keys):
+    from speed_ocr import load_region, OCR_VERSION
     """Dataset changed? Invalidate only the MLP cache, never original frames."""
     digest = hashlib.sha256()
     digest.update(json.dumps({
@@ -424,6 +426,12 @@ def cache_signature(source, frames, preset, custom, conf, keys):
     if custom:
         stat = Path(custom).stat()
         digest.update(str((stat.st_size, stat.st_mtime_ns)).encode())
+    regions = {path.parent.parent: load_region(path.parent.parent) for _, _, path, _ in frames}
+    if any(region is not None for region in regions.values()):
+        digest.update(OCR_VERSION.encode())
+    for session, region in sorted(regions.items()):
+        digest.update(str(session).encode())
+        digest.update(json.dumps(region, sort_keys=True).encode() if region else b"no-speed-region")
     for name, t, path, target in frames:
         stat = path.stat()
         digest.update(f"{name}|{t}|{path}|{stat.st_size}|{stat.st_mtime_ns}|{target.tolist()}\n".encode())
@@ -493,7 +501,7 @@ def epoch_prediction_preview(directory, epoch, samples, model, x, y, metadata, d
     with torch.no_grad():
         predictions = decode(model(torch.from_numpy(x[[i for _,i,_ in samples]]).to(device))).cpu().numpy()
     for j, ((phase,index,path), predicted) in enumerate(zip(samples,predictions)):
-        compact = x[index]
+        compact = x[index][:metadata.get("detector_feature_count", metadata["feature_count"])]
         slots = compact[:SLOTS*(n+6)].reshape(SLOTS,n+6)
         full = np.zeros((SLOTS,len(classes)+6),dtype=np.float32)
         full[:,active] = slots[:,:n]
@@ -527,10 +535,15 @@ def prepare(args):
     frames = recording_data(directory, keys)
     signature = cache_signature(directory, frames, args.detector, args.weights, args.confidence, keys)
     cache_file, meta_file = location(output, signature)
+    from speed_ocr import load_region, read_speed, speed_features
+    regions = {p.parent.parent: load_region(p.parent.parent) for _, _, p, _ in frames}
+    uses_speed = any(region is not None for region in regions.values())
     preview_dir = cache_file.parent / (signature + "_previews")
     preview_indices = set(np.linspace(0, len(frames)-1, min(24,len(frames)), dtype=int).tolist())
     if cache_file.is_file() and meta_file.is_file() and not args.force:
         metadata = json.loads(meta_file.read_text())
+        metadata.setdefault("detector_feature_count", metadata["feature_count"])
+        metadata.setdefault("speed_features", 0)
         announce("info", message="Reusing preprocessed detection cache", frames=len(frames))
         # Older caches have no previews: reconstruct the original class channels
         # from compact features, without running the detector again.
@@ -544,7 +557,7 @@ def prepare(args):
             count = len(classes)
             with np.load(cache_file, allow_pickle=False) as data:
                 for index in sorted(preview_indices):
-                    compact = data["x"][index]
+                    compact = data["x"][index][:metadata["detector_feature_count"]]
                     n = len(active)
                     slots = compact[:SLOTS*(n+6)].reshape(SLOTS,n+6)
                     full = np.zeros((SLOTS,count+6),dtype=np.float32)
@@ -561,7 +574,7 @@ def prepare(args):
     announce("info", message="Loading frozen pretrained detector; weights may download once")
     model, classes = load_detector(args.detector, args.weights)
     device = choose_device()
-    feature_vectors, labels, groups = [], [], []
+    feature_vectors, labels, groups, speed_vectors = [], [], [], []
     from PIL import Image
     from concurrent.futures import ThreadPoolExecutor
     def decode(item):
@@ -604,12 +617,34 @@ def prepare(args):
                     save_detection_preview(image,vector,classes,path)
                     announce("preview",path=str(path.resolve()))
             feature_vectors.extend(vectors)
+            if uses_speed:
+                for item, image in zip(chunk, images):
+                    speed = read_speed(image, regions[item[2].parent.parent]) if regions[item[2].parent.parent] else None
+                    speed_vectors.append(speed_features(speed))
             labels.extend(item[3] for item in chunk)
             groups.extend(item[0] for item in chunk)
             completed = offset + len(chunk)
             elapsed = max(time.monotonic() - start, .001)
             announce("progress", phase="preprocess", completed=completed, total=len(frames),
                      elapsed=round(elapsed, 1), fps=round(completed / elapsed, 2))
+    # Persist frame-aligned OCR readings for diagnostics without changing frames.csv.
+    # The MLP still consumes the same values through the feature cache.
+    if uses_speed:
+        import csv as _csv
+        by_session = {}
+        for item, speed_pair in zip(frames, speed_vectors):
+            by_session.setdefault(item[2].parent.parent, []).append((
+                item[2].relative_to(item[2].parent.parent).as_posix(), item[1], speed_pair))
+        for session, readings in by_session.items():
+            temporary_csv = session / "speed.csv.tmp"
+            with temporary_csv.open("w", newline="", encoding="utf-8") as file:
+                writer = _csv.writer(file)
+                writer.writerow(("file", "t", "speed_kmh", "valid"))
+                for filename, t, pair in readings:
+                    writer.writerow((filename, t, round(float(pair[0])*200.0, 3) if pair[1] else "", int(pair[1])))
+            temporary_csv.replace(session / "speed.csv")
+        found = sum(1 for pair in speed_vectors if pair[1])
+        announce("info", message=f"Speed OCR: {found}/{len(speed_vectors)} frames readable")
     # Retain only class channels observed in the top-15 slots of any frame.
     # This is deliberately done after all frames have been detected.
     raw = np.asarray(feature_vectors, dtype=np.float32)
@@ -618,6 +653,9 @@ def prepare(args):
     active_ids = np.flatnonzero(np.any(box_matrix[:, :, :full_count] > 0, axis=(0, 1))).tolist()
     has_road = args.detector in ("yolopv2", "pidnet")
     compact = compact_features(raw, full_count, active_ids, road=has_road)
+    detector_feature_count = compact.shape[1]
+    if uses_speed:
+        compact = np.concatenate((compact, np.asarray(speed_vectors, dtype=np.float32)), axis=1)
     announce("info", message=f"Retained {len(active_ids)} of {full_count} detected classes")
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     metadata = {
@@ -630,6 +668,8 @@ def prepare(args):
         "detector": args.detector, "weights": args.weights,
         "confidence": args.confidence,
         "feature_count": compact.shape[1],
+        "detector_feature_count": detector_feature_count,
+        "speed_features": SPEED_FEATURES if uses_speed else 0,
         "frames": len(frames), "signature": signature,
     }
     # Write atomically: a cancelled preprocessing pass must not create a valid cache.
@@ -863,6 +903,8 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
         raise ValueError("YOLO class vocabulary changed since preprocessing.")
     held = set()
     announce("ready", mouse_mode="disabled", message="MLP + frozen YOLO ready")
+    from speed_ocr import load_region, read_speed, speed_features
+    region_cache = {}
     for line in sys.stdin:
         try:
             request = json.loads(line)
@@ -877,6 +919,14 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
                 features, len(classes), metadata["active_class_ids"],
                 road=bool(metadata["road_features"])
             )
+            speed = None
+            if metadata.get("speed_features", 0):
+                session = request.get("speed_session", "")
+                if session not in region_cache:
+                    region_cache[session] = load_region(Path(session)) if session else None
+                region = region_cache[session]
+                speed = read_speed(frame, region) if region else None
+                features = np.concatenate((features, speed_features(speed)))
             with torch.no_grad():
                 tensor = torch.from_numpy(features).unsqueeze(0).to(device)
                 logits = model(tensor)[0]
@@ -899,7 +949,7 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
                     else:
                         held.discard(code)
             actions.sort(key=lambda action: action["down"])
-            announce("prediction", actions=actions)
+            announce("prediction", actions=actions, speed_kmh=speed)
         except Exception as error:
             announce("error", message=str(error))
 

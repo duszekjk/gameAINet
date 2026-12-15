@@ -111,16 +111,20 @@ class PlayEngine:
         self.actions_applied = 0
         self.hwnd = None
         self.correction_root = None
+        self.speed_session = None
 
-    def start(self, hwnd, checkpoint, threshold, correction_root=None):
+    def start(self, hwnd, checkpoint, threshold, correction_root=None, speed_session=None):
         windows()
         if self.thread and self.thread.is_alive():
             raise RuntimeError("Already running.")
         if not Path(checkpoint).is_file():
             raise ValueError("Select an existing .pt checkpoint.")
+        if speed_session and not (Path(speed_session) / "speed_region.json").is_file():
+            raise ValueError("Selected speed session has no speed_region.json. Configure the speedometer first.")
         self.hwnd = int(hwnd)
         rect_for(self.hwnd)
         self.correction_root = Path(correction_root) if correction_root else None
+        self.speed_session = Path(speed_session) if speed_session else None
         self.stop_event.clear()
         self.takeover_event.clear()
         self.keys.clear()
@@ -273,6 +277,9 @@ class PlayEngine:
                           "context_only_until_seconds":takeover-start,
                           "recurrent_state_at_takeover":"zero"}
         },indent=2),encoding="utf-8")
+        if self.speed_session and (self.speed_session / "speed_region.json").is_file():
+            import shutil
+            shutil.copyfile(self.speed_session / "speed_region.json", folder / "speed_region.json")
         self.correction = {"folder":folder,"start":start,"eventfile":ef,"framefile":ff,
                            "events":ew,"frames":fw,"lock":threading.Lock(),"index":0}
         for t, data, size in self.preroll:
@@ -360,7 +367,8 @@ class PlayEngine:
                 user32.GetCursorPos(ctypes.byref(point))
                 x = (point.x-rect[0])/max(1,rect[2]-rect[0])
                 y = (point.y-rect[1])/max(1,rect[3]-rect[1])
-                request = {"image":str(path),"held_keys":sorted(self.keys),
+                request = {"speed_session":str(self.speed_session) if self.speed_session else "",
+                    "image":str(path),"held_keys":sorted(self.keys),
                     "held_buttons":sorted(self.buttons),"cursor":[x,y],
                     "history":[{"code":code,"down":down,"age":now-t}
                                for code,down,t in list(self.history)[-20:]],
@@ -382,6 +390,7 @@ class PlayEngine:
                     actions = result.get("actions", [])
                     keys = [a for a in actions if a.get("kind") in ("key", "button")]
                     self._emit(predictions=count, captured_frames=self.captured_frames,
+                               speed_kmh=result.get("speed_kmh"),
                                held_keys=sorted(self.keys), held_buttons=sorted(self.buttons),
                                planned_actions=actions[:12], predicted_actions=len(actions), predicted_keys=len(keys),
                                applied_actions=self.actions_applied,
@@ -437,9 +446,11 @@ class PlayApp(ttk.Frame):
         self.selected = tk.StringVar()
         self.checkpoint = tk.StringVar()
         self.correction = tk.StringVar()
+        self.speed_session = tk.StringVar()
         self.threshold = tk.DoubleVar(value=.7)
         self.status = tk.StringVar(value="Select a game window and checkpoint.")
         self.predictions = tk.StringVar(value="Predictions: 0")
+        self.speed_display = tk.StringVar(value="Speed: unknown")
         self.stage = tk.StringVar(value="Idle")
         self.action_stats = tk.StringVar(value="Predicted actions: 0 | keys: 0 | applied: 0")
         self.last_action = tk.StringVar(value="Last applied action: none")
@@ -469,10 +480,16 @@ class PlayApp(ttk.Frame):
         line.pack(fill="x")
         ttk.Entry(line, textvariable=self.correction).pack(side="left", fill="x", expand=True)
         ttk.Button(line, text="Browse", command=self.browse_correction).pack(side="left")
+        ttk.Label(self, text="Speedometer session (optional, YOLO + MLP)").pack(anchor="w", pady=(12,0))
+        speed_line = ttk.Frame(self)
+        speed_line.pack(fill="x")
+        ttk.Entry(speed_line, textvariable=self.speed_session).pack(side="left", fill="x", expand=True)
+        ttk.Button(speed_line, text="Browse", command=self.browse_speed_session).pack(side="left")
         ttk.Label(self, text="Key confidence threshold").pack(anchor="w", pady=(12,0))
         ttk.Scale(self, variable=self.threshold, from_=0, to=1, orient="horizontal").pack(fill="x")
         ttk.Label(self, textvariable=self.status, wraplength=650).pack(anchor="w", pady=12)
         ttk.Label(self, textvariable=self.predictions).pack(anchor="w")
+        ttk.Label(self, textvariable=self.speed_display).pack(anchor="w")
         ttk.Label(self, textvariable=self.stage).pack(anchor="w")
         ttk.Label(self, textvariable=self.action_stats).pack(anchor="w")
         ttk.Label(self, textvariable=self.last_action).pack(anchor="w")
@@ -550,6 +567,11 @@ class PlayApp(ttk.Frame):
         if path:
             self.correction.set(path)
 
+    def browse_speed_session(self):
+        path = filedialog.askdirectory()
+        if path:
+            self.speed_session.set(path)
+
     def start(self):
         index = self.combo.current()
         if index < 0:
@@ -561,7 +583,7 @@ class PlayApp(ttk.Frame):
             self.action_stats.set("Predicted actions: 0 | keys: 0 | applied: 0")
             self.last_action.set("Last applied action: none")
             self.engine.start(self.windows[index][0],self.checkpoint.get(),self.threshold.get(),
-                              self.correction.get() or None)
+                              self.correction.get() or None, self.speed_session.get() or None)
         except Exception as exc:
             messagebox.showerror("Play",str(exc))
 
@@ -578,6 +600,9 @@ class PlayApp(ttk.Frame):
                     self.status.set(event["status"])
                 if "predictions" in event:
                     self.predictions.set("Predictions: "+str(event["predictions"]))
+                if "speed_kmh" in event:
+                    speed = event["speed_kmh"]
+                    self.speed_display.set("Speed: {:.0f} km/h".format(speed) if speed is not None else "Speed: unknown")
                 if "stage" in event:
                     self.stage.set("Play stage: "+str(event["stage"]))
                 if "predicted_actions" in event:

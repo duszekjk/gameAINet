@@ -17,6 +17,7 @@ struct PlayView: View {
     @State private var lastStartRequest = "No start request yet"
     @State private var requestingStart = false
     @State private var showAllScheduledActions = false
+    @State private var speedSessionPath = ""
 
     var body: some View {
         Group {
@@ -66,6 +67,25 @@ struct PlayView: View {
 
     private var configurationForm: some View {
         Form {
+            Section("Speedometer OCR (optional, YOLO + MLP)") {
+                Text("Select a configured recording session from the current game. Its speedometer region is used for live OCR.")
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack {
+                    Text(speedSessionPath.isEmpty ? "No speedometer configured" : URL(fileURLWithPath: speedSessionPath).lastPathComponent)
+                        .lineLimit(1)
+                    Spacer()
+                    Button("Select session…") {
+                        let panel = NSOpenPanel()
+                        panel.canChooseDirectories = true
+                        panel.canChooseFiles = false
+                        if let project = projects.project(id: projectID) { panel.directoryURL = URL(fileURLWithPath: project.destinationPath) }
+                        if panel.runModal() == .OK, let url = panel.url {
+                            speedSessionPath = url.path
+                        }
+                    }
+                    Button("Clear") { speedSessionPath = "" }.disabled(speedSessionPath.isEmpty)
+                }
+            }
             Section("Project and model") {
                 HStack {
                     Text(player.checkpoint.isEmpty ? "No checkpoint selected" : player.checkpoint)
@@ -211,6 +231,7 @@ struct PlayView: View {
                     metric("Predictions", String(player.predictions))
                     metric("Actions sent", String(player.executedActions))
                     metric("Last prediction", player.predictionAge)
+                    metric("Speed", player.speedKmh.map { String(format: "%.0f km/h", $0) } ?? "Unknown")
                 }
                 if wide {
                     HStack(alignment: .top, spacing: 12) {
@@ -322,6 +343,11 @@ struct PlayView: View {
         requestingStart = true
         defer { requestingStart = false }
         player.correctionDestination = projects.project(id: projectID).map { URL(fileURLWithPath: $0.destinationPath) }
+        if !speedSessionPath.isEmpty && !FileManager.default.fileExists(atPath: URL(fileURLWithPath: speedSessionPath).appendingPathComponent("speed_region.json").path) {
+            lastStartRequest = "Selected session has no speed_region.json. Configure its speedometer first or clear the selection."
+            return
+        }
+        player.speedSession = speedSessionPath.isEmpty ? nil : URL(fileURLWithPath: speedSessionPath)
         player.python = trainer.python
         if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
         player.captureConfiguration = recorder.configuration

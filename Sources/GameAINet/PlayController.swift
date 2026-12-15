@@ -21,6 +21,7 @@ private struct PlayResponse: Decodable {
     let mouse_probability: Double?
     let mouse_raw_delay: Double?
     let mouse_count: Int?
+    let speed_kmh: Double?
 }
 
 struct PlayMouseSample: Identifiable {
@@ -41,6 +42,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var humanTakeover = false
     @Published var correctionSessionURL: URL?
     var correctionDestination: URL?
+    var speedSession: URL?
     private var takeoverTap: CFMachPort?
     private var takeoverSource: CFRunLoopSource?
     private var correctionEvents: EventLog?
@@ -53,6 +55,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private var correctionFrameSize = CGSize.zero
     @Published var predictions = 0
     @Published var capturedFrames = 0
+    @Published var speedKmh: Double?
     @Published var executedActions = 0
     @Published var suppressedActions = 0
     @Published var cancelledActions = 0
@@ -127,6 +130,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         starting = true
         defer { starting = false }
         status = "Starting playback…"
+        speedKmh = nil
         workerError = ""
         guard checkpoint.hasSuffix(".pt"), FileManager.default.fileExists(atPath: checkpoint) else {
             status = "Select an existing .pt checkpoint."; return
@@ -350,6 +354,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let x = (mouse.x-windowFrame.minX)/max(1,windowFrame.width)
             let y = (mouse.y-windowFrame.minY)/max(1,windowFrame.height)
             let request: [String: Any] = [
+                "speed_session": speedSession?.path ?? "",
                 "image": url.path, "held_keys": Array(heldKeys), "held_buttons": Array(heldButtons),
                 "cursor": [x,y],
                 "mouse_history": mouseHistory.suffix(20).map { ["dx": $0.dx, "dy": $0.dy, "age": max(0,now-$0.time)] },
@@ -396,6 +401,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 waitingForPrediction = false
                 if humanTakeover { continue }
                 predictions += 1
+                speedKmh = response.speed_kmh
                 lastPredictionTime = ProcessInfo.processInfo.systemUptime
                 predictionAge = "Just now"
                 // A single key/button cannot transition both ways at the same timestamp.
@@ -618,6 +624,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let session = destination.appendingPathComponent(name, isDirectory: true)
             let frameDir = session.appendingPathComponent("frames", isDirectory: true)
             try FileManager.default.createDirectory(at: frameDir, withIntermediateDirectories: true)
+            if let speedSession {
+                let source = speedSession.appendingPathComponent("speed_region.json")
+                if FileManager.default.fileExists(atPath: source.path) {
+                    try FileManager.default.copyItem(at: source, to: session.appendingPathComponent("speed_region.json"))
+                }
+            }
             let buffered = visualPreRoll
             let startTime = buffered.first?.time ?? ProcessInfo.processInfo.systemUptime
             let takeoverTime = ProcessInfo.processInfo.systemUptime
