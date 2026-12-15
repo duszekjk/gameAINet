@@ -114,12 +114,6 @@ struct RecorderView: View {
                 }
             } else {
             Section("Recent projects") {
-                Picker("Project", selection: $projects.selectedProjectID) {
-                    Text("New / current selection").tag("")
-                    ForEach(projects.projects) { project in
-                        Text(project.name).tag(project.id)
-                    }
-                }
                 Text("Window recordings are grouped by application. Each project remembers its capture settings and destination.")
                     .font(.caption).foregroundStyle(.secondary)
             }
