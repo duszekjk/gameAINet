@@ -41,7 +41,9 @@ struct TrainingView: View {
             }
             .padding()
             Group {
-                if modelMode == "simple" {
+                if trainer.running || mlp.running {
+                    trainingDashboard
+                } else if modelMode == "simple" {
                     MLPTrainingView(controller: mlp, trainer: trainer, simple: true)
                 } else if modelMode == "mlp" {
                     MLPTrainingView(controller: mlp, trainer: trainer)
@@ -448,7 +450,15 @@ struct TrainingView: View {
                     .chartXAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
                     .chartYAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
                     .frame(height: 300)
-                    if let p = trainer.points.last {
+                    if mlp.running {
+                if let p = mlp.points.last {
+                    HStack {
+                        metricValue("Training loss", p.train)
+                        metricValue("Validation loss", p.validation)
+                        metricValue("Validation key accuracy (%)", p.accuracy.map { $0 * 100 })
+                    }
+                } else { Text("Exact losses available after the first completed epoch").foregroundStyle(.secondary) }
+            } else if let p = trainer.points.last {
                         Text("Epoch \(p.epoch) · train \(p.train.formatted(.number.precision(.fractionLength(4)))) · validation \(p.validation.formatted(.number.precision(.fractionLength(4))))")
                             .font(.caption).monospacedDigit()
                     }
@@ -482,12 +492,12 @@ struct TrainingView: View {
                     Spacer()
                     Button("Copy all logs") {
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(trainer.logLines.joined(separator: "\n"), forType: .string)
+                        NSPasteboard.general.setString((mlp.running ? mlp.lines : trainer.logLines).joined(separator: "\n"), forType: .string)
                     }
-                    .disabled(trainer.logLines.isEmpty)
+                    .disabled((mlp.running ? mlp.lines : trainer.logLines).isEmpty)
                 }
                 ScrollView {
-                    Text(trainer.logLines.joined(separator: "\n"))
+                    Text((mlp.running ? mlp.lines : trainer.logLines).joined(separator: "\n"))
                         .font(.caption.monospaced())
                         .textSelection(.enabled)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -506,18 +516,39 @@ struct TrainingView: View {
               VStack(spacing: compact ? 8 : 12) {
                 HStack {
                     Label("Training in progress", systemImage: "cpu").font(.title2.bold())
-                    Text(trainer.status).lineLimit(1).foregroundStyle(.secondary)
+                    Text(mlp.running ? mlp.status : trainer.status).lineLimit(1).foregroundStyle(.secondary)
                     Spacer()
-                    Button("Stop training") { trainer.stop() }
+                    Button("Stop training") { if mlp.running { mlp.stop() } else { trainer.stop() } }
                         .buttonStyle(.borderedProminent).tint(.red)
                 }
                 HStack(spacing: 10) {
-                    progressCard("Current epoch", progress: trainer.phaseProgress,
-                                 subtitle: "Epoch \(trainer.currentEpoch)/\(trainer.targetEpoch) · \(trainer.phase) · ETA \(etaText(trainer.epochETA))")
-                    progressCard("Overall progress", progress: trainer.overallProgress,
-                                 subtitle: "ETA \(etaText(trainer.totalETA))")
+                    progressCard("Current epoch", progress: mlp.running ? mlp.phaseProgress : trainer.phaseProgress,
+                                 subtitle: mlp.running ? "Epoch \(mlp.currentEpoch)/\(mlp.targetEpoch) · \(mlp.phase) · ETA \(etaText(mlp.epochETA))" : "Epoch \(trainer.currentEpoch)/\(trainer.targetEpoch) · \(trainer.phase) · ETA \(etaText(trainer.epochETA))")
+                    progressCard("Overall progress", progress: mlp.running ? mlp.progress : trainer.overallProgress,
+                                 subtitle: "ETA \(etaText(mlp.running ? mlp.totalETA : trainer.totalETA))")
                 }
-                if wide {
+                if mlp.running {
+                    if wide {
+                        HStack(spacing: 10) {
+                            trainingLossCard
+                            classifierAccuracyCard
+                        }.frame(minHeight: compact ? 190 : 260)
+                    } else {
+                        trainingLossCard.frame(minHeight: 220)
+                        classifierAccuracyCard.frame(minHeight: 220)
+                    }
+                    if modelMode == "mlp" && !mlp.previews.isEmpty {
+                        chartCard("YOLO detection examples") {
+                            ScrollView(.horizontal) {
+                                HStack { ForEach(mlp.previews, id: \.self) { path in
+                                    if let image = NSImage(contentsOfFile: path) {
+                                        Image(nsImage: image).resizable().scaledToFit().frame(height: 160)
+                                    }
+                                } }
+                            }
+                        }.frame(minHeight: 190)
+                    }
+                } else if wide {
                     HStack(spacing: 10) {
                         trainingLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
                         actionLossCard.frame(maxWidth: .infinity, minHeight: compact ? 190 : 260)
@@ -538,8 +569,7 @@ struct TrainingView: View {
                     .frame(maxHeight: .infinity)
                 }
                 latestMetricsCard.frame(minHeight: 112)
-                qualityCard
-                    .frame(minHeight: compact ? 90 : 118)
+                if !mlp.running { qualityCard.frame(minHeight: compact ? 90 : 118) }
                 logCard.frame(height: compact ? 120 : 160)
               }
               .padding(compact ? 10 : 16)
@@ -613,8 +643,20 @@ struct TrainingView: View {
     }
 
     private var trainingLossCard: some View {
-        chartCard("Weighted objective · training / validation") {
-            if trainer.points.isEmpty {
+        chartCard(mlp.running ? "Classification loss · training / validation" : "Weighted objective · training / validation") {
+            if mlp.running {
+                if mlp.points.isEmpty { Text("Loss curves available after epoch 1").foregroundStyle(.secondary) }
+                else {
+                    Chart {
+                        ForEach(mlp.points) { p in
+                            LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.train)).foregroundStyle(by: .value("Series", "Train"))
+                            LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.validation)).foregroundStyle(by: .value("Series", "Validation"))
+                        }
+                    }
+                    .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                    .chartYAxis { AxisMarks(values: .automatic(desiredCount: 8)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                }
+            } else if trainer.points.isEmpty {
                 Text("Loss curves available after epoch 1").foregroundStyle(.secondary)
             } else {
                 Chart {
@@ -627,6 +669,19 @@ struct TrainingView: View {
                 }
                 .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
                 .chartYAxis { AxisMarks(values: .automatic(desiredCount: 8)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+            }
+        }
+    }
+
+    private var classifierAccuracyCard: some View {
+        chartCard("Keyboard accuracy · validation") {
+            if mlp.points.isEmpty { Text("Accuracy available after epoch 1").foregroundStyle(.secondary) }
+            else {
+                Chart { ForEach(mlp.points) { p in
+                    if let accuracy = p.accuracy {
+                        LineMark(x: .value("Epoch", p.epoch), y: .value("Accuracy (%)", accuracy * 100))
+                    }
+                } }.chartYScale(domain: 0...100)
             }
         }
     }
@@ -766,12 +821,12 @@ struct TrainingView: View {
                 Spacer()
                 Button("Copy logs") {
                     NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString(trainer.logLines.joined(separator: "\n"), forType: .string)
+                    NSPasteboard.general.setString((mlp.running ? mlp.lines : trainer.logLines).joined(separator: "\n"), forType: .string)
                 }
                 .disabled(trainer.logLines.isEmpty)
             }
             ScrollView {
-                Text(trainer.logLines.joined(separator: "\n"))
+                Text((mlp.running ? mlp.lines : trainer.logLines).joined(separator: "\n"))
                     .font(.caption.monospaced())
                     .textSelection(.enabled)
                     .frame(maxWidth: .infinity, alignment: .leading)
