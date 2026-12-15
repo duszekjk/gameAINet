@@ -79,17 +79,6 @@ struct PlayView: View {
     private var configurationForm: some View {
         Form {
             Section("Project and model") {
-                Picker("Training approach", selection: $modelMode) {
-                    Text("Vision + controls (advanced)").tag("vision")
-                    Text("Vision + controls (simple)").tag("simple")
-                    Text("YOLO boxes → MLP").tag("mlp")
-                }
-                Picker("Project", selection: $projects.selectedProjectID) {
-                    Text("Current training configuration").tag("")
-                    ForEach(projects.projects) { project in
-                        Text(project.name).tag(project.id)
-                    }
-                }
                 HStack {
                     Text(player.checkpoint.isEmpty ? "No checkpoint selected" : player.checkpoint)
                         .lineLimit(1).truncationMode(.middle)
@@ -119,12 +108,6 @@ struct PlayView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Game window") {
-                Picker("Window", selection: $player.selectedTargetID) {
-                    Text("Choose a window").tag("")
-                    ForEach(player.targets) { target in
-                        Text(target.name).tag(target.id)
-                    }
-                }
                 Button("Refresh game windows") { Task { await refreshProjectWindow() } }
                 if !projectID.isEmpty, let project = projects.project(id: projectID),
                    !player.targets.contains(where: { projectID(for: $0) == projectID }) {
