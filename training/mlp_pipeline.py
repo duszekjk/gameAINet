@@ -479,7 +479,7 @@ def location(output: Path, signature: str):
 
 def choose_device():
     import torch
-    return "mps" if torch.backends.mps.is_available() else "cpu"
+    return "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
 
 
 def save_detection_preview(frame, vector, classes, path):
@@ -625,8 +625,11 @@ def prepare(args):
             chunk = frames[offset:offset + batch_size]
             images = [f.result() for f in pending]
             pending = [pool.submit(decode, item) for item in frames[offset + batch_size:offset + 2 * batch_size]]
-            if isinstance(model, (YOLOPv2Adapter, PIDNetAdapter)):
-                # Official TorchScript adapter currently handles one frame per call.
+            if isinstance(model, YOLOPv2Adapter):
+                results = model.detect_batch(images, args.confidence, device)
+                vectors = [np.concatenate((encode_boxes(boxes, image.shape[1], image.shape[0], len(classes)), road))
+                           for image, (boxes, road) in zip(images, results)]
+            elif isinstance(model, PIDNetAdapter):
                 vectors = [predict_features(model, image, len(classes), args.confidence, device) for image in images]
             else:
                 predictions = model.predict(source=[image[:, :, ::-1].copy() for image in images],
