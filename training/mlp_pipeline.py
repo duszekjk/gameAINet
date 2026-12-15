@@ -387,10 +387,14 @@ def choose_device():
 
 
 def save_detection_preview(frame, vector, classes, path):
-    from PIL import Image, ImageDraw
+    from PIL import Image, ImageDraw, ImageFont
     image = Image.fromarray(frame)
     draw = ImageDraw.Draw(image)
     width, height = image.size
+    try:
+        font = ImageFont.truetype("DejaVuSans.ttf", max(16, width//65))
+    except OSError:
+        font = ImageFont.load_default(size=max(16, width//65))
     count = len(classes)
     size = SLOTS * (count + 6)
     for row in vector[:size].reshape(SLOTS, count + 6):
@@ -401,10 +405,10 @@ def save_detection_preview(frame, vector, classes, path):
         x1, y1 = int((cx-w/2)*width), int((cy-h/2)*height)
         x2, y2 = int((cx+w/2)*width), int((cy+h/2)*height)
         draw.rectangle((x1,y1,x2,y2), outline="#00ff80", width=max(2,width//500))
-        tx, ty = max(0,x1), max(0,y1-14)
-        bounds = draw.textbbox((tx,ty),label)
+        tx, ty = max(0,x1), max(0,y1-max(20,width//50))
+        bounds = draw.textbbox((tx,ty),label,font=font)
         draw.rectangle(bounds, fill="black")
-        draw.text((tx,ty),label,fill="white")
+        draw.text((tx,ty),label,fill="white",font=font)
     if len(vector) == size + ROAD_FEATURES:
         for fraction, (left,right,valid) in zip((.9,.75,.6,.45,.3),vector[size:].reshape(-1,3)):
             if valid:
@@ -413,7 +417,7 @@ def save_detection_preview(frame, vector, classes, path):
                 for x in (left*width,right*width):
                     draw.ellipse((x-4,y-4,x+4,y+4),fill="#00d9ff")
     path.parent.mkdir(parents=True,exist_ok=True)
-    image.thumbnail((1280,1280))
+    image.thumbnail((1920,1920))
     image.save(path,quality=90)
 
 def epoch_prediction_preview(directory, epoch, samples, model, x, y, metadata, device, decode):
@@ -470,13 +474,16 @@ def prepare(args):
     signature = cache_signature(directory, frames, args.detector, args.weights, args.confidence, keys)
     cache_file, meta_file = location(output, signature)
     preview_dir = cache_file.parent / (signature + "_previews")
-    preview_indices = set(np.linspace(0, len(frames)-1, min(12,len(frames)), dtype=int).tolist())
+    preview_indices = set(np.linspace(0, len(frames)-1, min(24,len(frames)), dtype=int).tolist())
     if cache_file.is_file() and meta_file.is_file() and not args.force:
         metadata = json.loads(meta_file.read_text())
         announce("info", message="Reusing preprocessed detection cache", frames=len(frames))
         # Older caches have no previews: reconstruct the original class channels
         # from compact features, without running the detector again.
-        if len(list(preview_dir.glob("*.jpg"))) != len(preview_indices):
+        if {p.name for p in preview_dir.glob("*.jpg")} != {f"{i:08d}.jpg" for i in preview_indices}:
+            for stale in preview_dir.glob("*.jpg"):
+                if stale.name not in {f"{i:08d}.jpg" for i in preview_indices}:
+                    stale.unlink()
             from PIL import Image
             classes = metadata["classes"]
             active = metadata["active_class_ids"]
