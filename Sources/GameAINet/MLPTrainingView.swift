@@ -32,6 +32,15 @@ final class MLPTrainingController: ObservableObject {
     @Published var learningRate = UserDefaults.standard.object(forKey: "GameAINet.mlp.lr") as? Double ?? 0.001 {
         didSet { UserDefaults.standard.set(learningRate, forKey: "GameAINet.mlp.lr") }
     }
+    @Published var simpleBackbone = UserDefaults.standard.string(forKey: "GameAINet.simple.backbone") ?? "mobilenet" {
+        didSet { UserDefaults.standard.set(simpleBackbone, forKey: "GameAINet.simple.backbone") }
+    }
+    @Published var simplePretrained = true
+    @Published var simpleFreeze = false
+    @Published var simpleEpochs = 20
+    @Published var simpleBatch = 32
+    @Published var simpleLR = 0.001
+    private var simpleRun = false
     @Published private(set) var running = false
     @Published private(set) var status = "Ready"
     @Published private(set) var progress = 0.0
@@ -44,12 +53,13 @@ final class MLPTrainingController: ObservableObject {
     private var pipe: Pipe?
     private var buffer = Data()
 
-    func start(command: String, dataset: String, output: String, python: String) {
+    func start(command: String, dataset: String, output: String, python: String, simple: Bool = false) {
         guard !running else { return }
         guard !dataset.isEmpty && !output.isEmpty else {
             status = "Choose a recording dataset and an output directory."
             return
         }
+        if !simple {
         guard let codes = parseCodes(keys), codes.count == 4 else {
             status = "Enter four distinct macOS keycodes separated by commas."
             return
@@ -63,9 +73,11 @@ final class MLPTrainingController: ObservableObject {
             status = "Invalid MLP hidden layer sizes, dropout, or learning rate."
             return
         }
+        }
+        simpleRun = simple
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .deletingLastPathComponent().deletingLastPathComponent()
-        let script = root.appendingPathComponent("training/mlp_pipeline.py")
+        let script = root.appendingPathComponent(simple ? "training/simple_vision.py" : "training/mlp_pipeline.py")
         guard FileManager.default.fileExists(atPath: script.path) else {
             status = "Missing script: \(script.path)"
             return
@@ -85,7 +97,13 @@ final class MLPTrainingController: ObservableObject {
                             "--keys", keys, "--hidden", hidden,
                             "--epochs", String(epochs), "--batch", String(batch),
                             "--lr", String(learningRate), "--dropout", String(dropout)]
-        if detector == "custom" { worker.arguments?.append(contentsOf: ["--weights", customWeights]) }
+        if simple {
+            worker.arguments = ["-u", script.path, command, "--dataset", dataset, "--output", output,
+                                "--backbone", simpleBackbone, "--epochs", String(simpleEpochs),
+                                "--batch", String(simpleBatch), "--lr", String(simpleLR)]
+            if simplePretrained { worker.arguments?.append("--pretrained") }
+            if simpleFreeze { worker.arguments?.append("--freeze") }
+        } else if detector == "custom" { worker.arguments?.append(contentsOf: ["--weights", customWeights]) }
         worker.standardOutput = outputPipe
         worker.standardError = outputPipe
         process = worker
@@ -99,7 +117,7 @@ final class MLPTrainingController: ObservableObject {
         do {
             try worker.run()
             running = true
-            status = command == "prepare" ? "Preprocessing YOLO features…" : "Preprocessing and training MLP…"
+            status = simple ? "Preparing next-frame labels / training classifier…" : (command == "prepare" ? "Preprocessing YOLO features…" : "Preprocessing and training MLP…")
             outputPipe.fileHandleForReading.readabilityHandler = { [weak self] handle in
                 let bytes = handle.availableData
                 guard !bytes.isEmpty else { return }
@@ -148,7 +166,7 @@ final class MLPTrainingController: ObservableObject {
                     trainLoss = json["train_loss"] as? Double
                     validationLoss = json["val_loss"] as? Double
                     validationAccuracy = json["accuracy"] as? Double
-                    status = "MLP epoch \(current)/\(total)"
+                    status = "\(simpleRun ? "Simple vision" : "MLP") epoch \(current)/\(total)"
                     lines.append(String(format: "Epoch %d/%d — train %.4f, validation %.4f, accuracy %.1f%%",
                         current, total, trainLoss ?? 0, validationLoss ?? 0,
                         (validationAccuracy ?? 0) * 100))
@@ -172,6 +190,7 @@ final class MLPTrainingController: ObservableObject {
 struct MLPTrainingView: View {
     @ObservedObject var controller: MLPTrainingController
     @ObservedObject var trainer: TrainingController
+    var simple = false
 
     var body: some View {
         Form {
@@ -188,9 +207,29 @@ struct MLPTrainingView: View {
                     Spacer()
                     Button("Choose output…") { chooseFolder { trainer.output = $0.path } }
                 }
-                Text("The original frames and advanced best.pt/latest.pt are never modified. MLP files are stored under output/mlp/.")
+                Text(simple ? "Simple checkpoints and labels are stored under output/simple/." : "The original frames and advanced best.pt/latest.pt are never modified. MLP files are stored under output/mlp/.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if simple {
+                Section("Image classifier") {
+                    Picker("Encoder", selection: $controller.simpleBackbone) {
+                        ForEach(["mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"], id: \.self) { name in
+                            Text(name).tag(name)
+                        }
+                    }
+                    Toggle("Pretrained weights", isOn: $controller.simplePretrained)
+                    Toggle("Freeze encoder", isOn: $controller.simpleFreeze)
+                        .disabled(!controller.simplePretrained)
+                    Stepper("Epochs: \(controller.simpleEpochs)", value: $controller.simpleEpochs, in: 1...1000)
+                    Picker("Batch size", selection: $controller.simpleBatch) {
+                        ForEach([8,16,32,64,128], id: \.self) { n in Text(String(n)).tag(n) }
+                    }
+                    TextField("Learning rate", value: $controller.simpleLR, format: .number)
+                    Text("Each screenshot predicts all held keyboard keys at the next screenshot. Vocabulary is extracted from training data.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .disabled(controller.running)
+            } else {
             Section("Frozen pretrained YOLO (feature preprocessing)") {
                 Picker("Detector", selection: $controller.detector) {
                     Text("Driving: YOLOPv2 (objects + road + lanes)").tag("yolopv2")
@@ -253,13 +292,14 @@ struct MLPTrainingView: View {
                 Text("Choose a preset or enter four custom keycodes in accelerate, brake, left, right order. Simultaneous keys are supported. Physical gamepads and joysticks are not supported by this keyboard-only MLP.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            }
             Section("Preprocessing and training") {
                 HStack {
                     Button("Preprocess dataset") {
-                        controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python)
+                        controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple)
                     }
-                    Button("Train MLP") {
-                        controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python)
+                    Button(simple ? "Train classifier" : "Train MLP") {
+                        controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple)
                     }
                     .buttonStyle(.borderedProminent)
                 }
@@ -276,7 +316,7 @@ struct MLPTrainingView: View {
                 if let accuracy = controller.validationAccuracy {
                     LabeledContent("Validation key accuracy", value: String(format: "%.1f%%", accuracy * 100))
                 }
-                Text("Run once: .venv/bin/python -m pip install -r training/mlp-requirements.txt. On Apple Silicon, PyTorch uses MPS when available.")
+                Text(simple ? "Uses existing PyTorch training dependencies." : "Run once: .venv/bin/python -m pip install -r training/mlp-requirements.txt. On Apple Silicon, PyTorch uses MPS when available.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !controller.lines.isEmpty {
