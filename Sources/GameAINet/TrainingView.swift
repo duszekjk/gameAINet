@@ -32,6 +32,7 @@ struct TrainingView: View {
                 Text("Training approach").font(.headline)
                 Picker("Training approach", selection: $modelMode) {
                     Text("Vision + controls (advanced)").tag("vision")
+                    Text("Vision + controls (simple)").tag("simple")
                     Text("YOLO boxes → MLP").tag("mlp")
                 }
                 .pickerStyle(.segmented)
@@ -40,7 +41,9 @@ struct TrainingView: View {
             }
             .padding()
             Group {
-                if modelMode == "mlp" {
+                if modelMode == "simple" {
+                    MLPTrainingView(controller: mlp, trainer: trainer, simple: true)
+                } else if modelMode == "mlp" {
                     MLPTrainingView(controller: mlp, trainer: trainer)
                 } else if trainer.running {
                     trainingDashboard
