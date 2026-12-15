@@ -569,6 +569,11 @@ struct TrainingView: View {
                             previewCard.frame(minHeight: height)
                         }
                     }
+                    if data.classification, let path = mlp.predictionPreview, let image = NSImage(contentsOfFile: path) {
+                        chartCard("YOLO · recorded vs predicted keyboard state") {
+                            Image(nsImage: image).resizable().scaledToFit()
+                        }.frame(minHeight: 320)
+                    }
                     if !data.detectionPreviews.isEmpty {
                         chartCard("YOLO detection examples") {
                             ScrollView(.horizontal) {
