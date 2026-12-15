@@ -19,7 +19,8 @@ import numpy as np
 
 SLOTS = 15
 SCHEMA = 2
-ROAD_SAMPLES = 5
+ROAD_SAMPLE_HEIGHTS = (.44, .40, .36, .32, .28)
+ROAD_SAMPLES = len(ROAD_SAMPLE_HEIGHTS)
 ROAD_FEATURES = ROAD_SAMPLES * 3  # left, right, valid for each sampled height
 PRESETS = {
     "bdd11n": ("dronefreak/bdd100k-yolo11n", "best.pt"),
@@ -224,7 +225,7 @@ def road_boundaries(mask):
         raise ValueError("Expected a nonempty 2D drivable-area mask.")
     height, width = binary.shape
     values = np.zeros((ROAD_SAMPLES, 3), dtype=np.float32)
-    for i, fraction in enumerate((.9, .75, .6, .45, .3)):
+    for i, fraction in enumerate(ROAD_SAMPLE_HEIGHTS):
         y = min(height - 1, round((height - 1) * fraction))
         xs = np.flatnonzero(binary[y])
         if not len(xs):
@@ -367,6 +368,8 @@ def cache_signature(source, frames, preset, custom, conf, keys):
         "schema": SCHEMA, "group_schema": 2, "source": str(source.resolve()), "preset": preset,
         "custom": custom, "confidence": conf, "keys": keys
     }, sort_keys=True).encode())
+    if preset == "yolopv2":
+        digest.update(repr(ROAD_SAMPLE_HEIGHTS).encode())
     if custom:
         stat = Path(custom).stat()
         digest.update(str((stat.st_size, stat.st_mtime_ns)).encode())
@@ -410,7 +413,7 @@ def save_detection_preview(frame, vector, classes, path):
         draw.rectangle(bounds, fill="black")
         draw.text((tx,ty),label,fill="white",font=font)
     if len(vector) == size + ROAD_FEATURES:
-        for fraction, (left,right,valid) in zip((.9,.75,.6,.45,.3),vector[size:].reshape(-1,3)):
+        for fraction, (left,right,valid) in zip(ROAD_SAMPLE_HEIGHTS,vector[size:].reshape(-1,3)):
             if valid:
                 y = round((height-1)*fraction)
                 draw.line((left*width,y,right*width,y),fill="#00d9ff",width=max(2,width//400))
@@ -571,6 +574,7 @@ def prepare(args):
         "active_class_ids": active_ids,
         "active_classes": [classes[i] for i in active_ids],
         "road_features": ROAD_FEATURES if has_road else 0,
+        **({"road_sample_heights": list(ROAD_SAMPLE_HEIGHTS)} if has_road else {}),
         "keys": keys,
         "detector": args.detector, "weights": args.weights,
         "confidence": args.confidence,
@@ -795,6 +799,8 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
     if state.get("mode") != "mlp" or state.get("schema") != SCHEMA:
         raise ValueError("Not a compatible MLP checkpoint.")
     metadata = state["features"]
+    if metadata.get("road_features") and metadata.get("road_sample_heights") != list(ROAD_SAMPLE_HEIGHTS):
+        raise ValueError("Road sampling changed; rebuild YOLO features and train a new checkpoint.")
     single = state.get("single_action", False)
     offset = int(single and state.get("include_none", True))
     model = build_mlp(metadata["feature_count"], state["hidden"], state["dropout"], 4+offset)
