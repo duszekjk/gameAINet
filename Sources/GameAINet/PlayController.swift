@@ -623,13 +623,13 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let name = "session_correction_\(ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-"))_\(UUID().uuidString.prefix(6))"
             let session = destination.appendingPathComponent(name, isDirectory: true)
             let frameDir = session.appendingPathComponent("frames", isDirectory: true)
+            try FileManager.default.createDirectory(at: frameDir, withIntermediateDirectories: true)
             if let speedSession {
                 let source = speedSession.appendingPathComponent("speed_region.json")
                 if FileManager.default.fileExists(atPath: source.path) {
                     try FileManager.default.copyItem(at: source, to: session.appendingPathComponent("speed_region.json"))
                 }
             }
-            try FileManager.default.createDirectory(at: frameDir, withIntermediateDirectories: true)
             let buffered = visualPreRoll
             let startTime = buffered.first?.time ?? ProcessInfo.processInfo.systemUptime
             let takeoverTime = ProcessInfo.processInfo.systemUptime
