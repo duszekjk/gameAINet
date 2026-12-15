@@ -341,6 +341,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             if response.kind == "ready" {
                 workerReady = true
                 mouseMode = response.mouse_mode ?? "cursor"
+                if mouseMode == "disabled" { mousePredictionStatus = "Mouse control disabled" }
                 inferenceState = "Model ready"
             } else if response.kind == "prediction", let actions = response.actions {
                 waitingForPrediction = false
@@ -350,7 +351,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 predictionAge = "Just now"
                 // A single key/button cannot transition both ways at the same timestamp.
                 // Keep the last prediction for each control at that timestamp.
-                let actions = Self.resolveSimultaneousControlTransitions(actions)
+                let actions = Self.resolveSimultaneousControlTransitions(actions.filter { mouseMode != "disabled" || $0.kind == "key" })
                 plannedActions = actions
                 let signature = predictionSignature(actions)
                 if signature != previousPredictionSignature {
@@ -418,6 +419,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
 
     private func execute(_ action: PlayAction) {
         guard running, !humanTakeover else { return }
+        guard mouseMode != "disabled" || action.kind == "key" else { return }
         if gamePID != 0 && NSWorkspace.shared.frontmostApplication?.processIdentifier != gamePID {
             suppressedActions += 1
             focusState = "Game not focused — input blocked"
@@ -684,7 +686,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             stuckStatus = String(format: "Same predictions for %.1f s · %d recovery movements", duration, recoveryActions)
             // Do not inject when the game is unfocused or inference has stopped.
             // Limit recovery to one small cursor movement every two seconds.
-            if duration >= 2.0 && now-lastRecoveryTime >= 2.0 &&
+            if mouseMode != "disabled" && duration >= 2.0 && now-lastRecoveryTime >= 2.0 &&
                 now-lastPredictionTime < 1.0 && process?.isRunning == true && focused {
                 lastRecoveryTime = now
                 let direction = Bool.random() ? 1.0 : -1.0
