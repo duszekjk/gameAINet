@@ -22,17 +22,6 @@ struct RecorderView: View {
             await recorder.refreshTargets()
             while !Task.isCancelled {
                 recorder.refreshStatistics()
-                if !recorder.isRecording && !recorder.isWaiting &&
-                   !selectedProjectID.isEmpty &&
-                   recorder.configuration.area == .window &&
-                   !recorder.availableTargets.contains(where: { projectID(for: $0) == selectedProjectID }) {
-                    await recorder.refreshTargets()
-                    if let target = recorder.availableTargets.first(where: {
-                        projectID(for: $0) == selectedProjectID
-                    }) {
-                        recorder.selectedTargetID = target.id
-                    }
-                }
                 try? await Task.sleep(nanoseconds: 10_000_000_000)
             }
         }
@@ -47,7 +36,7 @@ struct RecorderView: View {
                         await recorder.stop()
                     } else {
                         saveCurrentProject()
-                        await recorder.start(destination: destination)
+                        if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
                     }
                 }
             }
@@ -62,35 +51,7 @@ struct RecorderView: View {
             hotkey?.stop()
             hotkey = nil
         }
-        .onChange(of: selectedProjectID) { id in
-            guard !restoringProject, !id.isEmpty, let project = projects.project(id: id),
-                  !recorder.isRecording else { return }
-            restoringProject = true
-            recorder.configuration = project.configuration
-            destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
-            Task {
-                await recorder.refreshTargets()
-                if recorder.configuration.area == .window {
-                    // A missing game's window must not be replaced with a different project.
-                    recorder.selectedTargetID = recorder.availableTargets.first(where: {
-                        projectID(for: $0) == id
-                    })?.id ?? ""
-                }
-                restoringProject = false
-            }
-        }
-        .onChange(of: recorder.selectedTargetID) { _ in
-            guard !restoringProject, !recorder.isRecording, recorder.configuration.area == .window,
-                  let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) else { return }
-            let id = projectID(for: target)
-            if let project = projects.project(id: id) {
-                projects.selectedProjectID = id
-                recorder.configuration = project.configuration
-                destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
-            } else {
-                projects.selectedProjectID = ""
-            }
-        }
+        .onChange(of: selectedProjectID) { _ in restoreActiveProject() }
         .onChange(of: recorder.configuration.area) { _ in
             Task { await recorder.refreshTargets() }
         }
@@ -113,36 +74,7 @@ struct RecorderView: View {
                     recordingDashboard
                 }
             } else {
-            Section("Recent projects") {
-                Text("Window recordings are grouped by application. Each project remembers its capture settings and destination.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Capture source") {
-                Picker("Area", selection: $recorder.configuration.area) {
-                    ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
-                }
-                Picker("Source", selection: $recorder.selectedTargetID) {
-                    Text("Choose a source").tag("")
-                    ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
-                }
-                if let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) {
-                    Text("Selected source: " + target.name)
-                        .font(.caption).foregroundStyle(.secondary)
-                        .textSelection(.enabled)
-                }
-                if !selectedProjectID.isEmpty,
-                   let project = projects.project(id: selectedProjectID),
-                   project.configuration.area == .window,
-                   !recorder.availableTargets.contains(where: { projectID(for: $0) == selectedProjectID }) {
-                    Label("Waiting for \(project.name) window — no other source will be selected.",
-                          systemImage: "hourglass")
-                        .foregroundStyle(.secondary)
-                }
-                HStack {
-                    Spacer()
-                    Text("Choose the game window or display before recording.")
-                        .foregroundStyle(.secondary)
-                }
+            Section("Crop settings") {
                 if recorder.configuration.area == .center {
                     Picker("Crop aspect ratio", selection: Binding(
                         get: { recorder.configuration.centerAspectRatio ?? .widescreen },
@@ -260,7 +192,7 @@ struct RecorderView: View {
                 HStack {
                     Text(destination.path).lineLimit(1).truncationMode(.middle)
                     Spacer()
-                    Button("Choose…") { chooseDestination() }
+
                 }
             }
 
@@ -275,7 +207,7 @@ struct RecorderView: View {
                         Button("Start recording") {
                             Task {
                                 saveCurrentProject()
-                                await recorder.start(destination: destination)
+                                if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
                             }
                         }
                         .keyboardShortcut("r", modifiers: [.command])
@@ -397,18 +329,7 @@ struct RecorderView: View {
     private func restoreActiveProject() {
         guard !selectedProjectID.isEmpty, let project = projects.project(id: selectedProjectID),
               !recorder.isRecording else { return }
-        restoringProject = true
-        recorder.configuration = project.configuration
         destination = URL(fileURLWithPath: project.destinationPath, isDirectory: true)
-        Task {
-            await recorder.refreshTargets()
-            if recorder.configuration.area == .window {
-                recorder.selectedTargetID = recorder.availableTargets.first(where: {
-                    projectID(for: $0) == selectedProjectID
-                })?.id ?? ""
-            }
-            restoringProject = false
-        }
     }
 
     private func metric(_ label: String, value: String) -> some View {
@@ -426,12 +347,9 @@ struct RecorderView: View {
     }
 
     private func saveCurrentProject() {
-        guard recorder.configuration.area == .window,
-              let target = recorder.availableTargets.first(where: { $0.id == recorder.selectedTargetID }) else { return }
-        let id = projectID(for: target)
-        let name = target.name.components(separatedBy: " — ").first ?? target.name
-        projects.save(id: id, name: name, configuration: recorder.configuration, destination: destination)
-        projects.selectedProjectID = id
+        guard let p = projects.project(id: selectedProjectID) else { return }
+        destination = URL(fileURLWithPath: p.destinationPath)
+        projects.save(id: p.id, name: p.name, configuration: recorder.configuration, destination: destination)
     }
 
     private var recordingDashboard: some View {
