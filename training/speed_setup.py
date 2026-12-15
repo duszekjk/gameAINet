@@ -51,7 +51,7 @@ class SpeedSelector:
         self.unit = tk.StringVar(value="km/h")
         self.status = tk.StringVar(value="")
         bar = ttk.Frame(self.root)
-        bar.pack(fill="x", padx=12, pady=8)
+        bar.pack(side="bottom", fill="x", padx=12, pady=8)
         ttk.Label(bar, textvariable=self.status).pack(side="left")
         ttk.Label(bar, text="Unit").pack(side="left", padx=(15,4))
         ttk.Combobox(bar, textvariable=self.unit, state="readonly",
@@ -59,7 +59,7 @@ class SpeedSelector:
         ttk.Button(bar, text="No speedometer", command=self.skip).pack(side="right", padx=5)
         ttk.Button(bar, text="Continue →", command=self.advance).pack(side="right")
         self.canvas = tk.Canvas(self.root)
-        self.canvas.pack(fill="both", expand=True, padx=10, pady=10)
+        self.canvas.pack(side="top", fill="both", expand=True, padx=10, pady=10)
         self.canvas.bind("<ButtonPress-1>", self.press)
         self.canvas.bind("<B1-Motion>", self.drag)
         self.canvas.bind("<ButtonRelease-1>", self.release)
