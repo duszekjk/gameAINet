@@ -15,31 +15,6 @@ struct TrainingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack {
-                Text("Project").font(.headline)
-                Picker("Project", selection: $projects.selectedProjectID) {
-                    Text("Manual selection").tag("")
-                    ForEach(projects.projects) { project in
-                        Text(project.name).tag(project.id)
-                    }
-                }
-                .labelsHidden()
-                .disabled(trainer.running || mlp.running)
-            }
-            .padding(.horizontal)
-            .padding(.top)
-            HStack {
-                Text("Training approach").font(.headline)
-                Picker("Training approach", selection: $modelMode) {
-                    Text("Vision + controls (advanced)").tag("vision")
-                    Text("Vision + controls (simple)").tag("simple")
-                    Text("YOLO boxes → MLP").tag("mlp")
-                }
-                .pickerStyle(.segmented)
-                .labelsHidden()
-                .disabled(trainer.running || mlp.running)
-            }
-            .padding()
             if !trainer.running && !mlp.running {
                 DisclosureGroup("EpochSignal · remote training monitor") {
                     TextField("Server URL (HTTPS)", text: $trainer.epochSignalURL)
