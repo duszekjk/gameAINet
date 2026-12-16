@@ -26,6 +26,7 @@ private struct PlayResponse: Decodable {
 }
 
 struct PlayMouseSample: Identifiable {
+    let timestamp: TimeInterval
     let id: Int
     let dx: Double
     let dy: Double
@@ -614,9 +615,10 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                                  time: ProcessInfo.processInfo.systemUptime))
             if mouseHistory.count > 200 { mouseHistory.removeFirst(mouseHistory.count-200) }
             mouseSampleID += 1
-            mouseSamples.append(PlayMouseSample(id: mouseSampleID,
+            let sampleTime = ProcessInfo.processInfo.systemUptime
+            mouseSamples.append(PlayMouseSample(timestamp: sampleTime, id: mouseSampleID,
                 dx: Double(dx/max(1,windowFrame.width)), dy: Double(dy/max(1,windowFrame.height))))
-            if mouseSamples.count > 30 { mouseSamples.removeFirst(mouseSamples.count-30) }
+            mouseSamples.removeAll { sampleTime - $0.timestamp >= 15 }
         }
         if history.count > 200 { history.removeFirst(history.count-200) }
     }
