@@ -28,11 +28,15 @@ public sealed class ProjectManager
         {
             foreach (string root in JsonSerializer.Deserialize<List<string>>(
                 File.ReadAllText(_recentsFile)) ?? new())
-                if (Directory.Exists(root)) Open(root, false);
+                if (Directory.Exists(root)) {
+                    try { Open(root, false); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException) { }
+                }
             Active = Projects.FirstOrDefault();
         }
         catch (IOException) { }
         catch (JsonException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     private void Save()
@@ -94,7 +98,7 @@ public sealed class ProjectManager
         Projects.RemoveAll(p => string.Equals(p.Root, root, StringComparison.OrdinalIgnoreCase));
         Projects.Insert(0, result);
         if (select) Active = result;
-        Save();
+        if (select) Save();
         return result;
     }
 
