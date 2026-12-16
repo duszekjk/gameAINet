@@ -78,7 +78,7 @@ struct RecorderView: View {
                     recordingDashboard
                 }
             } else {
-            Section("Crop settings") {
+            DisclosureGroup("Crop settings") {
                 if recorder.configuration.area == .center {
                     Picker("Crop aspect ratio", selection: Binding(
                         get: { recorder.configuration.centerAspectRatio ?? .widescreen },
@@ -121,12 +121,12 @@ struct RecorderView: View {
                 }
                 if recorder.configuration.outputSize == .custom {
                     Picker("Preset resolution", selection: $recorder.configuration.resolutionPreset) {
-                        Section("AI training") {
+                        DisclosureGroup("AI training") {
                             ForEach(ResolutionPreset.ai) { preset in
                                 Text("AI · " + preset.rawValue).tag(preset)
                             }
                         }
-                        Section("Games") {
+                        DisclosureGroup("Games") {
                             ForEach(ResolutionPreset.games) { preset in
                                 Text("Game · " + preset.rawValue).tag(preset)
                             }
@@ -160,13 +160,13 @@ struct RecorderView: View {
                 }
             }
 
-            Section("Game audio") {
+            DisclosureGroup("Game audio") {
                 Toggle("Record low-quality game audio", isOn: $recorder.configuration.captureGameAudio)
                 Text("System/game audio only, no microphone. Saved as 16 kHz mono AAC at 24 kbps for detecting sound events.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            Section("Timestamped events") {
+            DisclosureGroup("Timestamped events") {
                 Toggle("Keyboard key down/up", isOn: $recorder.configuration.captureKeyboard)
                 Toggle("Mouse button down/up and dragging", isOn: $recorder.configuration.captureMouseButtons)
                 Toggle("Mouse movement", isOn: $recorder.configuration.captureMouseMovement)
@@ -175,7 +175,7 @@ struct RecorderView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            Section("Global recording shortcut") {
+            DisclosureGroup("Global recording shortcut") {
                 HStack {
                     Text("Toggle recording")
                     Spacer()
@@ -232,7 +232,7 @@ struct RecorderView: View {
                     Text(error).foregroundStyle(.red).textSelection(.enabled)
                 }
             }
-            Section("Speedometer OCR (optional, YOLO + MLP)") {
+            DisclosureGroup("Speedometer OCR (optional, YOLO + MLP)") {
                 Text("After recording, select a rectangle around the speed digits for each session. The wizard uses a middle frame and carries the box forward.")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("Configure speedometers for all sessions…") { showSpeedometers = true }
@@ -243,7 +243,7 @@ struct RecorderView: View {
                 recordingDashboard
             }
             if !recorder.isRecording, let session = recorder.lastSessionURL {
-                Section("Recorded input distribution") {
+                DisclosureGroup("Recorded input distribution") {
                     InputFrequencyChart(directory: session)
                 }
             }
@@ -269,7 +269,7 @@ struct RecorderView: View {
                         Button("Cancel waiting") { recorder.cancelWaiting() }
                     } else {
                         Button("Stop recording · §") { Task { await recorder.stop() } }
-                            .buttonStyle(.borderedProminent).tint(.red)
+                            .buttonStyle(.glassProminent).tint(.red)
                     }
                 }
                 Text("Detected source: " + (recorder.selectedSourceDimensions.isEmpty ? "Unknown" : recorder.selectedSourceDimensions))
