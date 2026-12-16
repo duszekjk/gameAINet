@@ -61,7 +61,7 @@ struct ArchitectureComparisonView: View {
             do {
                 let root = try Self.repositoryRoot()
                 let output = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("GameAINetArchitecture", isDirectory: true)
+                    .appendingPathComponent("GameAINetArchitecture-" + UUID().uuidString, isDirectory: true)
                 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
                 let python = root.appendingPathComponent(".venv/bin/python")
                 let executable = FileManager.default.isExecutableFile(atPath: python.path)
@@ -94,7 +94,7 @@ struct ArchitectureComparisonView: View {
                 }
                 await MainActor.run {
                     documentURL = output
-                    status = "Latest saved project checkpoints. Scroll to pan; use + / − or ⌘+wheel to zoom."
+                    status = "Latest saved project checkpoints. Fit to view by default; use + / − or ⌘+wheel to zoom."
                     isGenerating = false
                 }
             } catch {
@@ -130,15 +130,34 @@ struct ArchitectureComparisonView: View {
     .pane{position:relative;background:white;border:1px solid #ccd4df;border-radius:18px;overflow:hidden}
     .toolbar{position:absolute;top:8px;left:8px;z-index:10;background:#ffffffb8;backdrop-filter:blur(20px);padding:10px;border-radius:22px;box-shadow:0 1px 5px #0002}
     button{margin-left:5px;cursor:pointer;border:1px solid #8884;border-radius:20px;padding:5px 12px;background:#fff9;color:#17233a;font:inherit}
-    .viewport{width:100%;height:100%;overflow:auto}
-    .canvas{transform-origin:top left;display:inline-block;padding:40px}
+    .viewport{position:absolute;top:58px;bottom:0;left:0;right:0;overflow:auto}
+    .canvas{transform-origin:top left;display:block;width:max-content;padding:0;margin:auto}
     .canvas img{display:block;max-width:none;width:auto;height:auto}
     </style></head><body><div class="layout">
-    <section class="pane"><div class="toolbar"><button onclick="zoom(0,1.25)">+</button><button onclick="zoom(0,.8)">−</button><button onclick="reset(0)">100%</button></div><div class="viewport" id="v0"><div class="canvas" id="c0"><img src="GRAPH.svg"></div></div></section>
+    <section class="pane"><div class="toolbar"><button onclick="zoom(0,1.25)">+</button><button onclick="zoom(0,.8)">−</button><button onclick="fit()">Fit</button></div><div class="viewport" id="v0"><div class="canvas" id="c0"><img src="GRAPH.svg"></div></div></section>
     </div><script>
-    const scales=[1,1];
-    function zoom(i,m){scales[i]=Math.max(.15,Math.min(8,scales[i]*m));document.getElementById('c'+i).style.zoom=scales[i];}
-    function reset(i){scales[i]=1;document.getElementById('c'+i).style.zoom=1;}
+    const scales=[1];
+    const viewport=document.getElementById('v0');
+    const canvas=document.getElementById('c0');
+    const img=canvas.querySelector('img');
+    let fitting=true;
+    function apply(scale){
+      scales[0]=scale;
+      img.style.width=(img.naturalWidth*scale)+'px';
+      img.style.height=(img.naturalHeight*scale)+'px';
+      canvas.style.marginTop=Math.max(0,(viewport.clientHeight-img.naturalHeight*scale)/2)+'px';
+    }
+    function fit(){
+      fitting=true;
+      if(!img.naturalWidth || !img.naturalHeight)return;
+      apply(Math.min((Math.max(1,viewport.clientWidth-24))/img.naturalWidth,
+                     (Math.max(1,viewport.clientHeight-24))/img.naturalHeight,1));
+      viewport.scrollLeft=0;viewport.scrollTop=0;
+    }
+    function zoom(i,m){fitting=false;apply(Math.max(.0001,Math.min(8,scales[0]*m)));}
+    img.addEventListener('load',fit);
+    if(img.complete)fit();
+    new ResizeObserver(()=>{if(fitting)fit()}).observe(viewport);
     document.querySelectorAll('.viewport').forEach((el,i)=>{
       el.addEventListener('wheel',e=>{if(e.metaKey||e.ctrlKey){e.preventDefault();zoom(i,e.deltaY<0?1.12:1/1.12)}},{passive:false});
       let drag=false,x=0,y=0,left=0,top=0;
