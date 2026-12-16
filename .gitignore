@@ -6,7 +6,17 @@ DerivedData/
 recordings/
 session_*/
 
-# Local Python virtual environments (any directory)
+# Python virtual environments
 .venv/
 venv/
 virtualenv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Downloaded model weights
+/yolo*.pt
+
+# Generated benchmark results
+/optimizer_benchmark.json

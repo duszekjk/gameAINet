@@ -163,7 +163,9 @@ struct WorkspaceSurface<Content: View>: View {
                     .ignoresSafeArea()
             }
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) { content() }
+                VStack(alignment: .leading, spacing: 16) {
+                    content()
+                }
                     .padding(18)
                     .frame(maxWidth: .infinity)
             }
@@ -220,17 +222,12 @@ private struct WorkspaceScaledCell<Content: View>: View {
     let content: Content
     var body: some View {
         GeometryReader { proxy in
-            let referenceWidth = CGFloat(size.columns) * 144 - 12
-            let referenceHeight = CGFloat(size.rows) * 144 - 12
-            let scale = min(proxy.size.width / referenceWidth, proxy.size.height / referenceHeight)
+            let referenceWidth = CGFloat(size.columns) * 144 - 24
+            let referenceHeight = CGFloat(size.rows) * 144 - 24
             content
                 .environment(\.workspaceCellBounds, CGSize(width: referenceWidth, height: referenceHeight))
-                .minimumScaleFactor(0.6)
-                .frame(width: referenceWidth, height: referenceHeight)
-                .clipped()
-                .scaleEffect(scale, anchor: .topLeading)
-                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-                .clipped()
+                .frame(width: referenceWidth-24, height: referenceHeight-24)
+                .minimumScaleFactor(0.3)
         }
     }
 }
@@ -245,7 +242,7 @@ extension View {
 /// Fixed square lattice. All cells share one scale; content never changes row height.
 struct WorkspaceMosaic: Layout {
     var viewport: CGSize
-    var spacing: CGFloat = 12
+    var spacing: CGFloat = 48
 
     private struct Placement {
         var index: Int
@@ -282,7 +279,7 @@ struct WorkspaceMosaic: Layout {
 
     private func plan(width: CGFloat, subviews: Subviews) -> (CGFloat, [Placement]) {
         let minimum = subviews.map { $0[WorkspaceCellSizeKey.self].columns }.max() ?? 1
-        let maximum = max(minimum, Int(width / (144 * 0.6)))
+        let maximum = max(minimum, Int(width / (144 * 0.99)))
         let aspect = width / max(1, viewport.height - 110)
         var best: (CGFloat, [Placement], CGFloat)?
         for columns in minimum...maximum {
@@ -307,7 +304,7 @@ struct WorkspaceMosaic: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let (pitch, placements) = plan(width: max(1, bounds.width), subviews: subviews)
-        let gap = pitch * spacing / 144
+        let gap = 12.0
         for p in placements {
             let width = CGFloat(p.width) * pitch - gap
             let height = CGFloat(p.height) * pitch - gap
