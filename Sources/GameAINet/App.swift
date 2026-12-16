@@ -251,8 +251,7 @@ private struct ExperimentComparisonView: View {
             WorkspaceMosaic(viewport: viewport.size) {
                 Group {
                     ForEach(histories) { h in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(h.title).font(.headline)
+                        WorkspacePanel(title: h.title, icon: "chart.bar", compact: true) {
                             if h.samples.isEmpty { Text("No saved history").foregroundStyle(.secondary) }
                             else {
                                 LabeledContent("Completed epoch", value: String(h.samples.last?.epoch ?? 0))
@@ -263,8 +262,7 @@ private struct ExperimentComparisonView: View {
                                 LabeledContent("Final key accuracy", value: h.samples.last?.accuracy.map { String(format: "%.2f%%", $0 * 100) } ?? "—")
                                 LabeledContent("Best key accuracy", value: h.samples.compactMap(\.accuracy).max().map { String(format: "%.2f%%", $0 * 100) } ?? "—")
                             }
-                        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                            .glassEffect(in: .rect(cornerRadius: 20)).workspaceCell(.medium)
+                        }.workspaceCell(.medium)
                     }
                 }
                     ForEach(histories) { h in
@@ -320,8 +318,7 @@ private struct ExperimentComparisonView: View {
                         }.padding(16).frame(maxWidth: .infinity, minHeight: 280, alignment: .topLeading)
                             .glassEffect(in: .rect(cornerRadius: 24)).workspaceCell(.large)
                     }
-                WorkspacePanel(title: "Standardized evaluation", icon: "slider.horizontal.3") {
-                    Text("Common evaluation results are not available yet. No cross-model ranking is calculated from incompatible losses.").foregroundStyle(.secondary)
+                WorkspacePanel(title: "Standardized evaluation", icon: "slider.horizontal.3", infoTopic: "standardized-evaluation") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 10) {
                         ForEach(["Macro F1", "Micro F1", "Exact match accuracy", "Balanced accuracy", "Macro precision", "Macro recall", "Action frequency MAE"], id: \.self) { metric in
                             VStack(alignment: .leading, spacing: 6) {
