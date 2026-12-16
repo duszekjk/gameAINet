@@ -94,16 +94,9 @@ struct PlayView: View {
             }
             Section("Driving assistance (YOLO + MLP)") {
                 Toggle("Virtual speed limiter", isOn: $player.speedLimiterEnabled)
-                HStack(spacing: 24) {
-                    DrivingSpeedDial(speed: player.speedLimit, limit: player.speedLimit, isLimit: true)
-                        .frame(width: 210, height: 210)
-                    VStack(alignment: .leading, spacing: 12) {
-                    Text("Maximum speed").font(.headline)
-                    Slider(value: $player.speedLimit, in: 5...400, step: 5)
-                    Stepper(value: $player.speedLimit, in: 5...400, step: 5) {
+                Slider(value: $player.speedLimit, in: 5...400, step: 5).disabled(!player.speedLimiterEnabled)
+                Stepper(value: $player.speedLimit, in: 5...400, step: 5) {
                     Text("Maximum speed: \(player.speedLimit, specifier: "%.0f") km/h")
-                }
-                    }
                 }.disabled(!player.speedLimiterEnabled)
                 Toggle("Automatic standstill recovery", isOn: $player.recoveryEnabled)
                 Stepper(value: $player.recoveryWait, in: 1...300, step: 1) {
@@ -156,73 +149,6 @@ struct PlayView: View {
                 Text(player.status).textSelection(.enabled)
                 Text(lastStartRequest).font(.caption).foregroundStyle(.secondary)
                 if player.starting || player.stopping { ProgressView() }
-            }
-            DisclosureGroup("Live AI diagnostics") {
-                LabeledContent("Capture frames", value: String(player.capturedFrames))
-                LabeledContent("Predictions", value: String(player.predictions))
-                LabeledContent("Last prediction", value: player.predictionAge)
-                LabeledContent("Stuck detection", value: player.stuckStatus)
-                LabeledContent("Recovery movements", value: String(player.recoveryActions))
-                LabeledContent("Inference", value: player.inferenceState)
-                LabeledContent("Game focus", value: player.focusState)
-                LabeledContent("Actions sent", value: String(player.executedActions))
-                LabeledContent("Blocked by focus", value: String(player.suppressedActions))
-                LabeledContent("Pending actions cancelled", value: String(player.cancelledActions))
-                LabeledContent("Already held/released", value: String(player.duplicateActions))
-                LabeledContent("Last action sent", value: player.lastExecuted)
-                HStack {
-                    Text("Keys held")
-                    Spacer()
-                    Text(player.activeKeys.isEmpty ? "None" : player.activeKeys.map { keyLabel($0) + confidenceLabel(player.heldKeyConfidence[$0]) }.joined(separator: ", "))
-                        .monospacedDigit()
-                }
-                HStack {
-                    Text("Mouse buttons held")
-                    Spacer()
-                    Text(player.activeButtons.isEmpty ? "None" : player.activeButtons.map { "Button \($0)" + confidenceLabel(player.heldButtonConfidence[$0]) }.joined(separator: ", "))
-                }
-                Text("Newest prediction — scheduled actions").font(.headline)
-                if player.plannedActions.isEmpty {
-                    Text("No predicted actions. This can mean an END prediction or no inference result yet.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    ForEach(Array(player.plannedActions.prefix(5).enumerated()), id: \.offset) { entry in
-                        HStack {
-                            Text(String(format: "+%.2f s", entry.element.delay))
-                                .monospacedDigit()
-                            Spacer()
-                            Text(actionLabel(entry.element))
-                        }.font(.caption)
-                    }
-                    if player.plannedActions.count > 5 {
-                        Text("+\(player.plannedActions.count-5) additional planned actions")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                Text("Mouse model output: " + player.mousePredictionStatus)
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("Executed mouse movement — normalized dx/dy").font(.headline)
-                if player.mouseSamples.isEmpty {
-                    Text("No mouse movement sent yet.").foregroundStyle(.secondary)
-                } else {
-                    Chart {
-                        ForEach(player.mouseSamples) { sample in
-                            LineMark(x: .value("Action", sample.id),
-                                     y: .value("Delta", sample.dx))
-                                .foregroundStyle(by: .value("Axis", "X"))
-                            LineMark(x: .value("Action", sample.id),
-                                     y: .value("Delta", sample.dy))
-                                .foregroundStyle(by: .value("Axis", "Y"))
-                        }
-                    }
-                    .chartForegroundStyleScale(["X": Color.blue, "Y": Color.orange])
-                    .chartXAxisLabel("Executed action index")
-                    .chartYAxisLabel("Normalized displacement")
-                    .chartLegend(position: .bottom, alignment: .leading)
-                    .frame(height: 180)
-                }
-                Text("The chart shows movements actually posted to macOS, not merely predicted. If predictions rise but actions sent stays unchanged, inspect the planned actions, delays and game-focus status.")
-                    .font(.caption).foregroundStyle(.secondary)
             }
             Section("Control") {
                 Text(player.status)
@@ -293,8 +219,9 @@ struct PlayView: View {
                         metric("Actual FPS (5 s)", String(format: "%.1f", player.actualInferenceFPS))
                     }
                 }
-                liveKeyboardPanel
-                if modelMode == "mlp" {
+                if player.captureConfiguration.captureKeyboard || player.captureConfiguration.captureMouseButtons { liveKeyboardPanel }
+                if player.captureConfiguration.captureMouseMovement { mouseTrajectoryPanel }
+                if modelMode == "mlp" && !speedSessionPath.isEmpty && !player.humanTakeover {
                     HStack(spacing: 24) {
                         DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
                             .frame(width: wide ? 300 : 220, height: wide ? 300 : 220)
@@ -330,8 +257,9 @@ struct PlayView: View {
             HStack {
                 Label("Executed controls", systemImage: "keyboard").font(.headline)
                 Spacer()
-                Text("\(player.activeKeys.count) keys held").font(.caption).foregroundStyle(.secondary)
+                if player.captureConfiguration.captureKeyboard { Text("\(player.activeKeys.count) keys held").font(.caption).foregroundStyle(.secondary) }
             }
+            if player.captureConfiguration.captureKeyboard {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 8)], alignment: .leading, spacing: 8) {
                 ForEach(Array(Set([13, 0, 1, 2, 126, 123, 125, 124, 49] + Array(player.activeKeys))).sorted(), id: \.self) { code in
                     let held = player.activeKeys.contains(code)
@@ -349,6 +277,8 @@ struct PlayView: View {
                     .accessibilityLabel(keyLabel(code) + (held ? " held" : " released"))
                 }
             }
+            }
+            if player.captureConfiguration.captureMouseButtons {
             HStack {
                 ForEach(Array(Set([0, 1, 2] + Array(player.activeButtons))).sorted(), id: \.self) { button in
                     Label("Mouse \(button)", systemImage: "computermouse")
@@ -357,9 +287,46 @@ struct PlayView: View {
                         .background(player.activeButtons.contains(button) ? Color.teal.opacity(0.3) : Color.secondary.opacity(0.10), in: Capsule())
                 }
             }
+            }
         }
         .padding(16)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
+    }
+
+    private var mouseTrajectoryPanel: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("Executed mouse trajectory", systemImage: "cursorarrow.motionlines").font(.headline)
+            Text("Relative movement · last 15 seconds · older segments fade").font(.caption).foregroundStyle(.secondary)
+            TimelineView(.animation(minimumInterval: 1.0 / 30)) { _ in
+                let now = ProcessInfo.processInfo.systemUptime
+                let samples = player.mouseSamples.filter { now - $0.timestamp < 15 }
+                Canvas { context, size in
+                    var points = [CGPoint.zero]
+                    for sample in samples where sample.dx.isFinite && sample.dy.isFinite {
+                        let last = points.last ?? .zero
+                        points.append(CGPoint(x: last.x + sample.dx, y: last.y + sample.dy))
+                    }
+                    guard points.count == samples.count + 1, !samples.isEmpty else { return }
+                    let minX = points.map(\\.x).min() ?? 0
+                    let maxX = points.map(\\.x).max() ?? 0
+                    let minY = points.map(\\.y).min() ?? 0
+                    let maxY = points.map(\\.y).max() ?? 0
+                    let scale = min(max(1, size.width - 32) / max(0.1, maxX - minX), max(1, size.height - 32) / max(0.1, maxY - minY))
+                    func project(_ p: CGPoint) -> CGPoint {
+                        CGPoint(x: size.width / 2 + (p.x - (minX + maxX) / 2) * scale,
+                                y: size.height / 2 + (p.y - (minY + maxY) / 2) * scale)
+                    }
+                    for i in samples.indices {
+                        let alpha = max(0, min(1, 1 - (now - samples[i].timestamp) / 15))
+                        var path = Path()
+                        path.move(to: project(points[i]))
+                        path.addLine(to: project(points[i + 1]))
+                        context.stroke(path, with: .color(Color.teal.opacity(alpha)), style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    }
+                }
+                .overlay { if samples.isEmpty { Text("No recent mouse movement").foregroundStyle(.secondary) } }
+            }.frame(height: 240).background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
+        }.padding(16).background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
     }
 
     private func latencyLabel(_ ms: Double) -> String {
@@ -395,22 +362,16 @@ struct PlayView: View {
             detail("Cancelled actions", String(player.cancelledActions))
             detail("Duplicate actions", String(player.duplicateActions))
             detail("Last action", player.lastExecuted)
-            detail("Keys held", player.activeKeys.isEmpty ? "None" : player.activeKeys.map { keyLabel($0) + confidenceLabel(player.heldKeyConfidence[$0]) }.joined(separator: ", "))
-            detail("Mouse buttons", player.activeButtons.isEmpty ? "None" : player.activeButtons.map { "Button \($0)" + confidenceLabel(player.heldButtonConfidence[$0]) }.joined(separator: ", "))
-            detail("Mouse prediction", player.mousePredictionStatus)
-            Spacer(minLength: 0)
-            Text("Executed mouse movement · normalized dx/dy").font(.caption)
-            Chart {
-                RuleMark(y: .value("Zero", 0)).foregroundStyle(.secondary.opacity(0.5))
-                ForEach(player.mouseSamples) { sample in
-                    LineMark(x: .value("Action", sample.id), y: .value("Delta", sample.dx))
-                        .foregroundStyle(by: .value("Axis", "X"))
-                    LineMark(x: .value("Action", sample.id), y: .value("Delta", sample.dy))
-                        .foregroundStyle(by: .value("Axis", "Y"))
-                }
+            if player.captureConfiguration.captureKeyboard {
+                detail("Keys held", player.activeKeys.map { keyLabel($0) }.joined(separator: ", "))
             }
-            .chartForegroundStyleScale(["X": Color.blue, "Y": Color.orange])
-            .frame(maxHeight: .infinity)
+            if player.captureConfiguration.captureMouseButtons {
+                detail("Mouse buttons", player.activeButtons.map { String($0) }.joined(separator: ", "))
+            }
+            if player.captureConfiguration.captureMouseMovement {
+                detail("Mouse prediction", player.mousePredictionStatus)
+            }
+            Spacer(minLength: 0)
         }
         .padding(14)
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
