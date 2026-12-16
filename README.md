@@ -6,45 +6,38 @@ This is a research prototype, not a general-purpose game-playing agent. Successf
 
 ## Installation — macOS and Windows
 
-Students should use the current `master` branch. GameAINet is the recorder/trainer/player, not the game itself: install a separate game of your choice. Both platforms use the shared Python training code, but have different graphical frontends.
+Install once, then launch GameAINet from Applications (Mac) or the desktop / Start menu (Windows). The installers keep the Python environment and source checkout in a permanent per-user directory. Do not move or delete that directory.
 
-### Before installing
+### macOS (26 or later)
 
-- Install [Git](https://git-scm.com/downloads) and [Python](https://www.python.org/downloads/). Python 3.11 (64-bit) is a recommended starting point for dependency compatibility.
-- Allow sufficient disk space for recordings, checkpoints, Python packages and downloaded pretrained models.
-- Internet access is needed for installation and the first use of pretrained models.
-- A GPU is optional; CPU training can be considerably slower.
-
-### macOS (13 or later)
-
-Install Xcode or a compatible Swift 5.9+ toolchain with the macOS SDK. If needed, install command-line tools using `xcode-select --install`.
-
-Open Terminal and run:
+One-time prerequisites: [Xcode](https://developer.apple.com/xcode/) with Swift 6.2 or newer (open it once to finish setup), Git, and [Python 3.11](https://www.python.org/downloads/). Open Terminal and paste the entire block:
 
 ```bash
-git clone https://github.com/duszekjk/gameAINet.git
+mkdir -p "$HOME/Library/Application Support"
+cd "$HOME/Library/Application Support"
+git clone --branch feature/native-windows-winui https://github.com/duszekjk/gameAINet.git
 cd gameAINet
-bash training/setup.sh
-.venv/bin/python -m pip install -r training/mlp-requirements.txt
-swift run GameAINet
+bash scripts/install-macos.sh
 ```
 
-The local virtual environment is `.venv`. You can alternatively open Package.swift in Xcode. Grant Screen Recording, Input Monitoring and Accessibility permissions in System Settings → Privacy & Security to the app or launching terminal as appropriate. Restart after permission changes. Apple Silicon uses MPS for supported PyTorch operations.
+The installer builds and signs `~/Applications/GameAINet.app` locally and opens it. Find it in Finder → Home → Applications or Spotlight. Grant Screen Recording, Accessibility and Input Monitoring when requested; restart the app after granting permissions. Keep the checkout in place because the Swift backend paths reference it.
 
-### Windows (10/11, 64-bit)
+### Windows (10/11, x64)
 
-Install Python with the Python launcher and Tcl/Tk support (included in the standard python.org installer). No Xcode or Swift is needed. Open PowerShell:
+One-time prerequisites: [Git](https://git-scm.com/download/win), [Python 3.11 x64](https://www.python.org/downloads/) with the Python launcher, and [Visual Studio](https://visualstudio.microsoft.com/) with WinUI development support and .NET 10 SDK. Open PowerShell and paste:
 
 ```powershell
-git clone https://github.com/duszekjk/gameAINet.git
-cd gameAINet
-py -3.11 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --upgrade pip
-.\.venv\Scripts\python.exe -m pip install -r training\mlp-requirements.txt pynput
-.\.venv\Scripts\python.exe windows\app.py
+Set-Location $env:LOCALAPPDATA
+git clone --branch feature/native-windows-winui https://github.com/duszekjk/gameAINet.git
+Set-Location gameAINet
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows.ps1
 ```
 
-These commands do not require activating the environment or changing PowerShell execution policy. For NVIDIA GPU training, install the appropriate CUDA-enabled PyTorch build using the [official PyTorch installer](https://pytorch.org/get-started/locally/) in this same environment. See [Windows notes](windows/README.md) for capture and input limitations. The Windows frontend currently has its own controls and may not expose every macOS training option.
+The installer publishes the native C# / WinUI application, creates desktop and Start menu shortcuts, and launches it. No administrator access is required for the installer itself. For NVIDIA acceleration, install the matching CUDA PyTorch build into `.venv` using the [PyTorch selector](https://pytorch.org/get-started/locally/).
+
+### Updating
+
+Close GameAINet, open the same checkout, run `git pull --ff-only`, and repeat the corresponding installer script. Do not clone again. Recordings and checkpoints are not removed by the installers. The native Windows branch is currently a draft; these instructions target that branch until it is merged. Installation and launch have not yet been tested on physical machines.
 
 ### Check the installation
 
