@@ -5,3 +5,8 @@ DerivedData/
 *.xcuserstate
 recordings/
 session_*/
+
+# Local Python virtual environments (any directory)
+.venv/
+venv/
+virtualenv/
