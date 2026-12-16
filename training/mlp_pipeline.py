@@ -616,6 +616,30 @@ def save_detection_preview(frame, vector, classes, path):
     image.thumbnail((1920,1920))
     image.save(path,quality=90)
 
+def balanced_mlp_indices(indices, labels, seed):
+    """Undersample multilabel controls, including idle, without duplication."""
+    indices=np.asarray(indices,dtype=np.int64)
+    active=labels[indices].astype(bool)
+    active=np.column_stack((active,~active.any(axis=1)))
+    counts=active.sum(axis=0)
+    present=counts>0
+    cap=int(counts[present].min())
+    rng=np.random.default_rng(seed)
+    order=rng.permutation(len(indices))
+    # Prioritize combinations containing scarce controls.
+    rarity=np.min(np.where(active,counts[None,:],np.inf),axis=1)
+    order=order[np.argsort(rarity[order],kind="stable")]
+    used=np.zeros(5,dtype=np.int64)
+    selected=[]
+    for i in order:
+        mask=active[i]
+        if np.all(used[mask]<cap):
+            selected.append(indices[i])
+            used[mask]+=1
+    rng.shuffle(selected)
+    return selected,used,cap
+
+
 def calibrate_key_thresholds(probabilities, labels):
     """Exact per-key F1 maximization, grouping tied probabilities."""
     thresholds=[]
@@ -934,20 +958,12 @@ def train(args):
     device = torch.device(choose_device())
     model = build_mlp(metadata["feature_count"], hidden, args.dropout, 4+offset).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
-    pos = y[train_idx].sum(axis=0)
-    neg = len(train_idx) - pos
-    weights = np.minimum(8.0, neg / np.maximum(pos, 1.0)).astype(np.float32)
-    weights[pos == 0] = 1.0
-    criterion = nn.CrossEntropyLoss() if single else nn.BCEWithLogitsLoss(pos_weight=torch.tensor(weights, device=device))
+    criterion = nn.CrossEntropyLoss() if single else nn.BCEWithLogitsLoss()
     def target(y):
         return (torch.where(y.any(dim=1), y.argmax(dim=1)+1, 0) if offset else y.argmax(dim=1)) if single else y
     thresholds = [0.5]*4
     def decode(logits):
         return torch.nn.functional.one_hot(logits.argmax(dim=1), 4+offset)[:,offset:].bool() if single else logits.sigmoid() >= logits.new_tensor(thresholds)
-    loader = DataLoader(
-        TensorDataset(torch.from_numpy(x[train_idx]), torch.from_numpy(y[train_idx])),
-        batch_size=args.batch, shuffle=True
-    )
     val_x = torch.from_numpy(x[val_idx]).to(device)
     val_y = torch.from_numpy(y[val_idx]).to(device)
     directory = Path(args.output) / "mlp"
@@ -979,6 +995,9 @@ def train(args):
     preview_samples = [(phase, int(i), preview_frames[int(i)][2]) for phase, indices in (("Training",train_idx),("Validation",val_idx)) for i in np.asarray(indices)[np.linspace(0,len(indices)-1,min(3,len(indices)),dtype=int)]]
     for epoch in range(start_epoch+1,end_epoch+1):
         epoch_started = time.perf_counter()
+        epoch_indices, used, cap = balanced_mlp_indices(train_idx,y,42+epoch)
+        announce("info",message=f"Balanced epoch {epoch}: {len(epoch_indices)}/{len(train_idx)} frames; key counts {used[:4].tolist()}, idle {used[4]}, cap {cap}")
+        loader = DataLoader(TensorDataset(torch.from_numpy(x[epoch_indices]),torch.from_numpy(y[epoch_indices])),batch_size=args.batch,shuffle=True)
         model.train()
         losses = []
         recorded = torch.zeros(4)
@@ -1006,8 +1025,8 @@ def train(args):
                 announce("info",message="Calibrated key thresholds: "+", ".join(f"{k}: {v:.4f}" for k,v in zip(metadata["keys"],thresholds)))
                 # Recompute training distribution using the same final model and thresholds.
                 predicted = torch.zeros(4)
-                for start in range(0,len(train_idx),args.batch):
-                    tx=torch.from_numpy(x[train_idx[start:start+args.batch]]).to(device)
+                for start in range(0,len(epoch_indices),args.batch):
+                    tx=torch.from_numpy(x[epoch_indices[start:start+args.batch]]).to(device)
                     predicted += decode(model(tx)).sum(0).cpu()
             accuracy = (decode(val_logits) == val_y.bool()).all(dim=1).float().mean().item()
             announce("distribution", keys=metadata["keys"], series={
