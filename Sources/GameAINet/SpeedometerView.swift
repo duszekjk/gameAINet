@@ -58,7 +58,8 @@ struct SpeedometerView: View {
                         }.onEnded { value in
                             if picking {
                                 let p = normalized(value.location,w,h)
-                                if let c = bitmap.colorAt(x: min(bitmap.pixelsWide-1,Int(p.x*CGFloat(bitmap.pixelsWide))), y: min(bitmap.pixelsHigh-1,Int(p.y*CGFloat(bitmap.pixelsHigh)))) {
+                                if let cg = bitmap.cgImage, let pixel = cg.cropping(to: CGRect(x: min(bitmap.pixelsWide-1,Int(p.x*CGFloat(bitmap.pixelsWide))), y: min(bitmap.pixelsHigh-1,Int(p.y*CGFloat(bitmap.pixelsHigh))), width: 1, height: 1)), let rgb = rgba(pixel) {
+                                    let c = NSColor(srgbRed: CGFloat(rgb[0])/255, green: CGFloat(rgb[1])/255, blue: CGFloat(rgb[2])/255, alpha: 1)
                                     color = Color(nsColor: c)
                                     filter = true
                                 }
@@ -80,7 +81,7 @@ struct SpeedometerView: View {
                             Divider()
                             Toggle("Filter text color", isOn: $filter)
                             ColorPicker("Text color", selection: $color, supportsOpacity: false)
-                            Button("Pick from screenshot") { picking = true }
+                            Button(picking ? "Cancel picking" : "Pick from screenshot") { picking.toggle() }
                             HStack {
                                 Text("Tolerance")
                                 Slider(value: $tolerance, in: 0...255, step: 1)
@@ -207,15 +208,33 @@ struct SpeedometerView: View {
         let rep = NSBitmapImageRep(cgImage: crop)
         preview = image(rep)
         guard filter else { filtered = preview; return }
-        guard let out = NSBitmapImageRep(bitmapDataPlanes:nil,pixelsWide:w,pixelsHigh:h,bitsPerSample:8,samplesPerPixel:3,hasAlpha:false,isPlanar:false,colorSpaceName:.deviceRGB,bytesPerRow:0,bitsPerPixel:0) else { return }
+        guard let rgb = rgba(crop) else { filtered = nil; return }
         let target = NSColor(color).usingColorSpace(.sRGB) ?? .white
-        for yy in 0..<h { for xx in 0..<w {
-            guard let c = rep.colorAt(x:xx,y:yy)?.usingColorSpace(.sRGB) else { continue }
-            let distance = max(abs(c.redComponent-target.redComponent),max(abs(c.greenComponent-target.greenComponent),abs(c.blueComponent-target.blueComponent)))*255
-            out.setColor(distance <= tolerance ? .black : .white, atX:xx,y:yy)
-        }}
-        filtered = image(out)
+        let red = Int((target.redComponent*255).rounded())
+        let green = Int((target.greenComponent*255).rounded())
+        let blue = Int((target.blueComponent*255).rounded())
+        var mask = [UInt8](repeating: 255, count: w*h)
+        for i in 0..<(w*h) {
+            let j = i*4
+            let distance = max(abs(Int(rgb[j])-red), max(abs(Int(rgb[j+1])-green), abs(Int(rgb[j+2])-blue)))
+            mask[i] = distance <= Int(tolerance) ? 0 : 255
+        }
+        guard let provider = CGDataProvider(data: Data(mask) as CFData),
+              let output = CGImage(width: w, height: h, bitsPerComponent: 8, bitsPerPixel: 8, bytesPerRow: w, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.none.rawValue), provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent) else { filtered = nil; return }
+        filtered = NSImage(cgImage: output, size: NSSize(width: w, height: h))
     }
+    private func rgba(_ image: CGImage) -> [UInt8]? {
+        let w = image.width, h = image.height
+        var bytes = [UInt8](repeating: 0, count: w*h*4)
+        let ok = bytes.withUnsafeMutableBytes { buffer -> Bool in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(data: buffer.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w*4, space: space, bitmapInfo: CGBitmapInfo.byteOrder32Big.rawValue | CGImageAlphaInfo.noneSkipLast.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+            return true
+        }
+        return ok ? bytes : nil
+    }
+
     private func save() {
         guard let r = region else { return }
         do { try JSONEncoder().encode(r).write(to:samples[index].folder.appendingPathComponent("speed_region.json"),options:.atomic); next() }
@@ -262,7 +281,7 @@ struct SpeedometerView: View {
                 do { try p.run(); let output = pipe.fileHandleForReading.readDataToEndOfFile(); p.waitUntilExit(); return String(data:output,encoding:.utf8)?.trimmingCharacters(in:.whitespacesAndNewlines) ?? "OCR failed" }
                 catch { return error.localizedDescription }
             }.value
-            reading = result; testing = false
+            reading = result.contains("No module named 'rapidocr_onnxruntime'") ? "OCR dependency missing. Install rapidocr-onnxruntime in the project Python environment." : result; testing = false
         }
     }
 }
