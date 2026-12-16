@@ -132,7 +132,7 @@ struct ArchitectureComparisonView: View {
     button{margin-left:5px;cursor:pointer;border:1px solid #8884;border-radius:20px;padding:3px 9px;background:#fff9;color:#17233a;font:inherit}
     .viewport{position:absolute;inset:0;overflow:auto}
     .canvas{transform-origin:top left;display:block;width:max-content;padding:0;margin:auto}
-    .canvas img{display:block;max-width:none;width:auto;height:auto;pointer-events:none;user-select:none;-webkit-user-drag:none}.viewport{cursor:grab;user-select:none}.viewport:active{cursor:grabbing}
+    .canvas img{display:block;max-width:none;width:auto;height:auto;pointer-events:none;user-select:none;-webkit-user-drag:none}.viewport{cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}.viewport:active{cursor:grabbing}
     </style></head><body><div class="layout">
     <section class="pane"><div class="toolbar"><button onclick="zoom(0,1.25)">+</button><button onclick="zoom(0,.8)">−</button><button onclick="fit()">Fit</button></div><div class="viewport" id="v0"><div class="canvas" id="c0"><img src="GRAPH.svg"></div></div></section>
     </div><script>
@@ -161,8 +161,11 @@ struct ArchitectureComparisonView: View {
     document.querySelectorAll('.viewport').forEach((el,i)=>{
       el.addEventListener('wheel',e=>{e.preventDefault();const before=scales[0], rect=el.getBoundingClientRect(), x=e.clientX-rect.left,y=e.clientY-rect.top;const left=el.scrollLeft,top=el.scrollTop;zoom(i,Math.exp(-e.deltaY*.005));const ratio=scales[0]/before;el.scrollLeft=(left+x)*ratio-x;el.scrollTop=(top+y)*ratio-y;},{passive:false});
       let drag=false,x=0,y=0,left=0,top=0;
-      el.addEventListener('pointerdown',e=>{if(e.button!==0)return;drag=true;x=e.clientX;y=e.clientY;left=el.scrollLeft;top=el.scrollTop;el.setPointerCapture(e.pointerId)});
-      el.addEventListener('pointermove',e=>{if(drag){el.scrollLeft=left-(e.clientX-x);el.scrollTop=top-(e.clientY-y)}});
+      el.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();window.getSelection()?.removeAllRanges();drag=true;x=e.clientX;y=e.clientY;left=el.scrollLeft;top=el.scrollTop;el.setPointerCapture(e.pointerId)});
+      el.addEventListener('pointermove',e=>{if(drag){e.preventDefault();el.scrollLeft=left-(e.clientX-x);el.scrollTop=top-(e.clientY-y)}});
+      el.addEventListener('selectstart',e=>e.preventDefault());
+      el.addEventListener('dragstart',e=>e.preventDefault());
+      el.addEventListener('lostpointercapture',()=>drag=false);
       el.addEventListener('pointerup',()=>drag=false);
       el.addEventListener('pointercancel',()=>drag=false);
     });
