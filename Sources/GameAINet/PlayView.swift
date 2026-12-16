@@ -18,6 +18,7 @@ struct PlayView: View {
     @State private var requestingStart = false
     @State private var showAllScheduledActions = false
     @State private var speedSessionPath = ""
+    private var speedPreferenceKey: String { "GameAINet.play.speedSession." + projectID }
 
     var body: some View {
         Group {
@@ -25,6 +26,7 @@ struct PlayView: View {
         }
         .onAppear {
             player.python = trainer.python
+            restoreSpeedSession()
             chooseCheckpoint("best.pt")
             Task { await refreshProjectWindow() }
             if startHotkey == nil {
@@ -53,6 +55,7 @@ struct PlayView: View {
             stopHotkey = nil
         }
         .onChange(of: projectID) { _ in
+            restoreSpeedSession()
             chooseCheckpoint("best.pt")
             Task { await refreshProjectWindow() }
         }
@@ -81,9 +84,10 @@ struct PlayView: View {
                         if let project = projects.project(id: projectID) { panel.directoryURL = URL(fileURLWithPath: project.destinationPath) }
                         if panel.runModal() == .OK, let url = panel.url {
                             speedSessionPath = url.path
+                            UserDefaults.standard.set(url.path, forKey: speedPreferenceKey)
                         }
                     }
-                    Button("Clear") { speedSessionPath = "" }.disabled(speedSessionPath.isEmpty)
+                    Button("Clear") { speedSessionPath = ""; UserDefaults.standard.set("", forKey: speedPreferenceKey) }.disabled(speedSessionPath.isEmpty)
                 }
             }
             Section("Driving assistance (YOLO + MLP)") {
@@ -246,7 +250,17 @@ struct PlayView: View {
                     metric("Predictions", String(player.predictions))
                     metric("Actions sent", String(player.executedActions))
                     metric("Last prediction", player.predictionAge)
-                    metric("Speed", player.speedKmh.map { String(format: "%.0f km/h", $0) } ?? "Unknown")
+
+                }
+                if modelMode == "mlp" {
+                    HStack {
+                        Text(player.speedKmh.map { String(format: "%.1f km/h", $0) } ?? "Speed unknown")
+                            .font(.title2.monospacedDigit().bold())
+                        Text(player.speedStatus).foregroundStyle(.secondary)
+                        Spacer()
+                        Text(player.speedLimiterEnabled ? "Limit: \(player.speedLimit, specifier: "%.0f") km/h" : "Limiter off")
+                    }
+                    .padding(8)
                 }
                 if wide {
                     HStack(alignment: .top, spacing: 12) {
@@ -348,6 +362,22 @@ struct PlayView: View {
         .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
     }
 
+    private func restoreSpeedSession() {
+        speedSessionPath = UserDefaults.standard.string(forKey: speedPreferenceKey) ?? ""
+        guard UserDefaults.standard.object(forKey: speedPreferenceKey) == nil,
+              let root = projects.project(id: projectID)?.destinationPath,
+              let files = FileManager.default.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return }
+        var configs: [URL] = []
+        for case let url as URL in files where url.lastPathComponent == "speed_region.json" {
+            configs.append(url)
+        }
+        // Automatically reuse a configuration only if all candidates are identical.
+        if let first = configs.first, let data = try? Data(contentsOf: first),
+           configs.allSatisfy({ (try? Data(contentsOf: $0)) == data }) {
+            speedSessionPath = first.deletingLastPathComponent().path
+        }
+    }
+
     private func startControl() async {
         if player.running && player.humanTakeover { player.resumeAfterTakeover(); return }
         guard !requestingStart, !player.starting, !player.stopping else {
@@ -360,6 +390,10 @@ struct PlayView: View {
         player.correctionDestination = projects.project(id: projectID).map { URL(fileURLWithPath: $0.destinationPath) }
         if !speedSessionPath.isEmpty && !FileManager.default.fileExists(atPath: URL(fileURLWithPath: speedSessionPath).appendingPathComponent("speed_region.json").path) {
             lastStartRequest = "Selected session has no speed_region.json. Configure its speedometer first or clear the selection."
+            return
+        }
+        if modelMode == "mlp" && (player.speedLimiterEnabled || player.recoveryEnabled) && speedSessionPath.isEmpty {
+            lastStartRequest = "Select a speedometer session to use driving assistance, or disable both assistance features."
             return
         }
         player.speedSession = speedSessionPath.isEmpty ? nil : URL(fileURLWithPath: speedSessionPath)

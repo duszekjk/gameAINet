@@ -1152,11 +1152,16 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
             with Image.open(request["image"]) as image:
                 frame = np.array(image.convert("RGB"))
             speed_future = None
+            speed_status = "OCR disabled"
             if metadata.get("speed_features", 0) or speed_limit > 0 or recovery_wait > 0:
                 session = request.get("speed_session", "")
                 if session not in region_cache:
                     region_cache[session] = load_region(Path(session)) if session else None
-                speed_future = ocr_pool.submit(read_speed, frame, region_cache[session])
+                if region_cache[session] is not None:
+                    speed_future = ocr_pool.submit(read_speed, frame, region_cache[session])
+                    speed_status = "OCR unreadable"
+                else:
+                    speed_status = "No speedometer region configured"
             features = predict_features(detector, frame, len(classes),
                                         metadata["confidence"], device)
             features = compact_features(
@@ -1196,9 +1201,12 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
                 states[1] = False
                 if key_count > 4:
                     states[4] = False
-            if valid_speed and speed_limit > 0 and speed > speed_limit:
+            limiter_active = bool(valid_speed and speed_limit > 0 and speed > speed_limit)
+            if limiter_active:
                 states[0] = False
                 pulse_until = 0.0
+            if valid_speed:
+                speed_status = "Limiter active: acceleration blocked" if limiter_active else ("Recovery pulse active" if now < pulse_until else "OCR valid")
             # Compare against what the macOS controller actually holds, not
             # against the previous requested state (focus changes can suppress input).
             held = {int(code) for code in request.get("held_keys", [])}
@@ -1213,7 +1221,7 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
                     else:
                         held.discard(code)
             actions.sort(key=lambda action: action["down"])
-            announce("prediction", actions=actions, speed_kmh=speed)
+            announce("prediction", actions=actions, speed_kmh=speed, speed_status=speed_status)
         except Exception as error:
             announce("error", message=str(error))
 

@@ -22,6 +22,7 @@ private struct PlayResponse: Decodable {
     let mouse_raw_delay: Double?
     let mouse_count: Int?
     let speed_kmh: Double?
+    let speed_status: String?
 }
 
 struct PlayMouseSample: Identifiable {
@@ -71,6 +72,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var predictions = 0
     @Published var capturedFrames = 0
     @Published var speedKmh: Double?
+    @Published var speedStatus = "Waiting for OCR"
     @Published var executedActions = 0
     @Published var suppressedActions = 0
     @Published var cancelledActions = 0
@@ -146,6 +148,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         defer { starting = false }
         status = "Starting playback…"
         speedKmh = nil
+        speedStatus = "Waiting for OCR"
         workerError = ""
         guard checkpoint.hasSuffix(".pt"), FileManager.default.fileExists(atPath: checkpoint) else {
             status = "Select an existing .pt checkpoint."; return
@@ -418,6 +421,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 if humanTakeover { continue }
                 predictions += 1
                 speedKmh = response.speed_kmh
+                speedStatus = response.speed_status ?? "OCR not reported by this model"
                 lastPredictionTime = ProcessInfo.processInfo.systemUptime
                 predictionAge = "Just now"
                 // A single key/button cannot transition both ways at the same timestamp.
