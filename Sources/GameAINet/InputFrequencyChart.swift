@@ -15,12 +15,19 @@ enum InputFrequencyReader {
         let fm = FileManager.default
         var files: [URL] = []
         if let iterator = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
-            for case let file as URL in iterator {
+            while let file = iterator.nextObject() as? URL {
+                if file.lastPathComponent == "frames" { iterator.skipDescendants(); continue }
                 if file.lastPathComponent == "events.csv" { files.append(file) }
             }
         }
+        let lock = NSLock()
+        var total: [Int: Int] = [:]
+        let workers = min(30, files.count)
+        guard workers > 0 else { return [:] }
+        DispatchQueue.concurrentPerform(iterations: workers) { worker in
         var counts: [Int: Int] = [:]
-        for file in files {
+        for index in stride(from: worker, to: files.count, by: workers) {
+            let file = files[index]
             guard let content = try? String(contentsOf: file, encoding: .utf8) else { continue }
             let lines = content.split(whereSeparator: \.isNewline)
             guard let header = lines.first?.split(separator: ",", omittingEmptySubsequences: false),
@@ -35,7 +42,11 @@ enum InputFrequencyReader {
                 counts[code, default: 0] += 1
             }
         }
-        return counts
+        lock.lock()
+        for (code, count) in counts { total[code, default: 0] += count }
+        lock.unlock()
+        }
+        return total
     }
 
     static func read(_ root: URL, selectedKeys: Set<Int>? = nil) -> (counts: [InputCount], sessions: Int) {
@@ -48,9 +59,16 @@ enum InputFrequencyReader {
                                                        options: [.skipsHiddenFiles]))?
                 .filter { fm.fileExists(atPath: $0.appendingPathComponent("events.csv").path) } ?? []
         }
+        let lock = NSLock()
+        var totals: [String: (Int, Int)] = [:]
+        var totalSessions = 0
+        let workers = min(30, directories.count)
+        guard workers > 0 else { return ([], 0) }
+        DispatchQueue.concurrentPerform(iterations: workers) { worker in
         var counts: [String: (Int, Int)] = [:]
         var sessions = 0
-        for directory in directories {
+        for index in stride(from: worker, to: directories.count, by: workers) {
+            let directory = directories[index]
             let path = directory.appendingPathComponent("events.csv")
             guard let content = try? String(contentsOf: path, encoding: .utf8) else { continue }
             let lines = content.split(whereSeparator: \.isNewline)
@@ -91,9 +109,17 @@ enum InputFrequencyReader {
                 counts[label] = value
             }
         }
+        lock.lock()
+        totalSessions += sessions
+        for (label, value) in counts {
+            totals[label, default: (0,0)].0 += value.0
+            totals[label, default: (0,0)].1 += value.1
+        }
+        lock.unlock()
+        }
         var result: [InputCount] = []
-        result.reserveCapacity(counts.count)
-        for (label, values) in counts {
+        result.reserveCapacity(totals.count)
+        for (label, values) in totals {
             result.append(InputCount(label: label, presses: values.0, releases: values.1))
         }
         result.sort { left, right in
@@ -102,7 +128,7 @@ enum InputFrequencyReader {
             }
             return left.total > right.total
         }
-        return (result, sessions)
+        return (result, totalSessions)
     }
 
     private static func numericCode(_ value: Substring) -> Int? {

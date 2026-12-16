@@ -119,7 +119,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             .onDisappear { if let searchMonitor { NSEvent.removeMonitor(searchMonitor) }; searchMonitor = nil }
             .task(id: projects.selectedProjectID) {
                 let root = projects.project(id: projects.selectedProjectID)?.destinationPath
-                let latest = await Task.detached(priority: .utility) { Self.latestScreenshot(in: root) }.value
+                let latest = await Task.detached(priority: .utility) { Self.randomRecentScreenshot(in: root) }.value
                 guard !Task.isCancelled else { return }
                 withAnimation(.smooth(duration: 0.4)) { workspaceScreenshot = latest.flatMap { NSImage(contentsOf: $0) } }
             }
@@ -179,14 +179,29 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         }
     }
 
-    nonisolated private static func latestScreenshot(in root: String?) -> URL? {
-                    guard let root, let files = FileManager.default.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey], options: [.skipsHiddenFiles]) else { return nil }
-                    var newest: (URL, Date)?
-                    while let url = files.nextObject() as? URL {
-                        guard url.deletingLastPathComponent().lastPathComponent == "frames", ["jpg", "jpeg", "png", "heic", "webp"].contains(url.pathExtension.lowercased()), let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]), values.isRegularFile == true, let date = values.contentModificationDate else { continue }
-                        if newest == nil || date > newest!.1 { newest = (url, date) }
-                    }
-                    return newest?.0
+    nonisolated private static func randomRecentScreenshot(in root: String?) -> URL? {
+        guard let root else { return nil }
+        let fm = FileManager.default
+        let base = URL(fileURLWithPath: root)
+        func directories(_ url: URL) -> [URL] {
+            ((try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []).filter {
+                (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            }
+        }
+        let sessions = directories(base).filter { $0.lastPathComponent.hasPrefix("session_") }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        for session in sessions.isEmpty ? [base] : sessions {
+            let folders = [session.appendingPathComponent("frames")] + directories(session).filter {
+                $0.lastPathComponent.hasPrefix("stream_")
+            }.map { $0.appendingPathComponent("frames") }
+            for folder in folders.shuffled() {
+                let images = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+                if let image = images.filter({ ["jpg", "jpeg", "png", "heic", "webp"].contains($0.pathExtension.lowercased()) }).randomElement() {
+                    return image
+                }
+            }
+        }
+        return nil
     }
 
     private var busy: Bool { recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running || player.starting || player.stopping }
