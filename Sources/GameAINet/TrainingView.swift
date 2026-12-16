@@ -233,9 +233,11 @@ struct TrainingView: View {
                         Text("1%").tag(0.01)
                     }
                 }.workspaceCell(.small)
-                WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true, settingsColumns: true) {
-                    Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
+                WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
                     if trainer.colorAugmentation {
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Toggle("Color and sharpness", isOn: $trainer.colorAugmentation)
                         HStack {
                             Text("Brightness ±\(Int(trainer.brightnessAugmentation * 100))%")
                             Slider(value: $trainer.brightnessAugmentation, in: 0...0.5, step: 0.05)
@@ -256,9 +258,17 @@ struct TrainingView: View {
                             Text("Hue ±\(Int(trainer.hueAugmentation * 360))°")
                             Slider(value: $trainer.hueAugmentation, in: 0...0.05, step: 0.005)
                         }
+
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            AugmentationPreviewGrid(dataset: trainer.dataset,
+                                brightness: trainer.brightnessAugmentation, contrast: trainer.contrastAugmentation,
+                                saturation: trainer.saturationAugmentation, sharpness: trainer.sharpnessAugmentation,
+                                hue: trainer.hueAugmentation)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    } else {
+                        Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
                     }
-                    if trainer.colorAugmentation { Text("One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.")
-                        .font(.caption2).foregroundStyle(.secondary) }
                 }.workspaceCell(trainer.colorAugmentation ? .medium : .small)
                 WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
                     Picker("Metric", selection: $trainer.qualityMetric) {
@@ -998,6 +1008,129 @@ private struct EpochMetricChart: View {
                 .frame(minHeight: 180)
                 if let best { Text("Best validation: \(number(best.value)) · epoch \(best.epoch)").font(.caption).foregroundStyle(.secondary) }
             }
+        }
+    }
+}
+
+private struct AugmentationPreviewGrid: View {
+    let dataset: String
+    let brightness: Double
+    let contrast: Double
+    let saturation: Double
+    let sharpness: Double
+    let hue: Double
+    @State private var source: NSImage?
+    @State private var previews: [NSImage] = []
+
+    private var parameters: [Double] { [brightness, contrast, saturation, sharpness, hue] }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            HStack {
+                Text("−\(Int(hue * 360))°").frame(maxWidth: .infinity)
+                Text("+\(Int(hue * 360))°").frame(maxWidth: .infinity)
+            }.font(.caption2).foregroundStyle(.secondary)
+            ForEach(0..<2, id: \.self) { row in
+                HStack(spacing: 4) {
+                    ForEach(0..<2, id: \.self) { column in
+                        let index = row * 2 + column
+                        Group {
+                            if previews.indices.contains(index) {
+                                Image(nsImage: previews[index]).resizable().scaledToFit()
+                            } else {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .aspectRatio(1, contentMode: .fit)
+                        .overlay(alignment: .bottomLeading) {
+                            Text(row == 0 ? "Min" : "Max").font(.caption2)
+                                .padding(3).background(.thinMaterial, in: .rect(cornerRadius: 4))
+                        }
+                    }
+                }
+            }
+        }
+        .task(id: dataset) {
+            let path = dataset
+            let selected = await Task.detached(priority: .utility) { () -> URL? in
+                guard !path.isEmpty, let files = FileManager.default.enumerator(at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return nil }
+                var chosen: URL?
+                var count = 0
+                for case let url as URL in files {
+                    guard url.deletingLastPathComponent().lastPathComponent == "frames",
+                          ["png", "jpg", "jpeg", "webp"].contains(url.pathExtension.lowercased()) else { continue }
+                    count += 1
+                    if Int.random(in: 1...count) == 1 { chosen = url }
+                }
+                return chosen
+            }.value
+            guard !Task.isCancelled else { return }
+            source = selected.flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage
+            refresh()
+        }
+        .onChange(of: parameters) { _, _ in refresh() }
+    }
+
+    private func refresh() {
+        guard let source else { return }
+        let side = 128
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, colorSpaceName: .deviceRGB,
+            bytesPerRow: side * 4, bitsPerPixel: 32),
+            let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        let ratio = min(CGFloat(side) / max(1, source.size.width), CGFloat(side) / max(1, source.size.height))
+        let width = source.size.width * ratio, height = source.size.height * ratio
+        source.draw(in: CGRect(x: (CGFloat(side)-width)/2, y: (CGFloat(side)-height)/2, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let bytes = bitmap.bitmapData else { return }
+        let count = side * side
+        let rgb = (0..<count).map { index -> SIMD3<Double> in
+            let p = index * 4
+            return SIMD3(Double(bytes[p])/255, Double(bytes[p+1])/255, Double(bytes[p+2])/255)
+        }
+        let mean = rgb.reduce(0.0) { $0 + 0.2989*$1.x + 0.587*$1.y + 0.114*$1.z } / Double(count)
+        func clamp(_ v: SIMD3<Double>) -> SIMD3<Double> {
+            SIMD3(min(1,max(0,v.x)), min(1,max(0,v.y)), min(1,max(0,v.z)))
+        }
+        previews = (0..<4).compactMap { index in
+            let sign = index < 2 ? -1.0 : 1.0
+            let angle = (index % 2 == 0 ? -1.0 : 1.0) * hue * 2 * Double.pi
+            let transformed = rgb.map { pixel -> SIMD3<Double> in
+                let gray = 0.2989*pixel.x + 0.587*pixel.y + 0.114*pixel.z
+                let g = SIMD3<Double>(repeating: gray)
+                let m = SIMD3<Double>(repeating: mean)
+                let saturated = g + (pixel-g)*(1+sign*saturation)
+                let v = (m+(saturated-m)*(1+sign*contrast))*(1+sign*brightness)
+                let y = 0.299*v.x + 0.587*v.y + 0.114*v.z
+                let i = 0.596*v.x - 0.274*v.y - 0.322*v.z
+                let q = 0.211*v.x - 0.523*v.y + 0.312*v.z
+                let ir = i*cos(angle)-q*sin(angle), qr = i*sin(angle)+q*cos(angle)
+                return clamp(SIMD3(y+0.956*ir+0.621*qr, y-0.272*ir-0.647*qr, y-1.106*ir+1.703*qr))
+            }
+            guard let output = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, colorSpaceName: .deviceRGB,
+                bytesPerRow: side*4, bitsPerPixel: 32), let dest = output.bitmapData else { return nil }
+            for p in 0..<count {
+                var value = transformed[p]
+                if index >= 2 && sharpness > 0 {
+                    var sum = SIMD3<Double>(repeating: 0)
+                    for dy in -1...1 { for dx in -1...1 {
+                        let x = min(side-1,max(0,p%side+dx)), y = min(side-1,max(0,p/side+dy))
+                        sum += transformed[y*side+x]
+                    } }
+                    value = clamp(value + sharpness*(value-sum/9))
+                }
+                dest[p*4] = UInt8(value.x*255)
+                dest[p*4+1] = UInt8(value.y*255)
+                dest[p*4+2] = UInt8(value.z*255)
+                dest[p*4+3] = bytes[p*4+3]
+            }
+            let image = NSImage(size: NSSize(width: side, height: side))
+            image.addRepresentation(output)
+            return image
         }
     }
 }
