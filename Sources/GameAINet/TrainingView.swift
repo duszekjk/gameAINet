@@ -275,7 +275,7 @@ struct TrainingView: View {
                     if trainer.colorAugmentation { Text("One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.")
                         .font(.caption2).foregroundStyle(.secondary) }
                 }.workspaceCell(trainer.colorAugmentation ? .medium : .small)
-                WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", compact: true) {
+                WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
                     Picker("Metric", selection: $trainer.qualityMetric) {
                         Text("Unweighted MSE").tag("mse")
                         Text("Weighted loss").tag("weighted")
@@ -286,10 +286,8 @@ struct TrainingView: View {
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 110)
                     }
-                    Text("The same target is evaluated separately for validation and training. Validation is the primary quality indicator. Both forecasts use the latest 20 completed epochs (minimum 5).")
-                        .font(.caption2).foregroundStyle(.secondary)
                 }.workspaceCell(.small)
-                WorkspacePanel(title: "Recurrent state", icon: "slider.horizontal.3", infoTopic: "batch-size", compact: true) {
+                WorkspacePanel(title: "Recurrent state", icon: "slider.horizontal.3", infoTopic: "gru", compact: true) {
                     HStack {
                         Text("Recurrent input clip (±)")
                         TextField("1.0", text: $stateClipText)
@@ -299,24 +297,21 @@ struct TrainingView: View {
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 100)
                     }
-                    Text("Limits the 8192 state values only when reused as input; the state output remains unrestricted.")
-                        .font(.caption2).foregroundStyle(.secondary)
                     }.workspaceCell(.small)
-                WorkspacePanel(title: "Loss function", icon: "slider.horizontal.3", infoTopic: "loss", settingsColumns: true) {
-                    Text("A loss function measures prediction error; optimization minimizes this value.").font(.caption).foregroundStyle(.secondary)
-                    Picker("Loss function", selection: $trainer.lossMode) {
+                WorkspacePanel(title: "Loss function", icon: "slider.horizontal.3", infoTopic: "loss", compact: true) {
+                    Picker("Objective", selection: $trainer.lossMode) {
                         Text("Frequency-weighted MSE (one-hot)").tag("mse")
                         Text("Frequency-weighted MAE (one-hot)").tag("mae")
                         Text("Composite (CE / BCE / Huber)").tag("composite")
                     }
-                    Picker("Keyboard loss multiplier", selection: $trainer.actionLossScale) {
+                    Picker("Keyboard weight", selection: $trainer.actionLossScale) {
                         Text("1×").tag(1.0)
                         Text("10×").tag(10.0)
                         Text("25×").tag(25.0)
                         Text("100× (default)").tag(100.0)
                         Text("200×").tag(200.0)
                     }
-                    Picker("Mouse loss multiplier", selection: $trainer.mouseLossScale) {
+                    Picker("Mouse weight", selection: $trainer.mouseLossScale) {
                         Text("1×").tag(1.0)
                         Text("10×").tag(10.0)
                         Text("100×").tag(100.0)
@@ -324,11 +319,8 @@ struct TrainingView: View {
                         Text("500× (default)").tag(500.0)
                         Text("1000×").tag(1000.0)
                     }
-                    Text("The shared action GRU predicts keyboard and mouse jointly. Default loss weights: keyboard 100×, mouse 500×. Requires fresh training; previous separate-decoder checkpoints cannot be resumed.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    }.workspaceCell(.medium)
+                    }.workspaceCell(.small)
                 WorkspacePanel(title: "Epochs and batches", icon: "slider.horizontal.3", infoTopic: "batch-size", settingsColumns: true) {
-                    Text("An epoch is one pass through the training dataset; a batch groups samples for processing.").font(.caption).foregroundStyle(.secondary)
                     Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: $trainer.epochs) {
                         ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in Text(n.formatted()).tag(n) }
                     }
@@ -337,10 +329,8 @@ struct TrainingView: View {
                         ForEach([1,2,4,8,16,32,64,128], id: \.self) { Text(String($0)).tag($0) }
                     }
                     Stepper("Video-only streams per batch: \(trainer.videoStreams)", value: $trainer.videoStreams, in: 0...max(0, trainer.batchSize - 1))
-                    Text("Remaining streams prioritize sessions with recorded controls. Video-only sessions require future-frame prediction enabled.")
-                        .font(.caption).foregroundStyle(.secondary)
                     }.workspaceCell(.medium)
-                WorkspacePanel(title: "Recurrent backpropagation", icon: "slider.horizontal.3", compact: true) {
+                WorkspacePanel(title: "Recurrent backpropagation", icon: "slider.horizontal.3", infoTopic: "tbptt", compact: true) {
                     Picker("Recurrent backpropagation", selection: $trainer.tbpttFrames) {
                         Text("Detached (1 frame)").tag(1)
                         Text("2 frames").tag(2)
@@ -349,8 +339,6 @@ struct TrainingView: View {
                         Text("8 frames").tag(8)
                         Text("16 frames").tag(16)
                     }
-                    Text("Backpropagates through consecutive recurrent states, then detaches at each window boundary. Longer windows use more memory.")
-                        .font(.caption2).foregroundStyle(.secondary)
                     }.workspaceCell(.small)
                 WorkspacePanel(title: "Image cache", icon: "slider.horizontal.3", compact: true) {
                     Slider(value: $trainer.totalCacheGiB, in: 0...TrainingController.maximumCacheGiB, step: 4) {
@@ -364,21 +352,13 @@ struct TrainingView: View {
                     }
                     Text("Training: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB · max \(Int(TrainingController.maximumCacheGiB)) GiB").font(.caption2).foregroundStyle(.secondary)
                     }.workspaceCell(.small)
-                WorkspacePanel(title: "Prefetch", icon: "slider.horizontal.3", compact: true) {
+                WorkspacePanel(title: "Prefetch", icon: "slider.horizontal.3", infoTopic: "prefetch", compact: true) {
                     Stepper("Prefetch workers: \(trainer.prefetchWorkers)", value: $trainer.prefetchWorkers, in: 1...32)
-                    Text("Parallel CPU workers for image loading and preparation. Start with 4 and compare profiler timings.")
-                        .font(.caption2).foregroundStyle(.secondary)
                     Stepper("Prefetch steps: \(trainer.prefetchSteps)", value: $trainer.prefetchSteps, in: 0...32)
-                    Text("Prepares upcoming batched training steps in background CPU memory. Zero disables prefetching.")
-                        .font(.caption2).foregroundStyle(.secondary)
                     }.workspaceCell(.small)
-                WorkspacePanel(title: "Profiling and gradients", icon: "slider.horizontal.3", compact: true) {
+                WorkspacePanel(title: "Profiling and gradients", icon: "slider.horizontal.3", infoTopic: "gradient-accumulation", compact: true) {
                     Stepper("Profiling steps: \(trainer.profileSteps)", value: $trainer.profileSteps, in: 0...64)
-                    Text("Synchronizes the first training steps to measure stage timings. Zero disables profiling.")
-                        .font(.caption2).foregroundStyle(.secondary)
                     Stepper("Gradient accumulation frames: \(trainer.sequenceLength)", value: $trainer.sequenceLength, in: 2...32)
-                    Text("The 8192-value memory persists across the recording; gradients do not propagate between frames. This controls optimizer update frequency.")
-                        .font(.caption2).foregroundStyle(.secondary)
                     }.workspaceCell(.small)
                 WorkspacePanel(title: "Optimizer and Python", icon: "slider.horizontal.3", compact: true) {
                     HStack {

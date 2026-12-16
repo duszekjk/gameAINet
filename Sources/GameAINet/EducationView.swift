@@ -4,10 +4,19 @@ import Charts
 struct EducationTopic: Identifiable {
     let id: String
     let title: String
-    var ready: Bool { ["learning-rate", "mse"].contains(id) }
+    var ready: Bool { ["learning-rate", "mse"].contains(id) || Self.notes[id] != nil }
     static let all: [Self] = [
-        ("learning-rate","Learning rate"),("mse","Mean squared error"),("epochs","Epochs"),("batch-size","Batch size"),("gradient-accumulation","Gradient accumulation"),("dropout","Dropout"),("augmentation","Image augmentation"),("initialization","Weight initialization"),("encoder","Visual encoders"),("fusion","Feature fusion"),("gru","GRU and recurrent state"),("advanced","Advanced Vision"),("simple","Simple Vision"),("mlp","YOLO + MLP"),("detector","Object detection and YOLO"),("confidence","Detection confidence"),("balancing","Class imbalance and balancing"),("keyboard-classes","Keyboard state representation"),("checkpoint","Checkpoints and transfer learning"),("loss","Training and validation loss"),("gap","Generalization gap"),("f1","Macro and micro F1"),("precision","Precision"),("recall","Recall"),("accuracy","Accuracy and exact match"),("balanced-accuracy","Balanced accuracy"),("frequency-mae","Action frequency MAE"),("latency","Inference latency and throughput"),("fps","Frames per second"),("ocr","Optical character recognition"),("cache","Dataset caching"),("future","Future-frame prediction"),("threshold","Prediction threshold"),("distribution","Keyboard state distribution"),("preprocessing","Feature preprocessing"),("resolution","Image resolution"),("segmentation","Semantic segmentation"),("iou","Intersection over Union"),("bce","Binary cross-entropy"),("ce","Cross-entropy")
+        ("quality","Target model quality"),("tbptt","Recurrent backpropagation"),("prefetch","Prefetch"),("learning-rate","Learning rate"),("mse","Mean squared error"),("epochs","Epochs"),("batch-size","Batch size"),("gradient-accumulation","Gradient accumulation"),("dropout","Dropout"),("augmentation","Image augmentation"),("initialization","Weight initialization"),("encoder","Visual encoders"),("fusion","Feature fusion"),("gru","GRU and recurrent state"),("advanced","Advanced Vision"),("simple","Simple Vision"),("mlp","YOLO + MLP"),("detector","Object detection and YOLO"),("confidence","Detection confidence"),("balancing","Class imbalance and balancing"),("keyboard-classes","Keyboard state representation"),("checkpoint","Checkpoints and transfer learning"),("loss","Training and validation loss"),("gap","Generalization gap"),("f1","Macro and micro F1"),("precision","Precision"),("recall","Recall"),("accuracy","Accuracy and exact match"),("balanced-accuracy","Balanced accuracy"),("frequency-mae","Action frequency MAE"),("latency","Inference latency and throughput"),("fps","Frames per second"),("ocr","Optical character recognition"),("cache","Dataset caching"),("future","Future-frame prediction"),("threshold","Prediction threshold"),("distribution","Keyboard state distribution"),("preprocessing","Feature preprocessing"),("resolution","Image resolution"),("segmentation","Semantic segmentation"),("iou","Intersection over Union"),("bce","Binary cross-entropy"),("ce","Cross-entropy")
     ].map { Self(id: $0.0, title: $0.1) }
+    static let notes: [String: [String]] = [
+        "quality": ["The same target is evaluated separately for validation and training. Validation is the primary quality indicator. Both forecasts use the latest 20 completed epochs (minimum 5)."],
+        "gru": ["Limits the 8192 state values only when reused as input; the state output remains unrestricted."],
+        "loss": ["A loss function measures prediction error; optimization minimizes this value.", "The shared action GRU predicts keyboard and mouse jointly. Default loss weights: keyboard 100×, mouse 500×. Requires fresh training; previous separate-decoder checkpoints cannot be resumed."],
+        "batch-size": ["An epoch is one pass through the training dataset; a batch groups samples for processing.", "Remaining streams prioritize sessions with recorded controls. Video-only sessions require future-frame prediction enabled."],
+        "tbptt": ["Backpropagates through consecutive recurrent states, then detaches at each window boundary. Longer windows use more memory."],
+        "prefetch": ["Parallel CPU workers for image loading and preparation. Start with 4 and compare profiler timings.", "Prepares upcoming batched training steps in background CPU memory. Zero disables prefetching."],
+        "gradient-accumulation": ["Synchronizes the first training steps to measure stage timings. Zero disables profiling.", "The 8192-value memory persists across the recording; gradients do not propagate between frames. This controls optimizer update frequency."]
+    ]
     static func find(_ id: String) -> Self { all.first { $0.id == id } ?? Self(id: id, title: id) }
 }
 
@@ -80,7 +89,11 @@ struct EducationSheet: View {
                     case "learning-rate": LearningRateLesson()
                     case "mse": MSELesson()
                     default:
-                        ContentUnavailableView("Lesson not yet authored", systemImage: "book.closed", description: Text("This topic is registered for future educational content."))
+                        if let notes = EducationTopic.notes[topic.id] {
+                            ForEach(notes, id: \.self) { note in Text(note) }
+                        } else {
+                            ContentUnavailableView("Lesson not yet authored", systemImage: "book.closed", description: Text("This topic is registered for future educational content."))
+                        }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
