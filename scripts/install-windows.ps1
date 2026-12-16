@@ -1,3 +1,4 @@
+param([ValidateSet('auto','cpu','cu128')][string]$Compute = 'auto')
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $root = (Get-Location).Path
@@ -8,12 +9,28 @@ if (!(Test-Path '.venv\Scripts\python.exe')) { py -3.11-64 -m venv .venv; Check-
 Check-Exit
 & .\.venv\Scripts\python.exe -m pip install --upgrade pip
 Check-Exit
+$nvidia = Get-Command nvidia-smi -ErrorAction SilentlyContinue
+if ($Compute -eq 'auto') {
+    $Compute = 'cpu'
+    if ($nvidia) {
+        $gpu = & $nvidia.Source --query-gpu=name --format=csv,noheader
+        if ($LASTEXITCODE -eq 0 -and $gpu) { $Compute = 'cu128'; Write-Host "NVIDIA GPU: $gpu" }
+    }
+}
+$index = "https://download.pytorch.org/whl/$Compute"
+Write-Host "Installing PyTorch backend: $Compute"
+& .\.venv\Scripts\python.exe -m pip install --upgrade --index-url $index torch torchvision
+Check-Exit
 & .\.venv\Scripts\python.exe -m pip install -r training\mlp-requirements.txt -r education\racing-ai\recording-requirements.txt
 Check-Exit
 & .\.venv\Scripts\python.exe -m pip check
 Check-Exit
 & .\.venv\Scripts\python.exe -c "import torch, torchvision, cv2, ultralytics, onnxruntime, pynput, mss; print('Python dependencies OK; CUDA:', torch.cuda.is_available())"
 Check-Exit
+if ($Compute -ne 'cpu') {
+    & .\.venv\Scripts\python.exe -c "import torch; assert torch.cuda.is_available(), 'CUDA unavailable: update NVIDIA driver or rerun with -Compute cpu'; print(torch.cuda.get_device_name(0)); print(torch.ones(1, device='cuda').item())"
+    Check-Exit
+}
 $out = Join-Path $root 'windows\native\installed'
 dotnet publish windows/native/GameAINet.Windows.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -o $out
 Check-Exit
