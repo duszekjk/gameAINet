@@ -1172,6 +1172,9 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
                 for a, b in ((0, 1), (2, 3)):
                     if states[a] and states[b]:
                         states[b if probs[a] >= probs[b] else a] = False
+            # Virtual speed limiter: release acceleration above 50 km/h.
+            if speed is not None and np.isfinite(speed) and speed > 50.0:
+                states[0] = False
             # Compare against what the macOS controller actually holds, not
             # against the previous requested state (focus changes can suppress input).
             held = {int(code) for code in request.get("held_keys", [])}
