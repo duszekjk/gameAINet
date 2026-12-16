@@ -132,7 +132,7 @@ public sealed class MainWindow : Window
         mainPanel.Children.Add(_page);
         _navigation.Content = mainPanel;
         _navigation.SelectionChanged += (_, args) => {
-            string tag = (args.SelectedItemContainer as FrameworkElement)?.Tag?.ToString() ?? "recording";
+            string tag = (args.SelectedItem as FrameworkElement)?.Tag?.ToString() ?? (args.SelectedItemContainer as FrameworkElement)?.Tag?.ToString() ?? "recording";
             _page.Content = tag switch {
                 "recording" => _recording,
                 "training" => _training,
@@ -141,7 +141,12 @@ public sealed class MainWindow : Window
             };
             _analysis.ChangeSection(tag);
         };
-        _navigation.SelectedItem = recordingItem;
+        _page.Content = _recording;
+        _navigation.Loaded += (_, _) => {
+            if (_navigation.SelectedItem is not null) return;
+            try { _navigation.SelectedItem = recordingItem; }
+            catch (Exception ex) { Report("Initial navigation selection: " + ex.Message, InfoBarSeverity.Warning); }
+        };
         Grid.SetRow(_navigation, 1);
         root.Children.Add(_navigation);
         Content = root;
