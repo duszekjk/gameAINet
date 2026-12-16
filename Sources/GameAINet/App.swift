@@ -10,6 +10,7 @@ struct GameAINetApp: App {
     @StateObject private var player = PlayController()
     @StateObject private var projects = ProjectStore()
     @State private var selectedTab = 0
+    @State private var workspaceScreenshot: NSImage?
     @State private var showKeyboardSettings = false
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     @AppStorage("GameAINet.simple.simultaneous") private var simultaneous = true
@@ -94,6 +95,21 @@ struct GameAINetApp: App {
             }
             }
             .padding(12)
+            .environment(\.workspaceScreenshot, workspaceScreenshot)
+            .task(id: projects.selectedProjectID) {
+                let root = projects.project(id: projects.selectedProjectID)?.destinationPath
+                let latest = await Task.detached(priority: .utility) { () -> URL? in
+                    guard let root, let files = FileManager.default.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey], options: [.skipsHiddenFiles]) else { return nil }
+                    var newest: (URL, Date)?
+                    for case let url as URL in files {
+                        guard ["jpg", "jpeg", "png", "heic", "webp"].contains(url.pathExtension.lowercased()), let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]), values.isRegularFile == true, let date = values.contentModificationDate else { continue }
+                        if newest == nil || date > newest!.1 { newest = (url, date) }
+                    }
+                    return newest?.0
+                }.value
+                guard !Task.isCancelled else { return }
+                withAnimation(.smooth(duration: 0.4)) { workspaceScreenshot = latest.flatMap { NSImage(contentsOf: $0) } }
+            }
             .tint(selectedTab == 0 ? .red : selectedTab == 2 ? .teal : selectedTab == 4 ? .purple : .blue)
             }
             .frame(minWidth: 640, minHeight: 480)
