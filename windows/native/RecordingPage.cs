@@ -102,8 +102,58 @@ public sealed class RecordingPage : UserControl
             Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         UpdateArea();
+        foreach (var combo in new[] { _area,_display,_fps,_resolution,_format,_mode,_ratio }) combo.SelectionChanged += (_,_) => SaveSettings();
+        foreach (var slider in new[] { _quality,_confidence,_centerFraction }) slider.ValueChanged += (_,_) => SaveSettings();
+        foreach (var check in new[] { _keyboard,_movement,_buttons,_scroll }) { check.Checked += (_,_) => SaveSettings(); check.Unchecked += (_,_) => SaveSettings(); }
+        _yolo.TextChanged += (_,_) => SaveSettings();
     }
 
+    private string? _settingsRoot;
+    private bool _loadingSettings;
+    private string SettingsPath(string root) => Path.Combine(root, "windows-recording-settings.json");
+    private void SaveSettings()
+    {
+        if (_loadingSettings || _settingsRoot is null) return;
+        try {
+            var data = new JsonObject {
+                ["area"] = _area.SelectedIndex, ["display"] = _display.SelectedIndex,
+                ["fps"] = _fps.SelectedIndex, ["resolution"] = _resolution.SelectedIndex,
+                ["format"] = _format.SelectedIndex, ["quality"] = _quality.Value,
+                ["mode"] = _mode.SelectedIndex, ["weights"] = _yolo.Text,
+                ["confidence"] = _confidence.Value, ["keyboard"] = _keyboard.IsChecked == true,
+                ["movement"] = _movement.IsChecked == true, ["buttons"] = _buttons.IsChecked == true,
+                ["scroll"] = _scroll.IsChecked == true, ["ratio"] = _ratio.SelectedIndex,
+                ["fraction"] = _centerFraction.Value
+            };
+            string file = SettingsPath(_settingsRoot);
+            File.WriteAllText(file + ".tmp", data.ToJsonString());
+            File.Move(file + ".tmp", file, true);
+        } catch (Exception ex) { _shell.Report("Cannot save recording settings: " + ex.Message); }
+    }
+    private void LoadSettings(string? root)
+    {
+        if (root == _settingsRoot) return;
+        SaveSettings();
+        _settingsRoot = root;
+        _loadingSettings = true;
+        try {
+            var d = root is not null && File.Exists(SettingsPath(root))
+                ? JsonNode.Parse(File.ReadAllText(SettingsPath(root))) as JsonObject : null;
+            foreach (var (combo, key, fallback) in new[] {
+                (_area,"area",0), (_display,"display",0), (_fps,"fps",6),
+                (_resolution,"resolution",8), (_format,"format",0), (_mode,"mode",0), (_ratio,"ratio",0)
+            }) combo.SelectedIndex = Math.Clamp(Ui.Integer(d?[key], fallback), 0, Math.Max(0, combo.Items.Count-1));
+            _quality.Value = Ui.Number(d?["quality"],85);
+            _confidence.Value = Ui.Number(d?["confidence"],.25);
+            _centerFraction.Value = Ui.Number(d?["fraction"],.5);
+            _yolo.Text = Ui.Value(d?["weights"],"yolo11n.pt");
+            _keyboard.IsChecked = d?["keyboard"]?.GetValue<bool>() ?? true;
+            _movement.IsChecked = d?["movement"]?.GetValue<bool>() ?? true;
+            _buttons.IsChecked = d?["buttons"]?.GetValue<bool>() ?? true;
+            _scroll.IsChecked = d?["scroll"]?.GetValue<bool>() ?? true;
+        } catch (Exception ex) { _shell.Report("Cannot load recording settings: " + ex.Message); }
+        finally { _loadingSettings = false; }
+    }
     private readonly StackPanel _crop;
     private SpeedometerWizard? _wizard;
 
@@ -160,6 +210,7 @@ public sealed class RecordingPage : UserControl
     public void RefreshProject()
     {
         var project = _shell.ActiveProject;
+        LoadSettings(project?.Root);
         _destination.Text = project?.Recordings ?? "Create or open a project first";
         _lastSession.Text = "—";
         try
@@ -237,6 +288,7 @@ public sealed class RecordingPage : UserControl
     public void Receive(JsonObject eventObject)
     {
         if (eventObject["status"] is { } status) _status.Text = status.ToString();
+        if (Ui.Value(eventObject["stage"], "") == "exited") RefreshProject();
         if (eventObject["line"] is not { } raw) return;
         string line = raw.ToString();
         _log.Text = (_log.Text + line + Environment.NewLine);
