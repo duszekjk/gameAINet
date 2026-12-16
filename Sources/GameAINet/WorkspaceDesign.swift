@@ -35,7 +35,7 @@ extension EnvironmentValues {
     }
 }
 
-enum WorkspacePanelKind {
+enum WorkspacePanelKind: Equatable {
     case settings, metric, chart, preview
     var padding: CGFloat {
         switch self {
@@ -130,7 +130,11 @@ struct WorkspacePanel<Content: View>: View {
 
     var body: some View {
         Group {
-            if let cellBounds {
+            if let cellBounds, kind == .chart {
+                panelContent
+                    .padding(kind.padding)
+                    .frame(width: cellBounds.width, height: cellBounds.height, alignment: .topLeading)
+            } else if let cellBounds {
                 WorkspaceFittedContent(
                     bounds: CGSize(width: max(1, cellBounds.width - 2 * kind.padding),
                                    height: max(1, cellBounds.height - 2 * kind.padding)),
@@ -145,6 +149,7 @@ struct WorkspacePanel<Content: View>: View {
             }
         }
         .glassEffect(in: .rect(cornerRadius: 18))
+        .workspaceSearchable(title)
     }
 }
 
@@ -166,10 +171,41 @@ struct WorkspaceBackground: View {
     }
 }
 
+private struct WorkspaceSearchTitles: PreferenceKey {
+    static let defaultValue: [String] = []
+    static func reduce(value: inout [String], nextValue: () -> [String]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+private struct WorkspaceSearchEnabledKey: EnvironmentKey {
+    static let defaultValue = true
+}
+extension EnvironmentValues {
+    var workspaceSearchEnabled: Bool {
+        get { self[WorkspaceSearchEnabledKey.self] }
+        set { self[WorkspaceSearchEnabledKey.self] = newValue }
+    }
+}
+extension View {
+    func workspaceSearchable(_ title: String) -> some View {
+        self.id("workspace-search:" + title)
+            .preference(key: WorkspaceSearchTitles.self, value: title.isEmpty ? [] : [title])
+    }
+}
+
 struct WorkspaceSurface<Content: View>: View {
     var accent: Color = .blue
     @ViewBuilder var content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.workspaceSearchEnabled) private var searchEnabled
+    @State private var titles: [String] = []
+    @State private var searching = false
+    @State private var query = ""
+    @State private var monitor: Any?
+    @FocusState private var searchFocused: Bool
+    private var results: [String] {
+        Array(Set(titles)).sorted().filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
+    }
     var body: some View {
         ScrollViewReader { reader in
             ScrollView {
@@ -177,14 +213,73 @@ struct WorkspaceSurface<Content: View>: View {
                     .padding(18)
                     .frame(maxWidth: .infinity)
             }
+            .onPreferenceChange(WorkspaceSearchTitles.self) { titles = $0 }
             .environment(\.workspaceScrollFocus, { id in
                 Task { @MainActor in
                     await Task.yield()
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 1)) { reader.scrollTo(id, anchor: .center) }
                 }
             })
+            .overlay(alignment: .top) {
+                if searching && searchEnabled {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Image(systemName: "magnifyingglass")
+                            TextField("Search current view", text: $query)
+                                .textFieldStyle(.plain).font(.title2)
+                                .focused($searchFocused)
+                                .onSubmit { if let first = results.first { select(first, reader: reader) } }
+                            Button { searching = false } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
+                        }
+                        Divider()
+                        ScrollView {
+                            VStack(alignment: .leading, spacing: 3) {
+                                ForEach(results, id: \.self) { title in
+                                    Button { select(title, reader: reader) } label: {
+                                        Text(title).frame(maxWidth: .infinity, alignment: .leading).padding(6)
+                                    }.buttonStyle(.plain)
+                                }
+                                if results.isEmpty { Text("No matching items").foregroundStyle(.secondary) }
+                            }
+                        }.frame(maxHeight: 280)
+                    }.padding(16).frame(width: 480)
+                        .glassEffect(in: .rect(cornerRadius: 22))
+                        .padding(.top, 24)
+                        .onAppear { searchFocused = true }
+                        .onExitCommand { searching = false }
+                }
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .onAppear { installMonitor() }
+        .onDisappear { removeMonitor() }
+        .onChange(of: searchEnabled) { _, enabled in
+            removeMonitor()
+            if enabled { installMonitor() } else { searching = false }
+        }
+    }
+    private func select(_ title: String, reader: ScrollViewProxy) {
+        searching = false
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) {
+            reader.scrollTo("workspace-search:" + title, anchor: .center)
+        }
+    }
+    private func installMonitor() {
+        guard searchEnabled, monitor == nil else { return }
+        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard event.window?.isKeyWindow == true, event.window?.attachedSheet == nil else { return event }
+            if event.keyCode == 53 && searching { searching = false; return nil }
+            guard event.keyCode == 49, !event.isARepeat, !searching,
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  !(event.window?.firstResponder is NSTextView) else { return event }
+            query = ""
+            searching = true
+            return nil
+        }
+    }
+    private func removeMonitor() {
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        monitor = nil
     }
 }
 
@@ -411,6 +506,7 @@ struct WorkspaceAction: View {
         }
         .buttonStyle(.glass)
         .tint(active ? .red : nil)
+        .workspaceSearchable(title)
     }
 }
 

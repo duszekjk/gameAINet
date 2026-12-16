@@ -55,7 +55,6 @@ struct EducationLabel: View {
 }
 
 struct EducationLibrary: View {
-    @State private var query = ""
     @State private var selected: EducationTopic?
     var body: some View {
         GeometryReader { viewport in
@@ -63,16 +62,13 @@ struct EducationLibrary: View {
                 WorkspaceHeading(title: "AI Knowledge Base", subtitle: "Theory and practical experiments", icon: "book")
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
-                        WorkspacePanel(title: "Search", icon: "slider.horizontal.3") {
-                            TextField("Search concepts", text: $query).textFieldStyle(.roundedBorder)
-                        }.workspaceCell(.small)
-                        ForEach(EducationTopic.all.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) { topic in
+                        ForEach(EducationTopic.all) { topic in
                             Button { selected = topic } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(topic.title).font(.headline)
                                     Text(topic.ready ? "Example" : "Pending").font(.caption).foregroundStyle(.secondary)
                                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }.buttonStyle(.glass).workspaceCell(.tiny)
+                            }.buttonStyle(.glass).workspaceSearchable(topic.title).workspaceCell(.tiny)
                         }
                     }
                 }

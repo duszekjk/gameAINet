@@ -94,6 +94,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             ) : nil)
             .background { WorkspaceBackground() }
             .environment(\.workspaceScreenshot, workspaceScreenshot)
+            .environment(\.workspaceSearchEnabled, !recorder.isRecording && !recorder.isWaiting && !player.running && !player.starting && !player.stopping)
             .task(id: projects.selectedProjectID) {
                 let root = projects.project(id: projects.selectedProjectID)?.destinationPath
                 let latest = await Task.detached(priority: .utility) { Self.latestScreenshot(in: root) }.value
@@ -329,7 +330,7 @@ private struct ExperimentComparisonView: View {
                         }
                     }
                 }.workspaceCell(.medium)
-                WorkspacePanel(title: "Recorded validation key accuracy", icon: "chart.xyaxis.line", infoTopic: "accuracy") {
+                WorkspacePanel(title: "Recorded validation key accuracy", icon: "chart.xyaxis.line", kind: .chart, infoTopic: "accuracy") {
                 Text("Historical classifier measurements only · not a standardized evaluation").font(.caption).foregroundStyle(.secondary)
                 Chart {
                     ForEach(histories) { h in
