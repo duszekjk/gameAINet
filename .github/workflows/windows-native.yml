@@ -29,3 +29,29 @@ jobs:
       - name: Publish WinUI3
         shell: pwsh
         run: dotnet publish windows/native/GameAINet.Windows.csproj --configuration Release -p:Platform=x64 -r win-x64 --self-contained true -o $env:RUNNER_TEMP/GameAINet
+      - name: Native startup smoke test
+        shell: pwsh
+        run: |
+          $exe = Join-Path $env:RUNNER_TEMP "GameAINet/GameAINet.Windows.exe"
+          $env:GAMEAINET_NO_BACKEND = "1"
+          foreach ($page in @("recording", "training", "play", "analysis")) {
+            $env:GAMEAINET_TEST_PAGE = $page
+            $process = Start-Process -FilePath $exe -PassThru
+            try {
+              Start-Sleep -Seconds 8
+              $process.Refresh()
+              if ($process.HasExited) {
+                Get-Content "$env:LOCALAPPDATA/GameAINet-startup.log" -ErrorAction SilentlyContinue
+                throw "Startup failed on $page (exit $($process.ExitCode))"
+              }
+            } finally {
+              if (!$process.HasExited) { Stop-Process -Id $process.Id -Force }
+            }
+          }
+      - name: Upload startup diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-startup-log
+          path: ${{ env.LOCALAPPDATA }}/GameAINet-startup.log
+          if-no-files-found: ignore
