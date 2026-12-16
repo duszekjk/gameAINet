@@ -329,7 +329,9 @@ struct RecorderView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Chart(Array(values.enumerated()), id: \.offset) { entry in
-                    BarMark(x: .value("Minute", entry.offset), y: .value("Count", entry.element))
+                    BarMark(x: .value("Minute", entry.offset + 1), y: .value("Count", entry.element))
+                        .foregroundStyle(Color.red.gradient)
+                        .cornerRadius(4)
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -399,14 +401,15 @@ struct RecorderView: View {
             if !stats.frameHistory.isEmpty {
                 Text("Frames per minute").font(.caption)
                 Chart(Array(stats.frameHistory.enumerated()), id: \.offset) { entry in
-                    BarMark(x: .value("Minute", entry.offset), y: .value("Frames", entry.element))
+                    BarMark(x: .value("Minute", entry.offset + 1), y: .value("Frames", entry.element)).foregroundStyle(Color.red.gradient).cornerRadius(3)
                 }
-                .frame(height: 110)
+                .chartXAxisLabel("Recording minute")
+                .frame(height: 190)
             }
             if !stats.inputHistory.isEmpty {
                 Text("Input events per minute").font(.caption)
                 Chart(Array(stats.inputHistory.enumerated()), id: \.offset) { entry in
-                    BarMark(x: .value("Minute", entry.offset), y: .value("Events", entry.element))
+                    BarMark(x: .value("Minute", entry.offset + 1), y: .value("Events", entry.element)).foregroundStyle(Color.blue.gradient).cornerRadius(3)
                 }
                 .frame(height: 110)
             }
