@@ -20,7 +20,7 @@ import numpy as np
 SLOTS = 15
 SCHEMA = 2
 SPEED_FEATURES = 2  # normalized value and validity flag; present only for speed-enabled checkpoints
-ROAD_SAMPLE_HEIGHTS = (.58, .54, .50, .46, .42, .38, .34, .30, .26)
+ROAD_SAMPLE_HEIGHTS = (.58, .56, .54, .52, .50, .48, .46, .44, .42, .40, .38, .36, .34, .32, .30, .28, .26)
 ROAD_GEOMETRY_VERSION = 2
 ROAD_SAMPLES = len(ROAD_SAMPLE_HEIGHTS)
 ROAD_FEATURES = ROAD_SAMPLES * 3  # left, right, valid for each sampled height
