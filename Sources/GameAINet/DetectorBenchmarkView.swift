@@ -22,10 +22,11 @@ struct DetectorBenchmarkView: View {
     @State private var resolutions: [String: String] = [:]
     @State private var errors: [String: String] = [:]
     private let groups: [(String, [String])] = [
-        ("YOLOPv2", ["full640","full512","full256"]),
         ("YOLO26n-sem", ["semn640","semn512","semn256"]),
-        ("YOLO26s-sem", ["sems640","sems512","sems256"]),
         ("YOLO26m-sem", ["semm640","semm512","semm256"]),
+        ("YOLO26s-sem · Original", ["sems640","sems512","sems256"]),
+        ("YOLO26s-sem · Fine-tuned", ["semft640","semft512","semft256"]),
+        ("YOLOPv2", ["full640","full512","full256"]),
         ("YOLOPv2 · Cropped", ["crop256","crop192","crop320"])
     ]
     var body: some View {
@@ -61,7 +62,7 @@ struct DetectorBenchmarkView: View {
                 let cellWidth = max(80, (geometry.size.width - 48) / 6)
                 ScrollView(.vertical) {
                     VStack(alignment: .leading, spacing: 8) {
-                        ForEach(0..<3, id: \.self) { row in
+                        ForEach(0..<((groups.count + 1) / 2), id: \.self) { row in
                             HStack(alignment: .top, spacing: 8) {
                                 ForEach((row * 2)..<min(row * 2 + 2, groups.count), id: \.self) { index in
                                     VStack(alignment: .leading, spacing: 3) {
@@ -73,11 +74,10 @@ struct DetectorBenchmarkView: View {
                                         }
                                     }
                                 }
-                                if row == 2 {
-                                    preview("original", title: "Original", width: cellWidth)
-                                }
+
                             }
                         }
+                        preview("original", title: "Original frame", width: cellWidth)
                     }.padding(4)
                 }
             }
@@ -122,7 +122,7 @@ struct DetectorBenchmarkView: View {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: python == ".venv/bin/python" ? root.appendingPathComponent(python).path : python)
         p.currentDirectoryURL = root
-        p.arguments = ["-u",root.appendingPathComponent("training/detector_benchmark.py").path,"--dataset",dataset,"--output",folder,"--confidence",String(confidence)]
+        p.arguments = ["-u",root.appendingPathComponent("training/detector_benchmark.py").path,"--dataset",dataset,"--output",folder,"--confidence",String(confidence),"--fine-tuned-root",URL(fileURLWithPath: output).deletingLastPathComponent().appendingPathComponent("detector-fine-tuning").path]
         if fineTune {
             p.arguments = ["-u", root.appendingPathComponent("training/fine_tune_detector.py").path, "--dataset", dataset, "--output", URL(fileURLWithPath: output).deletingLastPathComponent().appendingPathComponent("detector-fine-tuning").path, "--count", String(fineTuneCount)]
         }

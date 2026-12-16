@@ -136,6 +136,7 @@ def main():
     p.add_argument("--dataset",required=True); p.add_argument("--output",required=True)
     p.add_argument("--confidence",type=float,default=.25)
     p.add_argument("--count",type=int,default=200); p.add_argument("--seed",type=int,default=42)
+    p.add_argument("--fine-tuned-root",type=Path)
     args=p.parse_args()
     out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
     files=[]
@@ -154,12 +155,14 @@ def main():
         if device=="mps": torch.mps.synchronize()
         elif device=="cuda": torch.cuda.synchronize()
     first=decode(files[0])
-    base=YOLOPv2Adapter()
-    base.model.to(device)
-    base.device=device
+    base=None
     for name,config in CONFIGS.items():
         announce("info",message="Loading "+name)
         try:
+            if base is None:
+                base=YOLOPv2Adapter()
+                base.model.to(device)
+                base.device=device
             model=Variant(base,config)
             model.detect(first,args.confidence,device);sync()
             if model.device != device:
@@ -178,13 +181,19 @@ def main():
         detector = YOLO("yolo26n.pt",task="detect")
     except Exception as e:
         detector_error = str(e)
-    for variant in ("n","s","m"):
+    checkpoints=sorted(args.fine_tuned_root.glob("*/student/weights/best.pt"),reverse=True) if args.fine_tuned_root else []
+    fine_tuned=checkpoints[0] if checkpoints else None
+    if fine_tuned:
+        announce("info",message=f"Benchmarking fine-tuned checkpoint: {fine_tuned}")
+    for variant in ("n","s","ft","m"):
         names = [f"sem{variant}{size}" for size in (640,512,256)]
         try:
             if detector is None: raise RuntimeError(detector_error)
             from ultralytics import YOLO
             announce("info",message=f"Loading YOLO26{variant}-sem")
-            semantic_model = YOLO(f"yolo26{variant}-sem.pt",task="semantic")
+            if variant=="ft" and fine_tuned is None:
+                raise RuntimeError("No fine-tuned checkpoint yet")
+            semantic_model = YOLO(str(fine_tuned) if variant=="ft" else f"yolo26{variant}-sem.pt",task="semantic")
         except Exception as e:
             for name in names: failures[name]=str(e)
             continue
