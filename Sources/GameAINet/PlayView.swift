@@ -55,15 +55,15 @@ struct PlayView: View {
             stopHotkey?.stop()
             stopHotkey = nil
         }
-        .onChange(of: projectID) { _ in
+        .onChange(of: projectID) { 
             restoreSpeedSession()
             chooseCheckpoint("best.pt")
             Task { await refreshProjectWindow() }
         }
-        .onChange(of: modelMode) { _ in
+        .onChange(of: modelMode) { 
             if !player.running { chooseCheckpoint("best.pt") }
         }
-        .onChange(of: trainer.output) { _ in
+        .onChange(of: trainer.output) { 
             chooseCheckpoint("best.pt")
         }
 
