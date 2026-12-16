@@ -616,6 +616,24 @@ def save_detection_preview(frame, vector, classes, path):
     image.thumbnail((1920,1920))
     image.save(path,quality=90)
 
+def calibrate_key_thresholds(probabilities, labels):
+    """Exact per-key F1 maximization, grouping tied probabilities."""
+    thresholds=[]
+    for p,y in zip(probabilities.T,labels.T):
+        y=y.astype(bool)
+        if not y.any():
+            thresholds.append(1.000001)
+            continue
+        order=np.argsort(-p,kind="stable")
+        scores=p[order]
+        tp=np.cumsum(y[order])
+        ends=np.flatnonzero(np.r_[scores[:-1]!=scores[1:],True])
+        f1=2*tp[ends]/(ends+1+y.sum())
+        best=ends[int(np.argmax(f1))]
+        thresholds.append(float(scores[best]))
+    return thresholds
+
+
 def epoch_prediction_preview(directory, epoch, samples, model, x, y, metadata, device, decode):
     import torch
     from PIL import Image, ImageDraw, ImageFont
@@ -923,8 +941,9 @@ def train(args):
     criterion = nn.CrossEntropyLoss() if single else nn.BCEWithLogitsLoss(pos_weight=torch.tensor(weights, device=device))
     def target(y):
         return (torch.where(y.any(dim=1), y.argmax(dim=1)+1, 0) if offset else y.argmax(dim=1)) if single else y
+    thresholds = [0.5]*4
     def decode(logits):
-        return torch.nn.functional.one_hot(logits.argmax(dim=1), 4+offset)[:,offset:].bool() if single else logits>=0
+        return torch.nn.functional.one_hot(logits.argmax(dim=1), 4+offset)[:,offset:].bool() if single else logits.sigmoid() >= logits.new_tensor(thresholds)
     loader = DataLoader(
         TensorDataset(torch.from_numpy(x[train_idx]), torch.from_numpy(y[train_idx])),
         batch_size=args.batch, shuffle=True
@@ -941,6 +960,7 @@ def train(args):
         if saved.get("mode") != "mlp" or saved.get("features") != metadata or saved.get("hidden") != hidden or saved.get("dropout") != args.dropout or saved.get("single_action", False) != single or (single and saved.get("include_none", True) != bool(offset)):
             raise ValueError("Checkpoint configuration does not match this training run")
         model.load_state_dict(saved["model"])
+        thresholds = saved.get("key_thresholds", thresholds)
         if args.resume:
             if "optimizer" not in saved or "epoch" not in saved:
                 raise ValueError("Checkpoint has no optimizer/epoch state; use initialization instead")
@@ -981,6 +1001,14 @@ def train(args):
         with torch.no_grad():
             val_logits = model(val_x)
             validation = criterion(val_logits, target(val_y)).item()
+            if not single:
+                thresholds = calibrate_key_thresholds(val_logits.sigmoid().cpu().numpy(),val_y.cpu().numpy())
+                announce("info",message="Calibrated key thresholds: "+", ".join(f"{k}: {v:.4f}" for k,v in zip(metadata["keys"],thresholds)))
+                # Recompute training distribution using the same final model and thresholds.
+                predicted = torch.zeros(4)
+                for start in range(0,len(train_idx),args.batch):
+                    tx=torch.from_numpy(x[train_idx[start:start+args.batch]]).to(device)
+                    predicted += decode(model(tx)).sum(0).cpu()
             accuracy = (decode(val_logits) == val_y.bool()).all(dim=1).float().mean().item()
             announce("distribution", keys=metadata["keys"], series={
                 "train_recorded": (recorded*100/count).tolist(),
@@ -990,7 +1018,7 @@ def train(args):
         state = {
             "mode": "mlp", "schema": SCHEMA, "model": model.state_dict(), "single_action": single, "include_none": bool(offset),
             "features": metadata, "hidden": hidden, "dropout": args.dropout,
-            "epoch": epoch, "validation_loss": validation,
+            "epoch": epoch, "validation_loss": validation, "key_thresholds": thresholds if not single else None,
         }
         state.update(optimizer=optimizer.state_dict(), epoch=epoch, best_loss=min(best, validation))
         temporary = directory / "latest.pt.tmp"
@@ -1041,6 +1069,8 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
     detector, classes = load_detector(metadata["detector"], metadata["weights"])
     if classes != metadata["classes"]:
         raise ValueError("YOLO class vocabulary changed since preprocessing.")
+    calibrated=state.get("key_thresholds")
+    key_thresholds=np.asarray(calibrated if calibrated is not None else [threshold]*4,dtype=np.float32)
     held = set()
     announce("ready", mouse_mode="disabled", message="MLP + frozen YOLO ready")
     from speed_ocr import load_region, read_speed, speed_features
@@ -1074,10 +1104,10 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
                 tensor = torch.from_numpy(features).unsqueeze(0).to(device)
                 logits = model(tensor)[0]
                 probs = (logits.softmax(0)[offset:] if single else logits.sigmoid()).cpu().numpy()
-                states = np.arange(4)+offset == int(logits.argmax()) if single else probs >= threshold
+                states = np.arange(4)+offset == int(logits.argmax()) if single else probs >= key_thresholds
                 if exclusive and (force_key or not single):
                     winner = int(probs.argmax())
-                    states = np.arange(len(probs)) == winner if force_key or probs[winner]>=threshold else np.zeros(len(probs), dtype=bool)
+                    states = np.arange(len(probs)) == winner if force_key or probs[winner]>=key_thresholds[winner] else np.zeros(len(probs), dtype=bool)
             # Compare against what the macOS controller actually holds, not
             # against the previous requested state (focus changes can suppress input).
             held = {int(code) for code in request.get("held_keys", [])}
