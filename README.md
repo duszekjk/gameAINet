@@ -19,6 +19,8 @@ Students should use the current `master` branch. GameAINet is the recorder/train
 
 Install Xcode or a compatible Swift 5.9+ toolchain with the macOS SDK. If needed, install command-line tools using `xcode-select --install`.
 
+Install [Homebrew](https://brew.sh) if Graphviz is not already installed. The setup script installs the native Graphviz executable when missing and verifies it, along with the Python graph dependencies.
+
 Open Terminal and run:
 
 ```bash
@@ -69,7 +71,7 @@ Windows and macOS use different keyboard codes; train and play on the same platf
 
 ### Updating and troubleshooting
 
-Run `git pull` from the repository root, repeat the platform's dependency installation commands, and relaunch. If an import fails, check that pip and the application use the same local Python environment. If a pretrained download fails, check internet access and the model provider; use another detector if necessary. Optional MP4 import requires FFmpeg (macOS: `brew install ffmpeg`; Windows: install FFmpeg and add it to PATH). Graph rendering may require the Graphviz system executable in addition to the Python package.
+Run `git pull` from the repository root, repeat the platform's dependency installation commands, and relaunch. If an import fails, check that pip and the application use the same local Python environment. If a pretrained download fails, check internet access and the model provider; use another detector if necessary. Optional MP4 import requires FFmpeg (macOS: `brew install ffmpeg`; Windows: install FFmpeg and add it to PATH). Network architecture requires the native Graphviz `dot` executable in addition to the Python package. On macOS, rerun `bash training/setup.sh` to install and verify it. On Windows, if using the architecture rendering script, install Graphviz separately and add its bin directory to PATH.
 
 ## Speedometer OCR for YOLO + MLP
 
