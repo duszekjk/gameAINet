@@ -4,52 +4,25 @@
 GameAINet is a university AI teaching and experimentation application. The macOS 26 SwiftUI educational infrastructure is in Sources/GameAINet/EducationView.swift. Preserve existing controls, bindings, training algorithms and keyboard shortcuts. Lessons must be offline and must not mutate actual experiment settings.
 
 ## Infrastructure
-EducationTopic.all is the stable topic registry. EducationInfoButton(topic:) opens a native sheet; EducationLabel(title:topic:) combines a label and button. EducationLibrary is searchable from the sidebar, even without a project. EducationSheet dispatches by topic ID. Unknown or unfinished topics display an explicit placeholder. Add new lesson views and dispatch cases, then mark the topic ready only after content review. Split lesson implementations into separate Swift files as the catalog grows. Use native Swift Charts and SwiftUI Canvas or Shapes for diagrams. For complex equations, implement an offline accessible math renderer; the initial examples use Unicode notation, not a full LaTeX renderer.
+EducationTopic.all is the stable topic registry. EducationInfoButton(topic:) opens a native sheet; EducationLabel(title:topic:) combines a label and button. EducationLibrary is searchable from the sidebar, even without a project. EducationSheet dispatches by topic ID. Unknown or unregistered topics retain an explicit placeholder. The two original lessons have dedicated views and 46 lessons share a data-driven view from EducationLessons.swift; the ready state reflects authored content, not completion of manual academic review. Use native Swift Charts and SwiftUI Canvas or Shapes for diagrams. For complex equations, implement an offline accessible math renderer; the initial examples use Unicode notation, not a full LaTeX renderer.
 
-## Example lessons already authored
-- [x] learning-rate — definition, gradient descent equation, interactive quadratic convergence plot, assumptions, application context and textbook reference.
-- [x] mse — definition, equation, interactive squared-error plot, application context and textbook reference.
-These are working content examples in source, not yet native-build-tested or independently academically reviewed. They establish the expected format; improve them if needed.
+## Completed lesson coverage
 
-## Pending lessons (registered placeholders)
-- [ ] epochs
-- [ ] batch-size
-- [ ] gradient-accumulation
-- [ ] dropout
-- [ ] augmentation
-- [ ] initialization
-- [ ] encoder (CNN, ResNet, MobileNet, EfficientNet; separate subtopics encouraged)
-- [ ] fusion
-- [ ] gru
-- [ ] advanced
-- [ ] simple
-- [ ] mlp
-- [ ] detector
-- [ ] confidence
-- [ ] balancing
-- [ ] keyboard-classes
-- [ ] checkpoint
-- [ ] loss
-- [ ] gap
-- [ ] f1
-- [ ] precision
-- [ ] recall
-- [ ] accuracy
-- [ ] balanced-accuracy
-- [ ] frequency-mae
-- [ ] latency
-- [ ] fps
-- [ ] ocr
-- [ ] cache
-- [ ] future
-- [ ] threshold
-- [ ] distribution
-- [ ] preprocessing
-- [ ] resolution
-- [ ] segmentation
-- [ ] iou
-- [ ] bce
-- [ ] ce
+All 48 IDs in `EducationTopic.all` now have a lesson entry:
+- Learning rate and MSE retain their dedicated native Swift Charts interactive examples.
+- The other 46 topics have authored definitions, equations or formal notation, symbol explanations, worked examples, tradeoffs, GameAINet-specific explanations, external reference links and related-topic navigation in `EducationLessons.swift`.
+- Interactive, explicitly synthetic charts demonstrate confusion matrices and thresholds, binary/categorical loss, train/validation curves and detection-box overlap.
+- Existing app-specific implementation notes are preserved as additional context rather than treated as the entire lesson.
+- Every lesson works offline except for optional Further Reading links.
+- The two textbook citations now have clickable official destinations: Goodfellow's authorized online text and MIT Press sales page; Bishop's Springer sales page. Papers and documentation link directly to their authorized online pages or PDF.
+
+The 46 new entries cover driving-keys, driving-assistance, capture-source, recorded-controls, quality, tbptt, prefetch, epochs, batch-size, gradient-accumulation, dropout, augmentation, initialization, encoder, fusion, gru, advanced, simple, mlp, detector, confidence, balancing, keyboard-classes, checkpoint, loss, gap, standardized-evaluation, f1, precision, recall, accuracy, balanced-accuracy, frequency-mae, latency, fps, ocr, cache, future, threshold, distribution, preprocessing, resolution, segmentation, iou, bce and ce.
+
+## Coverage verification
+
+A registry-versus-lesson key comparison on the current branch found 48 registered topics and 48 lesson destinations (46 data-driven plus the two existing interactive lessons), with zero missing topic IDs.
+
+**Important:** This verifies content registration, not native compilation or in-app visual behavior. macOS 26/Xcode testing, real VoiceOver navigation and independent academic review remain outstanding. Model-specific details should be checked against the active training version whenever its implementation changes.
 
 ## Required lesson structure
 1. Formal definition and intuitive explanation.
@@ -68,4 +41,4 @@ Remaining placement work: add inline buttons to each individual parameter, metri
 Architecture-specific losses must not be used for cross-model rankings. Universal evaluation metrics are pending implementation; teach definitions but clearly label unavailable measurements. For multilabel keyboard states specify macro/micro averaging, threshold policy, absent classes and zero-denominator conventions. Compare on identical frozen validation frames. Distinguish throughput from latency and predicted actions from executed actions.
 
 ## Acceptance checklist
-Build with macOS 26 SDK; open every contextual sheet and library topic; verify all placeholder statuses; verify equations and examples against references; check plots, resizing, VoiceOver, keyboard navigation and dark mode; confirm no training settings or behavior change when opening lessons. No native build or visual validation has yet been performed.
+Build with macOS 26 SDK; open every contextual sheet and library topic; verify all placeholder statuses; verify equations and examples against references; check plots, resizing, VoiceOver, keyboard navigation and dark mode; confirm no training settings or behavior change when opening lessons. No native build or visual validation has yet been performed for this branch.
