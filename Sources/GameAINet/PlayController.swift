@@ -43,6 +43,21 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var correctionSessionURL: URL?
     var correctionDestination: URL?
     var speedSession: URL?
+    @Published var speedLimiterEnabled = UserDefaults.standard.object(forKey: "GameAINet.play.speedLimiterEnabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(speedLimiterEnabled, forKey: "GameAINet.play.speedLimiterEnabled") }
+    }
+    @Published var speedLimit = UserDefaults.standard.object(forKey: "GameAINet.play.speedLimit") as? Double ?? 50 {
+        didSet { UserDefaults.standard.set(speedLimit, forKey: "GameAINet.play.speedLimit") }
+    }
+    @Published var recoveryEnabled = UserDefaults.standard.object(forKey: "GameAINet.play.recoveryEnabled") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(recoveryEnabled, forKey: "GameAINet.play.recoveryEnabled") }
+    }
+    @Published var recoveryWait = UserDefaults.standard.object(forKey: "GameAINet.play.recoveryWait") as? Double ?? 15 {
+        didSet { UserDefaults.standard.set(recoveryWait, forKey: "GameAINet.play.recoveryWait") }
+    }
+    @Published var recoveryPulse = UserDefaults.standard.object(forKey: "GameAINet.play.recoveryPulse") as? Double ?? 0.5 {
+        didSet { UserDefaults.standard.set(recoveryPulse, forKey: "GameAINet.play.recoveryPulse") }
+    }
     private var takeoverTap: CFMachPort?
     private var takeoverSource: CFRunLoopSource?
     private var correctionEvents: EventLog?
@@ -182,6 +197,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             worker.executableURL = executable.path.hasPrefix("/") ? executable :
                 URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(python)
             worker.arguments = ["training/play.py", "--checkpoint", checkpoint, "--key-threshold", String(keyConfidenceThreshold)]
+            worker.arguments?.append(contentsOf: ["--speed-limit", String(speedLimiterEnabled ? speedLimit : 0), "--recovery-wait", String(recoveryEnabled ? recoveryWait : 0), "--recovery-pulse", String(recoveryPulse)])
             let simultaneous = UserDefaults.standard.object(forKey: "GameAINet.simple.simultaneous") as? Bool ?? true
             let includeNone = UserDefaults.standard.object(forKey: "GameAINet.simple.includeNone") as? Bool ?? true
             if !simultaneous {

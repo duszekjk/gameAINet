@@ -86,6 +86,21 @@ struct PlayView: View {
                     Button("Clear") { speedSessionPath = "" }.disabled(speedSessionPath.isEmpty)
                 }
             }
+            Section("Driving assistance (YOLO + MLP)") {
+                Toggle("Virtual speed limiter", isOn: $player.speedLimiterEnabled)
+                Stepper(value: $player.speedLimit, in: 5...400, step: 5) {
+                    Text("Maximum speed: \(player.speedLimit, specifier: "%.0f") km/h")
+                }.disabled(!player.speedLimiterEnabled)
+                Toggle("Automatic standstill recovery", isOn: $player.recoveryEnabled)
+                Stepper(value: $player.recoveryWait, in: 1...300, step: 1) {
+                    Text("Standstill duration: \(player.recoveryWait, specifier: "%.0f") s")
+                }.disabled(!player.recoveryEnabled)
+                Stepper(value: $player.recoveryPulse, in: 0.1...5, step: 0.1) {
+                    Text("Acceleration pulse: \(player.recoveryPulse, specifier: "%.1f") s")
+                }.disabled(!player.recoveryEnabled)
+                Text("Requires valid live speedometer OCR. Settings apply when playback starts. Recovery timing follows inference ticks.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             Section("Project and model") {
                 HStack {
                     Text(player.checkpoint.isEmpty ? "No checkpoint selected" : player.checkpoint)

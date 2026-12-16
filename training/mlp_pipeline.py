@@ -1103,7 +1103,7 @@ def train(args):
     announce("done", message=f"MLP trained. Checkpoints: {directory}/best.pt and latest.pt")
 
 
-def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
+def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_limit=50.0, recovery_wait=15.0, recovery_pulse=0.5):
     """JSON-lines inference worker compatible with macOS PlayController.
 
     Inputs include an image path; outputs key actions. YOLO is frozen at runtime.
@@ -1138,16 +1138,21 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
     region_cache = {}
     from concurrent.futures import ThreadPoolExecutor
     ocr_pool = ThreadPoolExecutor(max_workers=1)
+    stationary_since = None
+    pulse_until = 0.0
+    last_reading = None
     for line in sys.stdin:
         try:
             request = json.loads(line)
             if request.get("kind") == "reset":
+                stationary_since = last_reading = None
+                pulse_until = 0.0
                 announce("reset")
                 continue
             with Image.open(request["image"]) as image:
                 frame = np.array(image.convert("RGB"))
             speed_future = None
-            if metadata.get("speed_features", 0):
+            if metadata.get("speed_features", 0) or speed_limit > 0 or recovery_wait > 0:
                 session = request.get("speed_session", "")
                 if session not in region_cache:
                     region_cache[session] = load_region(Path(session)) if session else None
@@ -1172,9 +1177,28 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
                 for a, b in ((0, 1), (2, 3)):
                     if states[a] and states[b]:
                         states[b if probs[a] >= probs[b] else a] = False
-            # Virtual speed limiter: release acceleration above 50 km/h.
-            if speed is not None and np.isfinite(speed) and speed > 50.0:
+            now = time.monotonic()
+            valid_speed = speed is not None and np.isfinite(speed) and speed >= 0
+            if not valid_speed or (last_reading is not None and now-last_reading > 2.0):
+                stationary_since = None
+                pulse_until = 0.0
+            last_reading = now if valid_speed else None
+            if valid_speed and speed <= 0.5 and recovery_wait > 0 and recovery_pulse > 0:
+                if stationary_since is None:
+                    stationary_since = now
+                if now >= pulse_until and now-stationary_since >= recovery_wait:
+                    pulse_until = now + recovery_pulse
+                    stationary_since = pulse_until
+            else:
+                stationary_since = None
+            if valid_speed and now < pulse_until:
+                states[0] = True
+                states[1] = False
+                if key_count > 4:
+                    states[4] = False
+            if valid_speed and speed_limit > 0 and speed > speed_limit:
                 states[0] = False
+                pulse_until = 0.0
             # Compare against what the macOS controller actually holds, not
             # against the previous requested state (focus changes can suppress input).
             held = {int(code) for code in request.get("held_keys", [])}

@@ -23,7 +23,12 @@ def main():
     parser.add_argument("--key-threshold",type=float,default=0.7)
     parser.add_argument("--exclusive-keys", action="store_true")
     parser.add_argument("--force-key", action="store_true")
+    parser.add_argument("--speed-limit", type=float, default=50.0)
+    parser.add_argument("--recovery-wait", type=float, default=15.0)
+    parser.add_argument("--recovery-pulse", type=float, default=0.5)
     args=parser.parse_args()
+    if not (0 <= args.speed_limit <= 400 and 0 <= args.recovery_wait <= 300 and 0 < args.recovery_pulse <= 5):
+        parser.error("Invalid driving assistance settings")
     if not 0 <= args.key_threshold <= 1:
         parser.error("--key-threshold must be in [0,1]")
     device=torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
@@ -34,7 +39,7 @@ def main():
         return
     if checkpoint.get("mode") == "mlp":
         from mlp_pipeline import worker as mlp_worker
-        mlp_worker(args.checkpoint, threshold=args.key_threshold, exclusive=args.exclusive_keys, force_key=args.force_key)
+        mlp_worker(args.checkpoint, threshold=args.key_threshold, exclusive=args.exclusive_keys, force_key=args.force_key, speed_limit=args.speed_limit, recovery_wait=args.recovery_wait, recovery_pulse=args.recovery_pulse)
         return
     from train import Model
     vocab=checkpoint["vocab"]
