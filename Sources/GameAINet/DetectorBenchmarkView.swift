@@ -49,7 +49,7 @@ struct DetectorBenchmarkView: View {
             }
             }
             HStack {
-                Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { value in if value { selected = max(0,latest) } }
+                Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { _, value in if value { selected = max(0,latest) } }
                 Button("Previous", systemImage: "chevron.left") { automatic = false; selected -= 1 }.buttonStyle(.glass).disabled(selected <= 0)
                 Button("Next", systemImage: "chevron.right") { automatic = false; selected += 1 }.buttonStyle(.glass).disabled(selected >= latest)
                 Text("\(latest < 0 ? 0 : selected+1) / \(total)")
