@@ -1,0 +1,279 @@
+using System.Text.Json.Nodes;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.Graphics;
+using Windows.Storage.Pickers;
+
+namespace GameAINet.Native;
+
+public sealed record GameWindow(long Hwnd, string Title)
+{
+    public override string ToString() => Title + "  [" + Hwnd + "]";
+}
+
+public sealed class MainWindow : Window
+{
+    private readonly PythonBridge? _bridge;
+    private readonly ProjectManager _projects = new();
+    private readonly NavigationView _navigation = new();
+    private readonly ComboBox _projectChoice = new() { MinWidth = 210, MaxWidth = 380 };
+    private readonly ComboBox _windowChoice = new() { MinWidth = 230, MaxWidth = 400 };
+    private readonly ComboBox _approachChoice = Ui.Choice(new[] {
+        "Vision + controls (advanced)", "Vision + controls (simple)", "YOLO boxes → MLP" });
+    private readonly InfoBar _notice = new() { IsOpen = false, IsClosable = true };
+    private readonly ContentControl _page = new();
+    private readonly RecordingPage _recording;
+    private readonly TrainingPage _training;
+    private readonly PlayPage _play;
+    private readonly AnalysisPage _analysis;
+    private string? _initializationError;
+
+    public GameProject? ActiveProject => _projects.Active;
+    public GameWindow? SelectedWindow => _windowChoice.SelectedItem as GameWindow;
+    public string Approach => _approachChoice.SelectedIndex switch {
+        1 => "simple", 2 => "mlp", _ => "advanced"
+    };
+
+    public MainWindow()
+    {
+        Title = "GameAINet";
+        try
+        {
+            _bridge = new PythonBridge();
+            _bridge.EventReceived += message =>
+                DispatcherQueue.TryEnqueue(() => Receive(message));
+        }
+        catch (Exception ex) { _initializationError = ex.Message; }
+
+        _recording = new RecordingPage(this);
+        _training = new TrainingPage(this);
+        _play = new PlayPage(this);
+        _analysis = new AnalysisPage(this);
+
+        BuildShell();
+        AppWindow.Resize(new SizeInt32(1240, 850));
+        Closed += (_, _) => _bridge?.Dispose();
+
+        RefreshProjects();
+        _training.ChangeApproach(Approach);
+        _play.ChangeApproach(Approach);
+        if (_initializationError is not null)
+            Report("Python bridge unavailable: " + _initializationError, InfoBarSeverity.Error);
+        else
+            _ = RefreshWindowsAsync();
+    }
+
+    private void BuildShell()
+    {
+        var root = new Grid();
+        root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _notice.Margin = new Thickness(12, 8, 12, 4);
+        root.Children.Add(_notice);
+
+        _navigation.IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed;
+        _navigation.IsSettingsVisible = false;
+        _navigation.PaneDisplayMode = NavigationViewPaneDisplayMode.Left;
+        _navigation.OpenPaneLength = 210;
+        _navigation.CompactPaneLength = 50;
+        _navigation.Header = null;
+        _navigation.MenuItems.Add(new NavigationViewItemHeader { Content = "WORKSPACE" });
+        var recordingItem = Nav("Recording", Symbol.Video, "recording");
+        _navigation.MenuItems.Add(recordingItem);
+        _navigation.MenuItems.Add(Nav("Training", Symbol.Library, "training"));
+        _navigation.MenuItems.Add(Nav("Play", Symbol.Play, "play"));
+        _navigation.MenuItems.Add(new NavigationViewItemSeparator());
+        _navigation.MenuItems.Add(new NavigationViewItemHeader { Content = "ANALYSIS" });
+        _navigation.MenuItems.Add(Nav("Benchmark", Symbol.Statistics, "benchmark"));
+        _navigation.MenuItems.Add(Nav("Experiments", Symbol.Document, "experiments"));
+        _navigation.MenuItems.Add(Nav("Architecture", Symbol.View, "architecture"));
+        _navigation.MenuItems.Add(Nav("AI Knowledge Base", Symbol.Help, "education"));
+
+        var mainPanel = new Grid();
+        mainPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        mainPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        var toolbar = Ui.Stack(10);
+        toolbar.Margin = new Thickness(16, 12, 16, 10);
+
+        var projects = Ui.Row(
+            Ui.Text("Project", 15, true), _projectChoice,
+            Ui.Button("New…", async (_, _) => await NewProjectAsync()),
+            Ui.Button("Open…", async (_, _) => await OpenProjectAsync()),
+            Ui.Button("Rename…", async (_, _) => await RenameProjectAsync()),
+            Ui.Button("Remove from list", (_, _) => RemoveProject())
+        );
+        _projectChoice.SelectionChanged += (_, _) => {
+            if (_projectChoice.SelectedItem is GameProject project)
+            {
+                _projects.Select(project);
+                UpdateProject();
+            }
+        };
+        toolbar.Children.Add(projects);
+
+        var model = Ui.Row(
+            Ui.Field("Training approach", _approachChoice),
+            Ui.Field("Selected game window", _windowChoice),
+            Ui.Button("Refresh windows", async (_, _) => await RefreshWindowsAsync()));
+        _approachChoice.MinWidth = 260;
+        _approachChoice.SelectionChanged += (_, _) => {
+            _training.ChangeApproach(Approach);
+            _play.ChangeApproach(Approach);
+        };
+        toolbar.Children.Add(model);
+        Grid.SetRow(toolbar, 0);
+        mainPanel.Children.Add(toolbar);
+
+        _page.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        _page.VerticalContentAlignment = VerticalAlignment.Stretch;
+        Grid.SetRow(_page, 1);
+        mainPanel.Children.Add(_page);
+        _navigation.Content = mainPanel;
+        _navigation.SelectionChanged += (_, args) => {
+            string tag = (args.SelectedItemContainer as FrameworkElement)?.Tag?.ToString() ?? "recording";
+            _page.Content = tag switch {
+                "recording" => _recording,
+                "training" => _training,
+                "play" => _play,
+                _ => _analysis
+            };
+            _analysis.ChangeSection(tag);
+        };
+        _navigation.SelectedItem = recordingItem;
+        Grid.SetRow(_navigation, 1);
+        root.Children.Add(_navigation);
+        Content = root;
+    }
+
+    private static NavigationViewItem Nav(string caption, Symbol symbol, string tag) =>
+        new() { Content = caption, Icon = new SymbolIcon(symbol), Tag = tag };
+
+    public async Task<JsonObject> SendAsync(string command, object? arguments = null)
+    {
+        if (_bridge is null)
+            throw new InvalidOperationException(_initializationError ?? "Python is not available");
+        return await _bridge.RequestAsync(command, arguments);
+    }
+
+    private void Receive(JsonObject message)
+    {
+        switch (Ui.Value(message["topic"]))
+        {
+            case "recording": _recording.Receive(message); break;
+            case "training": _training.Receive(message); break;
+            case "play": _play.Receive(message); break;
+            case "bridge": Report(Ui.Value(message["status"]), InfoBarSeverity.Warning); break;
+        }
+    }
+
+    public void Report(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
+    {
+        _notice.Title = severity == InfoBarSeverity.Error ? "Error" :
+                        severity == InfoBarSeverity.Warning ? "Warning" : "GameAINet";
+        _notice.Message = message;
+        _notice.Severity = severity;
+        _notice.IsOpen = true;
+    }
+
+    public async Task<string?> PickFolderAsync()
+    {
+        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+        picker.FileTypeFilter.Add("*");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        var selected = await picker.PickSingleFolderAsync();
+        return selected?.Path;
+    }
+
+    public async Task<string?> PickCheckpointAsync()
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
+        picker.FileTypeFilter.Add(".pt");
+        WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
+        return (await picker.PickSingleFileAsync())?.Path;
+    }
+
+    private async Task RefreshWindowsAsync()
+    {
+        try
+        {
+            var response = await SendAsync("list_windows");
+            long? selected = SelectedWindow?.Hwnd;
+            _windowChoice.Items.Clear();
+            if (response["windows"] is JsonArray windows)
+                foreach (var window in windows.OfType<JsonObject>())
+                    _windowChoice.Items.Add(new GameWindow(
+                        (long)Ui.Number(window["hwnd"]),
+                        Ui.Value(window["title"])));
+            if (selected is not null)
+                _windowChoice.SelectedItem = _windowChoice.Items.OfType<GameWindow>()
+                    .FirstOrDefault(w => w.Hwnd == selected);
+        }
+        catch (Exception ex) { Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    private void RefreshProjects()
+    {
+        string? active = _projects.Active?.Root;
+        _projectChoice.Items.Clear();
+        foreach (var project in _projects.Projects) _projectChoice.Items.Add(project);
+        _projectChoice.SelectedItem = _projectChoice.Items.OfType<GameProject>()
+            .FirstOrDefault(p => p.Root == active);
+        _projectChoice.DisplayMemberPath = "Name";
+        UpdateProject();
+    }
+
+    private void UpdateProject()
+    {
+        _recording.RefreshProject();
+        _training.RefreshProject();
+        _play.RefreshProject();
+        _analysis.RefreshProject();
+        Title = "GameAINet — " + (ActiveProject?.Name ?? "No project");
+    }
+
+    private async Task NewProjectAsync()
+    {
+        string? parent = await PickFolderAsync();
+        if (parent is null) return;
+        var nameBox = Ui.Entry("", "Project name");
+        var dialog = new ContentDialog {
+            Title = "New GameAINet project", Content = nameBox,
+            PrimaryButtonText = "Create", CloseButtonText = "Cancel",
+            XamlRoot = (Content as FrameworkElement)?.XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        try { _projects.Create(parent, nameBox.Text); RefreshProjects(); }
+        catch (Exception ex) { Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    private async Task OpenProjectAsync()
+    {
+        string? folder = await PickFolderAsync();
+        if (folder is null) return;
+        try { _projects.Open(folder); RefreshProjects(); }
+        catch (Exception ex) { Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    private async Task RenameProjectAsync()
+    {
+        if (ActiveProject is not { } project) return;
+        var name = Ui.Entry(project.Name);
+        var dialog = new ContentDialog {
+            Title = "Rename project", Content = name,
+            PrimaryButtonText = "Save", CloseButtonText = "Cancel",
+            XamlRoot = (Content as FrameworkElement)?.XamlRoot
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        try { _projects.Rename(project, name.Text); RefreshProjects(); }
+        catch (Exception ex) { Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    private void RemoveProject()
+    {
+        if (ActiveProject is not { } project) return;
+        _projects.RemoveFromRecent(project);
+        RefreshProjects();
+    }
+}

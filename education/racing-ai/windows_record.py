@@ -94,7 +94,10 @@ class Session:
                  quality: int, keyboard_enabled: bool, mouse_enabled: bool,
                  mode: str = "screenshots", yolo_weights: str = "yolo11n.pt",
                  capture_area: str = "display",
-                 confidence: float = 0.25):
+                 confidence: float = 0.25,
+                 mouse_movement_enabled: bool = True,
+                 mouse_buttons_enabled: bool = True,
+                 scroll_enabled: bool = True):
         self.base = base
         self.source = dict(source)
         self.fps = fps
@@ -103,6 +106,9 @@ class Session:
         self.quality = quality
         self.keyboard_enabled = keyboard_enabled
         self.mouse_enabled = mouse_enabled
+        self.mouse_movement_enabled = mouse_movement_enabled
+        self.mouse_buttons_enabled = mouse_buttons_enabled
+        self.scroll_enabled = scroll_enabled
         self.start = time.monotonic()
         self.lock = threading.RLock()
         self.held_keys: set[int] = set()
@@ -142,8 +148,9 @@ class Session:
                            "weights": yolo_weights if mode in ("yolo", "both") else None,
                            "confidence": confidence},
             "recording_configuration": {
-                "keyboard": keyboard_enabled, "mouse_movement": mouse_enabled,
-                "mouse_buttons": mouse_enabled, "scroll": mouse_enabled},
+                "keyboard": keyboard_enabled, "mouse_movement": mouse_enabled and mouse_movement_enabled,
+                "mouse_buttons": mouse_enabled and mouse_buttons_enabled,
+                "scroll": mouse_enabled and scroll_enabled},
         }
         (self.base / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         self.event_file = (self.base / "events.csv").open("w", newline="", encoding="utf-8")
@@ -190,6 +197,8 @@ class Session:
             self.event("key_up", keycode=code, autorepeat=0)
 
     def on_move(self, x, y):
+        if not self.mouse_movement_enabled:
+            return
         now = time.monotonic()
         with self.lock:
             if self.last_mouse is not None:
@@ -217,6 +226,8 @@ class Session:
             self.last_mouse_event = now
 
     def on_click(self, x, y, button, pressed):
+        if not self.mouse_buttons_enabled:
+            return
         index = BUTTONS.get(getattr(button, "name", ""))
         if index is None:
             return
@@ -229,6 +240,8 @@ class Session:
                        button=index, click_count=1, **self.point(x, y))
 
     def on_scroll(self, x, y, dx, dy):
+        if not self.scroll_enabled:
+            return
         self.event("scroll", scroll_x=dx, scroll_y=dy, **self.point(x, y))
 
     def start_input(self):
@@ -334,7 +347,10 @@ def record(args):
         session = Session(root / session_name, source, args.fps, output_size, args.format,
                           args.quality, not args.no_keyboard, not args.no_mouse,
                           mode=args.mode, yolo_weights=args.yolo, confidence=args.confidence,
-                          capture_area="window" if args.window else "display")
+                          capture_area="window" if args.window else "display",
+                          mouse_movement_enabled=not args.no_mouse_movement,
+                          mouse_buttons_enabled=not args.no_mouse_buttons,
+                          scroll_enabled=not args.no_scroll)
         print(f"Recording display {args.source} into {session.base}; Ctrl+C to stop.")
         next_frame = time.monotonic()
         try:
@@ -384,6 +400,9 @@ def main(argv=None):
     parser.add_argument("--quality", type=int, default=85)
     parser.add_argument("--no-keyboard", action="store_true")
     parser.add_argument("--no-mouse", action="store_true")
+    parser.add_argument("--no-mouse-movement", action="store_true")
+    parser.add_argument("--no-mouse-buttons", action="store_true")
+    parser.add_argument("--no-scroll", action="store_true")
     args = parser.parse_args(argv)
     if args.fps <= 0 or not math.isfinite(args.fps) or args.fps > 120:
         parser.error("--fps must be between 0 and 120")

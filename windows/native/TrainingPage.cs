@@ -1,0 +1,427 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.Foundation;
+
+namespace GameAINet.Native;
+
+public sealed class TrainingPage : UserControl
+{
+    private sealed record Setting(string Name, string Label, string Default, string[]? Choices = null);
+    private sealed record Flag(string Name, string Label, bool Default = false);
+    private static readonly string[] EncoderOptions = {
+        "mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50",
+        "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"
+    };
+    private static readonly string[] DetectorOptions = {
+        "yolo26roadft", "yolo26road", "yolopv2", "pidnet", "bdd11n", "bdd11s",
+        "carla11s", "yolo11n", "yolo11s", "yolov8n", "yolov8s", "yolo26n", "custom"
+    };
+    private static readonly Dictionary<string, Setting[]> Settings = new()
+    {
+        ["advanced"] = new[] {
+            new Setting("epochs","Epochs", "20"),
+            new Setting("batch","Batch size","2"),
+            new Setting("lr","Learning rate", "0.0001"),
+            new Setting("sequence","Gradient accumulation frames","8"),
+            new Setting("backbone","Image encoder", "mobilenet", EncoderOptions),
+            new Setting("init-mode","Initialize weights", "imagenet", new[] {"random","imagenet","core","full"}),
+            new Setting("init-checkpoint","Initialization checkpoint (optional)", ""),
+            new Setting("fusion-width","Fusion layers", "4096", new[] {"1024","2048","3072","4096"}),
+            new Setting("action-width","Action GRU", "1024", new[] {"256","512","768","1024"}),
+            new Setting("summary-width","Long-context summary", "1024", new[] {"256","512","768","1024"}),
+            new Setting("keys","Included keyboard VK codes (empty = all)", ""),
+            new Setting("mouse","Mouse signal", "auto", new[] {"auto","cursor","raw"}),
+            new Setting("loss","Loss function", "mse", new[] {"mse","mae","composite"}),
+            new Setting("action-loss-scale","Keyboard loss multiplier", "100"),
+            new Setting("mouse-loss-scale","Mouse loss multiplier", "500"),
+            new Setting("state-clip","Recurrent state input clip", "1"),
+            new Setting("future-diversity-weight","Future diversity loss weight", "0.5"),
+            new Setting("future-diversity-threshold","Future diversity MAE threshold", "0.2"),
+            new Setting("future-diversity-pixels","Sampled pixels per image", "128"),
+            new Setting("current-frame-dropout","Current-frame dropout", "0.005"),
+            new Setting("control-history-dropout","Control history dropout", "0.005"),
+            new Setting("brightness","Brightness jitter", "0.2"),
+            new Setting("contrast","Contrast jitter", "0.2"),
+            new Setting("saturation","Saturation jitter", "0.2"),
+            new Setting("sharpness","Sharpness jitter", "0.25"),
+            new Setting("hue","Hue jitter", "0.02"),
+            new Setting("training-cache-gib","Training RAM cache (GiB)", "16"),
+            new Setting("validation-cache-gib","Validation RAM cache (GiB)", "4"),
+            new Setting("prefetch-steps","Prefetch steps", "8"),
+            new Setting("prefetch-workers","Prefetch workers", "4"),
+            new Setting("profile-steps","Profile steps", "8"),
+            new Setting("video-streams","Video-only streams", "1"),
+            new Setting("tbptt-frames","TBPTT frames", "4"),
+            new Setting("video-fps","Imported video FPS", "5"),
+            new Setting("video-aspect-width","Imported video crop ratio width", "4"),
+            new Setting("video-aspect-height","Imported video crop ratio height", "3"),
+            new Setting("epochsignal-url","EpochSignal URL", ""),
+            new Setting("epochsignal-project","EpochSignal project", "gameainet"),
+            new Setting("epochsignal-version","EpochSignal version", "")
+        },
+        ["simple"] = new[] {
+            new Setting("epochs","Epochs", "20"),
+            new Setting("backbone","Image encoder","mobilenet", EncoderOptions),
+            new Setting("batch","Batch size", "32"),
+            new Setting("lr","Learning rate", "0.001"),
+            new Setting("keys","Keyboard VK codes (empty = all observed)", ""),
+            new Setting("balance-top","Balance to mean of most common N keys", "4"),
+            new Setting("init-checkpoint","Initialize from checkpoint (optional)", "")
+        },
+        ["mlp"] = new[] {
+            new Setting("epochs","Epochs", "20"),
+            new Setting("detector","Frozen detector","yolo26roadft", DetectorOptions),
+            new Setting("weights","Custom YOLO weights (when detector = custom)", ""),
+            new Setting("confidence","Detector confidence","0.25"),
+            new Setting("workers","Preprocessing workers","8"),
+            new Setting("detect-batch","Detection batch","32"),
+            new Setting("keys","Accelerate, brake, left, right, handbrake (Windows VK)", "38,40,37,39,32"),
+            new Setting("hidden","Dense hidden layers", "256,128"),
+            new Setting("dropout","Dropout", "0.1", new[] {"0","0.1","0.2","0.3","0.5"}),
+            new Setting("batch","Batch size", "128"),
+            new Setting("lr","Learning rate", "0.001"),
+            new Setting("init-checkpoint","Initialize from compatible checkpoint (optional)", "")
+        }
+    };
+    private static readonly Dictionary<string, Flag[]> Flags = new()
+    {
+        ["advanced"] = new[] {
+            new Flag("pretrained","ImageNet encoder weights", true),
+            new Flag("future-frames","Predict four future RGB frames"),
+            new Flag("color-augmentation","Color and sharpness augmentation"),
+            new Flag("no-disk-image-cache","Disable disk image cache")
+        },
+        ["simple"] = new[] {
+            new Flag("pretrained","ImageNet weights", true),
+            new Flag("freeze","Freeze image encoder"),
+            new Flag("balance","Balance training frames", true),
+            new Flag("single-action","Only one simultaneous key"),
+            new Flag("force-key","No empty-key class")
+        },
+        ["mlp"] = new[] {
+            new Flag("single-action","Only one simultaneous key"),
+            new Flag("force-key","No empty-key class"),
+            new Flag("force","Rebuild preprocessing cache")
+        }
+    };
+
+    private readonly MainWindow _shell;
+    private readonly TextBlock _dataset = Ui.Text("No project");
+    private readonly TextBlock _output = Ui.Text("No project");
+    private readonly TextBlock _status = Ui.Text("Ready", 15, true);
+    private readonly TextBlock _phase = Ui.Text("Waiting for training");
+    private readonly TextBlock _latest = Ui.Text("No completed epochs");
+    private readonly ProgressBar _progress = new() { Minimum = 0, Maximum = 100, Value = 0 };
+    private readonly ComboBox _runMode = Ui.Choice(new[] {
+        "Start new training", "Resume from latest checkpoint" });
+    private readonly StackPanel _config = Ui.Stack();
+    private readonly StackPanel _flagArea = Ui.Stack(4);
+    private readonly StackPanel _preview = new() { Orientation = Orientation.Horizontal, Spacing = 12 };
+    private readonly TextBox _logs = new() {
+        IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
+        MinHeight = 160, MaxHeight = 260,
+        FontFamily = new FontFamily("Consolas")
+    };
+    private readonly Canvas _chart = new() { Height = 210, MinWidth = 350 };
+    private readonly Dictionary<string, FrameworkElement> _editors = new();
+    private readonly Dictionary<string, CheckBox> _switches = new();
+    private readonly Dictionary<string, Dictionary<string, string>> _remembered = new();
+    private readonly Dictionary<string, Dictionary<string, bool>> _rememberedFlags = new();
+    private readonly List<(int epoch, double train, double val)> _points = new();
+    private string _current = "advanced";
+    private bool _formBuilt;
+
+    public TrainingPage(MainWindow shell)
+    {
+        _shell = shell;
+        var body = Ui.Stack(10);
+        body.Margin = new Thickness(18);
+        body.Children.Add(Ui.Text("Training", 28, true));
+        body.Children.Add(Ui.Text("Three model architectures, shared Python training scripts and separate checkpoints."));
+
+        var controls = Ui.Stack(10);
+        controls.Children.Add(Ui.Row(Ui.Button("Start training", async (_, _) => await StartAsync("train")),
+            Ui.Button("Preprocess only", async (_, _) => await StartAsync("prepare")),
+            Ui.Button("Stop", async (_, _) => await StopAsync()),
+            _status));
+        controls.Children.Add(_phase);
+        controls.Children.Add(_progress);
+        body.Children.Add(Ui.Card(controls));
+
+        body.Children.Add(Ui.Section("Dataset and checkpoints",
+            Ui.Field("Recording dataset", _dataset), Ui.Field("Checkpoint output", _output),
+            Ui.Field("Training run", _runMode)));
+
+        var preset = Ui.Row(
+            Ui.Button("Arrow keys", (_, _) => SetKeys("38,40,37,39,32")),
+            Ui.Button("WASD", (_, _) => SetKeys("87,83,65,68,32")),
+            Ui.Button("IJKL", (_, _) => SetKeys("73,75,74,76,32"))
+        );
+        _keyPresets = preset;
+        body.Children.Add(Ui.Card(new StackPanel {
+            Spacing = 8, Children = {
+                Ui.Text("Windows keyboard presets · accelerate, brake, left, right, handbrake"),
+                preset,
+                Ui.Text("Windows VK codes and macOS CGKeyCodes are different. Do not copy keycode lists between platforms.")
+            }
+        }));
+        body.Children.Add(Ui.Section("Model configuration", _config));
+        body.Children.Add(Ui.Section("Additional options", _flagArea));
+
+        var chartHost = Ui.Stack(10);
+        chartHost.Children.Add(_latest);
+        _chart.SizeChanged += (_, _) => DrawChart();
+        chartHost.Children.Add(_chart);
+        body.Children.Add(Ui.Section("Training and validation loss", chartHost));
+        body.Children.Add(Ui.Section("Prediction preview", _preview));
+        body.Children.Add(Ui.Section("Python process output",
+            Ui.Button("Copy all logs", (_, _) => {
+                var transfer = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                transfer.SetText(_logs.Text);
+                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(transfer);
+            }), _logs));
+
+        Content = new ScrollViewer {
+            Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        ChangeApproach("advanced");
+    }
+    private readonly UIElement _keyPresets;
+
+    public void RefreshProject()
+    {
+        var project = _shell.ActiveProject;
+        _dataset.Text = project?.Recordings ?? "Create or open a project first";
+        _output.Text = project?.Output(_current) ?? "No project";
+    }
+
+    private void SetKeys(string keys)
+    {
+        if (_editors.TryGetValue("keys", out var editor) && editor is TextBox text)
+            text.Text = keys;
+    }
+
+    public void ChangeApproach(string approach)
+    {
+        if (!Settings.ContainsKey(approach)) return;
+        if (_formBuilt) StoreForm();
+        _current = approach;
+        _config.Children.Clear();
+        _flagArea.Children.Clear();
+        _editors.Clear();
+        _switches.Clear();
+        _keyPresets.Visibility = approach == "mlp" ? Visibility.Visible : Visibility.Collapsed;
+
+        if (!_remembered.TryGetValue(approach, out var saved))
+            saved = new Dictionary<string, string>();
+        if (!_rememberedFlags.TryGetValue(approach, out var flagValues))
+            flagValues = new Dictionary<string, bool>();
+
+        var grid = new Grid { ColumnSpacing = 16, RowSpacing = 14 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        int index = 0;
+        foreach (var setting in Settings[approach])
+        {
+            string value = saved.GetValueOrDefault(setting.Name, setting.Default);
+            FrameworkElement input;
+            if (setting.Choices is not null)
+            {
+                var combo = Ui.Choice(setting.Choices);
+                combo.SelectedItem = value;
+                input = combo;
+            }
+            else input = Ui.Entry(value);
+            _editors[setting.Name] = input;
+            var cell = Ui.Field(setting.Label, input);
+            int row = index / 2;
+            if (row >= grid.RowDefinitions.Count)
+                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            Grid.SetRow(cell, row);
+            Grid.SetColumn(cell, index % 2);
+            grid.Children.Add(cell);
+            index++;
+        }
+        _config.Children.Add(grid);
+        foreach (var flag in Flags[approach])
+        {
+            var checkbox = new CheckBox {
+                Content = flag.Label, IsChecked = flagValues.GetValueOrDefault(flag.Name, flag.Default)
+            };
+            _flagArea.Children.Add(checkbox);
+            _switches[flag.Name] = checkbox;
+        }
+        _formBuilt = true;
+        RefreshProject();
+    }
+
+    private void StoreForm()
+    {
+        _remembered[_current] = _editors.ToDictionary(
+            x => x.Key,
+            x => x.Value is ComboBox combo ? Ui.Chosen(combo) :
+                 x.Value is TextBox text ? text.Text : "");
+        _rememberedFlags[_current] = _switches.ToDictionary(x => x.Key, x => x.Value.IsChecked == true);
+    }
+
+    private async Task StartAsync(string operation)
+    {
+        if (_shell.ActiveProject is not { } project)
+        {
+            _shell.Report("Select or create a project first", InfoBarSeverity.Warning);
+            return;
+        }
+        if (_current == "advanced" && operation == "prepare")
+        {
+            _shell.Report("The advanced model preprocesses automatically during training");
+            return;
+        }
+        StoreForm();
+        string output = project.Output(_current);
+        string checkpoint = Path.Combine(output, _current == "advanced" ? "" : _current, "latest.pt");
+        bool resume = _runMode.SelectedIndex == 1;
+        if (resume && !File.Exists(checkpoint))
+        {
+            _shell.Report("Resume requires an existing checkpoint at: " + checkpoint, InfoBarSeverity.Warning);
+            return;
+        }
+        if (!resume && operation == "train" && File.Exists(checkpoint))
+        {
+            var dialog = new ContentDialog {
+                Title = "Existing checkpoint",
+                Content = "Starting a new run may replace existing best/latest checkpoints. Resume instead if you need the current optimizer and model state.",
+                PrimaryButtonText = "Start new run", CloseButtonText = "Cancel",
+                XamlRoot = XamlRoot
+            };
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+        }
+
+        var values = new Dictionary<string, string>(_remembered[_current]);
+        // An existing checkpoint controls its own vocabulary.
+        if (resume)
+        {
+            values.Remove("init-checkpoint");
+            if (_current == "advanced") values.Remove("init-mode");
+            values.Remove("keys");
+        }
+        var activeFlags = _rememberedFlags[_current].Where(kv => kv.Value)
+            .Select(kv => kv.Key).ToList();
+        if (resume && operation == "train") activeFlags.Add("resume");
+        if (operation != "train") activeFlags.Remove("resume");
+        if (_current == "advanced" && resume) activeFlags.Remove("pretrained");
+        if (_current == "mlp" && operation == "train") activeFlags.Remove("force");
+        try
+        {
+            await _shell.SendAsync("train_start", new {
+                approach = _current, operation, dataset = project.Recordings, output,
+                options = values, flags = activeFlags
+            });
+            _points.Clear();
+            DrawChart();
+            _latest.Text = "Training started";
+            _status.Text = "Running";
+            _progress.Value = 0;
+        }
+        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    private async Task StopAsync()
+    {
+        try { await _shell.SendAsync("train_stop"); }
+        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    public void Receive(JsonObject message)
+    {
+        if (message["status"] is { } text) _status.Text = text.ToString();
+        if (message["line"] is { } line)
+        {
+            _logs.Text += line + Environment.NewLine;
+            if (_logs.Text.Length > 30000) _logs.Text = _logs.Text[^25000..];
+        }
+        string kind = Ui.Value(message["kind"], "");
+        if (message["data"] is not JsonObject data) return;
+        if (kind == "progress")
+        {
+            _phase.Text = "Epoch " + Ui.Value(data["epoch"]) + " · " +
+                          Ui.Value(data["phase"]) + " · " + Ui.Value(data["percent"], "0") + "%";
+            _progress.Value = Math.Clamp(Ui.Number(data["percent"]), 0, 100);
+        }
+        else if (kind == "epoch")
+        {
+            int epoch = Ui.Integer(data["epoch"]);
+            double train = Ui.Number(data["train_loss"], double.NaN);
+            double validation = Ui.Number(data["val_loss"], double.NaN);
+            if (epoch > 0 && double.IsFinite(train) && double.IsFinite(validation))
+            {
+                _points.RemoveAll(p => p.epoch == epoch);
+                _points.Add((epoch, train, validation));
+                _points.Sort((a, b) => a.epoch.CompareTo(b.epoch));
+                DrawChart();
+                _latest.Text = "Epoch " + epoch + " · Train " + train.ToString("G5", CultureInfo.InvariantCulture) +
+                               " · Validation " + validation.ToString("G5", CultureInfo.InvariantCulture);
+            }
+            _phase.Text = "Epoch " + epoch + " completed";
+        }
+        else if (kind == "preview")
+            SetPreview(data);
+    }
+
+    private void SetPreview(JsonObject obj)
+    {
+        _preview.Children.Clear();
+        foreach (string key in new[] { "input", "predicted", "difference" })
+        {
+            string file = Ui.Value(obj[key], "");
+            if (file.Length == 0 || !File.Exists(file)) continue;
+            try
+            {
+                var image = new Image {
+                    Width = 170, Height = 135, Stretch = Stretch.Uniform,
+                    Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.GetFullPath(file)))
+                };
+                _preview.Children.Add(new StackPanel {
+                    Spacing = 6, Children = { Ui.Text(key, 13, true), image }
+                });
+            }
+            catch (Exception) { }
+        }
+    }
+
+    private void DrawChart()
+    {
+        _chart.Children.Clear();
+        double width = Math.Max(350, _chart.ActualWidth);
+        double height = _chart.Height;
+        var lineBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(110, 125, 125, 125));
+        var axis = new Line { X1 = 34, X2 = 34, Y1 = 12, Y2 = height - 23,
+                              Stroke = lineBrush, StrokeThickness = 1 };
+        _chart.Children.Add(axis);
+        _chart.Children.Add(new Line { X1 = 34, X2 = width - 12, Y1 = height - 23,
+                                       Y2 = height - 23, Stroke = lineBrush, StrokeThickness = 1 });
+        if (_points.Count == 0) return;
+        double max = Math.Max(1e-6, _points.Max(p => Math.Max(p.train, p.val)) * 1.1);
+        int start = _points[0].epoch;
+        int end = _points[^1].epoch;
+        foreach (var (trainValues, color) in new[] {
+            (true, Windows.UI.Color.FromArgb(255, 75, 135, 230)),
+            (false, Windows.UI.Color.FromArgb(255, 240, 150, 65)) })
+        {
+            var poly = new Polyline { Stroke = new SolidColorBrush(color), StrokeThickness = 2 };
+            foreach (var p in _points)
+            {
+                double x = 34 + (width - 48) * (p.epoch - start) / Math.Max(1, end - start);
+                double y = height - 23 - (height - 35) * (trainValues ? p.train : p.val) / max;
+                poly.Points.Add(new Point(x, y));
+            }
+            _chart.Children.Add(poly);
+        }
+    }
+}

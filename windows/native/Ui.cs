@@ -1,0 +1,82 @@
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+
+namespace GameAINet.Native;
+
+internal static class Ui
+{
+    public static TextBlock Text(string text, int size = 14, bool bold = false)
+        => new() {
+            Text = text,
+            FontSize = size,
+            FontWeight = bold ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
+            TextWrapping = TextWrapping.Wrap
+        };
+
+    public static StackPanel Stack(double spacing = 12)
+        => new() { Orientation = Orientation.Vertical, Spacing = spacing };
+
+    public static Border Card(UIElement content)
+        => new() {
+            Child = content, CornerRadius = new CornerRadius(14),
+            Padding = new Thickness(18), Margin = new Thickness(0, 0, 0, 12),
+            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(70, 120, 120, 120)),
+            BorderThickness = new Thickness(1),
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(15, 120, 120, 120))
+        };
+
+    public static UIElement Section(string heading, params UIElement[] elements)
+    {
+        var stack = Stack(12);
+        stack.Children.Add(Text(heading, 18, true));
+        foreach (var element in elements) stack.Children.Add(element);
+        return Card(stack);
+    }
+
+    public static UIElement Row(params UIElement[] elements)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        foreach (var element in elements) panel.Children.Add(element);
+        return panel;
+    }
+
+    public static UIElement Field(string label, UIElement editor)
+    {
+        var panel = Stack(5);
+        panel.Children.Add(Text(label, 13));
+        panel.Children.Add(editor);
+        return panel;
+    }
+
+    public static ComboBox Choice(string[] choices, int selected = 0)
+    {
+        var combo = new ComboBox { MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Stretch };
+        foreach (var text in choices) combo.Items.Add(text);
+        combo.SelectedIndex = selected;
+        return combo;
+    }
+
+    public static string Chosen(ComboBox combo) => combo.SelectedItem?.ToString() ?? "";
+
+    public static TextBox Entry(string value = "", string placeholder = "")
+        => new() { Text = value, PlaceholderText = placeholder, MinWidth = 140 };
+
+    public static Button Button(string label, RoutedEventHandler action)
+    {
+        var result = new Button { Content = label, Padding = new Thickness(14, 8, 14, 8) };
+        result.Click += action;
+        return result;
+    }
+
+    public static string Value(System.Text.Json.Nodes.JsonNode? node, string fallback = "—")
+        => node?.ToString() ?? fallback;
+
+    public static double Number(System.Text.Json.Nodes.JsonNode? node, double fallback = 0)
+        => double.TryParse(node?.ToString(), System.Globalization.NumberStyles.Float,
+            System.Globalization.CultureInfo.InvariantCulture, out var result) ? result : fallback;
+
+    public static int Integer(System.Text.Json.Nodes.JsonNode? node, int fallback = 0)
+        => int.TryParse(node?.ToString(), out var result) ? result : fallback;
+}

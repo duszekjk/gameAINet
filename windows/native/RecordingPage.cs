@@ -1,0 +1,208 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+
+namespace GameAINet.Native;
+
+public sealed class RecordingPage : UserControl
+{
+    private readonly MainWindow _shell;
+    private readonly TextBlock _destination = Ui.Text("No project selected");
+    private readonly TextBlock _status = Ui.Text("Ready to record", 15, true);
+    private readonly TextBlock _frames = Ui.Text("Frames: —");
+    private readonly TextBlock _events = Ui.Text("Events: —");
+    private readonly TextBlock _lastSession = Ui.Text("");
+    private readonly ComboBox _area = Ui.Choice(new[] {
+        "Selected window", "Entire display", "Center of display" });
+    private readonly ComboBox _display = Ui.Choice(new[] { "Display 1" });
+    private readonly ComboBox _fps = Ui.Choice(new[] {
+        "0.1", "0.5", "1", "2", "3", "4", "5", "10", "15", "24", "30", "60", "120" }, 6);
+    private readonly ComboBox _resolution = Ui.Choice(new[] {
+        "128 × 128", "224 × 224", "256 × 256", "384 × 384", "512 × 512", "640 × 640",
+        "640 × 360", "854 × 480", "960 × 540", "1280 × 720", "1600 × 900",
+        "1920 × 1080", "2560 × 1440", "3840 × 2160" }, 8);
+    private readonly ComboBox _format = Ui.Choice(new[] { "JPEG", "PNG" });
+    private readonly Slider _quality = new() {
+        Minimum = 30, Maximum = 100, StepFrequency = 1, Value = 85, MinWidth = 220
+    };
+    private readonly ComboBox _mode = Ui.Choice(new[] { "Screenshots", "Screenshots + YOLO", "YOLO only" });
+    private readonly TextBox _yolo = Ui.Entry("yolo11n.pt");
+    private readonly Slider _confidence = new() { Minimum = .05, Maximum = .9, StepFrequency = .05, Value = .25 };
+    private readonly CheckBox _keyboard = new() { Content = "Keyboard key down/up", IsChecked = true };
+    private readonly CheckBox _movement = new() { Content = "Mouse movement", IsChecked = true };
+    private readonly CheckBox _buttons = new() { Content = "Mouse buttons", IsChecked = true };
+    private readonly CheckBox _scroll = new() { Content = "Scrolling", IsChecked = true };
+    private readonly CheckBox _audio = new() { Content = "Game audio (Windows capture not implemented)", IsEnabled = false };
+    private readonly ComboBox _ratio = Ui.Choice(new[] { "16:9", "16:10", "4:3", "5:4", "3:2", "1:1" });
+    private readonly Slider _centerFraction = new() {
+        Minimum = .1, Maximum = 1, StepFrequency = .05, Value = .5
+    };
+    private readonly TextBlock _cropDescription = Ui.Text("Center 50% of the maximum 16:9 region");
+    private readonly TextBox _log = new() {
+        IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
+        MinHeight = 150, MaxHeight = 230, FontFamily =
+            new Microsoft.UI.Xaml.Media.FontFamily("Consolas")
+    };
+
+    public RecordingPage(MainWindow shell)
+    {
+        _shell = shell;
+        var body = Ui.Stack(10);
+        body.Margin = new Thickness(18);
+        body.Children.Add(Ui.Text("Recording", 28, true));
+        body.Children.Add(Ui.Text("Record synchronized gameplay screenshots and timestamped keyboard/mouse actions. Global shortcut: F8."));
+
+        var toolbar = Ui.Stack(8);
+        toolbar.Children.Add(Ui.Row(
+            Ui.Button("Start recording · F8", async (_, _) => await StartAsync()),
+            Ui.Button("Stop recording", async (_, _) => await StopAsync()),
+            _status
+        ));
+        toolbar.Children.Add(Ui.Row(_frames, _events));
+        body.Children.Add(Ui.Card(toolbar));
+
+        var capture = Ui.Stack();
+        capture.Children.Add(Ui.Field("Output directory (active project)", _destination));
+        capture.Children.Add(Ui.Row(Ui.Field("Capture area", _area), Ui.Field("Display source", _display)));
+        capture.Children.Add(Ui.Text("Selected window uses the window shown in the workspace toolbar. Refresh the display list when monitors change."));
+        _area.SelectionChanged += (_, _) => UpdateArea();
+        capture.Children.Add(Ui.Button("Refresh displays", async (_, _) => await RefreshDisplaysAsync()));
+        var crop = Ui.Stack(8);
+        crop.Children.Add(Ui.Row(Ui.Field("Center crop aspect ratio", _ratio),
+                                 Ui.Field("Crop fraction", _centerFraction)));
+        crop.Children.Add(_cropDescription);
+        _centerFraction.ValueChanged += (_, _) => UpdateCropText();
+        _ratio.SelectionChanged += (_, _) => UpdateCropText();
+        capture.Children.Add(crop);
+        _crop = crop;
+        body.Children.Add(Ui.Section("Capture source", capture));
+
+        var screenshots = Ui.Stack();
+        screenshots.Children.Add(Ui.Row(Ui.Field("Resolution", _resolution), Ui.Field("Frames per second", _fps)));
+        screenshots.Children.Add(Ui.Row(Ui.Field("Encoding", _format), Ui.Field("JPEG quality", _quality)));
+        screenshots.Children.Add(Ui.Text("Each recording becomes a session with frames.csv, events.csv, metadata.json and a frames/ folder."));
+        body.Children.Add(Ui.Section("Screenshots", screenshots));
+
+        body.Children.Add(Ui.Section("Timestamped events", new StackPanel { Spacing = 6, Children = { _keyboard, _movement, _buttons, _scroll, _audio, Ui.Text("Windows virtual-key codes differ from macOS keycodes. Retrain or remap before cross-platform playback.") } }));
+
+        body.Children.Add(Ui.Section("Optional detection during recording",
+            Ui.Row(Ui.Field("Recording mode", _mode), Ui.Field("YOLO weights", _yolo)),
+            Ui.Field("Minimum YOLO confidence", _confidence)));
+
+        body.Children.Add(Ui.Section("Latest session", _lastSession,
+            Ui.Text("Recordings are saved directly to the selected project's recordings folder.")));
+        body.Children.Add(Ui.Section("Process output", _log));
+        Content = new ScrollViewer {
+            Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        UpdateArea();
+    }
+
+    private readonly StackPanel _crop;
+
+    private void UpdateArea()
+    {
+        _display.IsEnabled = _area.SelectedIndex != 0;
+        if (_crop is not null)
+            _crop.Visibility = _area.SelectedIndex == 2 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateCropText() =>
+        _cropDescription.Text = "Center " + Math.Round(_centerFraction.Value * 100) +
+                                "% of the maximum " + Ui.Chosen(_ratio) + " region";
+
+    public void RefreshProject()
+    {
+        var project = _shell.ActiveProject;
+        _destination.Text = project?.Recordings ?? "Create or open a project first";
+        _lastSession.Text = "—";
+        try
+        {
+            if (project?.Recordings is { } path && Directory.Exists(path))
+                _lastSession.Text = Directory.GetDirectories(path, "session_*")
+                    .OrderByDescending(name => name).Select(Path.GetFileName).FirstOrDefault() ?? "No sessions yet";
+        }
+        catch (IOException) { }
+    }
+
+    private async Task RefreshDisplaysAsync()
+    {
+        try
+        {
+            var result = await _shell.SendAsync("list_displays");
+            _display.Items.Clear();
+            if (result["displays"] is JsonArray displays)
+                foreach (var display in displays.OfType<JsonObject>())
+                    _display.Items.Add("Display " + Ui.Value(display["id"]) + " (" +
+                        Ui.Value(display["width"]) + " × " + Ui.Value(display["height"]) + ")");
+            if (_display.Items.Count > 0) _display.SelectedIndex = 0;
+        }
+        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    private async Task StartAsync()
+    {
+        if (_shell.ActiveProject is not { } project)
+        {
+            _shell.Report("Create or open a project first", InfoBarSeverity.Warning);
+            return;
+        }
+        if (_area.SelectedIndex == 0 && _shell.SelectedWindow is null)
+        {
+            _shell.Report("Select a game window in the workspace toolbar", InfoBarSeverity.Warning);
+            return;
+        }
+        var dims = Ui.Chosen(_resolution).Split('×');
+        try
+        {
+            await _shell.SendAsync("record_start", new {
+                output = project.Recordings,
+                area = _area.SelectedIndex switch { 0 => "window", 2 => "center", _ => "display" },
+                hwnd = _shell.SelectedWindow?.Hwnd ?? 0,
+                display = _display.SelectedIndex + 1,
+                fps = double.Parse(Ui.Chosen(_fps), CultureInfo.InvariantCulture),
+                width = int.Parse(dims[0].Trim(), CultureInfo.InvariantCulture),
+                height = int.Parse(dims[1].Trim(), CultureInfo.InvariantCulture),
+                format = Ui.Chosen(_format).ToLowerInvariant(),
+                quality = (int)Math.Round(_quality.Value),
+                mode = _mode.SelectedIndex switch { 1 => "both", 2 => "yolo", _ => "screenshots" },
+                weights = _yolo.Text,
+                confidence = _confidence.Value,
+                keyboard = _keyboard.IsChecked == true,
+                mouse_movement = _movement.IsChecked == true,
+                mouse_buttons = _buttons.IsChecked == true,
+                scroll = _scroll.IsChecked == true,
+                center_fraction = _centerFraction.Value,
+                center_ratio = Ui.Chosen(_ratio)
+            });
+            _status.Text = "Recording...";
+            _frames.Text = "Frames: 0";
+            _events.Text = "Events: 0";
+        }
+        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    private async Task StopAsync()
+    {
+        try { await _shell.SendAsync("record_stop"); }
+        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    public void Receive(JsonObject eventObject)
+    {
+        if (eventObject["status"] is { } status) _status.Text = status.ToString();
+        if (eventObject["line"] is not { } raw) return;
+        string line = raw.ToString();
+        _log.Text = (_log.Text + line + Environment.NewLine);
+        if (_log.Text.Length > 24000) _log.Text = _log.Text[^20000..];
+        var counts = Regex.Match(line, @"Frames:\s*(\d+)\s*\|\s*Events:\s*(\d+)");
+        if (counts.Success)
+        {
+            _frames.Text = "Frames: " + counts.Groups[1].Value;
+            _events.Text = "Events: " + counts.Groups[2].Value;
+        }
+        if (line.StartsWith("Saved ", StringComparison.OrdinalIgnoreCase)) RefreshProject();
+    }
+}

@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import statistics
 import tkinter as tk
 from collections import deque
 from pathlib import Path
@@ -112,8 +113,11 @@ class PlayEngine:
         self.hwnd = None
         self.correction_root = None
         self.speed_session = None
+        self.unlimited = False
+        self.latencies = deque(maxlen=200)
+        self.prediction_times = deque(maxlen=100)
 
-    def start(self, hwnd, checkpoint, threshold, correction_root=None, speed_session=None):
+    def start(self, hwnd, checkpoint, threshold, correction_root=None, speed_session=None, unlimited=False):
         windows()
         if self.thread and self.thread.is_alive():
             raise RuntimeError("Already running.")
@@ -125,6 +129,9 @@ class PlayEngine:
         rect_for(self.hwnd)
         self.correction_root = Path(correction_root) if correction_root else None
         self.speed_session = Path(speed_session) if speed_session else None
+        self.unlimited = bool(unlimited)
+        self.latencies.clear()
+        self.prediction_times.clear()
         self.stop_event.clear()
         self.takeover_event.clear()
         self.keys.clear()
@@ -330,13 +337,14 @@ class PlayEngine:
                 if now < next_frame:
                     self.stop_event.wait(min(.03, next_frame-now))
                     continue
-                next_frame = now + .2
+                next_frame = now + (.2 if self.takeover_event.is_set() or not self.unlimited else 0)
                 rect = rect_for(self.hwnd)
                 if self.takeover_event.is_set():
                     self._release()
                     if self.correction is None and not self._correction_started:
                         self._correction_started = True
                         self._start_correction()
+                capture_started = time.monotonic()
                 # Capture even when AI is paused to preserve the human correction recording.
                 try:
                     image = ImageGrab.grab(bbox=rect, all_screens=True).convert("RGB")
@@ -386,10 +394,21 @@ class PlayEngine:
                 if result.get("kind") == "error":
                     raise RuntimeError(result.get("message","Inference error"))
                 if result.get("kind") == "prediction":
+                    completed = time.monotonic()
+                    latency = (completed - capture_started) * 1000
+                    self.latencies.append(latency)
+                    self.prediction_times.append(completed)
+                    sample = sorted(self.latencies)
+                    p95 = sample[min(len(sample)-1, int((len(sample)-1)*.95))]
+                    recent = [t for t in self.prediction_times if completed-t <= 5]
+                    actual_fps = (len(recent)-1) / max(.001, recent[-1]-recent[0]) if len(recent) > 1 else 0
                     count += 1
                     actions = result.get("actions", [])
                     keys = [a for a in actions if a.get("kind") in ("key", "button")]
                     self._emit(predictions=count, captured_frames=self.captured_frames,
+                               latest_latency_ms=latency, mean_latency_ms=statistics.mean(self.latencies),
+                               max_latency_ms=max(self.latencies), p95_latency_ms=p95,
+                               actual_fps=actual_fps,
                                speed_kmh=result.get("speed_kmh"),
                                held_keys=sorted(self.keys), held_buttons=sorted(self.buttons),
                                planned_actions=actions[:12], predicted_actions=len(actions), predicted_keys=len(keys),
@@ -430,6 +449,22 @@ class PlayEngine:
     def _stderr(self, proc):
         for line in proc.stderr:
             self._emit(error=line.rstrip())
+
+    def resume(self):
+        if not self.thread or not self.thread.is_alive():
+            raise RuntimeError("AI controller is not running")
+        if not self.takeover_event.is_set():
+            return
+        self._release()
+        if self.correction is not None:
+            with self.correction["lock"]:
+                self.correction["eventfile"].close()
+                self.correction["framefile"].close()
+            self.correction = None
+        self._correction_started = False
+        self.last_mouse = None
+        self.takeover_event.clear()
+        self._emit(status="AI resumed after human correction", stage="playing")
 
     def stop(self):
         self.stop_event.set()

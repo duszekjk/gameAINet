@@ -1,0 +1,288 @@
+"""JSON-lines bridge between the native WinUI application and Windows Python workers.
+
+Only this process owns recording/training/play processes and global hotkeys.  All
+stdout is a sequence of JSON objects; raw worker output is forwarded as events.
+"""
+import json
+import math
+import os
+import queue
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+from mss import mss
+from pynput import keyboard
+from play_ui import PlayEngine, windows_list
+
+ROOT = Path(__file__).resolve().parents[1]
+RECORD_SCRIPT = ROOT / "education" / "racing-ai" / "windows_record.py"
+TRAIN_SCRIPTS = {
+    "advanced": ROOT / "training" / "train.py",
+    "simple": ROOT / "training" / "simple_vision.py",
+    "mlp": ROOT / "training" / "mlp_pipeline.py",
+}
+ALLOWED = {
+    "advanced": set("""epochs batch lr sequence fusion-width action-width summary-width backbone
+    mouse loss action-loss-scale mouse-loss-scale state-clip future-diversity-weight
+    future-diversity-threshold future-diversity-pixels current-frame-dropout
+    control-history-dropout brightness contrast saturation sharpness hue
+    training-cache-gib validation-cache-gib prefetch-steps prefetch-workers
+    profile-steps video-streams tbptt-frames video-fps video-aspect-width
+    video-aspect-height epochsignal-url epochsignal-project epochsignal-version
+    keys init-checkpoint init-mode quality-metric quality-target""".split()),
+    "simple": set("backbone epochs batch lr keys balance-top init-checkpoint".split()),
+    "mlp": set("detector confidence weights keys epochs batch lr hidden dropout workers detect-batch init-checkpoint".split()),
+}
+FLAGS = {
+    "advanced": set("resume pretrained future-frames color-augmentation no-disk-image-cache".split()),
+    "simple": set("resume pretrained freeze balance single-action force-key".split()),
+    "mlp": set("resume force single-action force-key".split()),
+}
+CREATE_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+NEW_GROUP = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+
+
+class NativeBridge:
+    def __init__(self):
+        self.outgoing = queue.Queue()
+        self.play_events = queue.Queue()
+        self.engine = PlayEngine(self.play_events)
+        self.recording = None
+        self.training = None
+        self.last_record = None
+        self.last_play = None
+        self.last_keys = set()
+        self.alive = True
+        threading.Thread(target=self._writer, daemon=True).start()
+        threading.Thread(target=self._play_events, daemon=True).start()
+        self.hotkeys = keyboard.Listener(on_press=self._hotkey_down, on_release=self._hotkey_up)
+        self.hotkeys.start()
+
+    def emit(self, kind, **data):
+        self.outgoing.put({"type": "event", "topic": kind, **data})
+
+    def _writer(self):
+        while self.alive:
+            value = self.outgoing.get()
+            if value is None:
+                break
+            print(json.dumps(value, ensure_ascii=False, default=str), flush=True)
+
+    def _play_events(self):
+        while self.alive:
+            try:
+                event = self.play_events.get(timeout=.25)
+            except queue.Empty:
+                continue
+            self.emit("play", **event)
+
+    def _hotkey_down(self, key):
+        if key in self.last_keys:
+            return
+        if key not in (keyboard.Key.f8, keyboard.Key.f9, keyboard.Key.f12):
+            return
+        self.last_keys.add(key)
+        if key == keyboard.Key.f12:
+            self.engine.stop()
+        elif key == keyboard.Key.f8 and self.last_record:
+            try:
+                if self.recording and self.recording.poll() is None:
+                    self._stop_recording()
+                else:
+                    self._start_recording(self.last_record)
+            except Exception as exc:
+                self.emit("recording", status=str(exc), stage="error")
+        elif key == keyboard.Key.f9 and self.last_play:
+            try:
+                if self.engine.thread and self.engine.thread.is_alive():
+                    self.engine.resume()
+                else:
+                    self._start_play(self.last_play)
+            except Exception as exc:
+                self.emit("play", status=str(exc), stage="error")
+
+    def _hotkey_up(self, key):
+        self.last_keys.discard(key)
+
+    def _relay(self, process, topic):
+        try:
+            for line in process.stdout:
+                line = line.rstrip("\r\n")
+                if not line:
+                    continue
+                try:
+                    parsed = json.loads(line)
+                    if isinstance(parsed, dict) and "kind" in parsed:
+                        self.emit(topic, kind=parsed["kind"], data=parsed, line=line)
+                        continue
+                except ValueError:
+                    pass
+                self.emit(topic, line=line)
+            status = process.wait()
+            self.emit(topic, stage="exited", exit_code=status,
+                      status="Finished" if status == 0 else "Process exited: " + str(status))
+        except Exception as exc:
+            self.emit(topic, stage="error", status=str(exc))
+
+    def _launch(self, command, topic, record=False):
+        proc = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                                errors="replace", bufsize=1,
+                                creationflags=CREATE_FLAGS | (NEW_GROUP if record else 0))
+        threading.Thread(target=self._relay, args=(proc, topic), daemon=True).start()
+        return proc
+
+    def _start_recording(self, args):
+        if self.recording is not None and self.recording.poll() is None:
+            raise ValueError("Recording already active")
+        output = str(Path(args["output"]).expanduser().resolve())
+        Path(output).mkdir(parents=True, exist_ok=True)
+        fps = float(args.get("fps", 5))
+        width, height = int(args.get("width", 960)), int(args.get("height", 540))
+        if not (math.isfinite(fps) and 0 < fps <= 120 and width >= 16 and height >= 16):
+            raise ValueError("Invalid recording FPS or resolution")
+        argv = [sys.executable, "-u", str(RECORD_SCRIPT), "--output", output,
+                "--fps", str(fps), "--size", str(width), str(height),
+                "--format", str(args.get("format", "jpeg")),
+                "--quality", str(int(args.get("quality", 85))),
+                "--mode", str(args.get("mode", "screenshots")),
+                "--yolo", str(args.get("weights", "yolo11n.pt")),
+                "--confidence", str(float(args.get("confidence", .25)))]
+        if args.get("area") == "window":
+            hwnd = int(args.get("hwnd", 0))
+            if not any(w == hwnd for w, _ in windows_list()):
+                raise ValueError("Choose a visible game window before recording")
+            argv.extend(["--window", str(hwnd)])
+        else:
+            argv.extend(["--source", str(int(args.get("display", 1)))])
+        if not args.get("keyboard", True):
+            argv.append("--no-keyboard")
+        if not args.get("mouse_movement", True):
+            argv.append("--no-mouse-movement")
+        if not args.get("mouse_buttons", True):
+            argv.append("--no-mouse-buttons")
+        if not args.get("scroll", True):
+            argv.append("--no-scroll")
+        self.last_record = dict(args)
+        self.recording = self._launch(argv, "recording", record=True)
+        self.emit("recording", stage="recording", status="Recording started")
+        return {"pid": self.recording.pid}
+
+    def _stop_recording(self):
+        if self.recording is None or self.recording.poll() is not None:
+            return {"status": "idle"}
+        try:
+            self.recording.send_signal(signal.CTRL_BREAK_EVENT)
+        except (OSError, ValueError):
+            self.recording.terminate()
+        self.emit("recording", stage="stopping", status="Saving recording")
+        return {"status": "stopping"}
+
+    def _start_training(self, args):
+        if self.training is not None and self.training.poll() is None:
+            raise ValueError("Training already active")
+        mode = args.get("approach", "advanced")
+        if mode not in TRAIN_SCRIPTS:
+            raise ValueError("Invalid training approach")
+        operation = args.get("operation", "train")
+        if operation not in ("train", "prepare") or mode == "advanced" and operation != "train":
+            raise ValueError("Unsupported operation for this training approach")
+        dataset = Path(args["dataset"]).expanduser().resolve()
+        output = Path(args["output"]).expanduser().resolve()
+        if not dataset.is_dir():
+            raise ValueError("Recording dataset does not exist: " + str(dataset))
+        output.mkdir(parents=True, exist_ok=True)
+        command = [sys.executable, "-u", str(TRAIN_SCRIPTS[mode])]
+        if mode != "advanced":
+            command.append(operation)
+        command.extend(["--dataset", str(dataset), "--output", str(output)])
+        options = args.get("options", {})
+        for key, value in options.items():
+            if key not in ALLOWED[mode]:
+                raise ValueError("Unsupported training option: " + key)
+            if value is not None and str(value) != "":
+                command.extend(["--" + key, str(value)])
+        for flag in args.get("flags", []):
+            if flag not in FLAGS[mode]:
+                raise ValueError("Unsupported training flag: " + flag)
+            command.append("--" + flag)
+        self.training = self._launch(command, "training")
+        self.emit("training", stage="started", status=mode + " " + operation + " started")
+        return {"pid": self.training.pid, "approach": mode}
+
+    def _stop_training(self):
+        if self.training and self.training.poll() is None:
+            self.training.terminate()
+            self.emit("training", stage="stopping", status="Stopping training")
+        return {"status": "stopping"}
+
+    def _start_play(self, args):
+        hwnd = int(args.get("hwnd", 0))
+        if not any(w == hwnd for w, _ in windows_list()):
+            raise ValueError("Select an available game window")
+        self.last_play = dict(args)
+        self.engine.start(hwnd, args["checkpoint"], float(args.get("threshold", .70)),
+                          args.get("correction_root"), args.get("speed_session"),
+                          unlimited=bool(args.get("unlimited", False)))
+        self.emit("play", stage="starting", status="Starting AI controller")
+        return {"status": "starting"}
+
+    def dispatch(self, command, args):
+        if command == "ping":
+            return {"version": 1, "platform": sys.platform}
+        if command == "list_windows":
+            return {"windows": [{"hwnd": w, "title": title} for w, title in windows_list()]}
+        if command == "list_displays":
+            with mss() as screen:
+                return {"displays": [{"id": i, **s} for i, s in enumerate(screen.monitors[1:], 1)]}
+        if command == "record_start":
+            return self._start_recording(args)
+        if command == "record_stop":
+            return self._stop_recording()
+        if command == "train_start":
+            return self._start_training(args)
+        if command == "train_stop":
+            return self._stop_training()
+        if command == "play_start":
+            return self._start_play(args)
+        if command == "play_stop":
+            self.engine.stop()
+            return {"status": "stopping"}
+        if command == "play_resume":
+            self.engine.resume()
+            return {"status": "resumed"}
+        if command == "status":
+            return {"recording": bool(self.recording and self.recording.poll() is None),
+                    "training": bool(self.training and self.training.poll() is None),
+                    "playing": bool(self.engine.thread and self.engine.thread.is_alive())}
+        raise ValueError("Unknown command: " + str(command))
+
+    def run(self):
+        try:
+            for line in sys.stdin:
+                try:
+                    request = json.loads(line)
+                    request_id = request.get("id")
+                    data = self.dispatch(request["command"], request.get("args") or {})
+                    self.outgoing.put({"type": "response", "id": request_id, "ok": True, "data": data})
+                except Exception as exc:
+                    self.outgoing.put({"type": "response", "id": locals().get("request_id"),
+                                       "ok": False, "error": str(exc)})
+        finally:
+            self.shutdown()
+
+    def shutdown(self):
+        self.engine.stop()
+        self._stop_recording()
+        self._stop_training()
+        self.hotkeys.stop()
+        self.alive = False
+        self.outgoing.put(None)
+
+
+if __name__ == "__main__":
+    NativeBridge().run()

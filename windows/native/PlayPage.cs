@@ -1,0 +1,317 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Microsoft.UI;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Shapes;
+using Windows.Foundation;
+
+namespace GameAINet.Native;
+
+public sealed class PlayPage : UserControl
+{
+    private readonly MainWindow _shell;
+    private readonly TextBox _checkpoint = Ui.Entry();
+    private readonly TextBox _correction = Ui.Entry();
+    private readonly TextBox _speedSession = Ui.Entry();
+    private readonly TextBlock _status = Ui.Text("Select a game window and checkpoint.", 15, true);
+    private readonly TextBlock _modeLabel = Ui.Text("Vision + controls (advanced)");
+    private readonly TextBlock _frames = Ui.Text("0", 22, true);
+    private readonly TextBlock _predictions = Ui.Text("0", 22, true);
+    private readonly TextBlock _actions = Ui.Text("0", 22, true);
+    private readonly TextBlock _speed = Ui.Text("—", 22, true);
+    private readonly TextBlock _latestLatency = Ui.Text("—", 22, true);
+    private readonly TextBlock _meanLatency = Ui.Text("—", 22, true);
+    private readonly TextBlock _maxLatency = Ui.Text("—", 22, true);
+    private readonly TextBlock _p95Latency = Ui.Text("—", 22, true);
+    private readonly TextBlock _processingFps = Ui.Text("—", 22, true);
+    private readonly TextBlock _actualFps = Ui.Text("—", 22, true);
+    private readonly TextBlock _lastAction = Ui.Text("No action sent");
+    private readonly TextBlock _held = Ui.Text("No keys held");
+    private readonly TextBlock _stage = Ui.Text("Idle");
+    private readonly TextBlock _hint = Ui.Text("F9 starts/resumes AI control; F12 is emergency stop.");
+    private readonly Slider _confidence = new() {
+        Minimum = .50, Maximum = .99, StepFrequency = .01, Value = .70, MinWidth = 250
+    };
+    private readonly TextBlock _confidenceValue = Ui.Text("70%");
+    private readonly CheckBox _unlimited = new() { Content = "Unlimited inference FPS" };
+    private readonly CheckBox _limiter = new() { Content = "Virtual speed limiter" };
+    private readonly TextBox _speedLimit = Ui.Entry("50");
+    private readonly CheckBox _recovery = new() { Content = "Automatic standstill recovery" };
+    private readonly TextBox _recoveryWait = Ui.Entry("15");
+    private readonly TextBox _recoveryPulse = Ui.Entry("0.5");
+    private readonly ListView _planned = new() { MinHeight = 120, MaxHeight = 230, SelectionMode = ListViewSelectionMode.None };
+    private readonly Canvas _mouseChart = new() { Height = 145, MinWidth = 350 };
+    private readonly List<(double dx, double dy)> _mouseHistory = new();
+    private readonly StackPanel _metrics = new() {
+        Orientation = Orientation.Horizontal, Spacing = 16
+    };
+    private string _current = "advanced";
+
+    public PlayPage(MainWindow shell)
+    {
+        _shell = shell;
+        var body = Ui.Stack(10);
+        body.Margin = new Thickness(18);
+        body.Children.Add(Ui.Text("Play", 28, true));
+        body.Children.Add(Ui.Text("Load a trained checkpoint, focus the selected game window, and let the model act. Human input starts a correction recording."));
+
+        var toolbar = Ui.Stack(10);
+        toolbar.Children.Add(Ui.Row(
+            Ui.Button("Start AI · F9", async (_, _) => await StartAsync()),
+            Ui.Button("Resume after takeover · F9", async (_, _) => await ResumeAsync()),
+            Ui.Button("Stop · F12", async (_, _) => await StopAsync())));
+        toolbar.Children.Add(_status);
+        toolbar.Children.Add(_stage);
+        toolbar.Children.Add(_hint);
+        body.Children.Add(Ui.Card(toolbar));
+
+        var model = Ui.Stack();
+        model.Children.Add(_modeLabel);
+        model.Children.Add(Ui.Row(Ui.Button("Best", (_, _) => ChooseCheckpoint("best.pt")),
+            Ui.Button("Latest", (_, _) => ChooseCheckpoint("latest.pt")),
+            Ui.Button("Browse…", async (_, _) => {
+                var file = await _shell.PickCheckpointAsync();
+                if (file is not null) _checkpoint.Text = file;
+            })));
+        model.Children.Add(_checkpoint);
+        model.Children.Add(Ui.Text("The worker reads model architecture and vocabulary directly from the checkpoint."));
+        body.Children.Add(Ui.Section("Project and model", model));
+
+        var inference = Ui.Stack();
+        inference.Children.Add(_unlimited);
+        inference.Children.Add(Ui.Text("Unlimited mode captures the next frame as soon as inference completes. It is intended for simple vision and YOLO + MLP. Correction recording stays at 5 FPS."));
+        inference.Children.Add(Ui.Row(Ui.Field("Keyboard event confidence", _confidence), _confidenceValue));
+        _confidence.ValueChanged += (_, _) =>
+            _confidenceValue.Text = Math.Round(_confidence.Value * 100) + "%";
+        body.Children.Add(Ui.Section("Inference and keyboard prediction", inference));
+
+        var correction = Ui.Stack();
+        correction.Children.Add(Ui.Field("Human correction dataset destination", _correction));
+        correction.Children.Add(Ui.Button("Change correction folder…", async (_, _) => {
+            var folder = await _shell.PickFolderAsync();
+            if (folder is not null) _correction.Text = folder;
+        }));
+        correction.Children.Add(Ui.Text("Physical input pauses AI control and appends a new session with recent screenshot context. F9 resumes AI. F12 releases AI-held inputs."));
+        body.Children.Add(Ui.Section("Human corrections", correction));
+
+        var speed = Ui.Stack();
+        speed.Children.Add(Ui.Row(Ui.Field("Speedometer session (with speed_region.json)", _speedSession),
+            Ui.Button("Browse session…", async (_, _) => {
+                var folder = await _shell.PickFolderAsync();
+                if (folder is not null) _speedSession.Text = folder;
+            })));
+        speed.Children.Add(Ui.Row(_limiter, Ui.Field("Speed limit, km/h", _speedLimit)));
+        speed.Children.Add(Ui.Row(_recovery,
+            Ui.Field("Standstill wait, seconds", _recoveryWait),
+            Ui.Field("Recovery pulse, seconds", _recoveryPulse)));
+        body.Children.Add(Ui.Section("Driving assistance · YOLO + MLP", speed));
+
+        var all = Ui.Stack(10);
+        all.Children.Add(MetricStrip(
+            ("Captured frames", _frames),
+            ("Predictions", _predictions),
+            ("Actions sent", _actions),
+            ("Driving speed", _speed)));
+        all.Children.Add(MetricStrip(
+            ("Latest latency", _latestLatency),
+            ("Mean latency", _meanLatency),
+            ("Maximum latency", _maxLatency),
+            ("P95 latency", _p95Latency)));
+        all.Children.Add(MetricStrip(
+            ("Processing FPS", _processingFps),
+            ("Actual FPS (5 sec)", _actualFps)));
+        body.Children.Add(Ui.Section("Live playback telemetry", all));
+
+        body.Children.Add(Ui.Section("Keyboard and mouse actions", _held, _lastAction));
+        body.Children.Add(Ui.Section("Scheduled actions", _planned));
+
+        _mouseChart.SizeChanged += (_, _) => DrawMouse();
+        body.Children.Add(Ui.Section("Executed mouse movements · normalized dx / dy", _mouseChart));
+        Content = new ScrollViewer {
+            Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        ChangeApproach("advanced");
+    }
+
+    private static UIElement MetricStrip(params (string Name, TextBlock Value)[] items)
+    {
+        var grid = new Grid { ColumnSpacing = 10 };
+        for (int i = 0; i < items.Length; i++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition {
+                Width = new GridLength(1, GridUnitType.Star)
+            });
+        for (int i = 0; i < items.Length; i++)
+        {
+            var card = Ui.Card(new StackPanel {
+                Spacing = 6, Children = { Ui.Text(items[i].Name, 12), items[i].Value }
+            });
+            Grid.SetColumn(card, i);
+            grid.Children.Add(card);
+        }
+        return grid;
+    }
+
+    public void ChangeApproach(string approach)
+    {
+        _current = approach;
+        _modeLabel.Text = approach switch {
+            "simple" => "Single-frame image classifier",
+            "mlp" => "Frozen detector → feature arrays → dense MLP",
+            _ => "Visual encoder + recurrent controls"
+        };
+        _unlimited.IsEnabled = approach != "advanced";
+        _unlimited.IsChecked = approach != "advanced";
+        _limiter.IsEnabled = approach == "mlp";
+        _recovery.IsEnabled = approach == "mlp";
+        ChooseCheckpoint("best.pt");
+    }
+
+    public void RefreshProject()
+    {
+        _correction.Text = _shell.ActiveProject?.Recordings ?? "";
+        ChooseCheckpoint("best.pt");
+    }
+
+    private void ChooseCheckpoint(string name)
+    {
+        if (_shell.ActiveProject is not { } project)
+        {
+            _checkpoint.Text = "";
+            return;
+        }
+        string preferred = project.Checkpoint(_current, name);
+        string legacy = Path.Combine(project.Checkpoints, name);
+        _checkpoint.Text = _current == "advanced" && !File.Exists(preferred) && File.Exists(legacy)
+            ? legacy : preferred;
+    }
+
+    private async Task StartAsync()
+    {
+        if (_shell.SelectedWindow is not { } gameWindow)
+        {
+            _shell.Report("Select a game window from the workspace toolbar", InfoBarSeverity.Warning);
+            return;
+        }
+        if (!File.Exists(_checkpoint.Text))
+        {
+            _shell.Report("Choose an existing .pt model checkpoint", InfoBarSeverity.Warning);
+            return;
+        }
+        if (!double.TryParse(_speedLimit.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double speedLimit) ||
+            !double.TryParse(_recoveryWait.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double recoveryWait) ||
+            !double.TryParse(_recoveryPulse.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double recoveryPulse))
+        {
+            _shell.Report("Driving assistance parameters must be valid numbers", InfoBarSeverity.Warning);
+            return;
+        }
+        try
+        {
+            await _shell.SendAsync("play_start", new {
+                hwnd = gameWindow.Hwnd,
+                checkpoint = _checkpoint.Text,
+                threshold = _confidence.Value,
+                correction_root = _correction.Text,
+                speed_session = _speedSession.Text,
+                unlimited = _unlimited.IsChecked == true,
+                speed_limit = _current == "mlp" && _limiter.IsChecked == true ? speedLimit : 0,
+                recovery_wait = _current == "mlp" && _recovery.IsChecked == true ? recoveryWait : 0,
+                recovery_pulse = recoveryPulse
+            });
+            _frames.Text = _predictions.Text = _actions.Text = "0";
+            _mouseHistory.Clear();
+            _planned.Items.Clear();
+            DrawMouse();
+        }
+        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    private async Task StopAsync()
+    {
+        try { await _shell.SendAsync("play_stop"); }
+        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    private async Task ResumeAsync()
+    {
+        try { await _shell.SendAsync("play_resume"); }
+        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    public void Receive(JsonObject eventObject)
+    {
+        if (eventObject["status"] is { } status) _status.Text = status.ToString();
+        if (eventObject["stage"] is { } stage) _stage.Text = "Play stage: " + stage;
+        if (eventObject["captured_frames"] is { } frames) _frames.Text = frames.ToString();
+        if (eventObject["predictions"] is { } predictions) _predictions.Text = predictions.ToString();
+        if (eventObject["applied_actions"] is { } count) _actions.Text = count.ToString();
+        if (eventObject["speed_kmh"] is { } speed) _speed.Text = Ui.Number(speed).ToString("F0") + " km/h";
+        if (eventObject["last_action"] is { } last) _lastAction.Text = last.ToString();
+        if (eventObject["held_keys"] is JsonArray keys)
+        {
+            string keySummary = string.Join(", ", keys.Select(k => Ui.Value(k)));
+            string mouseSummary = eventObject["held_buttons"] is JsonArray buttons
+                ? string.Join(", ", buttons.Select(b => Ui.Value(b))) : "";
+            _held.Text = "Keys: " + (keySummary.Length == 0 ? "none" : keySummary) +
+                         "  ·  Mouse buttons: " + (mouseSummary.Length == 0 ? "none" : mouseSummary);
+        }
+        if (eventObject["planned_actions"] is JsonArray actions)
+        {
+            _planned.Items.Clear();
+            foreach (var action in actions.OfType<JsonObject>())
+                _planned.Items.Add(Ui.Value(action["kind"]) + " · " +
+                    Ui.Value(action["code"], "") + " " +
+                    Ui.Value(action["down"], "") + " · " +
+                    Ui.Number(action["delay"]).ToString("F3") + " s");
+        }
+        if (eventObject["mouse_delta"] is JsonArray delta && delta.Count >= 2)
+        {
+            _mouseHistory.Add((Ui.Number(delta[0]), Ui.Number(delta[1])));
+            if (_mouseHistory.Count > 100) _mouseHistory.RemoveAt(0);
+            DrawMouse();
+        }
+        ShowMs(eventObject, "latest_latency_ms", _latestLatency);
+        ShowMs(eventObject, "mean_latency_ms", _meanLatency);
+        ShowMs(eventObject, "max_latency_ms", _maxLatency);
+        ShowMs(eventObject, "p95_latency_ms", _p95Latency);
+        if (eventObject["mean_latency_ms"] is { } mean && Ui.Number(mean) > 0)
+            _processingFps.Text = (1000.0 / Ui.Number(mean)).ToString("F1", CultureInfo.InvariantCulture);
+        if (eventObject["actual_fps"] is { } actual)
+            _actualFps.Text = Ui.Number(actual).ToString("F1", CultureInfo.InvariantCulture);
+    }
+
+    private static void ShowMs(JsonObject message, string field, TextBlock output)
+    {
+        if (message[field] is { } value)
+            output.Text = Ui.Number(value).ToString("F1", CultureInfo.InvariantCulture) + " ms";
+    }
+
+    private void DrawMouse()
+    {
+        _mouseChart.Children.Clear();
+        double width = Math.Max(350, _mouseChart.ActualWidth);
+        double mid = _mouseChart.Height / 2;
+        _mouseChart.Children.Add(new Line {
+            X1 = 0, X2 = width, Y1 = mid, Y2 = mid, StrokeThickness = 1,
+            Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(110, 125, 125, 125))
+        });
+        if (_mouseHistory.Count == 0) return;
+        foreach (bool xAxis in new[] { true, false })
+        {
+            var poly = new Polyline {
+                StrokeThickness = 2,
+                Stroke = new SolidColorBrush(xAxis
+                    ? Windows.UI.Color.FromArgb(255, 75, 135, 230)
+                    : Windows.UI.Color.FromArgb(255, 240, 150, 65))
+            };
+            for (int i = 0; i < _mouseHistory.Count; i++)
+            {
+                double x = i * (width - 1) / Math.Max(1, _mouseHistory.Count - 1);
+                double y = mid - Math.Clamp(xAxis ? _mouseHistory[i].dx : _mouseHistory[i].dy, -1, 1) * 55;
+                poly.Points.Add(new Point(x, y));
+            }
+            _mouseChart.Children.Add(poly);
+        }
+    }
+}
