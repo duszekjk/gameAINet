@@ -112,6 +112,10 @@ struct TrainingView: View {
 
     private var configurationForm: some View {
         Form {
+            Section {
+                Label("Advanced Vision", systemImage: "brain.head.profile").font(.title2.bold()).foregroundStyle(Color.blue)
+                Text("Visual encoder · recurrent control prediction · future-frame learning").font(.callout).foregroundStyle(.secondary)
+            }
             if trainer.running {
                 Section("Training status") {
                     HStack {
@@ -154,7 +158,7 @@ struct TrainingView: View {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                     }
                 }
-                Section("Network") {
+                DisclosureGroup("Network architecture and initialization") {
                     Picker("Image encoder", selection: $trainer.backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
                         Text("MobileNetV3 Large").tag("mobilenet_large")
@@ -299,7 +303,7 @@ struct TrainingView: View {
                     Text("The same target is evaluated separately for validation and training. Validation is the primary quality indicator. Both forecasts use the latest 20 completed epochs (minimum 5).")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Optimization") {
+                DisclosureGroup("Optimization and training parameters") {
                     HStack {
                         Text("Recurrent input clip (±)")
                         TextField("1.0", text: $stateClipText)
@@ -395,7 +399,7 @@ struct TrainingView: View {
                         TextField("python3", text: $trainer.python)
                             .textFieldStyle(.roundedBorder)
                     }
-                    Button("Start training") { trainer.start() }
+                    Button("Start training", systemImage: "play.fill") { trainer.start() }
                         .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty)
                 }
             }
@@ -637,12 +641,12 @@ struct TrainingView: View {
 
     private func chartCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
+            Text(title).font(.title3.weight(.semibold))
             content().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(12)
+        .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
     }
 
     private var latestMetricsCard: some View {
