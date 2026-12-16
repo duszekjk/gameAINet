@@ -70,7 +70,7 @@ struct PlayView: View {
 
     private var configurationForm: some View {
         Form {
-            Section("Speedometer OCR (optional, YOLO + MLP)") {
+            DisclosureGroup("Speedometer OCR (optional, YOLO + MLP)") {
                 Text("Select a configured recording session from the current game. Its speedometer region is used for live OCR.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
@@ -125,13 +125,13 @@ struct PlayView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if modelMode == "simple" || modelMode == "mlp" {
-                Section("Inference frame rate") {
+                DisclosureGroup("Inference frame rate") {
                     Toggle("Unlimited inference FPS", isOn: $player.unlimitedInferenceFPS)
                     Text("Process the next available frame immediately after prediction. Recording and correction recording retain their configured FPS.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("Keyboard prediction") {
+            DisclosureGroup("Keyboard prediction") {
                 HStack {
                     Text("Minimum event confidence")
                     Slider(value: $player.keyConfidenceThreshold, in: 0.5...0.99, step: 0.01)
@@ -146,7 +146,7 @@ struct PlayView: View {
                 Text(lastStartRequest).font(.caption).foregroundStyle(.secondary)
                 if player.starting || player.stopping { ProgressView() }
             }
-            Section("Live AI diagnostics") {
+            DisclosureGroup("Live AI diagnostics") {
                 LabeledContent("Capture frames", value: String(player.capturedFrames))
                 LabeledContent("Predictions", value: String(player.predictions))
                 LabeledContent("Last prediction", value: player.predictionAge)
@@ -215,11 +215,11 @@ struct PlayView: View {
                 HStack(spacing: 12) {
                     if player.running {
                         Button("Stop AI control") { Task { await player.stop() } }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.glassProminent)
                             .tint(.red)
                     } else {
                         Button("Start AI control") { Task { await startControl() } }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.glassProminent)
                     }
                     Text("Start: F1 · Emergency stop: F12 (Fn if needed)")
                         .font(.callout)
@@ -238,6 +238,7 @@ struct PlayView: View {
         GeometryReader { area in
             let wide = area.size.width >= 760
             let compact = area.size.height < 600
+            ScrollView {
             VStack(spacing: compact ? 6 : 12) {
                 HStack {
                     Label(player.humanTakeover ? "Human correction recording" : "AI playing",
@@ -247,10 +248,10 @@ struct PlayView: View {
                     Spacer()
                     if player.humanTakeover {
                         Button("Resume AI · F1") { player.resumeAfterTakeover() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.glassProminent)
                     }
                     Button("Stop · F12") { Task { await player.stop() } }
-                        .buttonStyle(.borderedProminent).tint(.red)
+                        .buttonStyle(.glassProminent).tint(.red)
                 }
                 HStack(spacing: 8) {
                     metric("Frames", String(player.capturedFrames))
@@ -272,19 +273,23 @@ struct PlayView: View {
                     }
                 }
                 if modelMode == "mlp" {
-                    HStack {
-                        Text(player.speedKmh.map { String(format: "%.1f km/h", $0) } ?? "Speed unknown")
-                            .font(.title2.monospacedDigit().bold())
-                        Text(player.speedStatus).foregroundStyle(.secondary)
+                    HStack(spacing: 24) {
+                        DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
+                            .frame(width: 220, height: 190)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Driving telemetry", systemImage: "speedometer").font(.headline)
+                            Text(player.speedStatus).foregroundStyle(.secondary)
+                            Text(player.speedLimiterEnabled ? "Limit: \(player.speedLimit, specifier: "%.0f") km/h" : "Limiter off")
+                                .font(.title3.monospacedDigit())
+                        }
                         Spacer()
-                        Text(player.speedLimiterEnabled ? "Limit: \(player.speedLimit, specifier: "%.0f") km/h" : "Limiter off")
                     }
                     .padding(8)
                 }
                 if wide {
                     HStack(alignment: .top, spacing: 12) {
-                        diagnostics.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        scheduledActions.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        diagnostics.frame(maxWidth: .infinity, minHeight: 340)
+                        scheduledActions.frame(maxWidth: .infinity, minHeight: 340)
                     }
                 } else {
                     diagnostics.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -292,7 +297,8 @@ struct PlayView: View {
                 }
             }
             .padding(compact ? 7 : 14)
-            .frame(width: area.size.width, height: area.size.height)
+            .frame(maxWidth: .infinity)
+            }
         }
     }
 
@@ -469,5 +475,60 @@ struct PlayView: View {
         let candidate = URL(fileURLWithPath: folder).appendingPathComponent(filename).path
         let legacy = URL(fileURLWithPath: folder).appendingPathComponent(name).path
         player.checkpoint = modelMode == "vision" && !FileManager.default.fileExists(atPath: candidate) && FileManager.default.fileExists(atPath: legacy) ? legacy : candidate
+    }
+}
+
+private struct DrivingSpeedDial: View {
+    let speed: Double?
+    let limit: Double?
+    private var maximum: Double {
+        max(160, ceil(max(speed ?? 0, limit ?? 0) / 40) * 40)
+    }
+    private func angle(_ value: Double) -> Double {
+        -135 + 270 * min(1, max(0, value / maximum))
+    }
+    var body: some View {
+        GeometryReader { geo in
+            let d = min(geo.size.width, geo.size.height)
+            ZStack {
+                Circle().fill(.quaternary)
+                Circle().trim(from: 0, to: 0.75)
+                    .stroke(.secondary.opacity(0.25), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .rotationEffect(.degrees(135)).padding(8)
+                ForEach(0...40, id: \.self) { i in
+                    Capsule().fill(Color.secondary)
+                        .frame(width: i % 5 == 0 ? 2 : 1, height: i % 5 == 0 ? 10 : 5)
+                        .offset(y: -d * 0.40)
+                        .rotationEffect(.degrees(-135 + Double(i) * 6.75))
+                }
+                ForEach(0...4, id: \.self) { i in
+                    let a = angle(maximum * Double(i) / 4) * .pi / 180
+                    Text("\(Int(maximum * Double(i) / 4))").font(.caption2.monospacedDigit())
+                        .offset(x: sin(a) * d * 0.32, y: -cos(a) * d * 0.32)
+                }
+                if let limit {
+                    Capsule().fill(.red).frame(width: 5, height: 16)
+                        .offset(y: -d * 0.43).rotationEffect(.degrees(angle(limit)))
+                }
+                if let speed {
+                    Capsule().fill(limit.map { speed > $0 } == true ? Color.red : Color.teal)
+                        .frame(width: 4, height: d * 0.36)
+                        .offset(y: -d * 0.18)
+                        .rotationEffect(.degrees(angle(speed)))
+                        .animation(.smooth(duration: 0.25), value: speed)
+                }
+                Circle().fill(Color.secondary).frame(width: 9, height: 9)
+                VStack(spacing: 1) {
+                    Text(speed.map { String(format: "%.0f", $0) } ?? "—")
+                        .font(.system(size: 28, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text("km/h").font(.caption).foregroundStyle(.secondary)
+                }.offset(y: d * 0.27)
+            }
+            .frame(width: d, height: d)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .accessibilityLabel("Current speed")
+        .accessibilityValue(speed.map { String(format: "%.1f kilometers per hour", $0) } ?? "Unknown")
     }
 }
