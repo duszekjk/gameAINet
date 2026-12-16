@@ -196,7 +196,7 @@ public sealed class TrainingPage : UserControl
             Ui.Button("Stop", async (_, _) => await StopAsync()),
             _status));
         controls.Children.Add(_phase);
-        controls.Children.Add(_progress);
+        if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_PROGRESS") != "1") controls.Children.Add(_progress);
         body.Children.Add(Ui.Card(controls));
 
         body.Children.Add(Ui.Section("Dataset and checkpoints",
@@ -217,14 +217,14 @@ public sealed class TrainingPage : UserControl
             }
         }));
         body.Children.Add(Ui.Section("Dataset keyboard vocabulary", Ui.Button("Inspect recorded keys…", async (_,_) => await SelectKeysAsync())));
-        body.Children.Add(Ui.Section("Model configuration", _config));
+        if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CONFIG") != "1") body.Children.Add(Ui.Section("Model configuration", _config));
         body.Children.Add(Ui.Section("Additional options", _flagArea));
 
         var chartHost = Ui.Stack(10);
         chartHost.Children.Add(_latest);
-        _chart.SizeChanged += (_, _) => DrawChart();
+        _chart.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => { if (_points.Count > 0) DrawChart(); });
         chartHost.Children.Add(_chart);
-        body.Children.Add(Ui.Section("Training and validation loss", chartHost));
+        if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CHART") != "1") body.Children.Add(Ui.Section("Training and validation loss", chartHost));
         body.Children.Add(Ui.Section("Prediction preview", _preview));
         body.Children.Add(Ui.Section("Python process output",
             Ui.Button("Copy all logs", (_, _) => {
