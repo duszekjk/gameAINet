@@ -222,32 +222,57 @@ class PIDNetAdapter:
                      if p in ort.get_available_providers()]
         self.session = ort.InferenceSession(path, providers=providers)
         self.input = self.session.get_inputs()[0]
+        from concurrent.futures import ThreadPoolExecutor
+        self.branches = ThreadPoolExecutor(max_workers=2)
+        self.segment_pool = ThreadPoolExecutor(max_workers=4)
+        announce("info", message=f"PIDNet input {self.input.shape}; providers {self.session.get_providers()}")
         self.objects = YOLO("yolo11n.pt")
         self.names = [str(self.objects.names[k]) for k in sorted(self.objects.names)]
 
-    def segment(self, frame):
+    def segment_tensor(self, frame):
         import cv2
-        height, width = frame.shape[:2]
         shape = self.input.shape
         nhwc = shape[-1] == 3
         h, w = (shape[1:3] if nhwc else shape[2:4])
         h = h if isinstance(h, int) else 256
         w = w if isinstance(w, int) else 256
         image = cv2.resize(frame, (w,h)).astype(np.float32) / 255.
-        tensor = image[None] if nhwc else image.transpose(2,0,1)[None]
+        return image if nhwc else image.transpose(2,0,1)
+
+    def segment_group(self, frames):
+        import cv2
+        tensor = np.ascontiguousarray(np.stack([self.segment_tensor(f) for f in frames]))
         result = np.asarray(self.session.run(None, {self.input.name: tensor})[0])
         if result.ndim == 4 and result.shape[1] == 19:
-            labels = result[0].argmax(axis=0)
+            labels = result.argmax(axis=1)
         elif result.ndim == 4 and result.shape[-1] == 19:
-            labels = result[0].argmax(axis=-1)
-        elif result.ndim in (3,4):
-            labels = result.squeeze()
+            labels = result.argmax(axis=-1)
+        elif result.ndim == 4 and result.shape[1] == 1:
+            labels = result[:,0]
+        elif result.ndim == 4 and result.shape[-1] == 1:
+            labels = result[:,:,:,0]
+        elif result.ndim == 3:
+            labels = result
+        elif result.ndim == 2 and len(frames) == 1:
+            labels = result[None]
         else:
             raise ValueError(f"Unexpected PIDNet output: {result.shape}")
-        if labels.ndim != 2:
-            raise ValueError(f"Unexpected PIDNet segmentation shape: {labels.shape}")
-        mask = cv2.resize((labels == 0).astype(np.uint8), (width,height), interpolation=cv2.INTER_NEAREST)
-        return mask
+        if labels.ndim != 3 or len(labels) != len(frames):
+            raise ValueError(f"Unexpected PIDNet batch output: {labels.shape}")
+        return [cv2.resize((label == 0).astype(np.uint8),
+                           (frame.shape[1],frame.shape[0]), interpolation=cv2.INTER_NEAREST)
+                for frame,label in zip(frames,labels)]
+
+    def segment_batch(self, frames):
+        fixed = self.input.shape[0]
+        if len(frames) == 1 and (not isinstance(fixed,int) or fixed == 1):
+            return self.segment_group(frames)
+        size = fixed if isinstance(fixed,int) else 16
+        groups = [frames[i:i+size] for i in range(0,len(frames),size)]
+        def run(group):
+            padded = group + [group[-1]]*(size-len(group)) if isinstance(fixed,int) else group
+            return self.segment_group(padded)[:len(group)]
+        return [mask for group in self.segment_pool.map(run,groups) for mask in group]
 
     def object_batch(self, frames, conf, device):
         predictions = self.objects.predict(source=[f[:,:,::-1].copy() for f in frames],
@@ -261,12 +286,10 @@ class PIDNetAdapter:
             for p in predictions]
 
     def detect_batch(self, frames, conf, device):
-        from concurrent.futures import ThreadPoolExecutor
-        with ThreadPoolExecutor(max_workers=2) as pool:
-            objects = pool.submit(self.object_batch, frames, conf, device)
-            masks = pool.submit(lambda: [self.segment(f) for f in frames])
-            boxes = objects.result()
-            return [(b, road_boundaries(m, b)) for b,m in zip(boxes,masks.result())]
+        objects = self.branches.submit(self.object_batch, frames, conf, device)
+        masks = self.branches.submit(self.segment_batch, frames)
+        boxes = objects.result()
+        return [(b, road_boundaries(m, b)) for b,m in zip(boxes,masks.result())]
 
     def detect(self, frame, conf, device):
         return self.detect_batch([frame], conf, device)[0]
@@ -638,8 +661,8 @@ def prepare(args):
     announce("info", message=f"YOLO preprocessing: {workers} image workers, batch {batch_size}, device {device}")
     # Bound decoded images in memory; overlap the next batch's loading with inference.
     def read_batch_speed(chunk, images):
-        return [speed_features(read_speed(image, regions[item[2].parent.parent]))
-                for item, image in zip(chunk, images)]
+        from speed_ocr import read_speed_batch
+        return [speed_features(value) for value in read_speed_batch(images, [regions[item[2].parent.parent] for item in chunk])]
     with ThreadPoolExecutor(max_workers=workers) as pool, ThreadPoolExecutor(max_workers=1) as ocr_pool:
         pending = [pool.submit(decode, item) for item in frames[:batch_size]]
         for offset in range(0, len(frames), batch_size):
@@ -1033,15 +1056,15 @@ def cli():
     p.add_argument("--checkpoint", default="")
     p.add_argument("--force", action="store_true")
     p.add_argument("--workers", type=int, default=20)
-    p.add_argument("--detect-batch", type=int, default=64)
+    p.add_argument("--detect-batch", type=int, default=128)
     p.add_argument('--single-action', action='store_true')
     p.add_argument('--force-key', action='store_true')
     p.add_argument('--resume', action='store_true')
     p.add_argument('--init-checkpoint', default='')
     add_monitor_arguments(p)
     args = p.parse_args()
-    if not 1 <= args.workers <= 64 or not 1 <= args.detect_batch <= 64:
-        p.error("Workers and detection batch must be between 1 and 64")
+    if not 1 <= args.workers <= 64 or not 1 <= args.detect_batch <= 512:
+        p.error("Workers must be between 1 and 64; detection batch between 1 and 512")
     if args.command == "worker":
         if not args.checkpoint:
             p.error("--checkpoint is required")

@@ -34,7 +34,7 @@ final class MLPTrainingController: ObservableObject {
     @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.mlp.epochs") as? Int ?? 20 {
         didSet { UserDefaults.standard.set(epochs, forKey: "GameAINet.mlp.epochs") }
     }
-    @Published var batch = UserDefaults.standard.object(forKey: "GameAINet.mlp.batch") as? Int ?? 64 {
+    @Published var batch = UserDefaults.standard.object(forKey: "GameAINet.mlp.batch") as? Int ?? 128 {
         didSet { UserDefaults.standard.set(batch, forKey: "GameAINet.mlp.batch") }
     }
     @Published var learningRate = UserDefaults.standard.object(forKey: "GameAINet.mlp.lr") as? Double ?? 0.001 {
@@ -447,7 +447,7 @@ struct MLPTrainingView: View {
                 }
                 Stepper("Image loading workers: \(controller.detectionWorkers)", value: $controller.detectionWorkers, in: 1...64)
                     .disabled(controller.running)
-                Stepper("Detection batch: \(controller.detectionBatch)", value: $controller.detectionBatch, in: 1...64)
+                Stepper("Detection batch: \(controller.detectionBatch)", value: $controller.detectionBatch, in: 1...512)
                     .disabled(controller.running)
                 Text("Parallel image decoding overlaps inference. Ultralytics detectors use batched inference; YOLOPv2 currently processes one image per model call.")
                     .font(.caption).foregroundStyle(.secondary)

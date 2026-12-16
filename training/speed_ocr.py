@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import json
 import re
-from functools import lru_cache
+from threading import local
+from concurrent.futures import ThreadPoolExecutor
+
+_ocr_local = local()
+_ocr_pool = ThreadPoolExecutor(max_workers=4)
 from pathlib import Path
 
 import numpy as np
@@ -65,12 +69,13 @@ def prepare_crop(image, region):
     return crop, prepared
 
 
-@lru_cache(maxsize=1)
 def recognizer():
     # RapidOCR runs pretrained PaddleOCR recognition weights through ONNX Runtime,
     # avoiding platform-specific PaddlePaddle installations.
     from rapidocr_onnxruntime import RapidOCR
-    return RapidOCR()
+    if not hasattr(_ocr_local, "recognizer"):
+        _ocr_local.recognizer = RapidOCR()
+    return _ocr_local.recognizer
 
 
 def read_speed(image, region):
@@ -97,3 +102,8 @@ def speed_features(value):
     if value is None or not np.isfinite(value) or value < 0:
         return np.array([0.0, 0.0], dtype=np.float32)
     return np.array([min(float(value), 400.0) / 200.0, 1.0], dtype=np.float32)
+
+
+def read_speed_batch(images, regions):
+    """Concurrent recognition with independent, persistent OCR engines."""
+    return list(_ocr_pool.map(read_speed, images, regions))
