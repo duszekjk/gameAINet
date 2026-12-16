@@ -1,5 +1,9 @@
 import SwiftUI
 import Charts
+import AppKit
+import CoreImage
+import CoreImage.CIFilterBuiltins
+import UniformTypeIdentifiers
 
 /// Offline lesson copy. External links are optional reading only: the lessons themselves work offline.
 struct EducationLesson {
@@ -509,7 +513,9 @@ private struct EducationInteractiveFigure: View {
     let topicID: String
     var body: some View {
         Group {
-            if ["f1", "precision", "recall", "accuracy", "balanced-accuracy", "threshold", "frequency-mae", "distribution"].contains(topicID) {
+            if topicID == "augmentation" {
+                EducationAugmentationExperiment()
+            } else if ["f1", "precision", "recall", "accuracy", "balanced-accuracy", "threshold", "frequency-mae", "distribution"].contains(topicID) {
                 ClassificationExperiment()
             } else if ["bce", "ce"].contains(topicID) {
                 ProbabilityLossExperiment()
@@ -781,4 +787,190 @@ private struct EducationParameterExperiment: View {
         }
         .accessibilityElement(children: .contain)
     }
+}
+
+
+private struct EducationAugmentationExperiment: View {
+    private struct Parameters {
+        var brightness = 0.0, contrast = 1.0, saturation = 1.0, hue = 0.0
+        var rotation = 0.0, x = 0.0, y = 0.0, zoom = 1.0
+        var blur = 0.0, noise = 0.0, erase = 0.0, perspective = 0.0
+        var flip = false, gray = false
+    }
+    @State private var p = Parameters()
+    @State private var frames: [URL] = []
+    @State private var index = 0
+    @State private var source: NSImage?
+    @State private var status = "Choose a recorded frame."
+    private static let context = CIContext()
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Interactive image augmentation").font(.title2.bold())
+            HStack {
+                Button("Choose frame…") { choose() }
+                Button("Previous") { select(index-1) }.disabled(index <= 0)
+                Button("Next") { select(index+1) }.disabled(index+1 >= frames.count)
+                Spacer()
+                Button("Randomize") { randomize() }
+                Button("Reset") { p = Parameters() }
+            }
+            Text(status).font(.caption).foregroundStyle(.secondary)
+            if let source {
+                HStack(alignment: .top) {
+                    preview("Original", source)
+                    preview("Augmented", transformed(source) ?? source)
+                }
+            }
+            HStack(alignment: .top, spacing: 20) {
+                VStack {
+                    control("Brightness", $p.brightness, -0.5...0.5)
+                    control("Contrast", $p.contrast, 0.5...2)
+                    control("Saturation", $p.saturation, 0...2)
+                    control("Hue (degrees)", $p.hue, -180...180)
+                    control("Gaussian blur (px)", $p.blur, 0...10)
+                    control("Noise strength", $p.noise, 0...0.3)
+                    Toggle("Grayscale", isOn: $p.gray)
+                }
+                VStack {
+                    control("Rotation (degrees)", $p.rotation, -30...30)
+                    control("Horizontal shift", $p.x, -0.25...0.25)
+                    control("Vertical shift", $p.y, -0.25...0.25)
+                    control("Zoom", $p.zoom, 0.5...2)
+                    control("Erasing (side fraction)", $p.erase, 0...0.6)
+                    control("Perspective", $p.perspective, -0.25...0.25)
+                    Toggle("Horizontal flip", isOn: $p.flip)
+                }
+            }
+            Text("Illustrative transformations, not the training pipeline. Geometric transformations may require corresponding action-label or bounding-box changes. In particular, horizontal flipping requires swapping left and right controls. Erasing uses a fixed central patch; noise uses a fixed pseudorandom pattern for stable slider comparisons.").font(.caption).foregroundStyle(.secondary)
+        }.task { discover() }
+    }
+    private func control(_ label: String, _ value: Binding<Double>, _ range: ClosedRange<Double>) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            HStack {
+                Text(label)
+                Spacer()
+                Text(value.wrappedValue.formatted(.number.precision(.fractionLength(2)))).monospacedDigit()
+            }.font(.caption)
+            Slider(value: value, in: range) { Text(label) }
+        }
+    }
+    private func preview(_ label: String, _ image: NSImage) -> some View {
+        VStack {
+            Text(label).font(.headline)
+            Image(nsImage: image).resizable().aspectRatio(contentMode: .fit)
+                .frame(maxWidth: .infinity, maxHeight: 300)
+                .background(Color.black)
+        }.frame(maxWidth: .infinity)
+    }
+    private func discover() {
+        let defaults = UserDefaults.standard
+        let paths = defaults.stringArray(forKey: "GameAINet.folderProject.recents") ?? []
+        let active = defaults.string(forKey: "GameAINet.folderProject.active") ?? ""
+        let root = defaults.string(forKey: "GameAINet.folderProject.root") ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("GameAINet/Projects").path
+        let candidates = paths + [URL(fileURLWithPath: root).appendingPathComponent("Slowedet").path]
+        let ordered = candidates.filter { URL(fileURLWithPath: $0).lastPathComponent.lowercased() == "slowedet" } + [active]
+        for path in ordered where !path.isEmpty {
+            let folder = URL(fileURLWithPath: path).appendingPathComponent("recordings")
+            guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { continue }
+            var found: [URL] = []
+            for case let url as URL in files {
+                if ["jpg","jpeg","png","heic"].contains(url.pathExtension.lowercased()), (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
+                    found.append(url)
+                    if found.count >= 100 { break }
+                }
+            }
+            if !found.isEmpty {
+                frames = found.sorted { $0.path < $1.path }
+                select(0)
+                return
+            }
+        }
+        status = "No recorded frames found automatically. Choose a local image."
+    }
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.image]
+        panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK {
+            frames = panel.urls
+            select(0)
+        }
+    }
+    private func select(_ i: Int) {
+        guard frames.indices.contains(i) else { return }
+        index = i
+        source = NSImage(contentsOf: frames[i])
+        status = "\(i+1)/\(frames.count) · \(frames[i].lastPathComponent)"
+        if source == nil { status += " — unable to decode image" }
+    }
+    private func randomize() {
+        p.brightness = .random(in: -0.25...0.25)
+        p.contrast = .random(in: 0.7...1.4)
+        p.saturation = .random(in: 0.5...1.5)
+        p.hue = .random(in: -20...20)
+        p.rotation = .random(in: -12...12)
+        p.x = .random(in: -0.1...0.1); p.y = .random(in: -0.1...0.1)
+        p.zoom = .random(in: 0.85...1.25)
+        p.blur = .random(in: 0...3); p.noise = .random(in: 0...0.12)
+        p.erase = .random(in: 0...0.25); p.perspective = .random(in: -0.1...0.1)
+        p.flip = false; p.gray = false
+    }
+    private func transformed(_ image: NSImage) -> NSImage? {
+        var rect = CGRect(origin: .zero, size: image.size)
+        guard let cg = image.cgImage(forProposedRect: &rect, context: nil, hints: nil) else { return nil }
+        var input = CIImage(cgImage: cg)
+        let scale = min(1, 640 / max(input.extent.width, input.extent.height))
+        input = input.transformed(by: CGAffineTransform(scaleX: scale, y: scale))
+        let bounds = input.extent
+        let color = CIFilter.colorControls()
+        color.inputImage = input
+        color.brightness = Float(p.brightness); color.contrast = Float(p.contrast)
+        color.saturation = Float(p.gray ? 0 : p.saturation)
+        input = color.outputImage ?? input
+        let hue = CIFilter.hueAdjust()
+        hue.inputImage = input; hue.angle = Float(p.hue * .pi / 180)
+        input = hue.outputImage ?? input
+        let transform = CGAffineTransform(translationX: bounds.midX + p.x*bounds.width, y: bounds.midY + p.y*bounds.height)
+            .rotated(by: p.rotation * .pi / 180)
+            .scaledBy(x: p.flip ? -p.zoom : p.zoom, y: p.zoom)
+            .translatedBy(x: -bounds.midX, y: -bounds.midY)
+        input = input.transformed(by: transform)
+        if p.perspective != 0 {
+            let filter = CIFilter.perspectiveTransform()
+            filter.inputImage = input
+            let e = input.extent, d = p.perspective * e.width
+            filter.topLeft = CGPoint(x: e.minX+d, y: e.maxY)
+            filter.topRight = CGPoint(x: e.maxX-d, y: e.maxY)
+            filter.bottomLeft = CGPoint(x: e.minX, y: e.minY)
+            filter.bottomRight = CGPoint(x: e.maxX, y: e.minY)
+            input = filter.outputImage ?? input
+        }
+        input = input.composited(over: CIImage(color: CIColor(red: 0, green: 0, blue: 0)).cropped(to: bounds)).cropped(to: bounds)
+        if p.blur > 0 {
+            input = input.clampedToExtent().applyingFilter("CIGaussianBlur", parameters: [kCIInputRadiusKey: p.blur]).cropped(to: bounds)
+        }
+        if p.noise > 0 {
+            let noise = Self.noiseImage.cropped(to: bounds).applyingFilter("CIColorMatrix", parameters: [
+                "inputAVector": CIVector(x: 0, y: 0, z: 0, w: p.noise)
+            ])
+            input = noise.composited(over: input)
+        }
+        if p.erase > 0 {
+            let w = bounds.width*p.erase, h = bounds.height*p.erase
+            let patch = CGRect(x: bounds.midX-w/2, y: bounds.midY-h/2, width: w, height: h)
+            input = CIImage(color: CIColor(red: 0.5, green: 0.5, blue: 0.5)).cropped(to: patch).composited(over: input)
+        }
+        guard let result = Self.context.createCGImage(input, from: bounds) else { return nil }
+        return NSImage(cgImage: result, size: image.size)
+    }
+    private static let noiseImage: CIImage = {
+        var seed: UInt64 = 12345
+        var pixels = [UInt8]()
+        for _ in 0..<(640*640) {
+            seed = seed &* 6364136223846793005 &+ 1
+            let v = UInt8(truncatingIfNeeded: seed >> 32)
+            pixels.append(contentsOf: [v,v,v,255])
+        }
+        return CIImage(bitmapData: Data(pixels), bytesPerRow: 640*4, size: CGSize(width: 640,height: 640), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
+    }()
 }
