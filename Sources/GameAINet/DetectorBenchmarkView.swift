@@ -37,22 +37,27 @@ struct DetectorBenchmarkView: View {
             Text(status).font(.caption)
             ProgressView(value: Double(max(0,latest+1)), total: Double(max(1,total)))
             GeometryReader { geometry in
-                let cellWidth = max(240, (geometry.size.width - 32) / 3)
-                ScrollView([.vertical, .horizontal]) {
-                    VStack(alignment: .leading, spacing: 16) {
-                        preview("original", title: "Original", width: cellWidth)
-                        ForEach(groups.indices, id: \.self) { index in
-                            VStack(alignment: .leading, spacing: 6) {
-                                Text(groups[index].0).font(.title3.bold())
-                                HStack(alignment: .top, spacing: 8) {
-                                    ForEach(groups[index].1, id: \.self) { name in
-                                        preview(name, title: columnTitle(name), width: cellWidth)
+                let cellWidth = max(80, (geometry.size.width - 48) / 6)
+                ScrollView(.vertical) {
+                    VStack(alignment: .leading, spacing: 8) {
+                        ForEach(0..<3, id: \.self) { row in
+                            HStack(alignment: .top, spacing: 8) {
+                                ForEach((row * 2)..<min(row * 2 + 2, groups.count), id: \.self) { index in
+                                    VStack(alignment: .leading, spacing: 3) {
+                                        Text(groups[index].0).font(.subheadline.bold())
+                                        HStack(alignment: .top, spacing: 4) {
+                                            ForEach(groups[index].1, id: \.self) { name in
+                                                preview(name, title: columnTitle(name), width: cellWidth)
+                                            }
+                                        }
                                     }
                                 }
+                                if row == 2 {
+                                    preview("original", title: "Original", width: cellWidth)
+                                }
                             }
-                            Divider()
                         }
-                    }.padding(8)
+                    }.padding(4)
                 }
             }
         }.padding().onDisappear { process?.terminate() }
@@ -70,9 +75,10 @@ struct DetectorBenchmarkView: View {
 
     private func preview(_ name: String, title: String, width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.headline)
+            Text(title).font(.caption.bold())
             if let stat = stats[name], let ms = stat["mean_ms"], let fps = stat["fps"], let p95 = stat["p95_ms"] {
-                Text(String(format: "%.1f ms mean · %.1f ms p95 · %.1f FPS", ms, p95, fps)).font(.caption)
+                Text(String(format: "%.1f ms · %.1f FPS", ms, fps)).font(.caption2)
+                    .help(String(format: "Mean %.1f ms · p95 %.1f ms · %.1f FPS", ms, p95, fps))
             }
             if let error = errors[name] {
                 Text(error).font(.caption).foregroundStyle(.red)
