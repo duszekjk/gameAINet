@@ -160,6 +160,8 @@ final class TrainingController: ObservableObject {
                                          metric: qualityMetric, secondsPerEpoch: duration,
                                          split: "train")
     }
+    @Published var selectedAdvancedKeys: Set<Int>? = nil
+    @Published var advancedSelectionDataset: String? = nil
     @Published var resumeTraining = UserDefaults.standard.bool(forKey: "GameAINet.training.resumeTraining")
     @Published var initializationMode = UserDefaults.standard.string(forKey: "GameAINet.training.initializationMode") ?? (UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true ? "imagenet" : "random")
     @Published var initializationCheckpoint = UserDefaults.standard.string(forKey: "GameAINet.training.initializationCheckpoint") ?? ""
@@ -481,6 +483,9 @@ final class TrainingController: ObservableObject {
                 "--future-diversity-threshold", String(futureDiversityThreshold),
                 "--future-diversity-pixels", String(futureDiversityPixels)
             ])
+        }
+        if !resumeTraining && initializationMode != "full", advancedSelectionDataset == dataset, let keys = selectedAdvancedKeys {
+            process.arguments?.append(contentsOf: ["--keys", keys.sorted().map(String.init).joined(separator: ",")])
         }
         if resumeTraining { process.arguments?.append("--resume") }
         process.standardOutput = pipe
