@@ -63,6 +63,11 @@ struct RecorderView: View {
 
     private var configurationForm: some View {
         Form {
+            Section {
+                ShortcutKeyHint(key: "§ / ±", action: "Start or stop recording")
+                Text("Global shortcut · works while the game is focused").font(.caption).foregroundStyle(.secondary)
+                if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
+            }
             if recorder.isRecording || recorder.isWaiting {
                 Section("Recording status") {
                     HStack {
@@ -175,23 +180,6 @@ struct RecorderView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            FullWidthDisclosure("Global recording shortcut") {
-                HStack {
-                    Text("Toggle recording")
-                    Spacer()
-                    Text("§   ±")
-                        .font(.system(size: 22, weight: .semibold, design: .rounded))
-                        .frame(width: 82, height: 54)
-                        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
-                        .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.secondary.opacity(0.35)))
-                }
-                Text("Press the § / ± key below Escape and above Tab to start or stop recording, even when the game is focused. This key is reserved for recording control.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if let hotkeyError {
-                    Text(hotkeyError).foregroundStyle(.red)
-                }
-            }
-
             Section("Recording location") {
                 HStack {
                     Text(destination.path).lineLimit(1).truncationMode(.middle)
@@ -267,12 +255,7 @@ struct RecorderView: View {
                         .foregroundStyle(recorder.isRecording ? .red : .primary)
                     Text(recorder.status).lineLimit(2).font(.caption).foregroundStyle(.secondary)
                     Spacer()
-                    if recorder.isWaiting {
-                        Button("Cancel waiting") { recorder.cancelWaiting() }
-                    } else {
-                        Button("Stop recording · §") { Task { await recorder.stop() } }
-                            .buttonStyle(.glassProminent).tint(.red)
-                    }
+                    ShortcutKeyHint(key: "§ / ±", action: recorder.isWaiting ? "Cancel waiting" : "Stop recording")
                 }
                 Text("Detected source: " + (recorder.selectedSourceDimensions.isEmpty ? "Unknown" : recorder.selectedSourceDimensions))
                     .font(.caption).foregroundStyle(.secondary)
