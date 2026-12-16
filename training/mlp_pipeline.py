@@ -644,17 +644,17 @@ def balanced_mlp_indices(indices, labels, seed):
     active=np.column_stack((active,~active.any(axis=1)))
     counts=active.sum(axis=0)
     present=counts>0
-    cap=int(counts[present].min())
+    cap=int(counts[np.r_[present[:4], np.zeros(len(counts)-5,dtype=bool), present[-1]]].min())
     rng=np.random.default_rng(seed)
     order=rng.permutation(len(indices))
     # Prioritize combinations containing scarce controls.
     rarity=np.min(np.where(active,counts[None,:],np.inf),axis=1)
     order=order[np.argsort(rarity[order],kind="stable")]
-    used=np.zeros(5,dtype=np.int64)
+    used=np.zeros(active.shape[1],dtype=np.int64)
     selected=[]
     for i in order:
         mask=active[i]
-        if np.all(used[mask]<cap):
+        if np.all(used[mask]<cap) or (active.shape[1] > 5 and mask[4]):
             selected.append(indices[i])
             used[mask]+=1
     rng.shuffle(selected)
@@ -691,7 +691,7 @@ def epoch_prediction_preview(directory, epoch, samples, model, x, y, metadata, d
         font = ImageFont.truetype("DejaVuSans.ttf", 20)
     except OSError:
         font = ImageFont.load_default()
-    names = {126:"Up",125:"Down",123:"Left",124:"Right",13:"W",0:"A",1:"S",2:"D",34:"I",40:"K",38:"J",37:"L"}
+    names = {126:"Up",125:"Down",123:"Left",124:"Right",13:"W",0:"A",1:"S",2:"D",34:"I",40:"K",38:"J",37:"L",49:"Space"}
     active = metadata["active_class_ids"]
     classes = metadata["classes"]
     n = len(active)
@@ -719,9 +719,10 @@ def epoch_prediction_preview(directory, epoch, samples, model, x, y, metadata, d
             speed_label = f"Speed input: {value*200:.1f} km/h" if valid > 0.5 else "Speed input: unavailable (OCR)"
         draw.text((ox+10,oy+29),speed_label,fill="white",font=font)
         for k, (code,actual,pred) in enumerate(zip(metadata["keys"],y[index],predicted)):
-            left=ox+10+k*155
+            cell_width=(width-20)//len(metadata["keys"])
+            left=ox+10+k*cell_width
             color="#2b8a57" if bool(actual)==bool(pred) else "#b54a48"
-            draw.rounded_rectangle((left,oy+height-65,left+145,oy+height-8),radius=6,fill=color)
+            draw.rounded_rectangle((left,oy+height-65,left+cell_width-5,oy+height-8),radius=6,fill=color)
             draw.text((left+6,oy+height-63),names.get(code,str(code)),fill="white",font=font)
             draw.text((left+6,oy+height-35),f"GT:{int(actual)}  AI:{int(pred)}",fill="white",font=font)
     path = folder / f"epoch_{epoch:05d}.jpg"
@@ -897,8 +898,10 @@ def prepare(args):
 
 def parse_keys(value):
     keys = [int(x.strip()) for x in value.split(",")]
-    if len(keys) != 4 or len(set(keys)) != 4 or not all(0 <= k < 256 for k in keys):
-        raise ValueError("Specify four distinct macOS keycodes: accelerate, brake, left, right.")
+    if len(keys) not in (4,5) or len(set(keys)) != len(keys) or not all(0 <= k < 256 for k in keys):
+        raise ValueError("Specify four or five distinct macOS keycodes: accelerate, brake, left, right, optional handbrake.")
+    if len(keys) == 4 and 49 not in keys:
+        keys.append(49)
     return keys
 
 
@@ -929,7 +932,7 @@ def train(args):
         x = data["x"].copy()
         y = data["y"].copy()
         groups = data["groups"].copy()
-    if x.shape != (len(y), metadata["feature_count"]) or y.shape[1] != 4:
+    if x.shape != (len(y), metadata["feature_count"]) or y.shape[1] != len(metadata["keys"]):
         raise ValueError("Preprocessed dataset has invalid dimensions.")
     # Chronological 90/10 split *within each session*: no random frame leakage.
     train_idx, val_idx = [], []
@@ -945,6 +948,7 @@ def train(args):
         cut = max(1, min(len(indices) - 1, int(len(indices) * .9)))
         train_idx.extend(indices[:cut].tolist())
         val_idx.extend(indices[cut:].tolist())
+    key_count = len(metadata["keys"])
     single = args.single_action
     offset = int(single and not args.force_key)
     if args.force_key and not single:
@@ -980,6 +984,10 @@ def train(args):
         announce("info", message=f"Exclusive filtering retained {len(train_idx)} training and {len(val_idx)} validation frames")
     if not train_idx or not val_idx:
         raise ValueError("Need at least one recording of four or more frames for validation.")
+    for name, indices in (("Training", train_idx), ("Validation", val_idx)):
+        labels = y[indices]
+        idle = int((~labels.astype(bool).any(axis=1)).sum())
+        announce("info", message=f"{name}: {len(indices)} frames; idle {idle} ({100*idle/len(indices):.1f}%); key counts {dict(zip(metadata['keys'], labels.sum(axis=0).astype(int).tolist()))}")
     hidden = [int(v) for v in args.hidden.split(",") if v.strip()]
     if not (1 <= len(hidden) <= 6 and all(1 <= n <= 2048 for n in hidden)):
         raise ValueError("Provide 1 to 6 hidden layer sizes, each 1..2048.")
@@ -987,14 +995,14 @@ def train(args):
         raise ValueError("Dropout must be in [0,1).")
     torch.manual_seed(7)
     device = torch.device(choose_device())
-    model = build_mlp(metadata["feature_count"], hidden, args.dropout, 4+offset).to(device)
+    model = build_mlp(metadata["feature_count"], hidden, args.dropout, key_count+offset).to(device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.lr)
     criterion = nn.CrossEntropyLoss() if single else nn.BCEWithLogitsLoss()
     def target(y):
         return (torch.where(y.any(dim=1), y.argmax(dim=1)+1, 0) if offset else y.argmax(dim=1)) if single else y
-    thresholds = [0.5]*4
+    thresholds = [0.5]*key_count
     def decode(logits):
-        return torch.nn.functional.one_hot(logits.argmax(dim=1), 4+offset)[:,offset:].bool() if single else logits.sigmoid() >= logits.new_tensor(thresholds)
+        return torch.nn.functional.one_hot(logits.argmax(dim=1), key_count+offset)[:,offset:].bool() if single else logits.sigmoid() >= logits.new_tensor(thresholds)
     val_x = torch.from_numpy(x[val_idx]).to(device)
     val_y = torch.from_numpy(y[val_idx]).to(device)
     directory = Path(args.output) / "mlp"
@@ -1027,12 +1035,12 @@ def train(args):
     for epoch in range(start_epoch+1,end_epoch+1):
         epoch_started = time.perf_counter()
         epoch_indices, used, cap = balanced_mlp_indices(train_idx,y,42+epoch)
-        announce("info",message=f"Balanced epoch {epoch}: {len(epoch_indices)}/{len(train_idx)} frames; key counts {used[:4].tolist()}, idle {used[4]}, cap {cap}")
+        announce("info",message=f"Balanced epoch {epoch}: {len(epoch_indices)}/{len(train_idx)} frames; key counts {used[:-1].tolist()}, idle {used[-1]}, cap {cap}")
         loader = DataLoader(TensorDataset(torch.from_numpy(x[epoch_indices]),torch.from_numpy(y[epoch_indices])),batch_size=args.batch,shuffle=True)
         model.train()
         losses = []
-        recorded = torch.zeros(4)
-        predicted = torch.zeros(4)
+        recorded = torch.zeros(key_count)
+        predicted = torch.zeros(key_count)
         count = 0
         for step, (batch_x, batch_y) in enumerate(loader,1):
             predictions = model(batch_x.to(device))
@@ -1055,7 +1063,7 @@ def train(args):
                 thresholds = calibrate_key_thresholds(val_logits.sigmoid().cpu().numpy(),val_y.cpu().numpy())
                 announce("info",message="Calibrated key thresholds: "+", ".join(f"{k}: {v:.4f}" for k,v in zip(metadata["keys"],thresholds)))
                 # Recompute training distribution using the same final model and thresholds.
-                predicted = torch.zeros(4)
+                predicted = torch.zeros(key_count)
                 for start in range(0,len(epoch_indices),args.batch):
                     tx=torch.from_numpy(x[epoch_indices[start:start+args.batch]]).to(device)
                     predicted += decode(model(tx)).sum(0).cpu()
@@ -1110,9 +1118,10 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
         raise ValueError("Road sampling changed; rebuild YOLO features and train a new checkpoint.")
     if metadata["detector"] == "pidnet" and metadata.get("pidnet_pipeline") != 1:
         raise ValueError("PIDNet inference resolution changed; rebuild features and retrain.")
+    key_count = len(metadata["keys"])
     single = state.get("single_action", False)
     offset = int(single and state.get("include_none", True))
-    model = build_mlp(metadata["feature_count"], state["hidden"], state["dropout"], 4+offset)
+    model = build_mlp(metadata["feature_count"], state["hidden"], state["dropout"], key_count+offset)
     model.load_state_dict(state["model"])
     device = choose_device()
     model.to(device).eval()
@@ -1122,7 +1131,7 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
     if classes != metadata["classes"]:
         raise ValueError("YOLO class vocabulary changed since preprocessing.")
     calibrated=state.get("key_thresholds")
-    key_thresholds=np.asarray(calibrated if calibrated is not None else [threshold]*4,dtype=np.float32)
+    key_thresholds=np.asarray(calibrated if calibrated is not None else [threshold]*key_count,dtype=np.float32)
     held = set()
     announce("ready", mouse_mode="disabled", message="MLP + frozen YOLO ready")
     from speed_ocr import load_region, read_speed, speed_features
@@ -1156,10 +1165,13 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
                 tensor = torch.from_numpy(features).unsqueeze(0).to(device)
                 logits = model(tensor)[0]
                 probs = (logits.softmax(0)[offset:] if single else logits.sigmoid()).cpu().numpy()
-                states = np.arange(4)+offset == int(logits.argmax()) if single else probs >= key_thresholds
+                states = np.arange(key_count)+offset == int(logits.argmax()) if single else probs >= key_thresholds
                 if exclusive and (force_key or not single):
                     winner = int(probs.argmax())
                     states = np.arange(len(probs)) == winner if force_key or probs[winner]>=key_thresholds[winner] else np.zeros(len(probs), dtype=bool)
+                for a, b in ((0, 1), (2, 3)):
+                    if states[a] and states[b]:
+                        states[b if probs[a] >= probs[b] else a] = False
             # Compare against what the macOS controller actually holds, not
             # against the previous requested state (focus changes can suppress input).
             held = {int(code) for code in request.get("held_keys", [])}
@@ -1187,7 +1199,7 @@ def cli():
     p.add_argument("--detector", default="yolo26roadft", choices=[*PRESETS, "yolopv2", "pidnet", "yolo26road", "yolo26roadft", "custom"])
     p.add_argument("--weights", default="", help="Custom Ultralytics .pt weights")
     p.add_argument("--confidence", type=float, default=.25)
-    p.add_argument("--keys", default="126,125,123,124",
+    p.add_argument("--keys", default="126,125,123,124,49",
                    help="macOS keycodes for accelerate,brake,left,right")
     p.add_argument("--epochs", type=int, default=20)
     p.add_argument("--batch", type=int, default=64)

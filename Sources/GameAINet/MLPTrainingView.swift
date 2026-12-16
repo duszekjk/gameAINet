@@ -22,7 +22,7 @@ final class MLPTrainingController: ObservableObject {
     @Published var confidence = UserDefaults.standard.object(forKey: "GameAINet.mlp.confidence") as? Double ?? 0.25 {
         didSet { UserDefaults.standard.set(confidence, forKey: "GameAINet.mlp.confidence") }
     }
-    @Published var keys = UserDefaults.standard.string(forKey: "GameAINet.mlp.keys") ?? "126,125,123,124" {
+    @Published var keys = UserDefaults.standard.string(forKey: "GameAINet.mlp.keys") ?? "126,125,123,124,49" {
         didSet { UserDefaults.standard.set(keys, forKey: "GameAINet.mlp.keys") }
     }
     @Published var hidden = UserDefaults.standard.string(forKey: "GameAINet.mlp.hidden") ?? "256,128" {
@@ -133,8 +133,8 @@ final class MLPTrainingController: ObservableObject {
             return
         }
         if !simple {
-        guard let codes = parseCodes(keys), codes.count == 4 else {
-            status = "Enter four distinct macOS keycodes separated by commas."
+        guard let codes = parseCodes(keys), (codes.count == 4 || codes.count == 5) else {
+            status = "Enter four or five distinct macOS keycodes separated by commas."
             return
         }
         guard !hidden.split(separator: ",").isEmpty,
@@ -479,18 +479,18 @@ struct MLPTrainingView: View {
             }
             Section("Driving controls") {
                 HStack {
-                    Button("Arrow keys") { controller.keys = "126,125,123,124" }
-                    Button("WASD") { controller.keys = "13,1,0,2" }
-                    Button("IJKL") { controller.keys = "34,40,38,37" }
+                    Button("Arrow keys") { controller.keys = "126,125,123,124,49" }
+                    Button("WASD") { controller.keys = "13,1,0,2,49" }
+                    Button("IJKL") { controller.keys = "34,40,38,37,49" }
                 }
                 .buttonStyle(.bordered)
                 .disabled(controller.running)
-                TextField("Accelerate, brake, left, right (macOS keycodes)", text: $controller.keys)
+                TextField("Accelerate, brake, left, right, handbrake (macOS keycodes)", text: $controller.keys)
                     .textFieldStyle(.roundedBorder)
                     .disabled(controller.running)
                 Text("Arrow keys: ↑ 126, ↓ 125, ← 123, → 124. WASD: W 13, S 1, A 0, D 2. IJKL: I 34, K 40, J 38, L 37.")
                     .font(.caption).foregroundStyle(.secondary)
-                Text("Choose a preset or enter four custom keycodes in accelerate, brake, left, right order. Simultaneous keys are supported. Physical gamepads and joysticks are not supported by this keyboard-only MLP.")
+                Text("Choose a preset or enter four or five custom keycodes in accelerate, brake, left, right, handbrake order. Space (49) is automatically added to four-key configurations. Simultaneous keys are supported. Physical gamepads and joysticks are not supported by this keyboard-only MLP.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             }
