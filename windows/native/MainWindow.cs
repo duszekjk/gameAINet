@@ -22,7 +22,8 @@ public sealed class MainWindow : Window
     private readonly ComboBox _windowChoice = new() { MinWidth = 230, MaxWidth = 400 };
     private readonly ComboBox _approachChoice = Ui.Choice(new[] {
         "Vision + controls (advanced)", "Vision + controls (simple)", "YOLO boxes → MLP" });
-    private readonly InfoBar _notice = new() { IsOpen = false, IsClosable = true };
+    private readonly TextBlock _notice = Ui.Text("");
+    private readonly StackPanel _noticePanel = Ui.Stack(4);
     private readonly ContentControl _page = new();
     private readonly RecordingPage _recording;
     private readonly TrainingPage _training;
@@ -72,8 +73,11 @@ public sealed class MainWindow : Window
         var root = new Grid();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        _notice.Margin = new Thickness(12, 8, 12, 4);
-        if (Environment.GetEnvironmentVariable("GAMEAINET_NO_INFOBAR") != "1") root.Children.Add(_notice);
+        _noticePanel.Margin = new Thickness(12, 8, 12, 4);
+        _noticePanel.Visibility = Visibility.Collapsed;
+        _noticePanel.Children.Add(_notice);
+        _noticePanel.Children.Add(Ui.Button("Dismiss", (_, _) => _noticePanel.Visibility = Visibility.Collapsed));
+        root.Children.Add(_noticePanel);
 
         _navigation.Children.Add(Ui.Text("WORKSPACE", 13, true));
         void AddPage(string caption, string tag) {
@@ -178,11 +182,8 @@ public sealed class MainWindow : Window
 
     public void Report(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
     {
-        _notice.Title = severity == InfoBarSeverity.Error ? "Error" :
-                        severity == InfoBarSeverity.Warning ? "Warning" : "GameAINet";
-        _notice.Message = message;
-        _notice.Severity = severity;
-        _notice.IsOpen = true;
+        _notice.Text = severity + ": " + message;
+        _noticePanel.Visibility = Visibility.Visible;
     }
 
     public async Task<string?> PickFolderAsync()
