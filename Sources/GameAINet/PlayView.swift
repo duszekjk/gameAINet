@@ -17,6 +17,7 @@ struct PlayView: View {
     @State private var lastStartRequest = "No start request yet"
     @State private var requestingStart = false
     @State private var showAllScheduledActions = false
+    @Namespace private var controlGlass
     @State private var speedSessionPath = ""
     private var speedPreferenceKey: String { "GameAINet.play.speedSession." + projectID }
 
@@ -92,8 +93,16 @@ struct PlayView: View {
             }
             Section("Driving assistance (YOLO + MLP)") {
                 Toggle("Virtual speed limiter", isOn: $player.speedLimiterEnabled)
-                Stepper(value: $player.speedLimit, in: 5...400, step: 5) {
+                HStack(spacing: 24) {
+                    DrivingSpeedDial(speed: player.speedLimit, limit: player.speedLimit, isLimit: true)
+                        .frame(width: 210, height: 210)
+                    VStack(alignment: .leading, spacing: 12) {
+                    Text("Maximum speed").font(.headline)
+                    Slider(value: $player.speedLimit, in: 5...400, step: 5)
+                    Stepper(value: $player.speedLimit, in: 5...400, step: 5) {
                     Text("Maximum speed: \(player.speedLimit, specifier: "%.0f") km/h")
+                }
+                    }
                 }.disabled(!player.speedLimiterEnabled)
                 Toggle("Automatic standstill recovery", isOn: $player.recoveryEnabled)
                 Stepper(value: $player.recoveryWait, in: 1...300, step: 1) {
@@ -205,6 +214,9 @@ struct PlayView: View {
                         }
                     }
                     .chartForegroundStyleScale(["X": Color.blue, "Y": Color.orange])
+                    .chartXAxisLabel("Executed action index")
+                    .chartYAxisLabel("Normalized displacement")
+                    .chartLegend(position: .bottom, alignment: .leading)
                     .frame(height: 180)
                 }
                 Text("The chart shows movements actually posted to macOS, not merely predicted. If predictions rise but actions sent stays unchanged, inspect the planned actions, delays and game-focus status.")
@@ -246,12 +258,19 @@ struct PlayView: View {
                         .font(.title2.bold())
                     Text(player.status).lineLimit(1).foregroundStyle(.secondary)
                     Spacer()
-                    if player.humanTakeover {
-                        Button("Resume AI · F1") { player.resumeAfterTakeover() }
-                            .buttonStyle(.glassProminent)
+                    GlassEffectContainer(spacing: 12) {
+                        HStack {
+                            if player.humanTakeover {
+                                Button("Resume AI · F1", systemImage: "play.fill") { player.resumeAfterTakeover() }
+                                    .buttonStyle(.glassProminent)
+                                    .glassEffectID("resume", in: controlGlass)
+                            }
+                            Button("Stop · F12", systemImage: "stop.fill") { Task { await player.stop() } }
+                                .buttonStyle(.glassProminent).tint(.red)
+                                .glassEffectID("stop", in: controlGlass)
+                        }
                     }
-                    Button("Stop · F12") { Task { await player.stop() } }
-                        .buttonStyle(.glassProminent).tint(.red)
+                    .animation(.smooth, value: player.humanTakeover)
                 }
                 HStack(spacing: 8) {
                     metric("Frames", String(player.capturedFrames))
@@ -275,7 +294,7 @@ struct PlayView: View {
                 if modelMode == "mlp" {
                     HStack(spacing: 24) {
                         DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
-                            .frame(width: 220, height: 190)
+                            .frame(width: wide ? 300 : 220, height: wide ? 300 : 220)
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Driving telemetry", systemImage: "speedometer").font(.headline)
                             Text(player.speedStatus).foregroundStyle(.secondary)
@@ -284,7 +303,8 @@ struct PlayView: View {
                         }
                         Spacer()
                     }
-                    .padding(8)
+                    .padding(20)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 28))
                 }
                 if wide {
                     HStack(alignment: .top, spacing: 12) {
@@ -341,6 +361,7 @@ struct PlayView: View {
             Spacer(minLength: 0)
             Text("Executed mouse movement · normalized dx/dy").font(.caption)
             Chart {
+                RuleMark(y: .value("Zero", 0)).foregroundStyle(.secondary.opacity(0.5))
                 ForEach(player.mouseSamples) { sample in
                     LineMark(x: .value("Action", sample.id), y: .value("Delta", sample.dx))
                         .foregroundStyle(by: .value("Axis", "X"))
@@ -481,8 +502,9 @@ struct PlayView: View {
 private struct DrivingSpeedDial: View {
     let speed: Double?
     let limit: Double?
+    var isLimit = false
     private var maximum: Double {
-        max(160, ceil(max(speed ?? 0, limit ?? 0) / 40) * 40)
+        max(160, ceil(max(speed.flatMap { $0.isFinite ? $0 : nil } ?? 0, limit.flatMap { $0.isFinite ? $0 : nil } ?? 0) / 40) * 40)
     }
     private func angle(_ value: Double) -> Double {
         -135 + 270 * min(1, max(0, value / maximum))
@@ -506,11 +528,11 @@ private struct DrivingSpeedDial: View {
                     Text("\(Int(maximum * Double(i) / 4))").font(.caption2.monospacedDigit())
                         .offset(x: sin(a) * d * 0.32, y: -cos(a) * d * 0.32)
                 }
-                if let limit {
+                if let limit, limit.isFinite {
                     Capsule().fill(.red).frame(width: 5, height: 16)
                         .offset(y: -d * 0.43).rotationEffect(.degrees(angle(limit)))
                 }
-                if let speed {
+                if let speed, speed.isFinite {
                     Capsule().fill(limit.map { speed > $0 } == true ? Color.red : Color.teal)
                         .frame(width: 4, height: d * 0.36)
                         .offset(y: -d * 0.18)
@@ -522,13 +544,13 @@ private struct DrivingSpeedDial: View {
                     Text(speed.map { String(format: "%.0f", $0) } ?? "—")
                         .font(.system(size: 28, weight: .semibold, design: .rounded)).monospacedDigit()
                         .contentTransition(.numericText())
-                    Text("km/h").font(.caption).foregroundStyle(.secondary)
+                    Text(isLimit ? "LIMIT · km/h" : "km/h").font(.caption).foregroundStyle(.secondary)
                 }.offset(y: d * 0.27)
             }
             .frame(width: d, height: d)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .accessibilityLabel("Current speed")
+        .accessibilityLabel(isLimit ? "Maximum speed" : "Current speed")
         .accessibilityValue(speed.map { String(format: "%.1f kilometers per hour", $0) } ?? "Unknown")
     }
 }
