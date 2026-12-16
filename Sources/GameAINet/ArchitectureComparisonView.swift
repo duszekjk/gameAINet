@@ -4,6 +4,8 @@ import AppKit
 import Foundation
 
 struct ArchitectureComparisonView: View {
+    let trainer: TrainingController
+    let mlp: MLPController
     @State private var status = "Select Generate to trace the installed PyTorch models."
     @State private var documentURL: URL?
     @State private var isGenerating = false
@@ -30,8 +32,12 @@ struct ArchitectureComparisonView: View {
                     }.frame(maxHeight: .infinity)
                 }.workspaceCell(.large)
             } else if let documentURL {
-                ArchitectureWebView(url: documentURL)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity).workspaceCell(.large)
+                ForEach(["mlp", "simple", "advanced", "alexnet"], id: \.self) { name in
+                    WorkspacePanel(title: ["mlp": "MLP", "simple": "Simple Vision", "advanced": "Advanced Vision", "alexnet": "AlexNet · torchvision"][name] ?? name, icon: "point.3.connected.trianglepath.dotted", kind: .chart) {
+                        ArchitectureWebView(url: documentURL.appendingPathComponent(name + ".html"))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }.workspaceCell(.large)
+                }
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "point.3.connected.trianglepath.dotted").font(.largeTitle)
@@ -49,7 +55,8 @@ struct ArchitectureComparisonView: View {
         guard !isGenerating else { return }
         isGenerating = true
         generationError = nil
-        status = "Tracing GameAINet and AlexNet…"
+        status = "Tracing four network architectures…"
+        let configuration = ["--backbone", trainer.backbone, "--simple-backbone", mlp.simpleBackbone, "--hidden", mlp.hidden, "--dropout", String(mlp.dropout), "--fusion", String(trainer.fusionWidth), "--action", String(trainer.actionWidth), "--summary", String(trainer.summaryWidth), "--vocab-size", String(max(2, trainer.selectedAdvancedKeys?.count ?? 8)), "--simple-keys", String(max(1, mlp.selectedSimpleKeys?.count ?? 5)), "--mlp-keys", mlp.keys]
         Task.detached(priority: .userInitiated) {
             do {
                 let root = try Self.repositoryRoot()
@@ -63,9 +70,9 @@ struct ArchitectureComparisonView: View {
                 process.executableURL = URL(fileURLWithPath: executable)
                 process.arguments = executable == "/usr/bin/env"
                     ? ["python3", root.appendingPathComponent("training/architecture_graph.py").path,
-                       "--output", output.path]
+                       "--output", output.path] + configuration
                     : [root.appendingPathComponent("training/architecture_graph.py").path,
-                       "--output", output.path]
+                       "--output", output.path] + configuration
                 process.currentDirectoryURL = root
                 var environment = ProcessInfo.processInfo.environment
                 environment["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"].joined(separator: ":")
@@ -81,10 +88,12 @@ struct ArchitectureComparisonView: View {
                     throw NSError(domain: "Architecture", code: Int(process.terminationStatus),
                                   userInfo: [NSLocalizedDescriptionKey: message])
                 }
-                let htmlURL = output.appendingPathComponent("comparison.html")
-                try Self.comparisonHTML.write(to: htmlURL, atomically: true, encoding: .utf8)
+                for name in ["mlp", "simple", "advanced", "alexnet"] {
+                    let html = Self.comparisonHTML.replacingOccurrences(of: "GRAPH.svg", with: name + ".svg")
+                    try html.write(to: output.appendingPathComponent(name + ".html"), atomically: true, encoding: .utf8)
+                }
                 await MainActor.run {
-                    documentURL = htmlURL
+                    documentURL = output
                     status = "Traced from executable models. Scroll to pan; use + / − or ⌘+wheel to zoom."
                     isGenerating = false
                 }
@@ -117,7 +126,7 @@ struct ArchitectureComparisonView: View {
     <!doctype html><html><head><meta charset="utf-8">
     <style>
     body{margin:0;background:#f3f5f8;font:14px -apple-system,system-ui;color:#17233a}
-    .layout{display:grid;grid-template-rows:1fr 1fr;height:100vh;gap:8px;padding:8px;box-sizing:border-box}
+    .layout{display:grid;grid-template-rows:1fr;height:100vh;gap:8px;padding:8px;box-sizing:border-box}
     .pane{position:relative;background:white;border:1px solid #ccd4df;border-radius:18px;overflow:hidden}
     .toolbar{position:absolute;top:8px;left:8px;z-index:10;background:#ffffffb8;backdrop-filter:blur(20px);padding:10px;border-radius:22px;box-shadow:0 1px 5px #0002}
     button{margin-left:5px;cursor:pointer;border:1px solid #8884;border-radius:20px;padding:5px 12px;background:#fff9;color:#17233a;font:inherit}
@@ -125,8 +134,7 @@ struct ArchitectureComparisonView: View {
     .canvas{transform-origin:top left;display:inline-block;padding:40px}
     .canvas img{display:block;max-width:none;width:auto;height:auto}
     </style></head><body><div class="layout">
-    <section class="pane"><div class="toolbar"><b>GameAINet · ResNet-50</b><button onclick="zoom(0,1.25)">+</button><button onclick="zoom(0,.8)">−</button><button onclick="reset(0)">100%</button></div><div class="viewport" id="v0"><div class="canvas" id="c0"><img src="gameainet.svg"></div></div></section>
-    <section class="pane"><div class="toolbar"><b>AlexNet · torchvision</b><button onclick="zoom(1,1.25)">+</button><button onclick="zoom(1,.8)">−</button><button onclick="reset(1)">100%</button></div><div class="viewport" id="v1"><div class="canvas" id="c1"><img src="alexnet.svg"></div></div></section>
+    <section class="pane"><div class="toolbar"><button onclick="zoom(0,1.25)">+</button><button onclick="zoom(0,.8)">−</button><button onclick="reset(0)">100%</button></div><div class="viewport" id="v0"><div class="canvas" id="c0"><img src="GRAPH.svg"></div></div></section>
     </div><script>
     const scales=[1,1];
     function zoom(i,m){scales[i]=Math.max(.15,Math.min(8,scales[i]*m));document.getElementById('c'+i).style.zoom=scales[i];}

@@ -59,7 +59,7 @@ struct GameAINetApp: App {
                 case 1: TrainingView(trainer: trainer, projects: projects, mlp: mlp, selectedTab: $selectedTab)
                 case 2: PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder)
                 case 4: DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer)
-                case 3: ArchitectureComparisonView()
+                case 3: ArchitectureComparisonView(trainer: trainer, mlp: mlp)
                 case 5: ExperimentComparisonView(output: trainer.output)
                 case 6: EducationLibrary()
                 default: RecorderView(recorder: recorder, projects: projects)
