@@ -513,7 +513,9 @@ private struct EducationInteractiveFigure: View {
     let topicID: String
     var body: some View {
         Group {
-            if topicID == "augmentation" {
+            if topicID == "segmentation" {
+                EducationSegmentationExperiment()
+            } else if topicID == "augmentation" {
                 EducationAugmentationExperiment()
             } else if ["f1", "precision", "recall", "accuracy", "balanced-accuracy", "threshold", "frequency-mae", "distribution"].contains(topicID) {
                 ClassificationExperiment()
@@ -973,4 +975,180 @@ private struct EducationAugmentationExperiment: View {
         }
         return CIImage(bitmapData: Data(pixels), bytesPerRow: 640*4, size: CGSize(width: 640,height: 640), format: .RGBA8, colorSpace: CGColorSpaceCreateDeviceRGB())
     }()
+}
+
+
+private struct EducationSegmentationExperiment: View {
+    private struct Result: Decodable {
+        let width: Int, height: Int, labels: [Int], names: [String], colors: [[Int]]
+        let ms: Double, checkpoint: String
+    }
+    @State private var result: Result?
+    @State private var original: NSImage?
+    @State private var mask: NSImage?
+    @State private var opacity = 0.5
+    @State private var pixel: CGPoint?
+    @State private var status = "Choose a recorded frame to run the fine-tuned model."
+    @State private var busy = false
+    @State private var frames: [URL] = []
+    @State private var index = 0
+    @State private var isolated: Int? = nil
+    @State private var python = ".venv/bin/python"
+    @State private var checkpointRoot = ""
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Interactive semantic segmentation · YOLO26s fine-tuned").font(.title2.bold())
+            HStack {
+                Button("Choose frames…") { choose() }.disabled(busy)
+                Button("Previous") { run(index-1) }.disabled(busy || index <= 0)
+                Button("Next") { run(index+1) }.disabled(busy || index+1 >= frames.count)
+                Button("Run inference") { run(index) }.disabled(busy || frames.isEmpty)
+            }
+            DisclosureGroup("Model and Python configuration") {
+                TextField("Python executable", text: $python)
+                HStack {
+                    TextField("Fine-tuning directory", text: $checkpointRoot)
+                    Button("Choose…") {
+                        let panel = NSOpenPanel()
+                        panel.canChooseDirectories = true; panel.canChooseFiles = false
+                        if panel.runModal() == .OK { checkpointRoot = panel.url?.path ?? "" }
+                    }
+                }
+            }.disabled(busy)
+            Text(status).font(.caption).textSelection(.enabled)
+            if busy { ProgressView() }
+            if let result, let original, let mask {
+                HStack(alignment: .top) {
+                    panel("Original + overlay", original, overlay: mask, result: result)
+                    panel("Class mask", mask, overlay: nil, result: result)
+                }
+                Slider(value: $opacity, in: 0...1) { Text("Overlay opacity") }
+                Text("Overlay opacity: \(Int(opacity*100))% · \(result.width) × \(result.height) · \(result.ms.formatted(.number.precision(.fractionLength(1)))) ms (includes first prediction overhead)").font(.caption)
+                if let pixel {
+                    let x = min(result.width-1,max(0,Int(pixel.x*Double(result.width))))
+                    let y = min(result.height-1,max(0,Int(pixel.y*Double(result.height))))
+                    let k = result.labels[y*result.width+x]
+                    if result.names.indices.contains(k) {
+                        HStack {
+                            Rectangle().fill(color(result,k)).frame(width: 20,height: 20)
+                            Text("Mask pixel (\(x), \(y)): \(result.names[k]) · class ID \(k)").font(.headline)
+                        }
+                    }
+                }
+                Button("Show all classes") { isolated = nil }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 125))], alignment: .leading) {
+                    ForEach(result.names.indices, id: \.self) { k in
+                        Button {
+                            isolated = isolated == k ? nil : k
+                        } label: {
+                            HStack {
+                                Rectangle().fill(color(result,k)).frame(width: 12,height: 12)
+                                Text(result.names[k]).font(.caption)
+                                if isolated == k { Image(systemName: "checkmark") }
+                            }
+                        }.buttonStyle(.borderless)
+                    }
+                }
+                Text("Checkpoint: \(result.checkpoint)").font(.caption2).foregroundStyle(.secondary)
+                Text("Every pixel has a semantic class. Separate cars share the same class ID; instance segmentation would distinguish them. Click either image to inspect the corresponding native mask pixel.").font(.caption)
+            }
+        }.task { discover() }
+    }
+    private func color(_ r: Result,_ k: Int) -> Color {
+        let c = r.colors[k]
+        return Color(red: Double(c[0])/255,green: Double(c[1])/255,blue: Double(c[2])/255)
+    }
+    private func panel(_ title: String,_ image: NSImage,overlay: NSImage?,result r: Result) -> some View {
+        VStack {
+            Text(title).font(.headline)
+            GeometryReader { geo in
+                let ratio = (original?.size.width ?? 1) / max(1,original?.size.height ?? 1)
+                let w = min(geo.size.width,geo.size.height*ratio)
+                let h = w/ratio
+                ZStack {
+                    Image(nsImage: image).resizable().interpolation(overlay == nil ? .none : .high)
+                    if let overlay {
+                        Image(nsImage: isolatedMask(r) ?? overlay).resizable().interpolation(.none).opacity(opacity)
+                    } else if isolated != nil, let filtered = isolatedMask(r) {
+                        Color.black
+                        Image(nsImage: filtered).resizable().interpolation(.none)
+                    }
+                    if let pixel {
+                        Circle().strokeBorder(.white,lineWidth: 2).frame(width: 12,height: 12)
+                            .position(x: pixel.x*w,y: pixel.y*h)
+                    }
+                }.frame(width: w,height: h).clipped().contentShape(Rectangle())
+                    .gesture(DragGesture(minimumDistance: 0).onChanged { v in
+                        pixel = CGPoint(x: min(0.999999,max(0,v.location.x/max(1,w))),y: min(0.999999,max(0,v.location.y/max(1,h))))
+                    })
+                    .frame(maxWidth: .infinity,maxHeight: .infinity)
+            }.frame(height: 240)
+        }.frame(maxWidth: .infinity)
+    }
+    private func isolatedMask(_ r: Result) -> NSImage? {
+        guard let k = isolated else { return nil }
+        let c = r.colors[k]
+        var bytes = [UInt8]()
+        for label in r.labels {
+            bytes.append(contentsOf: [UInt8(c[0]),UInt8(c[1]),UInt8(c[2]),label == k ? 255 : 0])
+        }
+        guard let provider = CGDataProvider(data: Data(bytes) as CFData),
+              let cg = CGImage(width: r.width,height: r.height,bitsPerComponent: 8,bitsPerPixel: 32,bytesPerRow: r.width*4,space: CGColorSpaceCreateDeviceRGB(),bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.last.rawValue),provider: provider,decode: nil,shouldInterpolate: false,intent: .defaultIntent) else { return nil }
+        return NSImage(cgImage: cg,size: NSSize(width: r.width,height: r.height))
+    }
+    private func discover() {
+        let d = UserDefaults.standard
+        let active = d.string(forKey: "GameAINet.folderProject.active") ?? ""
+        let paths = d.stringArray(forKey: "GameAINet.folderProject.recents") ?? []
+        let preferred = paths.first { URL(fileURLWithPath: $0).lastPathComponent.lowercased() == "slowedet" } ?? active
+        if !active.isEmpty { checkpointRoot = URL(fileURLWithPath: active).appendingPathComponent("detector-fine-tuning").path }
+        guard !preferred.isEmpty else { return }
+        let folder = URL(fileURLWithPath: preferred).appendingPathComponent("recordings")
+        if let files = FileManager.default.enumerator(at: folder,includingPropertiesForKeys: nil,options: [.skipsHiddenFiles]) {
+            for case let url as URL in files where ["jpg","jpeg","png"].contains(url.pathExtension.lowercased()) {
+                frames.append(url)
+                if frames.count >= 100 { break }
+            }
+        }
+        frames.sort { $0.path < $1.path }
+        if !frames.isEmpty { status = "\(frames.count) recorded frames available. Run inference to begin." }
+    }
+    private func choose() {
+        let panel = NSOpenPanel(); panel.allowedContentTypes = [.image]; panel.allowsMultipleSelection = true
+        if panel.runModal() == .OK { frames = panel.urls; run(0) }
+    }
+    private func run(_ i: Int) {
+        guard frames.indices.contains(i), !busy else { return }
+        index = i; busy = true; result = nil; pixel = nil; isolated = nil
+        status = "Running segmentation: \(frames[i].lastPathComponent)"
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let process = Process()
+        process.executableURL = python.hasPrefix("/") ? URL(fileURLWithPath: python) : root.appendingPathComponent(python)
+        process.currentDirectoryURL = root
+        process.arguments = ["-u",root.appendingPathComponent("training/detector_benchmark.py").path,"--education-frame",frames[i].path,"--output",dir.path,"--fine-tuned-root",checkpointRoot]
+        let pipe = Pipe(); process.standardOutput = pipe; process.standardError = pipe
+        do {
+            try process.run()
+            DispatchQueue.global(qos: .userInitiated).async {
+                let log = pipe.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
+                DispatchQueue.main.async {
+                    defer { busy = false; try? FileManager.default.removeItem(at: dir) }
+                    do {
+                        guard process.terminationStatus == 0 else {
+                            status = String(decoding: log.suffix(3000),as: UTF8.self); return
+                        }
+                        let r = try JSONDecoder().decode(Result.self,from: Data(contentsOf: dir.appendingPathComponent("result.json")))
+                        guard r.width > 0, r.height > 0, r.labels.count == r.width*r.height,
+                              r.colors.count == r.names.count, r.colors.allSatisfy({ $0.count == 3 && $0.allSatisfy { (0...255).contains($0) } }),
+                              r.labels.allSatisfy({ r.names.indices.contains($0) }) else { status = "Invalid semantic mask"; return }
+                        original = NSImage(contentsOf: dir.appendingPathComponent("original.png"))
+                        mask = NSImage(contentsOf: dir.appendingPathComponent("mask.png"))
+                        result = r; status = "Frame \(i+1)/\(frames.count) · \(frames[i].lastPathComponent)"
+                    } catch { status = error.localizedDescription }
+                }
+            }
+        } catch { busy = false; status = error.localizedDescription }
+    }
 }
