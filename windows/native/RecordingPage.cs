@@ -20,6 +20,7 @@ public sealed class RecordingPage : UserControl
     private readonly TextBlock _sessionDetails = Ui.Text("");
     private sealed record SessionItem(string Folder, string Label) { public override string ToString() => Label; }
     private int _scanVersion;
+    private readonly List<SessionItem> _sessionRows = new();
     private readonly StackPanel _distribution = Ui.Stack(4);
     private void DrawDistribution(IEnumerable<(string label, int count)> rows)
     {
@@ -28,7 +29,7 @@ public sealed class RecordingPage : UserControl
         int max = Math.Max(1, values.Select(x => x.count).DefaultIfEmpty(0).Max());
         foreach (var row in values.Take(30)) {
             _distribution.Children.Add(Ui.Text(row.label));
-            _distribution.Children.Add(new ProgressBar { Minimum = 0, Maximum = max, Value = row.count, Height = 8 });
+            _distribution.Children.Add(Ui.Text(row.count + " frames"));
         }
         if (values.Length > 30) _distribution.Children.Add(Ui.Text("Showing 30 longest sessions of " + values.Length));
     }
@@ -68,6 +69,7 @@ public sealed class RecordingPage : UserControl
         int version = ++_scanVersion;
         string? root = _shell.ActiveProject?.Recordings;
         _sessions.Items.Clear();
+        _sessionRows.Clear();
         _distribution.Children.Clear();
         _sessionPreview.Source = null;
         _sessionDetails.Text = "";
@@ -80,7 +82,7 @@ public sealed class RecordingPage : UserControl
                     return (item: new SessionItem(folder, Path.GetRelativePath(root, folder) + " · " + count + " frames"), count);
                 }).OrderByDescending(x => x.item.Folder).ToList());
             if (version != _scanVersion) return;
-            foreach (var row in rows) _sessions.Items.Add(row.item);
+            foreach (var row in rows) { _sessionRows.Add(row.item); _sessions.Items.Add(row.item.Label); }
             DrawDistribution(rows.OrderByDescending(x => x.count).Select(x => (x.item.Label, x.count)));
             _datasetSummary.Text = rows.Count + " sessions · " + rows.Sum(x => (long)x.count) + " frames";
         } catch (Exception ex) { if (version == _scanVersion) _datasetSummary.Text = ex.Message; }
@@ -88,7 +90,8 @@ public sealed class RecordingPage : UserControl
     private void PreviewSession()
     {
         _sessionPreview.Source = null;
-        if (_sessions.SelectedItem is not SessionItem item) return;
+        if (_sessions.SelectedIndex < 0 || _sessions.SelectedIndex >= _sessionRows.Count) return;
+        var item = _sessionRows[_sessions.SelectedIndex];
         _sessionDetails.Text = item.Folder;
         try {
             var images = Directory.EnumerateFiles(item.Folder, "*", SearchOption.AllDirectories)
@@ -303,7 +306,7 @@ public sealed class RecordingPage : UserControl
     {
         var project = _shell.ActiveProject;
         LoadSettings(project?.Root);
-        _ = ScanSessionsAsync();
+        _datasetSummary.Text = project is null ? "No dataset" : "Select Refresh sessions to inspect recordings";
         _destination.Text = project?.Recordings ?? "Create or open a project first";
         _lastSession.Text = "—";
         try
