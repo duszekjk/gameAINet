@@ -56,7 +56,7 @@ def predict_batch(teacher,images):
     import torch
     if not images: return []
     processor,model,lut,actual_device=teacher[:4]
-    limit=teacher[4] if len(teacher)>4 else 16
+    limit=teacher[4] if len(teacher)>4 else 2
     if len(images)>limit:
         return [mask for i in range(0,len(images),limit)
                 for mask in predict_batch(teacher,images[i:i+limit])]
@@ -154,7 +154,7 @@ def main():
             cursor=0
             while groups and count<target:
                 paths=[]
-                while groups and len(paths)<16:
+                while groups and len(paths)<2:
                     cursor %= len(groups)
                     group=groups[cursor]
                     if not group:
