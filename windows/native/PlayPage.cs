@@ -49,6 +49,45 @@ public sealed class PlayPage : UserControl
         Orientation = Orientation.Horizontal, Spacing = 16
     };
     private string _current = "advanced";
+    private string? _settingsRoot;
+    private bool _loading;
+    private string SettingsFile => Path.Combine(_settingsRoot!, "windows-play-" + _current + ".json");
+    private void SaveSettings()
+    {
+        if (_loading || _settingsRoot is null) return;
+        try {
+            var data = new JsonObject {
+                ["checkpoint"] = _checkpoint.Text, ["correction"] = _correction.Text,
+                ["speedSession"] = _speedSession.Text, ["confidence"] = _confidence.Value,
+                ["unlimited"] = _unlimited.IsChecked == true, ["limiter"] = _limiter.IsChecked == true,
+                ["recovery"] = _recovery.IsChecked == true, ["speedLimit"] = _speedLimit.Text,
+                ["recoveryWait"] = _recoveryWait.Text, ["recoveryPulse"] = _recoveryPulse.Text
+            };
+            File.WriteAllText(SettingsFile + ".tmp", data.ToJsonString());
+            File.Move(SettingsFile + ".tmp", SettingsFile, true);
+        } catch (Exception ex) { _shell.Report("Cannot save play settings: " + ex.Message); }
+    }
+    private void LoadSettings()
+    {
+        _loading = true;
+        try {
+            ChooseCheckpoint("best.pt");
+            _correction.Text = _shell.ActiveProject?.Recordings ?? "";
+            var d = _settingsRoot is not null && File.Exists(SettingsFile)
+                ? JsonNode.Parse(File.ReadAllText(SettingsFile)) as JsonObject : null;
+            _checkpoint.Text = Ui.Value(d?["checkpoint"], _checkpoint.Text);
+            _correction.Text = Ui.Value(d?["correction"], _correction.Text);
+            _speedSession.Text = Ui.Value(d?["speedSession"], "");
+            _confidence.Value = Ui.Number(d?["confidence"], .70);
+            _unlimited.IsChecked = _current != "advanced" && (d?["unlimited"]?.GetValue<bool>() ?? true);
+            _limiter.IsChecked = _current == "mlp" && (d?["limiter"]?.GetValue<bool>() ?? false);
+            _recovery.IsChecked = _current == "mlp" && (d?["recovery"]?.GetValue<bool>() ?? false);
+            _speedLimit.Text = Ui.Value(d?["speedLimit"], "50");
+            _recoveryWait.Text = Ui.Value(d?["recoveryWait"], "15");
+            _recoveryPulse.Text = Ui.Value(d?["recoveryPulse"], "0.5");
+        } catch (Exception ex) { _shell.Report("Cannot load play settings: " + ex.Message); }
+        finally { _loading = false; }
+    }
 
     public PlayPage(MainWindow shell)
     {
@@ -134,6 +173,9 @@ public sealed class PlayPage : UserControl
             Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         ChangeApproach("advanced");
+        foreach (var field in new[] { _checkpoint,_correction,_speedSession,_speedLimit,_recoveryWait,_recoveryPulse }) field.TextChanged += (_,_) => SaveSettings();
+        foreach (var check in new[] { _unlimited,_limiter,_recovery }) { check.Checked += (_,_) => SaveSettings(); check.Unchecked += (_,_) => SaveSettings(); }
+        _confidence.ValueChanged += (_,_) => SaveSettings();
     }
 
     private static UIElement MetricStrip(params (string Name, TextBlock Value)[] items)
@@ -156,6 +198,8 @@ public sealed class PlayPage : UserControl
 
     public void ChangeApproach(string approach)
     {
+        SaveSettings();
+        _loading = true;
         _current = approach;
         _modeLabel.Text = approach switch {
             "simple" => "Single-frame image classifier",
@@ -166,13 +210,16 @@ public sealed class PlayPage : UserControl
         _unlimited.IsChecked = approach != "advanced";
         _limiter.IsEnabled = approach == "mlp";
         _recovery.IsEnabled = approach == "mlp";
-        ChooseCheckpoint("best.pt");
+        LoadSettings();
     }
 
     public void RefreshProject()
     {
-        _correction.Text = _shell.ActiveProject?.Recordings ?? "";
-        ChooseCheckpoint("best.pt");
+        var root = _shell.ActiveProject?.Root;
+        if (root == _settingsRoot) return;
+        SaveSettings();
+        _settingsRoot = root;
+        LoadSettings();
     }
 
     private void ChooseCheckpoint(string name)
