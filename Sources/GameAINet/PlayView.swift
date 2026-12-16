@@ -309,11 +309,11 @@ struct PlayView: View {
     private func metric(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(value).font(.system(.title2, design: .rounded).weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
@@ -352,7 +352,7 @@ struct PlayView: View {
             .frame(maxHeight: .infinity)
         }
         .padding(14)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var scheduledActions: some View {
@@ -388,7 +388,7 @@ struct PlayView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func restoreSpeedSession() {
