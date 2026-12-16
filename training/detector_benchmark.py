@@ -89,12 +89,7 @@ class SemanticVariant:
             boxes = future.result()
         self.raw_road = self.labels == 0
         self.last_mask = self.raw_road | (self.labels == 13)
-        # Recover car-labelled road outside independently detected vehicles.
-        for k,_,x1,y1,x2,y2 in boxes:
-            if k in (1,2,3,5,6,7):
-                h,w = self.labels.shape
-                region = np.s_[max(0,int(y1)):min(h,int(np.ceil(y2))),max(0,int(x1)):min(w,int(np.ceil(x2)))]
-                self.last_mask[region] = self.raw_road[region]
+        # Use the complete road/car union for geometry; obstacles are separate boxes.
         return boxes,road_boundaries(self.last_mask,boxes)
 
     def segment(self, frame, device):
