@@ -11,6 +11,9 @@ struct RecorderView: View {
 
     private var selectedProjectID: String { projects.selectedProjectID }
     @State private var showSpeedometers = false
+    @State private var expandedCapture = false
+    @State private var expandedScreenshots = false
+    @Namespace private var glassNamespace
     @State private var restoringProject = false
     @State private var hotkey: GlobalHotkey?
     @State private var hotkeyError: String?
@@ -76,8 +79,10 @@ struct RecorderView: View {
                 .padding(.vertical, 4)
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red).textSelection(.enabled) }
                 if let error = recorder.errorText { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+                GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: viewport.size) {
                     WorkspacePanel(title: "Capture source", icon: "macwindow") {
+                        Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedCapture.toggle() } }.buttonStyle(.borderless)
                         Picker("Area", selection: $recorder.configuration.area) {
                             ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
                         }
@@ -85,8 +90,8 @@ struct RecorderView: View {
                             Text("Choose a source").tag("")
                             ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
                         }
-                        Button("Refresh sources", systemImage: "arrow.clockwise") { Task { await recorder.refreshTargets() } }.buttonStyle(.glass)
-                        if recorder.configuration.area == .center {
+                        Button("Refresh sources", systemImage: "arrow.clockwise") { Task { await recorder.refreshTargets() } }.buttonStyle(.bordered)
+                        if expandedCapture && recorder.configuration.area == .center {
                     Picker("Crop aspect ratio", selection: Binding(
                         get: { recorder.configuration.centerAspectRatio ?? .widescreen },
                         set: { recorder.configuration.centerAspectRatio = $0 }
@@ -120,12 +125,13 @@ struct RecorderView: View {
                     Text("Crop is centered and preserves the selected aspect ratio. Output resolution is configured separately.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                    }.workspaceCell(.large)
+                    }.glassEffectID("capture", in: glassNamespace).workspaceCell(expandedCapture ? .large : .medium)
                     WorkspacePanel(title: "Screenshots", icon: "camera") {
+                        Button(expandedScreenshots ? "Show less" : "More settings", systemImage: expandedScreenshots ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedScreenshots.toggle() } }.buttonStyle(.borderless)
                         Picker("Resolution", selection: $recorder.configuration.outputSize) {
                     ForEach(OutputSize.allCases) { Text($0.rawValue).tag($0) }
                 }
-                if recorder.configuration.outputSize == .custom {
+                if expandedScreenshots && recorder.configuration.outputSize == .custom {
                     Picker("Preset resolution", selection: $recorder.configuration.resolutionPreset) {
                         Section("AI training") {
                             ForEach(ResolutionPreset.ai) { preset in
@@ -144,6 +150,7 @@ struct RecorderView: View {
                         Text(rate.formatted(.number.precision(.fractionLength(0...1))) + " FPS").tag(rate)
                     }
                 }
+                if expandedScreenshots {
                 Picker("Parallel recording streams", selection: Binding(
                     get: { recorder.configuration.parallelRecordingStreams ?? 1 },
                     set: { recorder.configuration.parallelRecordingStreams = $0 }
@@ -164,7 +171,8 @@ struct RecorderView: View {
                         Text("\(Int(recorder.configuration.jpegQuality * 100))%")
                     }
                 }
-                    }.workspaceCell(.large)
+                }
+                    }.glassEffectID("screenshots", in: glassNamespace).workspaceCell(expandedScreenshots ? .large : .medium)
                     WorkspacePanel(title: "Recorded controls", icon: "keyboard") {
                         Toggle("Keyboard key down/up", isOn: $recorder.configuration.captureKeyboard)
                 Toggle("Mouse button down/up and dragging", isOn: $recorder.configuration.captureMouseButtons)
@@ -182,17 +190,18 @@ struct RecorderView: View {
                         Text(destination.path).font(.caption).textSelection(.enabled)
                         if let path = recorder.lastSessionURL {
                             Text("Last session: " + path.lastPathComponent).font(.caption)
-                            Button("Reveal in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([path]) }.buttonStyle(.glass)
+                            Button("Reveal in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([path]) }.buttonStyle(.bordered)
                         }
                         Text("Configure OCR regions for speed digits after recording.").font(.caption).foregroundStyle(.secondary)
                         GlassEffectContainer(spacing: 10) {
                             VStack(alignment: .leading, spacing: 10) {
-                                Button("Configure speedometers…", systemImage: "speedometer") { showSpeedometers = true }.buttonStyle(.glass)
-                                Button("Equalize dataset…", systemImage: "square.split.2x1") { launchSpeedWizard(scriptName: "equalize_dataset.py") }.buttonStyle(.glass)
+                                Button("Configure speedometers…", systemImage: "speedometer") { showSpeedometers = true }.buttonStyle(.bordered)
+                                Button("Equalize dataset…", systemImage: "square.split.2x1") { launchSpeedWizard(scriptName: "equalize_dataset.py") }.buttonStyle(.bordered)
                                     .disabled(projects.project(id: selectedProjectID) == nil)
                             }
                         }
                     }.workspaceCell(.medium)
+                }
                 }
                 if recorder.lastSessionURL != nil {
                     WorkspacePanel(title: "Last recording", icon: "chart.bar.xaxis") { recordingDashboard }
@@ -205,7 +214,7 @@ struct RecorderView: View {
                         saveCurrentProject()
                         if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
                     }
-                }.buttonStyle(.glass).keyboardShortcut("r", modifiers: [.command]).disabled(recorder.availableTargets.isEmpty)
+                }.buttonStyle(.bordered).keyboardShortcut("r", modifiers: [.command]).disabled(recorder.availableTargets.isEmpty)
             }
         }
     }
@@ -245,7 +254,7 @@ struct RecorderView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
     }
 
     private func liveChart(title: String, values: [Int]) -> some View {
@@ -266,7 +275,7 @@ struct RecorderView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+        .glassEffect(.regular, in: .rect(cornerRadius: 20))
     }
 
     private func restoreActiveProject() {
