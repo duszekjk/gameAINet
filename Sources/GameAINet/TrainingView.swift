@@ -399,7 +399,11 @@ struct TrainingView: View {
                         TextField("python3", text: $trainer.python)
                             .textFieldStyle(.roundedBorder)
                     }
+                }
+                Section {
                     Button("Start training", systemImage: "play.fill") { trainer.start() }
+                        .buttonStyle(.glassProminent)
+                        .controlSize(.large)
                         .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty)
                 }
             }
@@ -901,20 +905,39 @@ struct TrainingView: View {
 private struct KeyboardDistributionChart: View {
     let keys: [Int]
     let series: [String: [Double]]
+    @State private var selectedKey: String?
     var body: some View {
-        Chart {
-            ForEach(series.keys.sorted(), id: \.self) { name in
-                ForEach(keys.indices, id: \.self) { index in
-                    if let values = series[name], index < values.count {
-                        BarMark(x: .value("Key", InputFrequencyReader.keyName(keys[index])),
-                                y: .value("Frames (%)", values[index]))
-                            .foregroundStyle(by: .value("Series", name.replacingOccurrences(of: "_", with: " ")))
-                            .position(by: .value("Series", name))
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Share of frames with each key held. Multiple keys may be held simultaneously.").font(.caption).foregroundStyle(.secondary)
+            ScrollView(.horizontal) {
+                Chart {
+                    ForEach(series.keys.sorted(), id: \.self) { name in
+                        ForEach(keys.indices, id: \.self) { index in
+                            if let values = series[name], index < values.count, values[index].isFinite {
+                                BarMark(x: .value("Key", InputFrequencyReader.keyName(keys[index])),
+                                        y: .value("Frames (%)", values[index]))
+                                    .foregroundStyle(by: .value("Series", name.replacingOccurrences(of: "_", with: " ")))
+                                    .position(by: .value("Series", name))
+                                    .cornerRadius(3)
+                            }
+                        }
+                    }
+                }
+                .chartYScale(domain: 0...100)
+                .chartYAxisLabel("Frames with key held (%)")
+                .chartLegend(position: .bottom, alignment: .leading)
+                .chartXSelection(value: $selectedKey)
+                .frame(minWidth: max(360, CGFloat(keys.count) * 70), minHeight: 240)
+            }
+            if let selectedKey, let index = keys.firstIndex(where: { InputFrequencyReader.keyName($0) == selectedKey }) {
+                Text(selectedKey).font(.headline)
+                ForEach(series.keys.sorted(), id: \.self) { name in
+                    if let values = series[name], values.indices.contains(index), values[index].isFinite {
+                        LabeledContent(name.replacingOccurrences(of: "_", with: " "), value: String(format: "%.2f%%", values[index]))
                     }
                 }
             }
         }
-        .chartYScale(domain: 0...100)
     }
 }
 
