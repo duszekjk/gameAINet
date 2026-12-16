@@ -596,7 +596,7 @@ def choose_device():
     return "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
 
 
-def save_detection_preview(frame, vector, classes, path):
+def save_detection_preview(frame, vector, classes, path, speed_pair=None, show_speed=False):
     from PIL import Image, ImageDraw, ImageFont
     image = Image.fromarray(frame)
     draw = ImageDraw.Draw(image)
@@ -626,6 +626,13 @@ def save_detection_preview(frame, vector, classes, path):
                 draw.line((left*width,y,right*width,y),fill="#00d9ff",width=max(2,width//400))
                 for x in (left*width,right*width):
                     draw.ellipse((x-4,y-4,x+4,y+4),fill="#00d9ff")
+    if show_speed:
+        label = "Speed: unavailable (OCR)" if speed_pair is None or speed_pair[1] <= 0.5 else f"Speed: {float(speed_pair[0])*200:.1f} km/h"
+        if speed_pair is None:
+            label = "Speed: disabled"
+        bounds = draw.textbbox((8, 8), label, font=font)
+        draw.rectangle((4, 4, bounds[2]+5, bounds[3]+5), fill="black")
+        draw.text((8, 8), label, fill="white", font=font)
     path.parent.mkdir(parents=True,exist_ok=True)
     image.thumbnail((1920,1920))
     image.save(path,quality=90)
@@ -734,7 +741,7 @@ def prepare(args):
     from speed_ocr import load_region, read_speed, speed_features
     regions = {p.parent.parent: load_region(p.parent.parent) for _, _, p, _ in frames}
     uses_speed = any(region is not None for region in regions.values())
-    preview_dir = cache_file.parent / (signature + "_previews")
+    preview_dir = cache_file.parent / (signature + "_previews_speed_v1")
     preview_indices = set(np.linspace(0, len(frames)-1, min(24,len(frames)), dtype=int).tolist())
     if cache_file.is_file() and meta_file.is_file() and not args.force:
         metadata = json.loads(meta_file.read_text())
@@ -752,8 +759,10 @@ def prepare(args):
             active = metadata["active_class_ids"]
             count = len(classes)
             with np.load(cache_file, allow_pickle=False) as data:
+                cached_x = data["x"]
                 for index in sorted(preview_indices):
-                    compact = data["x"][index][:metadata["detector_feature_count"]]
+                    compact = cached_x[index][:metadata["detector_feature_count"]]
+                    speed_pair = cached_x[index][metadata["detector_feature_count"]:][:2] if metadata["speed_features"] == 2 else None
                     n = len(active)
                     slots = compact[:SLOTS*(n+6)].reshape(SLOTS,n+6)
                     full = np.zeros((SLOTS,count+6),dtype=np.float32)
@@ -761,7 +770,7 @@ def prepare(args):
                     full[:,count:] = slots[:,n:]
                     vector = np.concatenate((full.reshape(-1),compact[SLOTS*(n+6):]))
                     with Image.open(frames[index][2]) as image:
-                        save_detection_preview(np.array(image.convert("RGB")),vector,classes,preview_dir/f"{index:08d}.jpg")
+                        save_detection_preview(np.array(image.convert("RGB")),vector,classes,preview_dir/f"{index:08d}.jpg",speed_pair=speed_pair,show_speed=True)
         for path in sorted(preview_dir.glob("*.jpg")):
             announce("preview", path=str(path.resolve()))
         announce("prepared", cache=str(cache_file), metadata=str(meta_file),
@@ -811,15 +820,16 @@ def prepare(args):
                         scores = result.boxes.conf.cpu().tolist()
                         boxes = [(int(k), float(s), *coords) for k, s, coords in zip(ids, scores, xyxy)]
                     vectors.append(encode_boxes(boxes, width, height, len(classes)))
+            batch_speeds = speed_future.result() if speed_future is not None else [None]*len(images)
             for j, (image, vector) in enumerate(zip(images,vectors)):
                 index = offset+j
                 if index in preview_indices:
                     path = preview_dir / f"{index:08d}.jpg"
-                    save_detection_preview(image,vector,classes,path)
+                    save_detection_preview(image,vector,classes,path,speed_pair=batch_speeds[j],show_speed=True)
                     announce("preview",path=str(path.resolve()))
             feature_vectors.extend(vectors)
             if speed_future is not None:
-                speed_vectors.extend(speed_future.result())
+                speed_vectors.extend(batch_speeds)
             labels.extend(item[3] for item in chunk)
             groups.extend(item[0] for item in chunk)
             completed = offset + len(chunk)
