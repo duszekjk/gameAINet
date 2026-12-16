@@ -1,3 +1,4 @@
+using Path = System.IO.Path;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
@@ -240,7 +241,7 @@ public sealed class TrainingPage : UserControl
             }
             else input = Ui.Entry(value);
             _editors[setting.Name] = input;
-            var cell = Ui.Field(setting.Label, input);
+            var cell = (FrameworkElement)Ui.Field(setting.Label, input);
             int row = index / 2;
             if (row >= grid.RowDefinitions.Count)
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
