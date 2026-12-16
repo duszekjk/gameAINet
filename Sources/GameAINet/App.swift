@@ -77,11 +77,16 @@ Picker("Window or display", selection: $recorder.selectedTargetID) {
 Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
 }
                 }.disabled(busy)),
-                approach: AnyView(Picker("Training approach", selection: $modelMode) {
+                approach: AnyView(VStack(alignment: .leading, spacing: 3) {
+                    Picker("Training approach", selection: $modelMode) {
                     Text("Advanced Vision").tag("vision")
                     Text("Simple Vision").tag("simple")
                     Text("YOLO + MLP").tag("mlp")
-                }.pickerStyle(.menu).disabled(busy)),
+                }.pickerStyle(.menu).disabled(busy)
+                    if selectedTab == 1 {
+                        TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: modelMode == "vision" ? "advanced" : modelMode)
+                    }
+                }),
                 keyboard: selectedTab == 4 ? nil : AnyView(VStack(alignment: .leading, spacing: 6) {
                     Toggle("Allow simultaneous keys", isOn: $simultaneous)
                     Toggle("Include no-key class", isOn: $includeNone).disabled(simultaneous)

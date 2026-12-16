@@ -124,9 +124,6 @@ struct TrainingView: View {
                         WorkspaceSharedControls()
             WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.workspaceCell(.tiny)
             if !trainer.running {
-                WorkspacePanel(title: "Training run", icon: "slider.horizontal.3", compact: true) {
-                    TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: "advanced")
-                }.workspaceCell(.small)
                 WorkspacePanel(title: "Dataset and checkpoints", icon: "folder", compact: true) {
                     TrainingDirectoryRow(title: "Dataset", path: $trainer.dataset)
                     TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
@@ -181,8 +178,6 @@ struct TrainingView: View {
                              : "Starts all model weights from random initialization.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("Larger encoders can extract richer visual features but increase training time and memory use. Changing encoder architecture requires starting a new model rather than resuming an incompatible checkpoint.")
-                        .font(.caption).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack { Text("Dense network widths").font(.headline); EducationInfoButton(topic: "fusion") }
                         Picker("Fusion layers", selection: $trainer.fusionWidth) {
@@ -194,13 +189,9 @@ struct TrainingView: View {
                         Picker("Long-context summary", selection: $trainer.summaryWidth) {
                             ForEach([256,512,768,1024], id: \.self) { Text("\($0) units").tag($0) }
                         }
-                        Text("Defaults preserve the existing architecture. Smaller widths reduce parameters and may improve speed. New widths require a fresh training run; resume restores checkpoint widths.")
-                            .font(.caption).foregroundStyle(.secondary)
                     }
                     .disabled(trainer.resumeTraining)
                     Toggle("Predict four future RGB frames (64×64 grid)", isOn: $trainer.predictFutureFrames)
-                    Text("Predicts screenshots +3, +6, +9 and +12, each 32×32. Adds a 4096-unit dense layer, RGB projection and two 3×3 convolutions.")
-                        .font(.caption).foregroundStyle(.secondary)
                     if trainer.predictFutureFrames {
                         Picker("Future diversity loss weight", selection: $trainer.futureDiversityWeight) {
                             Text("Off").tag(0.0)
@@ -221,17 +212,13 @@ struct TrainingView: View {
                             }
                         }
                         .disabled(trainer.futureDiversityWeight == 0)
-                        Text("Penalizes low average MAE between randomly paired predictions. Samples new RGB pixel positions each batch. Defaults: weight 0.5, threshold 0.2, 128 pixels. Validation loss is unchanged.")
-                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Picker("Mouse signal", selection: $trainer.mouseMode) {
                         Text("Automatic detection").tag("auto")
                         Text("Cursor displacement").tag("cursor")
                         Text("Raw mouse delta").tag("raw")
                     }
-                    Text("Six multi-scale frames · shared image encoder · 8192 recurrent features · 30 keyboard/button events + 30 mouse movements")
-                        .font(.caption).foregroundStyle(.secondary)
-                }.workspaceCell(.large)
+                }.workspaceCell(.medium)
                 WorkspacePanel(title: "Structured input dropout", icon: "slider.horizontal.3", infoTopic: "dropout", compact: true) {
                     Picker("Current frame", selection: $trainer.currentFrameDropout) {
                         Text("Off").tag(0.0)
@@ -245,8 +232,6 @@ struct TrainingView: View {
                         Text("0.5% (default)").tag(0.005)
                         Text("1%").tag(0.01)
                     }
-                    Text("Training only. Keyboard and mouse history are masked together; previous predictions remain available. Current-frame dropout masks its encoded features without altering the image cache.")
-                        .font(.caption2).foregroundStyle(.secondary)
                 }.workspaceCell(.small)
                 WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true, settingsColumns: true) {
                     Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
@@ -329,7 +314,7 @@ struct TrainingView: View {
                         ForEach([1,2,4,8,16,32,64,128], id: \.self) { Text(String($0)).tag($0) }
                     }
                     Stepper("Video-only streams per batch: \(trainer.videoStreams)", value: $trainer.videoStreams, in: 0...max(0, trainer.batchSize - 1))
-                    }.workspaceCell(.medium)
+                    }.workspaceCell(.small)
                 WorkspacePanel(title: "Recurrent backpropagation", icon: "slider.horizontal.3", infoTopic: "tbptt", compact: true) {
                     Picker("Recurrent backpropagation", selection: $trainer.tbpttFrames) {
                         Text("Detached (1 frame)").tag(1)

@@ -101,7 +101,7 @@ struct PlayView: View {
                     Button("Clear") { speedSessionPath = ""; UserDefaults.standard.set("", forKey: speedPreferenceKey) }.disabled(speedSessionPath.isEmpty)
                 }
             }.workspaceCell(.small)
-            WorkspacePanel(title: "Driving assistance (YOLO + MLP)", icon: "slider.horizontal.3", settingsColumns: true) {
+            WorkspacePanel(title: "Driving assistance (YOLO + MLP)", icon: "slider.horizontal.3", infoTopic: "driving-assistance", settingsColumns: true) {
                 Button(expandedDriving ? "Show less" : "More settings", systemImage: expandedDriving ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedDriving.toggle() } }.buttonStyle(.borderless)
                 Toggle("Virtual speed limiter", isOn: $player.speedLimiterEnabled)
                 if expandedDriving {
@@ -118,8 +118,6 @@ struct PlayView: View {
                 Stepper(value: $player.recoveryPulse, in: 0.1...5, step: 0.1) {
                     Text("Acceleration pulse: \(player.recoveryPulse, specifier: "%.1f") s")
                 }.disabled(!player.recoveryEnabled)
-                Text("Requires valid live speedometer OCR. Settings apply when playback starts. Recovery timing follows inference ticks.")
-                    .font(.caption).foregroundStyle(.secondary)
                 }
             }.workspaceCell(expandedDriving ? .medium : .small)
             WorkspacePanel(title: "Project and model", icon: "brain.head.profile", compact: true) {
@@ -143,8 +141,6 @@ struct PlayView: View {
             if modelMode == "simple" || modelMode == "mlp" {
                 WorkspacePanel(title: "Inference frame rate", icon: "slider.horizontal.3", infoTopic: "fps") {
                     Toggle("Unlimited inference FPS", isOn: $player.unlimitedInferenceFPS)
-                    Text("Process the next available frame immediately after prediction. Recording and correction recording retain their configured FPS.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }.workspaceCell(.small)
             }
             WorkspacePanel(title: "Keyboard prediction", icon: "keyboard", infoTopic: "threshold", compact: true) {

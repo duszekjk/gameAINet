@@ -82,7 +82,7 @@ struct RecorderView: View {
                 if let error = recorder.errorText { Text(error).foregroundStyle(.red).textSelection(.enabled) }
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: viewport.size) {
-                    WorkspacePanel(title: "Capture source", icon: "macwindow", settingsColumns: true) {
+                    WorkspacePanel(title: "Capture source", icon: "macwindow", infoTopic: "capture-source", settingsColumns: true) {
                         if recorder.configuration.area == .center {
                             Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedCapture.toggle() } }.buttonStyle(.borderless)
                         }
@@ -128,8 +128,6 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         Text("\(Int(recorder.configuration.centerFraction * 100))%")
                             .monospacedDigit()
                     }
-                    Text("Crop is centered and preserves the selected aspect ratio. Output resolution is configured separately.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }
                         }
                     }.glassEffectID("capture", in: glassNamespace).workspaceCell(expandedCapture && recorder.configuration.area == .center ? .medium : .small)
@@ -182,7 +180,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }
                         }
                     }.glassEffectID("screenshots", in: glassNamespace).workspaceCell(expandedScreenshots ? .medium : .small)
-                    WorkspacePanel(title: "Recorded controls", icon: "keyboard", settingsColumns: true) {
+                    WorkspacePanel(title: "Recorded controls", icon: "keyboard", infoTopic: "recorded-controls", settingsColumns: true) {
                         WorkspaceSettingsColumns(expanded: true) {
                         Toggle("Keyboard key down/up", isOn: $recorder.configuration.captureKeyboard)
                 Toggle("Mouse button down/up and dragging", isOn: $recorder.configuration.captureMouseButtons)
@@ -191,8 +189,6 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 Toggle("Game audio", isOn: $recorder.configuration.captureGameAudio)
                     .help("System/game audio only; 16 kHz mono AAC at 24 kbps.")
                         }
-                Text("Events are recorded independently of screenshot frequency. Physical keycodes are stored, not typed characters.")
-                    .font(.caption).foregroundStyle(.secondary)
                     }.glassEffectID("controls", in: glassNamespace).workspaceCell(.medium)
                     WorkspacePanel(title: "Recording folder", icon: "folder") {
                         Text(destination.path).font(.caption).lineLimit(2).truncationMode(.middle).help(destination.path)

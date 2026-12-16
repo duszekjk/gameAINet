@@ -380,8 +380,7 @@ struct MLPTrainingView: View {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
             WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right", action: openEpochSignal).workspaceCell(.tiny)
-            WorkspacePanel(title: "Start new training or resume", icon: "slider.horizontal.3", infoTopic: "checkpoint", settingsColumns: true) {
-                TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: simple ? "simple" : "mlp")
+            WorkspacePanel(title: "Initial weights", icon: "slider.horizontal.3", infoTopic: "checkpoint", settingsColumns: true) {
                 if !trainer.resumeTraining {
                     Toggle("Initialize from compatible checkpoint", isOn: Binding(
                         get: { trainer.initializationMode == "full" },
@@ -425,16 +424,12 @@ struct MLPTrainingView: View {
                         ForEach([8,16,32,64,128], id: \.self) { n in Text(String(n)).tag(n) }
                     }
                     TextField("Learning rate", value: $controller.simpleLR, format: .number)
-                    Text("Each screenshot predicts all held keyboard keys at the next screenshot. Vocabulary is extracted from training data.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }.workspaceCell(.large)
                 .disabled(controller.running)
                 WorkspacePanel(title: "Dataset balancing", icon: "slider.horizontal.3", infoTopic: "balancing", settingsColumns: true) {
                     Toggle("Balance training frames", isOn: $controller.simpleBalance)
                     Stepper("Average of top \(controller.simpleBalanceTop) keys", value: $controller.simpleBalanceTop, in: 1...20)
                         .disabled(!controller.simpleBalance)
-                    Text("Training frames are shuffled every epoch. Balancing randomly limits common held-key and no-key situations to the average frame count of the most common selected keys. Rare keys are preserved. Validation is balanced once and its selected frames remain fixed across epochs.")
-                        .font(.caption).foregroundStyle(.secondary)
                 }.workspaceCell(.medium).disabled(controller.running)
                 WorkspacePanel(title: "Select keyboard inputs to include", icon: "keyboard", infoTopic: "keyboard-classes") {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
@@ -468,12 +463,6 @@ struct MLPTrainingView: View {
                     .disabled(controller.running)
                 Stepper("Detection batch: \(controller.detectionBatch)", value: $controller.detectionBatch, in: 1...512)
                     .disabled(controller.running)
-                Text("Parallel image decoding overlaps inference. Ultralytics detectors use batched inference; YOLOPv2 currently processes one image per model call.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("15 boxes per frame, sorted by confidence; only classes actually observed in the dataset remain in the one-hot inputs. Each box has normalized center/size, confidence and presence. YOLOPv2 adds 5 road cross-sections (left/right edge + validity = 15 values). Missing boxes are zero. YOLO weights remain frozen.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("YOLOPv2 converts the road mask to compact boundary samples and lane markings to approximate boxes. Other driving detectors identify traffic objects, not lane geometry. YOLOPv2 uses a dedicated TorchScript adapter and may fall back to CPU on macOS.")
-                    .font(.caption).foregroundStyle(.secondary)
             }.workspaceCell(.medium)
             WorkspacePanel(title: "Dense MLP architecture and optimization", icon: "brain.head.profile", infoTopic: "mlp", settingsColumns: true) {
                 TextField("Hidden units (comma-separated)", text: $controller.hidden)
@@ -494,7 +483,7 @@ struct MLPTrainingView: View {
                         .textFieldStyle(.roundedBorder)
                 }
             }.workspaceCell(.large)
-            WorkspacePanel(title: "Select driving keys (MLP outputs)", icon: "slider.horizontal.3", settingsColumns: true) {
+            WorkspacePanel(title: "Select driving keys (MLP outputs)", icon: "slider.horizontal.3", infoTopic: "driving-keys", settingsColumns: true) {
                 HStack {
                     Button("Arrow keys") { controller.keys = "126,125,123,124,49" }
                     Button("WASD") { controller.keys = "13,1,0,2,49" }
@@ -505,10 +494,6 @@ struct MLPTrainingView: View {
                 TextField("Accelerate, brake, left, right, handbrake (macOS keycodes)", text: $controller.keys)
                     .textFieldStyle(.roundedBorder)
                     .disabled(controller.running)
-                Text("Arrow keys: ↑ 126, ↓ 125, ← 123, → 124. WASD: W 13, S 1, A 0, D 2. IJKL: I 34, K 40, J 38, L 37.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("Choose a preset or enter four or five custom keycodes in accelerate, brake, left, right, handbrake order. Space (49) is automatically added to four-key configurations. Simultaneous keys are supported. Physical gamepads and joysticks are not supported by this keyboard-only MLP.")
-                    .font(.caption).foregroundStyle(.secondary)
             }.workspaceCell(.medium)
             }
             WorkspaceAction(title: "Start training", icon: "play.fill") {
