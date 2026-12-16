@@ -1,11 +1,13 @@
 import SwiftUI
 import WebKit
+import AppKit
 import Foundation
 
 struct ArchitectureComparisonView: View {
     @State private var status = "Select Generate to trace the installed PyTorch models."
     @State private var documentURL: URL?
     @State private var isGenerating = false
+    @State private var generationError: String?
 
     var body: some View {
         GeometryReader { viewport in
@@ -13,7 +15,21 @@ struct ArchitectureComparisonView: View {
                 WorkspaceHeading(title: "Network architecture", subtitle: status, icon: "point.3.connected.trianglepath.dotted", trailing: AnyView(HStack { if isGenerating { ProgressView().controlSize(.small) }; Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { generate() }.buttonStyle(.glass).disabled(isGenerating) }))
         GlassEffectContainer(spacing: 12) {
         WorkspaceMosaic(viewport: viewport.size) {
-            if let documentURL {
+            if let generationError {
+                WorkspacePanel(title: "Generation error", icon: "exclamationmark.triangle", kind: .chart) {
+                    HStack {
+                        Spacer()
+                        Button("Copy error", systemImage: "doc.on.doc") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(generationError, forType: .string)
+                        }.buttonStyle(.glass)
+                    }
+                    ScrollView {
+                        Text(generationError).font(.system(.body, design: .monospaced))
+                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxHeight: .infinity)
+                }.workspaceCell(.large)
+            } else if let documentURL {
                 ArchitectureWebView(url: documentURL)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).workspaceCell(.large)
             } else {
@@ -32,6 +48,7 @@ struct ArchitectureComparisonView: View {
     private func generate() {
         guard !isGenerating else { return }
         isGenerating = true
+        generationError = nil
         status = "Tracing GameAINet and AlexNet…"
         Task.detached(priority: .userInitiated) {
             do {
@@ -54,8 +71,8 @@ struct ArchitectureComparisonView: View {
                 process.standardOutput = log
                 process.standardError = log
                 try process.run()
-                process.waitUntilExit()
                 let outputData = log.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
                 let message = String(decoding: outputData, as: UTF8.self)
                 guard process.terminationStatus == 0 else {
                     throw NSError(domain: "Architecture", code: Int(process.terminationStatus),
@@ -70,7 +87,8 @@ struct ArchitectureComparisonView: View {
                 }
             } catch {
                 await MainActor.run {
-                    status = "Generation failed: \(error.localizedDescription). Install: pip install torchview graphviz; brew install graphviz"
+                    generationError = error.localizedDescription
+                    status = "Generation failed. See the error panel for details."
                     isGenerating = false
                 }
             }
