@@ -32,7 +32,8 @@ public sealed class MainWindow : Window
     private string? _initializationError;
 
     public GameProject? ActiveProject => _projects.Active;
-    public GameWindow? SelectedWindow => _windowChoice.SelectedItem as GameWindow;
+    private readonly List<GameWindow> _windows = new();
+    public GameWindow? SelectedWindow => _windowChoice.SelectedIndex >= 0 && _windowChoice.SelectedIndex < _windows.Count ? _windows[_windowChoice.SelectedIndex] : null;
     public string Approach => _approachChoice.SelectedIndex switch {
         1 => "simple", 2 => "mlp", _ => "advanced"
     };
@@ -113,9 +114,9 @@ public sealed class MainWindow : Window
             Ui.Button("Remove from list", (_, _) => RemoveProject())
         );
         _projectChoice.SelectionChanged += (_, _) => {
-            if (_projectChoice.SelectedItem is GameProject project)
+            if (_projectChoice.SelectedIndex >= 0 && _projectChoice.SelectedIndex < _projects.Projects.Count)
             {
-                _projects.Select(project);
+                _projects.Select(_projects.Projects[_projectChoice.SelectedIndex]);
                 UpdateProject();
             }
         };
@@ -210,14 +211,17 @@ public sealed class MainWindow : Window
             var response = await SendAsync("list_windows");
             long? selected = SelectedWindow?.Hwnd;
             _windowChoice.Items.Clear();
+            _windows.Clear();
             if (response["windows"] is JsonArray windows)
                 foreach (var window in windows.OfType<JsonObject>())
-                    _windowChoice.Items.Add(new GameWindow(
-                        (long)Ui.Number(window["hwnd"]),
-                        Ui.Value(window["title"])));
+                {
+                    var candidate = new GameWindow((long)Ui.Number(window["hwnd"]), Ui.Value(window["title"]));
+                    if (candidate.Title.StartsWith("GameAINet", StringComparison.OrdinalIgnoreCase) || candidate.Hwnd == WinRT.Interop.WindowNative.GetWindowHandle(this).ToInt64()) continue;
+                    _windows.Add(candidate);
+                    _windowChoice.Items.Add(candidate.ToString());
+                }
             if (selected is not null)
-                _windowChoice.SelectedItem = _windowChoice.Items.OfType<GameWindow>()
-                    .FirstOrDefault(w => w.Hwnd == selected);
+                _windowChoice.SelectedIndex = _windows.FindIndex(w => w.Hwnd == selected);
         }
         catch (Exception ex) { Report(ex.Message, InfoBarSeverity.Error); }
     }
@@ -226,10 +230,8 @@ public sealed class MainWindow : Window
     {
         string? active = _projects.Active?.Root;
         _projectChoice.Items.Clear();
-        foreach (var project in _projects.Projects) _projectChoice.Items.Add(project);
-        _projectChoice.SelectedItem = _projectChoice.Items.OfType<GameProject>()
-            .FirstOrDefault(p => p.Root == active);
-        _projectChoice.DisplayMemberPath = "Name";
+        foreach (var project in _projects.Projects) _projectChoice.Items.Add(project.Name);
+        _projectChoice.SelectedIndex = _projects.Projects.FindIndex(p => p.Root == active);
         UpdateProject();
     }
 
