@@ -372,6 +372,10 @@ struct MLPTrainingView: View {
 
     var body: some View {
         Form {
+            Section {
+                Label(simple ? "Simple Vision" : "YOLO + MLP", systemImage: simple ? "eye" : "viewfinder").font(.title2.bold()).foregroundStyle(simple ? Color.purple : Color.teal)
+                Text(simple ? "Single-frame image classifier · keyboard state" : "Frozen object detector · compact features · dense classifier").font(.callout).foregroundStyle(.secondary)
+            }
             Section("Dataset and output") {
                 HStack {
                     Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
@@ -397,7 +401,7 @@ struct MLPTrainingView: View {
                 .pickerStyle(.menu)
             }.disabled(controller.running)
             if simple {
-                Section("Image classifier") {
+                DisclosureGroup("Image classifier and optimization") {
                     Picker("Encoder", selection: $controller.simpleBackbone) {
                         ForEach(["mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"], id: \.self) { name in
                             Text(name).tag(name)
@@ -425,7 +429,7 @@ struct MLPTrainingView: View {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset)
                 }.disabled(controller.running)
             } else {
-            Section("Frozen pretrained YOLO (feature preprocessing)") {
+            DisclosureGroup("Detector and feature preprocessing") {
                 Picker("Detector", selection: $controller.detector) {
                     Text("Driving: Fine-tuned YOLO26s-sem 256 + YOLO26n 512").tag("yolo26roadft")
                     Text("Driving: Original YOLO26s-sem 256 + YOLO26n 512").tag("yolo26road")
@@ -460,7 +464,7 @@ struct MLPTrainingView: View {
                 Text("YOLOPv2 converts the road mask to compact boundary samples and lane markings to approximate boxes. Other driving detectors identify traffic objects, not lane geometry. YOLOPv2 uses a dedicated TorchScript adapter and may fall back to CPU on macOS.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Dense MLP") {
+            DisclosureGroup("Dense MLP architecture and optimization") {
                 TextField("Hidden units (comma-separated)", text: $controller.hidden)
                     .textFieldStyle(.roundedBorder)
                 Picker("Dropout", selection: $controller.dropout) {
@@ -479,7 +483,7 @@ struct MLPTrainingView: View {
                         .textFieldStyle(.roundedBorder)
                 }
             }
-            Section("Driving controls") {
+            DisclosureGroup("Driving controls") {
                 HStack {
                     Button("Arrow keys") { controller.keys = "126,125,123,124,49" }
                     Button("WASD") { controller.keys = "13,1,0,2,49" }
@@ -525,7 +529,7 @@ struct MLPTrainingView: View {
                             controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: false, monitor: trainer, forcePreprocess: true)
                         }
                     }
-                    Button(simple ? "Train classifier" : "Train MLP") {
+                    Button(simple ? "Train classifier" : "Train MLP", systemImage: "play.fill") {
                         controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
                     }
                     .buttonStyle(.glassProminent)
