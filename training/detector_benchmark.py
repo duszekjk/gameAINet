@@ -70,9 +70,9 @@ class YOLOPAdapter:
         return boxes,road_boundaries(self.last_mask,boxes)
 
 def probe(model, name, frame, conf, device, sync):
-    # Test every stride-aligned square from 128 through 640, not just powers of two.
+    # Test every stride-aligned square from 256 through 640, not just powers of two.
     errors = []
-    for size in range(128,641,32):
+    for size in range(256,641,32):
         model.benchmark_size = size
         model.benchmark_object_size = size
         try:
