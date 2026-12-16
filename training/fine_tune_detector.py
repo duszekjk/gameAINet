@@ -92,7 +92,7 @@ def save_teacher_preview(root,index,mask,accepted,original):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--dataset",required=True);p.add_argument("--output",required=True)
-    p.add_argument("--count",type=int,default=1000);p.add_argument("--epochs",type=int,default=30)
+    p.add_argument("--count",type=int,default=1000);p.add_argument("--epochs",type=int,default=50)
     args=p.parse_args()
     if not 200<=args.count<=2000: p.error("count must be 200–2000")
     try:
