@@ -4,6 +4,31 @@ import Charts
 struct EducationTopic: Identifiable {
     let id: String
     let title: String
+    enum Category: String, CaseIterable {
+        case lesson = "AI lesson"
+        case help = "App help"
+        case architecture = "Model guide"
+        case engineering = "Engineering"
+        case evaluation = "Evaluation"
+        var icon: String {
+            switch self {
+            case .lesson: return "book"
+            case .help: return "questionmark.circle"
+            case .architecture: return "cpu"
+            case .engineering: return "gearshape"
+            case .evaluation: return "chart.bar"
+            }
+        }
+    }
+    var category: Category {
+        switch id {
+        case "driving-keys", "driving-assistance", "capture-source", "recorded-controls", "quality", "keyboard-classes", "standardized-evaluation": return .help
+        case "advanced", "simple", "mlp": return .architecture
+        case "prefetch", "cache", "latency", "fps", "resolution", "preprocessing": return .engineering
+        case "f1", "precision", "recall", "accuracy", "balanced-accuracy", "frequency-mae", "gap", "distribution": return .evaluation
+        default: return .lesson
+        }
+    }
     var ready: Bool { ["learning-rate", "mse"].contains(id) || EducationLessons.all[id] != nil }
     static let all: [Self] = [
         ("driving-keys","Driving keys"),("driving-assistance","Driving assistance"),("capture-source","Capture source"),("recorded-controls","Recorded controls"),("quality","Target model quality"),("tbptt","Recurrent backpropagation"),("prefetch","Prefetch"),("learning-rate","Learning rate"),("mse","Mean squared error"),("epochs","Epochs"),("batch-size","Batch size"),("gradient-accumulation","Gradient accumulation"),("dropout","Dropout"),("augmentation","Image augmentation"),("initialization","Weight initialization"),("encoder","Visual encoders"),("fusion","Feature fusion"),("gru","GRU and recurrent state"),("advanced","Advanced Vision"),("simple","Simple Vision"),("mlp","YOLO + MLP"),("detector","Object detection and YOLO"),("confidence","Detection confidence"),("balancing","Class imbalance and balancing"),("keyboard-classes","Keyboard state representation"),("checkpoint","Checkpoints and transfer learning"),("loss","Training and validation loss"),("gap","Generalization gap"),("standardized-evaluation","Standardized evaluation"),("f1","Macro and micro F1"),("precision","Precision"),("recall","Recall"),("accuracy","Accuracy and exact match"),("balanced-accuracy","Balanced accuracy"),("frequency-mae","Action frequency MAE"),("latency","Inference latency and throughput"),("fps","Frames per second"),("ocr","Optical character recognition"),("cache","Dataset caching"),("future","Future-frame prediction"),("threshold","Prediction threshold"),("distribution","Keyboard state distribution"),("preprocessing","Feature preprocessing"),("resolution","Image resolution"),("segmentation","Semantic segmentation"),("iou","Intersection over Union"),("bce","Binary cross-entropy"),("ce","Cross-entropy")
@@ -57,19 +82,28 @@ struct EducationLabel: View {
 
 struct EducationLibrary: View {
     @State private var selected: EducationTopic?
+    @State private var category: EducationTopic.Category?
     var body: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
-                WorkspaceHeading(title: "AI Knowledge Base", subtitle: "Theory and practical experiments", icon: "book")
+                WorkspaceHeading(title: "AI Knowledge Base", subtitle: "AI theory, experiments and application guides", icon: "book")
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
-                        ForEach(EducationTopic.all) { topic in
+                        WorkspacePanel(title: "Content type", icon: "line.3.horizontal.decrease.circle", compact: true) {
+                            Picker("Content type", selection: $category) {
+                                Text("All").tag(nil as EducationTopic.Category?)
+                                ForEach(EducationTopic.Category.allCases, id: \.self) { item in
+                                    Text(item.rawValue).tag(Optional(item))
+                                }
+                            }.pickerStyle(.menu)
+                        }.workspaceCell(.small)
+                        ForEach(EducationTopic.all.filter { category == nil || $0.category == category }) { topic in
                             Button { selected = topic } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(topic.title).font(.headline)
-                                    Text(topic.ready ? "Lesson" : "Pending").font(.caption).foregroundStyle(.secondary)
+                                    Label(topic.ready ? topic.category.rawValue : "Pending", systemImage: topic.category.icon).font(.caption).foregroundStyle(.secondary)
                                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }.buttonStyle(.glass).workspaceSearchable(topic.title).workspaceCell(.tiny)
+                            }.buttonStyle(.glass).workspaceSearchable(topic.title + " " + topic.category.rawValue).workspaceCell(.tiny)
                         }
                     }
                 }
@@ -86,7 +120,7 @@ struct EducationSheet: View {
             HStack {
                 VStack(alignment: .leading) {
                     Text(topic.title).font(.largeTitle.bold())
-                    Text(topic.ready ? "Educational lesson" : "Content pending").foregroundStyle(.secondary)
+                    Label(topic.ready ? topic.category.rawValue : "Content pending", systemImage: topic.category.icon).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(.glassProminent).keyboardShortcut(.cancelAction)
@@ -101,7 +135,7 @@ struct EducationSheet: View {
                         if let lesson = EducationLessons.all[topic.id] {
                             EducationReferenceLesson(topic: topic, lesson: lesson)
                         } else {
-                            ContentUnavailableView("Lesson not yet authored", systemImage: "book.closed", description: Text("No reviewed lesson is registered for this topic."))
+                            ContentUnavailableView("Content not yet authored", systemImage: "book.closed", description: Text("No reviewed content is registered for this topic."))
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
