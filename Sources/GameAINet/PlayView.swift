@@ -71,6 +71,11 @@ struct PlayView: View {
 
     private var configurationForm: some View {
         Form {
+            Section("Global keyboard shortcuts") {
+                ShortcutKeyHint(key: "F1", action: "Start AI control")
+                ShortcutKeyHint(key: "F12", action: "Emergency stop")
+                if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
+            }
             FullWidthDisclosure("Speedometer OCR (optional, YOLO + MLP)") {
                     HStack { EducationInfoButton(topic: "ocr"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 Text("Select a configured recording session from the current game. Its speedometer region is used for live OCR.")
@@ -152,20 +157,9 @@ struct PlayView: View {
             }
             Section("Control") {
                 Text(player.status)
-                HStack(spacing: 12) {
-                    if player.running {
-                        Button("Stop AI control") { Task { await player.stop() } }
-                            .buttonStyle(.glassProminent)
-                            .tint(.red)
-                    } else {
-                        Button("Start AI control") { Task { await startControl() } }
-                            .buttonStyle(.glassProminent)
-                    }
-                    Text("Start: F1 · Emergency stop: F12 (Fn if needed)")
-                        .font(.callout)
-                        .fontWeight(.semibold)
-                    Spacer()
-                }
+                ShortcutKeyHint(key: "F1", action: "Start AI control")
+                ShortcutKeyHint(key: "F12", action: "Emergency stop")
+                Text("Global shortcuts · use Fn if required by your keyboard").font(.caption).foregroundStyle(.secondary)
                 Text("F1 starts or resumes AI control. Physical keyboard or mouse input starts a correction recording; F12 stops.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
@@ -186,19 +180,9 @@ struct PlayView: View {
                         .font(.title2.bold())
                     Text(player.status).lineLimit(1).foregroundStyle(.secondary)
                     Spacer()
-                    GlassEffectContainer(spacing: 12) {
-                        HStack {
-                            if player.humanTakeover {
-                                Button("Resume AI · F1", systemImage: "play.fill") { player.resumeAfterTakeover() }
-                                    .buttonStyle(.glassProminent)
-                                    .glassEffectID("resume", in: controlGlass)
-                            }
-                            Button("Stop · F12", systemImage: "stop.fill") { Task { await player.stop() } }
-                                .buttonStyle(.glassProminent).tint(.red)
-                                .glassEffectID("stop", in: controlGlass)
-                        }
-                    }
-                    .animation(.smooth, value: player.humanTakeover)
+                    if player.humanTakeover { ShortcutKeyHint(key: "F1", action: "Resume AI") }
+                    ShortcutKeyHint(key: "F12", action: "Stop AI")
+
                 }
                 HStack(spacing: 8) {
                     metric("Frames", String(player.capturedFrames))
