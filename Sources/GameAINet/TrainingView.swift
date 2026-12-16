@@ -159,6 +159,7 @@ struct TrainingView: View {
                     }
                 }
                 DisclosureGroup("Network architecture and initialization") {
+                    HStack { EducationInfoButton(topic: "encoder"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Picker("Image encoder", selection: $trainer.backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
                         Text("MobileNetV3 Large").tag("mobilenet_large")
@@ -198,7 +199,7 @@ struct TrainingView: View {
                     Text("Larger encoders can extract richer visual features but increase training time and memory use. Changing encoder architecture requires starting a new model rather than resuming an incompatible checkpoint.")
                         .font(.caption).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Dense network widths").font(.headline)
+                        HStack { Text("Dense network widths").font(.headline); EducationInfoButton(topic: "fusion") }
                         Picker("Fusion layers", selection: $trainer.fusionWidth) {
                             ForEach([1024,2048,3072,4096], id: \.self) { Text("\($0) units").tag($0) }
                         }
@@ -247,6 +248,7 @@ struct TrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 DisclosureGroup("Structured input dropout") {
+                    HStack { EducationInfoButton(topic: "dropout"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Picker("Current frame", selection: $trainer.currentFrameDropout) {
                         Text("Off").tag(0.0)
                         Text("0.1%").tag(0.001)
@@ -263,6 +265,7 @@ struct TrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 DisclosureGroup("Image augmentation") {
+                    HStack { EducationInfoButton(topic: "augmentation"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
                     if trainer.colorAugmentation {
                         HStack {
@@ -304,6 +307,7 @@ struct TrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 DisclosureGroup("Optimization and training parameters") {
+                    HStack { EducationInfoButton(topic: "batch-size"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     HStack {
                         Text("Recurrent input clip (±)")
                         TextField("1.0", text: $stateClipText)
@@ -387,7 +391,7 @@ struct TrainingView: View {
                     Text("The 8192-value memory persists across the recording; gradients do not propagate between frames. This controls optimizer update frequency.")
                         .font(.caption).foregroundStyle(.secondary)
                     HStack {
-                        Text("Learning rate")
+                        EducationLabel(title: "Learning rate", topic: "learning-rate")
                         TextField("Learning rate", text: $learningRateText)
                             .onChange(of: learningRateText) { text in
                                 if let value = Double(text.replacingOccurrences(of: ",", with: ".")), value.isFinite && value > 0 { trainer.learningRate = value }
@@ -416,6 +420,7 @@ struct TrainingView: View {
             }
             if let trainInput = trainer.trainingPreviewInput, let trainPredicted = trainer.trainingPreviewPredicted, let trainDifference = trainer.trainingPreviewDifference {
                 DisclosureGroup("Training future-frame preview") {
+                    HStack { EducationInfoButton(topic: "future"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Text("Training sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
                     futurePreview(input: trainInput, predicted: trainPredicted, difference: trainDifference)
@@ -429,6 +434,7 @@ struct TrainingView: View {
                 }
             }
             DisclosureGroup("Inference latency (batch 1)") {
+                    HStack { EducationInfoButton(topic: "latency"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 if let median = trainer.inferenceMedianMs, let p95 = trainer.inferenceP95Ms {
                     Text("Median: \(median.formatted(.number.precision(.fractionLength(1)))) ms · P95: \(p95.formatted(.number.precision(.fractionLength(1)))) ms")
                         .monospacedDigit()
@@ -439,6 +445,7 @@ struct TrainingView: View {
                 }
             }
             DisclosureGroup("Training objective (weighted loss)") {
+                    HStack { EducationInfoButton(topic: "loss"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 trainingLossCard.frame(height: 340)
                 if !dashboard.classification {
                     actionLossCard.frame(height: 320)
@@ -446,6 +453,7 @@ struct TrainingView: View {
                 }
             }
             DisclosureGroup("Unweighted MSE (diagnostic)") {
+                    HStack { EducationInfoButton(topic: "mse"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 Text("Measured without action-frequency weights. This is not the optimization objective.").font(.caption).foregroundStyle(.secondary)
                 mseCard.frame(height: 320)
             }
