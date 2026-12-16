@@ -91,6 +91,10 @@ public sealed class RecordingPage : UserControl
             Ui.Row(Ui.Field("Recording mode", _mode), Ui.Field("YOLO weights", _yolo)),
             Ui.Field("Minimum YOLO confidence", _confidence)));
 
+        body.Children.Add(Ui.Section("Speedometer OCR and dataset tools",
+            Ui.Row(Ui.Button("Configure speedometers…", (_, _) => OpenSpeedometers()),
+                   Ui.Button("Equalize dataset…", async (_, _) => await EqualizeAsync())),
+            Ui.Text("Speedometer boxes and color selection are saved per recording. Dataset equalization splits long sessions, retaining originals in a backup folder.")));
         body.Children.Add(Ui.Section("Latest session", _lastSession,
             Ui.Text("Recordings are saved directly to the selected project's recordings folder.")));
         body.Children.Add(Ui.Section("Process output", _log));
@@ -101,6 +105,46 @@ public sealed class RecordingPage : UserControl
     }
 
     private readonly StackPanel _crop;
+    private SpeedometerWizard? _wizard;
+
+    private void OpenSpeedometers()
+    {
+        if (_shell.ActiveProject is null)
+        {
+            _shell.Report("Select a project first", InfoBarSeverity.Warning);
+            return;
+        }
+        _wizard = new SpeedometerWizard(_shell);
+        _wizard.Activate();
+    }
+
+    private async Task EqualizeAsync()
+    {
+        if (_shell.ActiveProject is not { } project) return;
+        try
+        {
+            var plan = await _shell.SendAsync("equalize_plan", new { dataset = project.Recordings });
+            int originals = Ui.Integer(plan["original_sessions"]);
+            int splits = Ui.Integer(plan["split_sessions"]);
+            if (originals == 0)
+            {
+                _shell.Report("The recording sessions are already balanced.");
+                return;
+            }
+            var dialog = new ContentDialog {
+                Title = "Equalize dataset",
+                Content = "Split " + originals + " long recordings into " + splits +
+                    " sessions? Original folders will be backed up beside the dataset. Stop training before continuing.",
+                PrimaryButtonText = "Equalize", CloseButtonText = "Cancel", XamlRoot = XamlRoot
+            };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            {
+                await _shell.SendAsync("equalize_run", new { dataset = project.Recordings });
+                _status.Text = "Equalizing sessions...";
+            }
+        }
+        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+    }
 
     private void UpdateArea()
     {

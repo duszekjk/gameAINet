@@ -165,6 +165,7 @@ public sealed class MainWindow : Window
             case "training": _training.Receive(message); break;
             case "play": _play.Receive(message); break;
             case "analysis": _analysis.Receive(message); break;
+            case "utility": _recording.Receive(message); break;
             case "bridge": Report(Ui.Value(message["status"]), InfoBarSeverity.Warning); break;
         }
     }

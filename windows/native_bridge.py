@@ -5,6 +5,7 @@ stdout is a sequence of JSON objects; raw worker output is forwarded as events.
 """
 import json
 import math
+import csv
 import os
 import queue
 import signal
@@ -56,7 +57,9 @@ class NativeBridge:
         self.recording = None
         self.training = None
         self.analysis = None
+        self.utility = None
         self.record_stop_file = None
+        self.temporary_previews = []
         self.last_record = None
         self.last_play = None
         self.last_keys = set()
@@ -290,6 +293,82 @@ class NativeBridge:
             self.analysis.terminate()
         return {"status": "stopping"}
 
+    def _speed_sessions(self, args):
+        dataset = Path(args["dataset"]).expanduser().resolve()
+        if not dataset.is_dir():
+            raise ValueError("Recording dataset does not exist")
+        folders = [dataset] if (dataset / "frames.csv").is_file() else sorted(
+            p.parent for p in dataset.rglob("frames.csv"))
+        result = []
+        for folder in folders:
+            try:
+                with (folder / "frames.csv").open(newline="", encoding="utf-8-sig") as file:
+                    frames = [row for row in csv.DictReader(file)
+                              if row.get("file") and (folder / row["file"]).is_file()]
+                if not frames:
+                    continue
+                sample = frames[len(frames) // 2]
+                saved = folder / "speed_region.json"
+                region = json.loads(saved.read_text(encoding="utf-8")) if saved.is_file() else None
+                result.append({"folder": str(folder), "image": str(folder / sample["file"]),
+                               "width": int(float(sample.get("width") or 960)),
+                               "height": int(float(sample.get("height") or 540)),
+                               "region": region})
+            except (OSError, ValueError, KeyError) as exc:
+                self.emit("utility", status="Skipping " + str(folder) + ": " + str(exc))
+        return {"sessions": result}
+
+    def _speed_pick_color(self, args):
+        from PIL import Image
+        with Image.open(args["image"]) as source:
+            image = source.convert("RGB")
+            x = max(0, min(image.width - 1, round(float(args["x"]) * image.width)))
+            y = max(0, min(image.height - 1, round(float(args["y"]) * image.height)))
+            r, g, b = image.getpixel((x, y))
+        return {"color": "#{:02X}{:02X}{:02X}".format(r, g, b)}
+
+    def _speed_test(self, args):
+        import numpy as np
+        from PIL import Image
+        sys.path.insert(0, str(ROOT / "training"))
+        from speed_ocr import read_speed, prepare_crop
+        with Image.open(args["image"]) as source:
+            frame = np.array(source.convert("RGB"))
+        region = args["region"]
+        speed = read_speed(frame, region)
+        _, prepared = prepare_crop(frame, region)
+        preview = ""
+        if prepared is not None:
+            with tempfile.NamedTemporaryFile(suffix=".png", delete=False) as file:
+                preview = file.name
+            Image.fromarray(prepared).save(preview)
+            self.temporary_previews.append(Path(preview))
+        return {"speed_kmh": speed, "input": preview}
+
+    def _equalize_plan(self, args):
+        dataset = Path(args["dataset"]).expanduser().resolve()
+        if not dataset.is_dir() or (dataset / "frames.csv").exists():
+            raise ValueError("Choose the parent recordings folder")
+        sys.path.insert(0, str(ROOT / "training"))
+        from equalize_dataset import plan
+        jobs = plan(dataset)
+        return {"original_sessions": len(jobs),
+                "split_sessions": sum(job[3] for job in jobs),
+                "dataset": str(dataset)}
+
+    def _equalize_run(self, args):
+        dataset = Path(args["dataset"]).expanduser().resolve()
+        if self.utility and self.utility.poll() is None:
+            raise ValueError("Another dataset utility is running")
+        if (self.recording and self.recording.poll() is None) or (
+            self.training and self.training.poll() is None):
+            raise ValueError("Stop recording/training before dataset equalization")
+        # No tkinter window: the native UI already requested confirmation.
+        self.utility = self._launch(
+            [sys.executable, "-u", str(ROOT / "training" / "equalize_dataset.py"),
+             "--dataset", str(dataset), "--yes"], "utility")
+        return {"pid": self.utility.pid}
+
     def dispatch(self, command, args):
         if command == "ping":
             return {"version": 1, "platform": sys.platform}
@@ -314,6 +393,16 @@ class NativeBridge:
         if command == "play_resume":
             self.engine.resume()
             return {"status": "resumed"}
+        if command == "speed_sessions":
+            return self._speed_sessions(args)
+        if command == "speed_pick_color":
+            return self._speed_pick_color(args)
+        if command == "speed_test":
+            return self._speed_test(args)
+        if command == "equalize_plan":
+            return self._equalize_plan(args)
+        if command == "equalize_run":
+            return self._equalize_run(args)
         if command == "analysis_start":
             return self._start_analysis(args)
         if command == "analysis_stop":
@@ -327,6 +416,7 @@ class NativeBridge:
     def run(self):
         try:
             for line in sys.stdin:
+                request_id = None
                 try:
                     request = json.loads(line)
                     request_id = request.get("id")
@@ -343,6 +433,10 @@ class NativeBridge:
         self._stop_recording()
         self._stop_training()
         self._stop_analysis()
+        if self.utility and self.utility.poll() is None:
+            self.utility.terminate()
+        for path in self.temporary_previews:
+            path.unlink(missing_ok=True)
         self.hotkeys.stop()
         self.alive = False
         self.outgoing.put(None)
