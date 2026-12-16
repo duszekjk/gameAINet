@@ -55,6 +55,9 @@ struct TrainingView: View {
         .sheet(isPresented: $showEpochSignal) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack { Text("EpochSignal · remote training monitor").font(.title2.bold()); Spacer(); Button("Done") { showEpochSignal = false }.buttonStyle(.glassProminent).controlSize(.large) }
+                Link(destination: URL(string: "https://github.com/duszekjk/EpochSignal")!) {
+                    Label("EpochSignal on GitHub", systemImage: "arrow.up.right.square")
+                }
                 Form {
                     Section("Connection and experiment identity") {
                     TextField("Server URL (HTTPS)", text: $trainer.epochSignalURL)
