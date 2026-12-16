@@ -88,7 +88,7 @@ def predict_batch(teacher,images):
     torch.mps.empty_cache()
     return run("cpu")
 
-def save_teacher_preview(root,index,masks,accepted,scores):
+def save_teacher_preview(root,index,masks,accepted,scores,original):
     folder=root/"previews"/f"{index:06d}"
     folder.mkdir(parents=True,exist_ok=True)
     palette=np.array([(128,64,128),(244,35,232),(70,70,70),(102,102,156),
@@ -97,7 +97,8 @@ def save_teacher_preview(root,index,masks,accepted,scores):
         (0,0,70),(0,60,100),(0,80,100),(0,0,230),(119,11,32)],dtype=np.uint8)
     lut=np.zeros((256,3),dtype=np.uint8);lut[:19]=palette
     for name,mask in zip(("cityscapes","segformer","mapillary"),masks):
-        Image.fromarray(lut[mask]).save(folder/(name+".png"))
+        background=original.convert("RGB").resize((mask.shape[1],mask.shape[0]),Image.Resampling.BILINEAR)
+        Image.blend(background,Image.fromarray(lut[mask]),0.5).save(folder/(name+".png"))
     a,b,c=masks
     rgb=np.stack((b==0,a==0,c==0),axis=-1).astype(np.uint8)*255
     Image.fromarray(rgb).save(folder/"agreement.png")
@@ -184,7 +185,7 @@ def main():
                     ok1,s1=agreement(primary[i],second[i])
                     ok2,s2=agreement(primary[i],third_masks[i])
                     save_teacher_preview(root,checked*2+j,[primary[i],second[i],third_masks[i]],
-                        ok1 and ok2 and np.all(primary[i]<19) and np.any(primary[i]==0),[s1,s2])
+                        ok1 and ok2 and np.all(primary[i]<19) and np.any(primary[i]==0),[s1,s2],images[i])
                 for (i,s1),mask in zip(candidates,third):
                     ok2,s2=agreement(primary[i],mask)
                     if ok2 and count<target:
