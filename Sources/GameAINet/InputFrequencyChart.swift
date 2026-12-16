@@ -150,12 +150,15 @@ struct InputFrequencyChart: View {
                     Chart(counts) { item in
                     BarMark(x: .value("Input", item.label),
                             y: .value("Events", item.total))
+                        .foregroundStyle(Color.blue.gradient)
+                        .cornerRadius(5)
                         .annotation(position: .top, alignment: .center) {
                             Text(item.total.formatted()).font(.caption2).monospacedDigit()
                         }
                 }
                     .chartXScale(domain: counts.map(\.label))
-                    .frame(width: max(540, CGFloat(counts.count) * 74), height: 230)
+                    .chartYAxisLabel("Recorded events")
+                     .frame(width: max(540, CGFloat(counts.count) * 74), height: 310)
                 .chartXAxis {
                     AxisMarks(values: .automatic) { _ in
                         AxisValueLabel(orientation: .vertical)
