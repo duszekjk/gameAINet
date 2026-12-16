@@ -539,7 +539,7 @@ struct MLPTrainingView: View {
                     Button(simple ? "Train classifier" : "Train MLP", systemImage: "play.fill") {
                         controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
                     }
-                    .buttonStyle(.glassProminent)
+                    .buttonStyle(.glassProminent).controlSize(.large)
                 }
                 .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running)
                 if controller.running {
