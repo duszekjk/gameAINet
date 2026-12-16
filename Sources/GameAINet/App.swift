@@ -23,7 +23,7 @@ struct GameAINetApp: App {
     var body: some Scene {
         WindowGroup("Game AI Recorder — " + (projects.project(id: projects.selectedProjectID)?.name ?? "No project")) {
             NavigationSplitView {
-                List(selection: Binding<Int?>(get: { selectedTab }, set: { if let value = $0 { selectedTab = value } })) {
+                List(selection: Binding<Int?>(get: { selectedTab }, set: { if let value = $0, !recorder.isRecording, !recorder.isWaiting, !player.running, !player.starting, !player.stopping { selectedTab = value } })) {
                     Section("Workspace") {
                         Label("Recording", systemImage: "record.circle").tag(0)
                         Label("Training", systemImage: "chart.xyaxis.line").tag(1)
