@@ -79,15 +79,15 @@ struct PlayView: View {
                         WorkspaceSharedControls()
             WorkspacePanel(title: "", icon: "keyboard") {
                 ShortcutKeyHint(key: "F1", action: "Start AI control")
+                    .help("F1 starts or resumes AI control. Physical keyboard or mouse input starts a correction recording. Use Fn if required.")
                 ShortcutKeyHint(key: "F12", action: "Emergency stop")
+                    .help("Stops AI control. Use Fn if required.")
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }.workspaceCell(.small)
-            WorkspacePanel(title: "Speedometer OCR (optional, YOLO + MLP)", icon: "slider.horizontal.3", compact: true) {
-                    HStack { EducationInfoButton(topic: "ocr"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+            WorkspacePanel(title: "Speedometer OCR (optional, YOLO + MLP)", icon: "slider.horizontal.3", infoTopic: "ocr", compact: true) {
+                Text(speedSessionPath.isEmpty ? "No speedometer configured" : URL(fileURLWithPath: speedSessionPath).lastPathComponent)
+                    .lineLimit(1).truncationMode(.middle)
                 HStack {
-                    Text(speedSessionPath.isEmpty ? "No speedometer configured" : URL(fileURLWithPath: speedSessionPath).lastPathComponent)
-                        .lineLimit(1)
-                    Spacer()
                     Button("Select session…") {
                         let panel = NSOpenPanel()
                         panel.canChooseDirectories = true
@@ -156,13 +156,7 @@ struct PlayView: View {
                 Text(lastStartRequest).font(.caption).foregroundStyle(.secondary)
                 if player.starting || player.stopping { ProgressView() }
             }.workspaceCell(.small)
-            WorkspacePanel(title: "Control", icon: "slider.horizontal.3") {
-                Text(player.status)
-                Text("Global shortcuts · use Fn if required by your keyboard").font(.caption).foregroundStyle(.secondary)
-                Text("F1 starts or resumes AI control. Physical keyboard or mouse input starts a correction recording; F12 stops.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
-            }.workspaceCell(.medium)
+
         }
         }
         }
