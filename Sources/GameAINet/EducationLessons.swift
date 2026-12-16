@@ -453,6 +453,7 @@ struct EducationReferenceLesson: View {
             Text(lesson.equation).font(.title3.monospaced()).textSelection(.enabled)
             Text(lesson.symbols)
             section("Worked example", lesson.example)
+            EducationInteractiveFigure(topicID: topic.id)
             section("Tradeoffs and limitations", lesson.tradeoffs)
             section("In GameAINet", lesson.gameAINet)
             if let notes = EducationTopic.notes[topic.id], !notes.isEmpty {
@@ -492,5 +493,176 @@ private struct EducationRelatedTopics: View {
             }
         }
         .sheet(item: $selected) { EducationSheet(topic: $0) }
+    }
+}
+
+
+/// Synthetic, self-contained exploration; no connection to real training settings.
+private struct EducationInteractiveFigure: View {
+    let topicID: String
+    var body: some View {
+        Group {
+            if ["f1", "precision", "recall", "accuracy", "balanced-accuracy", "threshold", "frequency-mae", "distribution"].contains(topicID) {
+                ClassificationExperiment()
+            } else if ["bce", "ce"].contains(topicID) {
+                ProbabilityLossExperiment()
+            } else if ["epochs", "gap", "quality", "checkpoint", "loss"].contains(topicID) {
+                LearningCurveExperiment()
+            } else if ["iou", "detector", "confidence"].contains(topicID) {
+                BoxOverlapExperiment()
+            }
+        }
+    }
+}
+
+private struct ClassificationExperiment: View {
+    @State private var threshold = 0.5
+    // Twenty positive and twenty negative examples, deliberately synthetic.
+    private var examples: [(Double, Bool)] {
+        (0..<40).map { index in
+            let positive = index < 20
+            let score = positive
+                ? Double(9 + ((index * 13) % 12)) / 22
+                : Double(1 + ((index * 7) % 14)) / 22
+            return (score, positive)
+        }
+    }
+    private var counts: (tp: Int, fp: Int, tn: Int, fn: Int) {
+        var tp = 0, fp = 0, tn = 0, fn = 0
+        for (score, label) in examples {
+            if score >= threshold {
+                if label { tp += 1 } else { fp += 1 }
+            } else {
+                if label { fn += 1 } else { tn += 1 }
+            }
+        }
+        return (tp, fp, tn, fn)
+    }
+    private var precision: Double {
+        let c = counts
+        return c.tp + c.fp == 0 ? 0 : Double(c.tp) / Double(c.tp + c.fp)
+    }
+    private var recall: Double {
+        let c = counts
+        return c.tp + c.fn == 0 ? 0 : Double(c.tp) / Double(c.tp + c.fn)
+    }
+    private var f1: Double { precision + recall == 0 ? 0 : 2 * precision * recall / (precision + recall) }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Interactive example · synthetic keyboard decisions").font(.headline)
+            Slider(value: $threshold, in: 0.05...0.95, step: 0.05) {
+                Text("Prediction threshold")
+            }
+            Text("Threshold: \(threshold.formatted(.number.precision(.fractionLength(2)))) · TP \(counts.tp) · FP \(counts.fp) · TN \(counts.tn) · FN \(counts.fn)")
+                .monospacedDigit()
+            HStack {
+                Text("Precision \(precision.formatted(.percent.precision(.fractionLength(0))))")
+                Text("Recall \(recall.formatted(.percent.precision(.fractionLength(0))))")
+                Text("F1 \(f1.formatted(.number.precision(.fractionLength(2))))")
+            }
+            Chart {
+                BarMark(x: .value("Outcome", "TP"), y: .value("Count", counts.tp))
+                BarMark(x: .value("Outcome", "FP"), y: .value("Count", counts.fp))
+                BarMark(x: .value("Outcome", "TN"), y: .value("Count", counts.tn))
+                BarMark(x: .value("Outcome", "FN"), y: .value("Count", counts.fn))
+            }
+            .chartYAxisLabel("Frames")
+            .frame(height: 180)
+            Text("Moving the threshold changes the confusion matrix. These are illustrative scores, not predictions from a trained GameAINet model.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct ProbabilityLossExperiment: View {
+    @State private var correctProbability = 0.8
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Interactive example · synthetic correct-label probability").font(.headline)
+            Slider(value: $correctProbability, in: 0.01...0.99, step: 0.01) {
+                Text("Probability assigned to correct target")
+            }
+            Text("p = \(correctProbability.formatted(.number.precision(.fractionLength(2)))) · loss = \((-log(correctProbability)).formatted(.number.precision(.fractionLength(3)))) nats")
+            Chart {
+                ForEach(1...99, id: \.self) { i in
+                    let p = Double(i) / 100
+                    LineMark(x: .value("Probability", p), y: .value("Negative log loss", -log(p)))
+                }
+                PointMark(x: .value("Probability", correctProbability), y: .value("Negative log loss", -log(correctProbability)))
+                    .symbolSize(100)
+                    .foregroundStyle(.orange)
+            }
+            .chartXAxisLabel("Probability assigned to the correct class")
+            .chartYAxisLabel("Loss (nats)")
+            .frame(height: 200)
+            Text("For a positive binary label or a categorical one-hot target, negative log probability gives the single-example contribution. Real training may apply weights and reductions.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct LearningCurveExperiment: View {
+    @State private var complexity = 0.5
+    private func train(_ epoch: Double) -> Double { 0.9 * exp(-epoch / 5) + 0.08 }
+    private func validation(_ epoch: Double) -> Double {
+        train(epoch) + 0.025 + complexity * 0.013 * max(0, epoch - 6)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Interactive example · synthetic learning curves").font(.headline)
+            Slider(value: $complexity, in: 0...1, step: 0.05) {
+                Text("Illustrative overfitting strength")
+            }
+            Text("Overfitting strength: \(complexity.formatted(.number.precision(.fractionLength(2))))")
+            Chart {
+                ForEach(1...20, id: \.self) { epoch in
+                    LineMark(x: .value("Epoch", epoch), y: .value("Loss", train(Double(epoch))))
+                        .foregroundStyle(by: .value("Dataset", "Training"))
+                    LineMark(x: .value("Epoch", epoch), y: .value("Loss", validation(Double(epoch))))
+                        .foregroundStyle(by: .value("Dataset", "Validation"))
+                }
+            }
+            .chartXAxisLabel("Epoch")
+            .chartYAxisLabel("Loss (arbitrary units)")
+            .frame(height: 210)
+            Text("A decreasing training curve can accompany an increasing validation loss. Curves are illustrative, not recordings or forecasts.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct BoxOverlapExperiment: View {
+    @State private var offset = 0.2
+    private var overlap: Double {
+        let width = max(0, 0.5 - offset)
+        let intersection = width * 0.5
+        let union = 0.25 + 0.25 - intersection
+        return intersection / union
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Interactive example · synthetic detection boxes").font(.headline)
+            Slider(value: $offset, in: 0...0.7, step: 0.01) {
+                Text("Horizontal box displacement")
+            }
+            Text("IoU: \(overlap.formatted(.number.precision(.fractionLength(3))))")
+            GeometryReader { proxy in
+                let side = min(proxy.size.width, 360.0)
+                ZStack(alignment: .topLeading) {
+                    Rectangle().fill(.secondary.opacity(0.06))
+                    Rectangle().stroke(.blue, lineWidth: 3)
+                        .frame(width: side * 0.5, height: side * 0.5)
+                        .offset(x: side * 0.1, y: 30)
+                    Rectangle().stroke(.orange, lineWidth: 3)
+                        .frame(width: side * 0.5, height: side * 0.5)
+                        .offset(x: side * (0.1 + offset), y: 30)
+                }
+                .frame(width: side, height: 210, alignment: .topLeading)
+                .accessibilityLabel("Two overlapping square boxes; intersection over union is \(overlap.formatted(.number.precision(.fractionLength(3))))")
+            }
+            .frame(height: 210)
+            Text("Equal-size boxes move horizontally. The overlap score measures geometry only; confidence and object class are separate.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }
