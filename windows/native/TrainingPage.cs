@@ -146,6 +146,14 @@ public sealed class TrainingPage : UserControl
         body.Margin = new Thickness(18);
         body.Children.Add(Ui.Text("Training", 28, true));
         body.Children.Add(Ui.Text("Three model architectures, shared Python training scripts and separate checkpoints."));
+        var compute = Ui.Text("Compute device not checked");
+        body.Children.Add(Ui.Row(Ui.Button("Check compute device", async (_, _) => {
+            try {
+                var info = await _shell.SendAsync("compute_info");
+                compute.Text = Ui.Value(info["device"]) + " · " + Ui.Value(info["gpu"], "") +
+                    " · PyTorch " + Ui.Value(info["torch"]) + " · CUDA " + Ui.Value(info["cuda"], "not available");
+            } catch (Exception ex) { compute.Text = ex.Message; }
+        }), compute));
 
         var controls = Ui.Stack(10);
         controls.Children.Add(Ui.Row(Ui.Button("Start training", async (_, _) => await StartAsync("train")),
