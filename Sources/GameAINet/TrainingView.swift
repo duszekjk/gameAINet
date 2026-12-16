@@ -594,12 +594,12 @@ struct TrainingView: View {
         return GeometryReader { area in
             let compact = area.size.height < 680
             let height: CGFloat = compact ? 300 : 360
-            ScrollView(.vertical) {
-                VStack(spacing: compact ? 8 : 12) {
-                    HStack {
+            WorkspaceSurface {
+                GlassEffectContainer(spacing: 12) {
+                WorkspaceMosaic(viewport: area.size) {
+                    WorkspaceExpandableCell(title: "Training control", size: .medium) {
                         Label(isTraining ? "Training in progress" : "Training summary", systemImage: isTraining ? "cpu" : "chart.bar.xaxis").font(.title2.bold())
                         Text(data.status).lineLimit(1).foregroundStyle(.secondary)
-                        Spacer()
                         if isTraining {
                             Button("Stop training") { if mlp.running { mlp.stop() } else { trainer.stop() } }
                                 .buttonStyle(.glassProminent).controlSize(.large).tint(.red)
@@ -618,44 +618,45 @@ struct TrainingView: View {
                                 metricValue("Final training loss", data.points.last?.train)
                                 metricValue("Final validation loss", data.points.last?.validation)
                             }
-                        }.frame(minHeight: 90)
+                        }.workspaceCell(.medium)
                     }
-                    if isTraining { HStack(spacing: 10) {
+                    if isTraining { Group {
                         progressCard("Current epoch", progress: data.phaseProgress,
-                            subtitle: "Epoch \(data.epoch)/\(data.epochs) · \(data.phase) · ETA \(etaText(data.epochETA))")
+                            subtitle: "Epoch \(data.epoch)/\(data.epochs) · \(data.phase) · ETA \(etaText(data.epochETA))").workspaceCell(.medium)
                         progressCard("Overall progress", progress: data.overallProgress,
-                            subtitle: "ETA \(etaText(data.totalETA))")
+                            subtitle: "ETA \(etaText(data.totalETA))").workspaceCell(.medium)
                     } }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: area.size.width >= 780 ? 2 : 1), spacing: 10) {
-                        trainingLossCard.frame(minHeight: height)
-                        if data.classification { classifierAccuracyCard.frame(minHeight: height) }
+                    Group {
+                        trainingLossCard.workspaceCell(.large)
+                        if data.classification { classifierAccuracyCard.workspaceCell(.large) }
                         if !data.classification {
-                            actionLossCard.frame(minHeight: height)
-                            mouseLossCard.frame(minHeight: height)
-                            mseCard.frame(minHeight: height)
-                            previewCard.frame(minHeight: height)
+                            actionLossCard.workspaceCell(.large)
+                            mouseLossCard.workspaceCell(.large)
+                            mseCard.workspaceCell(.large)
+                            previewCard.workspaceCell(.large)
                         }
                     }
                     if data.classification, let path = mlp.predictionPreview, let image = NSImage(contentsOfFile: path) {
                         chartCard("YOLO · recorded vs predicted keyboard state") {
                             Image(nsImage: image).resizable().scaledToFit()
-                        }.frame(minHeight: 320)
+                        }.workspaceCell(.large)
                     }
-                    if !data.detectionPreviews.isEmpty { detectionGallery(data.detectionPreviews) }
+                    if !data.detectionPreviews.isEmpty { detectionGallery(data.detectionPreviews).workspaceCell(.large) }
                     if !trainer.dataset.isEmpty {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
-                            .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+                            .padding(12).glassEffect(in: .rect(cornerRadius: 20)).workspaceCell(.large)
                     }
                     if !data.distributions.isEmpty {
                         chartCard("Keyboard held-state distribution · recorded vs predicted") {
                             KeyboardDistributionChart(keys: data.keys, series: data.distributions)
-                        }.frame(minHeight: 260)
+                        }.workspaceCell(.large)
                     }
-                    latestMetricsCard.frame(minHeight: 112)
-                    if !data.classification { qualityCard.frame(minHeight: compact ? 90 : 118) }
-                    logCard.frame(height: compact ? 120 : 160)
-                }.padding(compact ? 10 : 16).frame(maxWidth: .infinity)
-            }.frame(width: area.size.width, height: area.size.height)
+                    latestMetricsCard.workspaceCell(.medium)
+                    if !data.classification { qualityCard.workspaceCell(.medium) }
+                    WorkspaceExpandableCell(title: "Process output", size: .medium) { logCard }
+                }
+                }
+            }
         }
     }
 

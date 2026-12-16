@@ -255,18 +255,20 @@ private struct ExperimentComparisonView: View {
     }
     private func number(_ v: Double?) -> String { v.map { String(format: "%.6g", $0) } ?? "—" }
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack {
+        GeometryReader { viewport in
+            WorkspaceSurface {
+            GlassEffectContainer(spacing: 12) {
+            WorkspaceMosaic(viewport: viewport.size) {
+                WorkspaceExpandableCell(title: "Experiment comparison", size: .medium) {
                     VStack(alignment: .leading) {
                         Text("Experiment comparison").font(.largeTitle.bold())
                         Text("Saved training histories · current project").foregroundStyle(.secondary)
                     }
                     Spacer()
                     Button("Refresh", systemImage: "arrow.clockwise") { reload() }.buttonStyle(.glass)
-                }
                 Text("Loss objectives and validation splits may differ. Raw losses are descriptive, not a cross-model quality ranking.").font(.callout).foregroundStyle(.secondary)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220))], spacing: 12) {
+                }
+                Group {
                     ForEach(histories) { h in
                         VStack(alignment: .leading, spacing: 10) {
                             Text(h.title).font(.headline)
@@ -281,12 +283,14 @@ private struct ExperimentComparisonView: View {
                                 LabeledContent("Best key accuracy", value: h.samples.compactMap(\.accuracy).max().map { String(format: "%.2f%%", $0 * 100) } ?? "—")
                             }
                         }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+                            .glassEffect(in: .rect(cornerRadius: 20)).workspaceCell(.medium)
                     }
                 }
+                WorkspaceExpandableCell(title: "Loss display", size: .small) {
                 Picker("Loss", selection: $validation) { Text("Training").tag(false); Text("Validation").tag(true) }.pickerStyle(.segmented)
                 HStack { Text("Architecture-specific loss histories").font(.title2.bold()); EducationInfoButton(topic: "loss") }
                 Text("Independent scales and objectives. Inspect convergence within each architecture, not relative model quality.").font(.caption).foregroundStyle(.secondary)
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                     ForEach(histories) { h in
                         VStack(alignment: .leading, spacing: 12) {
@@ -314,11 +318,13 @@ private struct ExperimentComparisonView: View {
                                 }
                             }
                         }.padding(16).frame(maxWidth: .infinity, minHeight: 300, alignment: .topLeading)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
+                            .glassEffect(in: .rect(cornerRadius: 24)).workspaceCell(.large)
                     }
                 }
+                WorkspaceExpandableCell(title: "Generalization gap", size: .small) {
                 HStack { Text("Generalization gap").font(.title2.bold()); EducationInfoButton(topic: "gap") }
                 Text("Validation minus training loss, within each method. A growing gap can indicate overfitting, but different objectives and training-time augmentation affect interpretation.").font(.caption).foregroundStyle(.secondary)
+                }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                     ForEach(histories) { h in
                         VStack(alignment: .leading, spacing: 10) {
@@ -343,10 +349,10 @@ private struct ExperimentComparisonView: View {
                                 }
                             }
                         }.padding(16).frame(maxWidth: .infinity, minHeight: 280, alignment: .topLeading)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
+                            .glassEffect(in: .rect(cornerRadius: 24)).workspaceCell(.large)
                     }
                 }
-                VStack(alignment: .leading, spacing: 12) {
+                WorkspaceExpandableCell(title: "Standardized evaluation", size: .large) {
                     Label("Standardized evaluation", systemImage: "checkmark.seal").font(.title2.bold())
                     Text("Common evaluation results are not available yet. No cross-model ranking is calculated from incompatible losses.").foregroundStyle(.secondary)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 10) {
@@ -360,6 +366,7 @@ private struct ExperimentComparisonView: View {
                         }
                     }
                 }.padding(16).background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 24))
+                WorkspaceExpandableCell(title: "Recorded validation key accuracy", size: .large) {
                 HStack { Text("Recorded validation key accuracy").font(.title2.bold()); EducationInfoButton(topic: "accuracy") }
                 Text("Historical classifier measurements only · not a standardized evaluation").font(.caption).foregroundStyle(.secondary)
                 Chart {
@@ -373,7 +380,10 @@ private struct ExperimentComparisonView: View {
                     }
                 }.chartYScale(domain: 0...100).chartXAxisLabel("Epoch").chartYAxisLabel("Accuracy (%)").frame(height: 300)
                 Text("Advanced Vision does not currently record this classifier metric. A shared evaluation dataset and evaluator are required for a fair three-way comparison.").font(.caption).foregroundStyle(.secondary)
-            }.padding(20)
+                }
+            }
+            }
+            }
         }.task(id: output) { reload() }
     }
 }

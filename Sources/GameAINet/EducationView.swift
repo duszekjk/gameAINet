@@ -37,16 +37,26 @@ struct EducationLibrary: View {
     @State private var query = ""
     @State private var selected: EducationTopic?
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("AI Knowledge Base").font(.largeTitle.bold())
-            Text("Theory, mathematical foundations and practical experiments").foregroundStyle(.secondary)
-            TextField("Search concepts", text: $query).textFieldStyle(.roundedBorder)
-            List(EducationTopic.all.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) { topic in
-                Button { selected = topic } label: {
-                    HStack { Text(topic.title); Spacer(); Text(topic.ready ? "Example" : "Pending").font(.caption).foregroundStyle(.secondary) }
-                }.buttonStyle(.plain)
+        GeometryReader { viewport in
+            WorkspaceSurface {
+                GlassEffectContainer(spacing: 12) {
+                    WorkspaceMosaic(viewport: viewport.size) {
+                        WorkspaceExpandableCell(title: "AI Knowledge Base", size: .medium) {
+                            Text("Theory, mathematical foundations and practical experiments").foregroundStyle(.secondary)
+                            TextField("Search concepts", text: $query).textFieldStyle(.roundedBorder)
+                        }
+                        ForEach(EducationTopic.all.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) { topic in
+                            Button { selected = topic } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(topic.title).font(.headline)
+                                    Text(topic.ready ? "Example" : "Pending").font(.caption).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }.buttonStyle(.glass).workspaceCell(.small)
+                        }
+                    }
+                }
             }
-        }.padding(20).sheet(item: $selected) { EducationSheet(topic: $0) }
+        }.sheet(item: $selected) { EducationSheet(topic: $0) }
     }
 }
 

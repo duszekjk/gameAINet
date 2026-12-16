@@ -8,8 +8,11 @@ struct ArchitectureComparisonView: View {
     @State private var isGenerating = false
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack {
+        GeometryReader { viewport in
+        WorkspaceSurface {
+        GlassEffectContainer(spacing: 12) {
+        WorkspaceMosaic(viewport: viewport.size) {
+            WorkspaceExpandableCell(title: "Architecture controls", size: .medium) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Network architecture").font(.largeTitle.bold())
                     Text("GameAINet (ResNet-50) / AlexNet").foregroundStyle(.secondary)
@@ -19,12 +22,12 @@ struct ArchitectureComparisonView: View {
                     .buttonStyle(.glassProminent)
                     .disabled(isGenerating)
                 if isGenerating { ProgressView().controlSize(.small) }
-            }
             Text(status).font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
             if let documentURL {
                 ArchitectureWebView(url: documentURL)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).workspaceCell(.large)
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "point.3.connected.trianglepath.dotted").font(.largeTitle)
@@ -33,8 +36,9 @@ struct ArchitectureComparisonView: View {
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
-        .padding()
-        .frame(minWidth: 600, minHeight: 500)
+        }
+        }
+        }
     }
 
     private func generate() {

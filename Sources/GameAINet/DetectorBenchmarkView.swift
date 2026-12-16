@@ -32,36 +32,39 @@ struct DetectorBenchmarkView: View {
     @State private var resolutions: [String: String] = [:]
     @State private var errors: [String: String] = [:]
     var body: some View {
-        VStack(spacing: 16) {
-            HStack {
+        GeometryReader { viewport in
+        WorkspaceSurface {
+        GlassEffectContainer(spacing: 12) {
+        WorkspaceMosaic(viewport: viewport.size) {
+            WorkspaceExpandableCell(title: "Detector benchmark", size: .medium) {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Detector benchmark").font(.largeTitle.bold())
                     Text("Compare inference and fine-tune your detector").foregroundStyle(.secondary)
                 }
                 Spacer()
             }
-            GlassEffectContainer(spacing: 12) {
-            HStack {
+            WorkspaceExpandableCell(title: "Benchmark and fine-tuning", size: .medium) {
                 Button("Benchmark 200 frames", systemImage: "speedometer") { start() }.buttonStyle(.glassProminent).disabled(process != nil || busy || dataset.isEmpty)
                 Stepper("Fine-tune frames: \(fineTuneCount)", value: $fineTuneCount, in: 200...2000, step: 200).disabled(process != nil)
                 Button("Fine-tune detector") { start(fineTune: true) }.buttonStyle(.glass).disabled(process != nil || busy || dataset.isEmpty)
                 Button("Stop", systemImage: "stop.fill") { process?.terminate() }.buttonStyle(.glass).tint(.red).disabled(process == nil)
             }
-            }
-            HStack {
+            WorkspaceExpandableCell(title: "Preview navigation", size: .medium) {
                 Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { _, value in if value { selected = max(0,latest) } }
                 Button("Previous", systemImage: "chevron.left") { automatic = false; selected -= 1 }.buttonStyle(.glass).disabled(selected <= 0)
                 Button("Next", systemImage: "chevron.right") { automatic = false; selected += 1 }.buttonStyle(.glass).disabled(selected >= latest)
                 Text("\(latest < 0 ? 0 : selected+1) / \(total)")
             }
+            WorkspaceExpandableCell(title: "Progress", size: .small) {
             Text(status).font(.callout).foregroundStyle(.secondary)
             if fineTuning {
                 ProgressView(value: Double(trainingTotal > 0 ? trainingEpoch : annotationCount), total: Double(max(1,trainingTotal > 0 ? trainingTotal : fineTuneCount)))
             } else {
                 ProgressView(value: Double(max(0,latest+1)), total: Double(max(1,total)))
             }
+            }
             if fineTuning && trainingTotal > 0 {
-                ScrollView {
+                WorkspaceExpandableCell(title: "Fine-tuning results", size: .large) {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Epoch \(trainingEpoch) / \(trainingTotal)").font(.title2.bold())
                         Text(String(format: "Elapsed %.1f min · ETA %.1f min", trainingElapsed / 60, trainingETA / 60))
@@ -85,6 +88,7 @@ struct DetectorBenchmarkView: View {
                     }
                 }
             } else if fineTuning {
+                WorkspaceExpandableCell(title: "Teacher annotations", size: .large) {
                 Text(teacherStatus).font(.headline)
                 HStack(alignment: .top) {
                     ForEach(["original","mapillary"], id: \.self) { name in
@@ -97,7 +101,7 @@ struct DetectorBenchmarkView: View {
                     }
                 }
                 Text("Mapillary overlay: 50% opacity · unmapped classes ignored in training").font(.caption)
-                Spacer()
+                }
             } else {
                 GeometryReader { geometry in
                     let cellWidth = max(80, (geometry.size.width - 44) / 2)
@@ -107,9 +111,12 @@ struct DetectorBenchmarkView: View {
                             preview("semft256", title: "YOLO26s-sem · Fine-tuned · 256 × 256", width: cellWidth)
                         }
                     }
-                }
+                }.workspaceCell(.large)
             }
-        }.padding().onDisappear { process?.terminate() }
+        }
+        }
+        }
+        }.onDisappear { process?.terminate() }
     }
     private func columnTitle(_ name: String) -> String {
         switch name {
