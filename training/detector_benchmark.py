@@ -8,6 +8,7 @@ from mlp_pipeline import (YOLOPv2Adapter, choose_device, encode_boxes, road_boun
 
 CONFIGS = {
     "full640": (640,640,False),
+    "full512": (512,512,False),
     "full256": (256,256,False),
     "crop256": (256,256,True),
     "crop192": (256,192,True),
