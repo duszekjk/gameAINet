@@ -125,12 +125,12 @@ struct ArchitectureComparisonView: View {
     nonisolated private static let comparisonHTML = #"""
     <!doctype html><html><head><meta charset="utf-8">
     <style>
-    body{margin:0;background:#f3f5f8;font:14px -apple-system,system-ui;color:#17233a}
-    .layout{display:grid;grid-template-rows:1fr;height:100vh;gap:8px;padding:8px;box-sizing:border-box}
-    .pane{position:relative;background:white;border:1px solid #ccd4df;border-radius:18px;overflow:hidden}
-    .toolbar{position:absolute;top:8px;left:8px;z-index:10;background:#ffffffb8;backdrop-filter:blur(20px);padding:10px;border-radius:22px;box-shadow:0 1px 5px #0002}
-    button{margin-left:5px;cursor:pointer;border:1px solid #8884;border-radius:20px;padding:5px 12px;background:#fff9;color:#17233a;font:inherit}
-    .viewport{position:absolute;top:58px;bottom:0;left:0;right:0;overflow:auto}
+    body{margin:0;background:#000;font:14px -apple-system,system-ui;color:#17233a}
+    .layout{display:grid;grid-template-rows:1fr;height:100vh;gap:0;padding:2px;box-sizing:border-box}
+    .pane{position:relative;background:white;border:1px solid #000;border-radius:10px;overflow:hidden}
+    .toolbar{position:absolute;top:8px;left:8px;z-index:10;background:#ffffffb8;backdrop-filter:blur(20px);padding:3px;border-radius:14px;box-shadow:0 1px 5px #0002}
+    button{margin-left:5px;cursor:pointer;border:1px solid #8884;border-radius:20px;padding:3px 9px;background:#fff9;color:#17233a;font:inherit}
+    .viewport{position:absolute;inset:0;overflow:auto}
     .canvas{transform-origin:top left;display:block;width:max-content;padding:0;margin:auto}
     .canvas img{display:block;max-width:none;width:auto;height:auto;pointer-events:none;user-select:none;-webkit-user-drag:none}.viewport{cursor:grab;user-select:none}.viewport:active{cursor:grabbing}
     </style></head><body><div class="layout">
