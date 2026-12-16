@@ -117,6 +117,8 @@ struct WorkspacePanel<Content: View>: View {
         VStack(alignment: .leading, spacing: 10) {
             Label(title, systemImage: icon)
                 .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
                 .foregroundStyle(.secondary)
             content()
         }
@@ -223,6 +225,7 @@ private struct WorkspaceScaledCell<Content: View>: View {
             let scale = min(proxy.size.width / referenceWidth, proxy.size.height / referenceHeight)
             content
                 .environment(\.workspaceCellBounds, CGSize(width: referenceWidth, height: referenceHeight))
+                .minimumScaleFactor(0.6)
                 .frame(width: referenceWidth, height: referenceHeight)
                 .clipped()
                 .scaleEffect(scale, anchor: .topLeading)
@@ -367,7 +370,7 @@ struct WorkspaceAction: View {
         Button(action: action) {
             VStack(spacing: 5) {
                 Image(systemName: icon)
-                Text(title).font(.caption).multilineTextAlignment(.center)
+                Text(title).font(.caption).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .padding(8)
