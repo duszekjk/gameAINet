@@ -75,6 +75,48 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private var correctionIndex = 0
     private var correctionLastFrame: TimeInterval = 0
     private var correctionFrameSize = CGSize.zero
+    @Published var latestLatencyMs = 0.0
+    @Published var meanLatencyMs = 0.0
+    @Published var maxLatencyMs = 0.0
+    @Published var p95LatencyMs = 0.0
+    @Published var actualInferenceFPS = 0.0
+    private var latencySumMs = 0.0
+    private var latencyCount = 0
+    private var latencyHistogram: [Int: Int] = [:]
+    private var throughputTimes: [Double] = []
+    private var lastPerformanceRefresh = 0.0
+
+    private func recordPerformance(at now: Double) {
+        guard lastRequestTime > 0 else { return }
+        let ms = max(0, (now-lastRequestTime)*1000)
+        latestLatencyMs = ms
+        latencyCount += 1
+        latencySumMs += ms
+        meanLatencyMs = latencySumMs / Double(latencyCount)
+        maxLatencyMs = max(maxLatencyMs, ms)
+        latencyHistogram[Int(ms.rounded(.up)), default: 0] += 1
+        throughputTimes.append(now)
+        refreshThroughput(at: now)
+        if now-lastPerformanceRefresh >= 0.5 || latencyCount == 1 {
+            lastPerformanceRefresh = now
+            let rank = Int(ceil(Double(latencyCount)*0.95))
+            var cumulative = 0
+            for bucket in latencyHistogram.keys.sorted() {
+                cumulative += latencyHistogram[bucket, default: 0]
+                if cumulative >= rank { p95LatencyMs = Double(bucket); break }
+            }
+        }
+    }
+
+    private func refreshThroughput(at now: Double) {
+        throughputTimes.removeAll { now-$0 > 5 }
+        if let first = throughputTimes.first, throughputTimes.count > 1 {
+            actualInferenceFPS = Double(throughputTimes.count-1) / max(0.001, now-first)
+        } else {
+            actualInferenceFPS = 0
+        }
+    }
+
     @Published var predictions = 0
     @Published var capturedFrames = 0
     @Published var speedKmh: Double?
@@ -237,6 +279,17 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             waitingForPrediction = false
             workerReady = false
             predictions = 0
+            latestLatencyMs = 0
+            meanLatencyMs = 0
+            maxLatencyMs = 0
+            p95LatencyMs = 0
+            actualInferenceFPS = 0
+            latencySumMs = 0
+            latencyCount = 0
+            latencyHistogram.removeAll()
+            throughputTimes.removeAll()
+            lastPerformanceRefresh = 0
+            lastRequestTime = 0
             previousPredictionSignature = nil
             unchangedSince = 0
             lastRecoveryTime = 0
@@ -432,6 +485,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 speedKmh = response.speed_kmh
                 speedStatus = response.speed_status ?? "OCR not reported by this model"
                 lastPredictionTime = ProcessInfo.processInfo.systemUptime
+                recordPerformance(at: lastPredictionTime)
                 predictionAge = "Just now"
                 // A single key/button cannot transition both ways at the same timestamp.
                 // Keep the last prediction for each control at that timestamp.
@@ -771,6 +825,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     }
 
     private func updateDiagnostics() {
+        refreshThroughput(at: ProcessInfo.processInfo.systemUptime)
         let now = ProcessInfo.processInfo.systemUptime
         let focused = gamePID == 0 || NSWorkspace.shared.frontmostApplication?.processIdentifier == gamePID
         focusState = focused ? "Game focused" : "Game not focused — input blocked"

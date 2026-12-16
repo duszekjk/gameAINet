@@ -259,6 +259,18 @@ struct PlayView: View {
                     metric("Last prediction", player.predictionAge)
 
                 }
+                VStack(spacing: 4) {
+                    HStack(spacing: 8) {
+                        metric("Latest latency", latencyLabel(player.latestLatencyMs))
+                        metric("Mean latency", latencyLabel(player.meanLatencyMs))
+                        metric("Max latency", latencyLabel(player.maxLatencyMs))
+                        metric("P95 latency", latencyLabel(player.p95LatencyMs))
+                    }
+                    HStack(spacing: 8) {
+                        metric("Processing FPS", player.meanLatencyMs > 0 ? String(format: "%.1f", 1000 / player.meanLatencyMs) : "—")
+                        metric("Actual FPS (5 s)", String(format: "%.1f", player.actualInferenceFPS))
+                    }
+                }
                 if modelMode == "mlp" {
                     HStack {
                         Text(player.speedKmh.map { String(format: "%.1f km/h", $0) } ?? "Speed unknown")
@@ -282,6 +294,10 @@ struct PlayView: View {
             .padding(compact ? 7 : 14)
             .frame(width: area.size.width, height: area.size.height)
         }
+    }
+
+    private func latencyLabel(_ ms: Double) -> String {
+        ms > 0 ? String(format: "%.1f ms", ms) : "—"
     }
 
     private func metric(_ label: String, _ value: String) -> some View {
