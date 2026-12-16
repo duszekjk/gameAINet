@@ -528,6 +528,9 @@ private struct EducationInteractiveFigure: View {
             } else if ["batch-size", "gradient-accumulation", "dropout", "gru", "tbptt", "latency", "fps", "resolution", "cache", "balancing", "initialization", "mlp"].contains(topicID) {
                 EducationParameterExperiment(topicID: topicID)
             }
+            if topicID == "resolution" { EducationResolutionPreview() }
+            if topicID == "accuracy" || topicID == "balanced-accuracy" { EducationImbalancePreview() }
+            if topicID == "fps" { EducationFPSPreview() }
         }
     }
 }
@@ -1150,5 +1153,182 @@ private struct EducationSegmentationExperiment: View {
                 }
             }
         } catch { busy = false; status = error.localizedDescription }
+    }
+}
+
+
+private struct EducationImbalancePreview: View {
+    @State private var majority = 99.0
+    var body: some View {
+        let n = Int(majority)*10
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Accuracy trap: always predict class 1").font(.title2.bold())
+            Text("Synthetic dataset · 1,000 examples")
+            Slider(value: $majority,in: 1...99,step: 1) { Text("Class 1 percentage") }
+            Text("Class 1: \(n) · Class 2: \(1000-n)")
+            GeometryReader { g in
+                HStack(spacing: 0) {
+                    Rectangle().fill(Color.blue).frame(width: g.size.width*majority/100)
+                    Rectangle().fill(Color.orange)
+                }
+            }.frame(height: 22)
+            HStack {
+                VStack(alignment: .leading) {
+                    Text("Accuracy").font(.caption)
+                    Text("\(Int(majority))%").font(.largeTitle.monospacedDigit())
+                }
+                Spacer()
+                VStack(alignment: .leading) {
+                    Text("Balanced accuracy").font(.caption)
+                    Text("50%").font(.largeTitle.monospacedDigit())
+                }
+            }
+            Grid(alignment: .center, horizontalSpacing: 18, verticalSpacing: 8) {
+                GridRow { Text("Actual / predicted"); Text("Class 1"); Text("Class 2") }
+                GridRow { Text("Class 1"); Text("\(n)").foregroundStyle(.green); Text("0") }
+                GridRow { Text("Class 2"); Text("\(1000-n)").foregroundStyle(.red); Text("0") }
+            }.monospacedDigit()
+            Text("Recall: class 1 = 100%, class 2 = 0%. Balanced accuracy averages the two recalls regardless of their frequencies.")
+            Text("The model never recognizes class 2, even when its ordinary accuracy approaches 100%.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+private struct EducationFPSPreview: View {
+    @State private var fps = 10.0
+    @State private var speed = 1.0
+    @State private var playing = true
+    @State private var origin = Date()
+    @State private var accumulated = 0.0
+    private func elapsed(_ date: Date) -> Double {
+        accumulated + (playing ? max(0,date.timeIntervalSince(origin))*speed : 0)
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Motion sampling demonstration").font(.title2.bold())
+            Slider(value: $fps,in: 1...60,step: 1) { Text("Sample frame rate") }
+            Text("Sample: \(Int(fps)) FPS · \(Int(1000/fps)) ms between frames")
+            Slider(value: Binding(get: { speed },set: { newValue in
+                let now = Date(); accumulated = elapsed(now); origin = now; speed = newValue
+            }),in: 0.05...1,step: 0.05) { Text("Playback speed") }
+            Text("Playback speed: \(Int(speed*100))%")
+            HStack {
+                Button(playing ? "Pause" : "Play") {
+                    let now = Date(); accumulated = elapsed(now); origin = now; playing.toggle()
+                }
+                Button("Restart") { accumulated = 0; origin = Date() }
+            }
+            TimelineView(.animation(minimumInterval: 1.0/60,paused: !playing)) { timeline in
+                let t = elapsed(timeline.date)
+                VStack(alignment: .leading) {
+                    track("Reference · 60 FPS",t,60,.blue)
+                    track("Sample · \(Int(fps)) FPS",t,fps,.orange)
+                }
+            }
+            Text("Both balls traverse the same distance in two simulated seconds. Their positions are sampled at different rates and held until the next sample. Slow playback changes observation speed, not the simulated FPS. Actual display refresh may limit the reference.").font(.caption).foregroundStyle(.secondary)
+        }
+    }
+    private func track(_ label: String,_ time: Double,_ rate: Double,_ color: Color) -> some View {
+        VStack(alignment: .leading) {
+            Text(label).font(.caption.bold())
+            GeometryReader { g in
+                let sampled = floor(time*rate)/rate
+                let phase = sampled.truncatingRemainder(dividingBy: 2)/2
+                ZStack(alignment: .leading) {
+                    RoundedRectangle(cornerRadius: 8).fill(Color.secondary.opacity(0.12))
+                    Path { p in
+                        p.move(to: CGPoint(x: 12,y: g.size.height/2))
+                        p.addLine(to: CGPoint(x: max(12,g.size.width-12),y: g.size.height/2))
+                    }.stroke(Color.secondary.opacity(0.4),style: StrokeStyle(lineWidth: 1,dash: [4,4]))
+                    Circle().fill(color).frame(width: 24,height: 24)
+                        .position(x: 12+max(0,g.size.width-24)*phase,y: g.size.height/2)
+                }
+            }.frame(height: 48)
+        }
+    }
+}
+
+private struct EducationResolutionPreview: View {
+    @State private var source: NSImage?
+    @State private var width = 64.0
+    @State private var height = 64.0
+    @State private var smooth = false
+    @State private var zoom = 1.0
+    @State private var status = "Choose a recorded frame."
+    private static let context = CIContext()
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Interactive spatial resolution").font(.title2.bold())
+            HStack {
+                Button("Choose frame…") {
+                    let panel = NSOpenPanel(); panel.allowedContentTypes = [.image]
+                    if panel.runModal() == .OK, let url = panel.url { load(url) }
+                }
+                Button("Reset") { width = 64; height = 64; zoom = 1; smooth = false }
+            }
+            Text(status).font(.caption)
+            HStack {
+                VStack {
+                    Text("Width: \(Int(width)) px")
+                    Slider(value: $width,in: 8...512,step: 8) { Text("Width") }
+                }
+                VStack {
+                    Text("Height: \(Int(height)) px")
+                    Slider(value: $height,in: 8...512,step: 8) { Text("Height") }
+                }
+            }
+            Toggle("Smooth (linear) display interpolation",isOn: $smooth)
+            Slider(value: $zoom,in: 1...4,step: 0.25) { Text("Preview zoom") }
+            Text("Zoom: \(zoom.formatted(.number.precision(.fractionLength(2))))× · \(Int(width*height)) pixels")
+            if let source, let low = resized(source) {
+                HStack {
+                    preview("Original",source, true)
+                    preview("\(Int(width)) × \(Int(height))",low,smooth)
+                }
+            }
+            Text("Both previews show the same central region at the selected zoom. Independent width and height may distort the input aspect ratio; the low-resolution image is stretched back to the original aspect ratio for comparison. Upscaling cannot restore missing details.").font(.caption).foregroundStyle(.secondary)
+        }.task { discover() }
+    }
+    private func preview(_ label: String,_ image: NSImage,_ interpolate: Bool) -> some View {
+        VStack {
+            Text(label).font(.headline)
+            GeometryReader { g in
+                let ratio = (source?.size.width ?? 1)/max(1,source?.size.height ?? 1)
+                let w = min(g.size.width,g.size.height*ratio)
+                let h = w/ratio
+                Image(nsImage: image).resizable().interpolation(interpolate ? .low : .none)
+                    .frame(width: w,height: h).scaleEffect(zoom)
+                    .frame(width: w,height: h).clipped()
+                    .frame(maxWidth: .infinity,maxHeight: .infinity)
+            }.frame(height: 250)
+        }.frame(maxWidth: .infinity)
+    }
+    private func resized(_ image: NSImage) -> NSImage? {
+        var rect = CGRect(origin: .zero,size: image.size)
+        guard let cg = image.cgImage(forProposedRect: &rect,context: nil,hints: nil),
+              let ctx = CGContext(data: nil,width: Int(width),height: Int(height),bitsPerComponent: 8,bytesPerRow: Int(width)*4,space: CGColorSpaceCreateDeviceRGB(),bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        ctx.interpolationQuality = .high
+        ctx.draw(cg,in: CGRect(x: 0,y: 0,width: width,height: height))
+        guard let output = ctx.makeImage() else { return nil }
+        return NSImage(cgImage: output,size: NSSize(width: width,height: height))
+    }
+    private func load(_ url: URL) {
+        source = NSImage(contentsOf: url)
+        status = source == nil ? "Unable to decode image." : url.lastPathComponent
+    }
+    private func discover() {
+        let d = UserDefaults.standard
+        let paths = d.stringArray(forKey: "GameAINet.folderProject.recents") ?? []
+        let active = d.string(forKey: "GameAINet.folderProject.active") ?? ""
+        let ordered = paths.filter { URL(fileURLWithPath: $0).lastPathComponent.lowercased() == "slowedet" } + [active]
+        for path in ordered where !path.isEmpty {
+            let folder = URL(fileURLWithPath: path).appendingPathComponent("recordings")
+            if let files = FileManager.default.enumerator(at: folder,includingPropertiesForKeys: nil,options: [.skipsHiddenFiles]) {
+                for case let url as URL in files where ["jpg","jpeg","png","heic"].contains(url.pathExtension.lowercased()) {
+                    load(url)
+                    if source != nil { return }
+                }
+            }
+        }
     }
 }
