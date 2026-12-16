@@ -58,21 +58,77 @@ struct WorkspaceGrid<Content: View>: View {
     }
 }
 
+private struct WorkspaceCellBoundsKey: EnvironmentKey {
+    static let defaultValue: CGSize? = nil
+}
+private extension EnvironmentValues {
+    var workspaceCellBounds: CGSize? {
+        get { self[WorkspaceCellBoundsKey.self] }
+        set { self[WorkspaceCellBoundsKey.self] = newValue }
+    }
+}
+
+/// Measures intrinsic content without allowing it to change the allocated frame.
+private struct WorkspaceFitLayout: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let view = subviews.first else { return }
+        view.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+    }
+}
+
+private struct WorkspaceFittedContent<Content: View>: View {
+    let bounds: CGSize
+    let content: Content
+    @State private var measured: CGSize = .zero
+    var body: some View {
+        let scale = min(1, bounds.width / max(1, measured.width), bounds.height / max(1, measured.height))
+        WorkspaceFitLayout {
+            content
+                .frame(width: bounds.width, alignment: .topLeading)
+                .fixedSize(horizontal: false, vertical: true)
+                .onGeometryChange(for: CGSize.self) { $0.size } action: { measured = $0 }
+                .scaleEffect(scale, anchor: .topLeading)
+        }
+        .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
+        .clipped()
+    }
+}
+
 struct WorkspacePanel<Content: View>: View {
+    @Environment(\.workspaceCellBounds) private var cellBounds
     let title: String
     let icon: String
     var kind: WorkspacePanelKind = .settings
     @ViewBuilder var content: () -> Content
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+    private var panelContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
             Label(title, systemImage: icon)
                 .font(.headline)
                 .foregroundStyle(.secondary)
             content()
         }
-        .padding(kind.padding)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    var body: some View {
+        Group {
+            if let cellBounds {
+                WorkspaceFittedContent(
+                    bounds: CGSize(width: max(1, cellBounds.width - 2 * kind.padding),
+                                   height: max(1, cellBounds.height - 2 * kind.padding)),
+                    content: panelContent
+                )
+                .padding(kind.padding)
+                .frame(width: cellBounds.width, height: cellBounds.height, alignment: .topLeading)
+            } else {
+                panelContent
+                    .padding(kind.padding)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
         .glassEffect(in: .rect(cornerRadius: 18))
     }
 }
@@ -157,9 +213,12 @@ private struct WorkspaceScaledCell<Content: View>: View {
             let referenceHeight = referenceWidth * CGFloat(size.rows) / CGFloat(size.columns)
             let scale = min(proxy.size.width / referenceWidth, proxy.size.height / referenceHeight)
             content
+                .environment(\.workspaceCellBounds, CGSize(width: referenceWidth, height: referenceHeight))
                 .frame(width: referenceWidth, height: referenceHeight)
+                .clipped()
                 .scaleEffect(scale, anchor: .topLeading)
                 .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+                .clipped()
         }
     }
 }
@@ -249,12 +308,40 @@ struct WorkspaceMosaic: Layout {
     }
 }
 
+private struct GridSettingsLayout: Layout {
+    var expanded: Bool
+    var spacing: CGFloat = 10
+    private func metrics(_ width: CGFloat, _ views: Subviews) -> (Int, CGFloat, [CGFloat]) {
+        let count = max(1, min(views.count, Int((width + spacing) / (155 + spacing))))
+        let columnWidth = max(1, (width - CGFloat(count - 1) * spacing) / CGFloat(count))
+        var heights = Array(repeating: CGFloat.zero, count: (views.count + count - 1) / count)
+        for (index, view) in views.enumerated() {
+            heights[index / count] = max(heights[index / count], view.sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height)
+        }
+        return (count, columnWidth, heights)
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = proposal.width ?? 280
+        let (_, _, heights) = metrics(width, subviews)
+        return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * spacing)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (count, width, heights) = metrics(bounds.width, subviews)
+        var y = bounds.minY
+        for (index, view) in subviews.enumerated() {
+            if index > 0 && index % count == 0 { y += heights[index / count - 1] + spacing }
+            view.place(at: CGPoint(x: bounds.minX + CGFloat(index % count) * (width + spacing), y: y),
+                       anchor: .topLeading, proposal: ProposedViewSize(width: width, height: nil))
+        }
+    }
+}
+
 struct WorkspaceSettingsColumns<Content: View>: View {
     var expanded: Bool
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 12) {
+        GridSettingsLayout(expanded: expanded) {
             content()
         }
         .controlSize(.regular)

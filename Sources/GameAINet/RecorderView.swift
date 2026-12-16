@@ -83,7 +83,9 @@ struct RecorderView: View {
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: viewport.size) {
                     WorkspacePanel(title: "Capture source", icon: "macwindow") {
-                        Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedCapture.toggle() } }.buttonStyle(.borderless)
+                        if recorder.configuration.area == .center {
+                            Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedCapture.toggle() } }.buttonStyle(.borderless)
+                        }
                         WorkspaceSettingsColumns(expanded: expandedCapture) {
                         Picker("Area", selection: $recorder.configuration.area) {
                             ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
@@ -128,7 +130,7 @@ struct RecorderView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                         }
-                    }.glassEffectID("capture", in: glassNamespace).workspaceCell(expandedCapture ? .medium : .small)
+                    }.glassEffectID("capture", in: glassNamespace).workspaceCell(expandedCapture && recorder.configuration.area == .center ? .medium : .small)
                     WorkspacePanel(title: "Screenshots", icon: "camera") {
                         Button(expandedScreenshots ? "Show less" : "More settings", systemImage: expandedScreenshots ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedScreenshots.toggle() } }.buttonStyle(.borderless)
                         WorkspaceSettingsColumns(expanded: expandedScreenshots) {
