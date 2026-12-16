@@ -10,7 +10,11 @@ The repository shares the same Python training entry points as macOS:
 
 The native front end and backend communicate through a newline-delimited JSON request/event protocol in `windows/native_bridge.py`.
 
-## Build and run
+## Installation
+
+Use the [main README installation instructions](../../README.md#installation--macos-and-windows) to install the application and create desktop and Start menu shortcuts. On Windows 11 ARM (Parallels), use x64 Python and x64 emulation; runtime compatibility remains unverified.
+
+## Developer build and run
 
 On Windows 10/11, install Visual Studio with WinUI development support, the .NET 10 SDK, and Python 3.10+.
 
