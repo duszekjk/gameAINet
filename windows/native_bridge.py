@@ -370,6 +370,10 @@ class NativeBridge:
         return {"pid": self.utility.pid}
 
     def dispatch(self, command, args):
+        if command == "compute_info":
+            import torch
+            cuda = torch.cuda.is_available()
+            return {"device": "CUDA" if cuda else "CPU", "gpu": torch.cuda.get_device_name(0) if cuda else "", "torch": torch.__version__, "cuda": torch.version.cuda}
         if command == "ping":
             return {"version": 1, "platform": sys.platform}
         if command == "list_windows":
