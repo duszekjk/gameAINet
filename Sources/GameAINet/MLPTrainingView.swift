@@ -514,6 +514,12 @@ struct MLPTrainingView: View {
             WorkspaceAction(title: "Start training", icon: "play.fill") {
                 controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
             }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running).workspaceCell(.tiny)
+            if controller.running {
+                WorkspacePanel(title: "Progress", icon: "clock", compact: true) {
+                    ProgressView(value: controller.progress)
+                    Text(controller.status).font(.caption).lineLimit(1)
+                }.workspaceCell(.wide)
+            }
             WorkspacePanel(title: "Preprocessing and training", icon: "slider.horizontal.3", settingsColumns: true) {
                 HStack {
                     Button("Preprocess dataset") {
@@ -530,7 +536,6 @@ struct MLPTrainingView: View {
                 if controller.running {
                     Button("Stop preprocessing/training") { controller.stop() }
                 }
-                if controller.running { ProgressView(value: controller.progress) }
                 Text(controller.status).font(.caption)
                 if let loss = controller.validationLoss, let train = controller.trainLoss {
                     LabeledContent("Training loss", value: String(format: "%.5f", train))

@@ -480,30 +480,22 @@ struct TrainingView: View {
     }
 
     private var preprocessingDashboard: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Label("Preprocessing dataset", systemImage: "photo.on.rectangle.angled").font(.title2.bold())
-                    Spacer()
-                    Button("Stop preprocessing") { mlp.stop() }.buttonStyle(.glassProminent).controlSize(.large).tint(.red)
+        GeometryReader { area in
+            WorkspaceSurface {
+                WorkspaceHeading(title: "Preprocessing dataset", subtitle: mlp.status, icon: "photo.on.rectangle.angled")
+                GlassEffectContainer(spacing: 12) {
+                    WorkspaceMosaic(viewport: area.size) {
+                        progressCard("Preprocessing progress", progress: mlp.phaseProgress,
+                            subtitle: "\(mlp.preprocessCompleted) / \(mlp.preprocessTotal) frames · ETA \(etaText(mlp.preprocessETA))").workspaceCell(.wide)
+                        WorkspacePanel(title: "Preprocessing", icon: "clock", compact: true) {
+                            Text("\(mlp.preprocessFPS, specifier: "%.1f") FPS · Elapsed \(etaText(mlp.preprocessElapsed))").font(.caption)
+                            Button("Stop preprocessing") { mlp.stop() }.buttonStyle(.glass).tint(.red)
+                        }.workspaceCell(.small)
+                        if !mlp.previews.isEmpty { detectionGallery(mlp.previews).workspaceCell(.large) }
+                        logCard.workspaceCell(.large)
+                    }
                 }
-                Text(mlp.status).foregroundStyle(.secondary)
-                progressCard("Preprocessing progress", progress: mlp.phaseProgress,
-                    subtitle: "\(mlp.preprocessCompleted) / \(mlp.preprocessTotal) frames")
-                HStack {
-                    metricValue("Frames per second", mlp.preprocessFPS > 0 ? mlp.preprocessFPS : nil)
-                    VStack(alignment: .leading) {
-                        Text("Elapsed").font(.caption)
-                        Text(etaText(mlp.preprocessElapsed)).monospacedDigit()
-                    }.frame(maxWidth: .infinity)
-                    VStack(alignment: .leading) {
-                        Text("Preprocessing ETA").font(.caption)
-                        Text(etaText(mlp.preprocessETA)).monospacedDigit()
-                    }.frame(maxWidth: .infinity)
-                }
-                if !mlp.previews.isEmpty { detectionGallery(mlp.previews) }
-                logCard.frame(height: 160)
-            }.padding(16)
+            }
         }
     }
 
@@ -553,8 +545,14 @@ struct TrainingView: View {
                 WorkspaceHeading(title: "Training studio", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : (modelMode == "vision" ? trainer.status : mlp.status), running: isTraining)
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: area.size) {
-                    WorkspacePanel(title: "Training control", icon: "slider.horizontal.3") {
-                        Label(isTraining ? "Training in progress" : "Training summary", systemImage: isTraining ? "cpu" : "chart.bar.xaxis").font(.title2.bold())
+                    if isTraining { Group {
+                        progressCard("Current epoch", progress: data.phaseProgress,
+                            subtitle: "Epoch \(data.epoch)/\(data.epochs) · \(data.phase) · ETA \(etaText(data.epochETA))").workspaceCell(.wide)
+                        progressCard("Overall progress", progress: data.overallProgress,
+                            subtitle: "ETA \(etaText(data.totalETA))").workspaceCell(.wide)
+                    } }
+                    WorkspacePanel(title: "Training control", icon: "slider.horizontal.3", compact: true) {
+                        Text(isTraining ? "Training in progress" : "Training summary").font(.caption)
                         Text(data.status).lineLimit(1).foregroundStyle(.secondary)
                         if isTraining {
                             Button("Stop training") { if mlp.running { mlp.stop() } else { trainer.stop() } }
@@ -565,7 +563,7 @@ struct TrainingView: View {
                                 .buttonStyle(.glassProminent).controlSize(.large)
                                 .disabled(data.points.isEmpty || !FileManager.default.fileExists(atPath: summaryCheckpoint))
                         }
-                    }.workspaceCell(.medium)
+                    }.workspaceCell(.small)
                     if !isTraining {
                         chartCard("Run summary") {
                             HStack {
@@ -576,12 +574,6 @@ struct TrainingView: View {
                             }
                         }.workspaceCell(.medium)
                     }
-                    if isTraining { Group {
-                        progressCard("Current epoch", progress: data.phaseProgress,
-                            subtitle: "Epoch \(data.epoch)/\(data.epochs) · \(data.phase) · ETA \(etaText(data.epochETA))").workspaceCell(.wide)
-                        progressCard("Overall progress", progress: data.overallProgress,
-                            subtitle: "ETA \(etaText(data.totalETA))").workspaceCell(.wide)
-                    } }
                     Group {
                         trainingLossCard.workspaceCell(.large)
                         if data.classification { classifierAccuracyCard.workspaceCell(.large) }
@@ -607,9 +599,9 @@ struct TrainingView: View {
                             KeyboardDistributionChart(keys: data.keys, series: data.distributions)
                         }.workspaceCell(.large)
                     }
-                    latestMetricsCard.workspaceCell(.medium)
-                    if !data.classification { qualityCard.workspaceCell(.medium) }
-                    WorkspacePanel(title: "Process output", icon: "slider.horizontal.3") { logCard }.workspaceCell(.medium)
+                    latestMetricsCard.workspaceCell(.small)
+                    if !data.classification { qualityCard.workspaceCell(.small) }
+                    logCard.workspaceCell(.large)
                 }
                 }
             }
@@ -617,20 +609,18 @@ struct TrainingView: View {
     }
 
     private func progressCard(_ title: String, progress: Double, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title).font(.headline)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 Text("\(Int(progress * 100))%").monospacedDigit()
             }
             ProgressView(value: progress)
-            Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                .lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(12)
-        .frame(maxWidth: .infinity)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
         .glassEffect(in: .rect(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.09)))
     }
 
     private func chartCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -644,9 +634,9 @@ struct TrainingView: View {
     }
 
     private var latestMetricsCard: some View {
-        chartCard("Latest completed epoch · exact metrics") {
+        WorkspacePanel(title: "Latest completed epoch · exact metrics", icon: "chart.bar", compact: true) {
             if let p = dashboard.points.last {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), alignment: .leading) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), alignment: .leading, spacing: 2) {
                     metricValue("Training loss", p.train)
                     metricValue("Validation loss", p.validation)
                     if let accuracy = p.accuracy { metricValue("Validation key accuracy (%)", accuracy * 100) }
@@ -730,25 +720,14 @@ struct TrainingView: View {
     }
 
     private var qualityCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Target quality").font(.headline)
-                Spacer()
-                Text(trainer.qualityMetric == "mse" ? "Unweighted MSE" : "Weighted loss")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Text("Goal ≤ \(trainer.qualityTarget.formatted(.number.precision(.significantDigits(3))))")
-                .font(.callout).monospacedDigit()
-            qualityForecastRow("Validation", forecast: trainer.qualityForecast)
-            Divider()
-            qualityForecastRow("Training", forecast: trainer.trainingQualityForecast)
-            Text("Validation indicates generalization; training is diagnostic. Trend estimates are not guarantees.")
-                .font(.caption2).foregroundStyle(.secondary)
+        WorkspacePanel(title: "Target quality", icon: "target", compact: true) {
+            Text("Goal ≤ \(trainer.qualityTarget.formatted(.number.precision(.significantDigits(3)))) · \(trainer.qualityMetric == "mse" ? "MSE" : "Weighted loss")").font(.caption)
+            HStack(alignment: .top, spacing: 6) {
+                qualityForecastRow("Validation", forecast: trainer.qualityForecast)
+                Spacer(minLength: 0)
+                qualityForecastRow("Training", forecast: trainer.trainingQualityForecast)
+            }.font(.caption2)
         }
-        .font(.callout)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(in: .rect(cornerRadius: 20))
     }
 
     private func qualityForecastRow(_ title: String, forecast: QualityForecast) -> some View {
@@ -759,10 +738,10 @@ struct TrainingView: View {
                 Label("Target reached", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
             case .insufficient:
-                Text("Forecast pending · need 5 completed epochs")
+                Text("Pending · 5 epochs needed")
                     .foregroundStyle(.secondary)
             case .stalled:
-                Text("No finite ETA · loss plateauing or worsening")
+                Text("No finite ETA")
                     .foregroundStyle(.orange)
             case .uncertain:
                 Text("No reliable finite forecast")
@@ -779,13 +758,13 @@ struct TrainingView: View {
     private var logCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Process logs").font(.headline)
+                Text("Process output").font(.headline)
                 Spacer()
                 Button("Copy logs") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(dashboard.logs.joined(separator: "\n"), forType: .string)
                 }
-                .disabled(trainer.logLines.isEmpty)
+                .disabled(dashboard.logs.isEmpty)
             }
             ScrollView {
                 Text(dashboard.logs.joined(separator: "\n"))
@@ -795,6 +774,7 @@ struct TrainingView: View {
             }
         }
         .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .glassEffect(in: .rect(cornerRadius: 20))
     }
 
