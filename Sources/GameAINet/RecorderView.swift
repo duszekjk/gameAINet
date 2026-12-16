@@ -202,7 +202,7 @@ struct RecorderView: View {
                                 if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
                             }
                         }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.glassProminent).controlSize(.large)
                         .tint(.red)
                         .keyboardShortcut("r", modifiers: [.command])
                         .disabled(recorder.availableTargets.isEmpty)
