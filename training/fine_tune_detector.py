@@ -55,7 +55,7 @@ def load_teacher(name,device):
 def predict_batch(teacher,images):
     import torch
     if not images: return []
-    processor,model,lut,actual_device=teacher
+    processor,model,lut,actual_device=teacher[:4]
     limit=teacher[4] if len(teacher)>4 else 16
     if len(images)>limit:
         return [mask for i in range(0,len(images),limit)
@@ -87,6 +87,22 @@ def predict_batch(teacher,images):
     teacher[3]="cpu"
     torch.mps.empty_cache()
     return run("cpu")
+
+def save_teacher_preview(root,index,masks,accepted,scores):
+    folder=root/"previews"/f"{index:06d}"
+    folder.mkdir(parents=True,exist_ok=True)
+    palette=np.array([(128,64,128),(244,35,232),(70,70,70),(102,102,156),
+        (190,153,153),(153,153,153),(250,170,30),(220,220,0),(107,142,35),
+        (152,251,152),(70,130,180),(220,20,60),(255,0,0),(0,0,142),
+        (0,0,70),(0,60,100),(0,80,100),(0,0,230),(119,11,32)],dtype=np.uint8)
+    lut=np.zeros((256,3),dtype=np.uint8);lut[:19]=palette
+    for name,mask in zip(("cityscapes","segformer","mapillary"),masks):
+        Image.fromarray(lut[mask]).save(folder/(name+".png"))
+    a,b,c=masks
+    rgb=np.stack((b==0,a==0,c==0),axis=-1).astype(np.uint8)*255
+    Image.fromarray(rgb).save(folder/"agreement.png")
+    print(json.dumps({"teacher_preview":str(folder),"accepted":bool(accepted),
+        "road_iou":[score["road"] for score in scores]}),flush=True)
 
 def main():
     p=argparse.ArgumentParser()
@@ -157,7 +173,18 @@ def main():
                     ok,scores=agreement(a,b)
                     if ok and np.all(a<19) and np.any(a==0):
                         candidates.append((i,scores))
-                third=predict_batch(teachers[2],[images[i] for i,_ in candidates])
+                candidate_ids={i for i,_ in candidates}
+                rejected=next((i for i in range(len(images)) if i not in candidate_ids),None)
+                third_ids=[i for i,_ in candidates]
+                if rejected is not None: third_ids.append(rejected)
+                third_masks=dict(zip(third_ids,predict_batch(teachers[2],[images[i] for i in third_ids])))
+                third=[third_masks[i] for i,_ in candidates]
+                preview_ids=([rejected] if rejected is not None else [])+([candidates[0][0]] if candidates else [])
+                for j,i in enumerate(preview_ids):
+                    ok1,s1=agreement(primary[i],second[i])
+                    ok2,s2=agreement(primary[i],third_masks[i])
+                    save_teacher_preview(root,checked*2+j,[primary[i],second[i],third_masks[i]],
+                        ok1 and ok2 and np.all(primary[i]<19) and np.any(primary[i]==0),[s1,s2])
                 for (i,s1),mask in zip(candidates,third):
                     ok2,s2=agreement(primary[i],mask)
                     if ok2 and count<target:

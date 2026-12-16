@@ -9,6 +9,8 @@ struct DetectorBenchmarkView: View {
     let busy: Bool
     @State private var fineTuneCount = 1000
     @State private var fineTuning = false
+    @State private var teacherFolder = ""
+    @State private var teacherStatus = ""
     @State private var process: Process?
     @State private var folder = ""
     @State private var latest = -1
@@ -40,6 +42,21 @@ struct DetectorBenchmarkView: View {
             }
             Text(status).font(.caption)
             ProgressView(value: Double(max(0,latest+1)), total: Double(max(1,total)))
+            if fineTuning {
+                Text(teacherStatus).font(.headline)
+                HStack(alignment: .top) {
+                    ForEach(["cityscapes","segformer","mapillary","agreement"], id: \.self) { name in
+                        VStack {
+                            Text(name == "agreement" ? "Road agreement" : name.capitalized).font(.caption.bold())
+                            if !teacherFolder.isEmpty, let image = NSImage(contentsOfFile: URL(fileURLWithPath: teacherFolder).appendingPathComponent(name + ".png").path) {
+                                Image(nsImage: image).resizable().interpolation(.none).scaledToFit()
+                            } else { Text("Waiting for preview").font(.caption) }
+                        }.frame(maxWidth: .infinity)
+                    }
+                }
+                Text("Green: Cityscapes · Red: SegFormer · Blue: Mapillary · White: all three").font(.caption)
+                Spacer()
+            } else {
             GeometryReader { geometry in
                 let cellWidth = max(80, (geometry.size.width - 48) / 6)
                 ScrollView(.vertical) {
@@ -63,6 +80,7 @@ struct DetectorBenchmarkView: View {
                         }
                     }.padding(4)
                 }
+            }
             }
         }.padding().onDisappear { process?.terminate() }
     }
@@ -97,6 +115,7 @@ struct DetectorBenchmarkView: View {
 
     private func start(fineTune: Bool = false) {
         fineTuning = fineTune
+        teacherFolder = ""; teacherStatus = ""
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let dir = URL(fileURLWithPath: output).appendingPathComponent("detector-benchmarks").appendingPathComponent(UUID().uuidString)
         folder = dir.path; latest = -1; selected = 0; stats = [:]; errors = [:]; resolutions = [:]; automatic = true
@@ -120,7 +139,11 @@ struct DetectorBenchmarkView: View {
                     let line = Data(pending[..<end]); pending.removeSubrange(...end)
                     if let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
                         DispatchQueue.main.async {
-                            if let i = event["index"] as? Int {
+                            if let path = event["teacher_preview"] as? String {
+                                teacherFolder = path
+                                let scores = (event["road_iou"] as? [Double] ?? []).map { String(format: "%.1f%%", $0 * 100) }.joined(separator: " / ")
+                                teacherStatus = ((event["accepted"] as? Bool ?? false) ? "Passed" : "Rejected") + " · Road IoU: " + scores
+                            } else if let i = event["index"] as? Int {
                                 latest = i; total = event["total"] as? Int ?? 200
                                 if automatic { selected = i }
                                 resolutions = event["resolutions"] as? [String:String] ?? [:]
