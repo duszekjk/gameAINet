@@ -1,5 +1,6 @@
 import SwiftUI
 import AppKit
+import UniformTypeIdentifiers
 
 private struct WorkspaceScreenshotKey: EnvironmentKey {
     static let defaultValue: NSImage? = nil
@@ -102,6 +103,7 @@ private struct WorkspaceFittedContent<Content: View>: View {
 struct WorkspacePanel<Content: View>: View {
     @Environment(\.workspaceCellBounds) private var cellBounds
     @Environment(\.workspaceCellSpan) private var cellSpan
+    @State private var presentationWindow: NSWindow?
     let title: String
     let icon: String
     var kind: WorkspacePanelKind = .settings
@@ -120,11 +122,66 @@ struct WorkspacePanel<Content: View>: View {
                 .minimumScaleFactor(0.6)
                 .foregroundStyle(.secondary)
                 if let infoTopic { EducationInfoButton(topic: infoTopic) }
+                if kind == .chart {
+                    Spacer()
+                    Button { presentVisualization() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }.buttonStyle(.glass).help("Full screen")
+                    Menu { Button("Export PNG…") { exportVisualization(pdf: false) }; Button("Export PDF…") { exportVisualization(pdf: true) } } label: { Image(systemName: "square.and.arrow.up") }.menuStyle(.borderlessButton).fixedSize()
+                }
             }
             }
             if settingsColumns {
                 WorkspaceSettingsFlow(columns: cellSpan == .large ? 3 : cellSpan == .medium ? 2 : 1, spacing: 3) { content() }
             } else { content() }
+        }
+    }
+
+    private func presentVisualization() {
+        let window = NSWindow(contentRect: NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = title
+        window.contentView = NSHostingView(rootView:
+            VStack(spacing: 8) {
+                HStack { Spacer(); Button("Close") { window.close() }.keyboardShortcut(.cancelAction).buttonStyle(.glass) }
+                content().frame(maxWidth: .infinity, maxHeight: .infinity)
+            }.padding(16).background(Color.white).environment(\.colorScheme, .light))
+        presentationWindow = window
+        window.makeKeyAndOrderFront(nil)
+        window.toggleFullScreen(nil)
+    }
+
+    private func exportVisualization(pdf: Bool) {
+        let size = CGSize(width: 1600, height: 900)
+        let renderer = ImageRenderer(content: content()
+            .frame(width: size.width, height: size.height)
+            .background(Color.white).environment(\.colorScheme, .light))
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = title + (pdf ? ".pdf" : ".png")
+        panel.allowedContentTypes = [pdf ? .pdf : .png]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            if pdf {
+                var bounds = CGRect(origin: .zero, size: size)
+                guard let context = CGContext(url as CFURL, mediaBox: &bounds, nil) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                renderer.render { _, draw in
+                    context.beginPDFPage(nil)
+                    draw(context)
+                    context.endPDFPage()
+                }
+                context.closePDF()
+            } else {
+                renderer.scale = 2
+                guard let image = renderer.cgImage,
+                      let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                try data.write(to: url, options: .atomic)
+            }
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.runModal()
         }
     }
 
