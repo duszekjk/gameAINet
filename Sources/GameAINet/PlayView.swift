@@ -182,7 +182,6 @@ struct PlayView: View {
     private var playingDashboard: some View {
         GeometryReader { area in
             let wide = area.size.width >= 760
-            let compact = area.size.height < 600
             WorkspaceSurface {
             GlassEffectContainer(spacing: 12) {
             WorkspaceMosaic(viewport: area.size) {

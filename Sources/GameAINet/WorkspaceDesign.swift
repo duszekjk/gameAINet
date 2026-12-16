@@ -68,38 +68,17 @@ private extension EnvironmentValues {
     }
 }
 
-/// Measures intrinsic content without allowing it to change the allocated frame.
-private struct WorkspaceFitLayout: Layout {
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        proposal.replacingUnspecifiedDimensions()
-    }
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        guard let view = subviews.first else { return }
-        view.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
-    }
-}
-
+/// Fit content without publishing geometry changes during an AppKit layout pass.
 private struct WorkspaceFittedContent<Content: View>: View {
     let bounds: CGSize
     let content: Content
-    @State private var measured: CGSize = .zero
 
     var body: some View {
-        let scale = measured.height > 0
-            ? min(1, bounds.width / max(1, measured.width), bounds.height / measured.height)
-            : 1
-        WorkspaceFitLayout {
-            content
-                .frame(width: bounds.width, alignment: .topLeading)
-                .fixedSize(horizontal: false, vertical: true)
-                .background {
-                    GeometryReader { geometry in
-                        Color.clear
-                            .onAppear { measured = geometry.size }
-                            .onChange(of: geometry.size) { _, size in measured = size }
-                    }
-                }
-                .scaleEffect(scale, anchor: .topLeading)
+        ViewThatFits(in: .vertical) {
+            content.fixedSize(horizontal: false, vertical: true)
+            ScrollView(.vertical) {
+                content
+            }
         }
         .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
         .clipped()
@@ -282,7 +261,7 @@ struct WorkspaceMosaic: Layout {
 
     private func plan(width: CGFloat, subviews: Subviews) -> (CGFloat, [Placement]) {
         let minimum = subviews.map { $0[WorkspaceCellSizeKey.self].columns }.max() ?? 1
-        let maximum = max(minimum, Int(width / (144 * 0.99)))
+        let maximum = max(minimum, Int(min(64, max(1, width / (144 * 0.99)))))
         let aspect = width / max(1, viewport.height - 110)
         var best: (CGFloat, [Placement], CGFloat)?
         for columns in minimum...maximum {
@@ -300,7 +279,7 @@ struct WorkspaceMosaic: Layout {
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let proposed = proposal.width ?? viewport.width
-        let width = max(1, proposed.isFinite ? proposed : viewport.width)
+        let width = max(1, proposed.isFinite ? proposed : (viewport.width.isFinite ? viewport.width : 1152))
         let (pitch, placements) = plan(width: width, subviews: subviews)
         return CGSize(width: width, height: CGFloat(placements.map { $0.row + $0.height }.max() ?? 0) * pitch)
     }
@@ -309,8 +288,8 @@ struct WorkspaceMosaic: Layout {
         let (pitch, placements) = plan(width: max(1, bounds.width), subviews: subviews)
         let gap = 12.0
         for p in placements {
-            let width = CGFloat(p.width) * pitch - gap
-            let height = CGFloat(p.height) * pitch - gap
+            let width = max(1, CGFloat(p.width) * pitch - gap)
+            let height = max(1, CGFloat(p.height) * pitch - gap)
             subviews[p.index].place(
                 at: CGPoint(x: bounds.minX + CGFloat(p.column)*pitch + gap/2,
                             y: bounds.minY + CGFloat(p.row)*pitch + gap/2),
@@ -324,7 +303,7 @@ private struct GridSettingsLayout: Layout {
     var expanded: Bool
     var spacing: CGFloat = 10
     private func metrics(_ width: CGFloat, _ views: Subviews) -> (Int, CGFloat, [CGFloat]) {
-        let count = max(1, min(views.count, Int((width + spacing) / (155 + spacing))))
+        let count = max(1, min(views.count, Int(min(CGFloat(max(1, views.count)), max(1, width.isFinite ? (width + spacing) / (155 + spacing) : 1)))))
         let columnWidth = max(1, (width - CGFloat(count - 1) * spacing) / CGFloat(count))
         var heights = Array(repeating: CGFloat.zero, count: (views.count + count - 1) / count)
         for (index, view) in views.enumerated() {
@@ -333,7 +312,8 @@ private struct GridSettingsLayout: Layout {
         return (count, columnWidth, heights)
     }
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 280
+        let proposed = proposal.width ?? 280
+        let width = proposed.isFinite ? max(1, proposed) : 280
         let (_, _, heights) = metrics(width, subviews)
         return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * spacing)
     }

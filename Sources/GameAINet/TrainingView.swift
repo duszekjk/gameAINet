@@ -594,7 +594,6 @@ struct TrainingView: View {
         let data = dashboard
         return GeometryReader { area in
             let compact = area.size.height < 680
-            let height: CGFloat = compact ? 300 : 360
             WorkspaceSurface {
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: area.size) {
