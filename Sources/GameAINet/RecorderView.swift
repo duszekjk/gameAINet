@@ -83,6 +83,7 @@ struct RecorderView: View {
                 WorkspaceMosaic(viewport: viewport.size) {
                     WorkspacePanel(title: "Capture source", icon: "macwindow") {
                         Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedCapture.toggle() } }.buttonStyle(.borderless)
+                        WorkspaceSettingsColumns(expanded: expandedCapture) {
                         Picker("Area", selection: $recorder.configuration.area) {
                             ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
                         }
@@ -125,9 +126,11 @@ struct RecorderView: View {
                     Text("Crop is centered and preserves the selected aspect ratio. Output resolution is configured separately.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                    }.glassEffectID("capture", in: glassNamespace).workspaceCell(expandedCapture ? .large : .medium)
+                        }
+                    }.glassEffectID("capture", in: glassNamespace).workspaceCell(expandedCapture ? .medium : .small)
                     WorkspacePanel(title: "Screenshots", icon: "camera") {
                         Button(expandedScreenshots ? "Show less" : "More settings", systemImage: expandedScreenshots ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedScreenshots.toggle() } }.buttonStyle(.borderless)
+                        WorkspaceSettingsColumns(expanded: expandedScreenshots) {
                         Picker("Resolution", selection: $recorder.configuration.outputSize) {
                     ForEach(OutputSize.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -172,35 +175,39 @@ struct RecorderView: View {
                     }
                 }
                 }
-                    }.glassEffectID("screenshots", in: glassNamespace).workspaceCell(expandedScreenshots ? .large : .medium)
+                        }
+                    }.glassEffectID("screenshots", in: glassNamespace).workspaceCell(expandedScreenshots ? .medium : .small)
                     WorkspacePanel(title: "Recorded controls", icon: "keyboard") {
+                        WorkspaceSettingsColumns(expanded: true) {
                         Toggle("Keyboard key down/up", isOn: $recorder.configuration.captureKeyboard)
                 Toggle("Mouse button down/up and dragging", isOn: $recorder.configuration.captureMouseButtons)
                 Toggle("Mouse movement", isOn: $recorder.configuration.captureMouseMovement)
                 Toggle("Scrolling", isOn: $recorder.configuration.captureScroll)
+                        }
                 Text("Events are recorded independently of screenshot frequency. Physical keycodes are stored, not typed characters.")
                     .font(.caption).foregroundStyle(.secondary)
-                    }.workspaceCell(.medium)
+                    }.glassEffectID("controls", in: glassNamespace).workspaceCell(.medium)
                     WorkspacePanel(title: "Audio", icon: "waveform") {
                         Toggle("Record low-quality game audio", isOn: $recorder.configuration.captureGameAudio)
                 Text("System/game audio only, no microphone. Saved as 16 kHz mono AAC at 24 kbps for detecting sound events.")
                     .font(.caption).foregroundStyle(.secondary)
-                    }.workspaceCell(.small)
+                    }.glassEffectID("audio", in: glassNamespace).workspaceCell(.small)
                     WorkspacePanel(title: "Dataset tools", icon: "folder") {
                         Text(destination.path).font(.caption).textSelection(.enabled)
                         if let path = recorder.lastSessionURL {
                             Text("Last session: " + path.lastPathComponent).font(.caption)
                             Button("Reveal in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([path]) }.buttonStyle(.bordered)
                         }
-                        Text("Configure OCR regions for speed digits after recording.").font(.caption).foregroundStyle(.secondary)
-                        GlassEffectContainer(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 10) {
-                                Button("Configure speedometers…", systemImage: "speedometer") { showSpeedometers = true }.buttonStyle(.bordered)
-                                Button("Equalize dataset…", systemImage: "square.split.2x1") { launchSpeedWizard(scriptName: "equalize_dataset.py") }.buttonStyle(.bordered)
-                                    .disabled(projects.project(id: selectedProjectID) == nil)
-                            }
+                    }.glassEffectID("dataset", in: glassNamespace).workspaceCell(.medium)
+                    WorkspaceAction(title: "Speedometers", icon: "speedometer") { showSpeedometers = true }
+                    WorkspaceAction(title: "Equalize dataset", icon: "square.split.2x1") { launchSpeedWizard(scriptName: "equalize_dataset.py") }
+                        .disabled(projects.project(id: selectedProjectID) == nil)
+                    WorkspaceAction(title: "Start recording", icon: "record.circle") {
+                        Task {
+                            saveCurrentProject()
+                            if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
                         }
-                    }.workspaceCell(.medium)
+                    }.keyboardShortcut("r", modifiers: [.command]).disabled(recorder.availableTargets.isEmpty)
                 }
                 }
                 if recorder.lastSessionURL != nil {
@@ -209,12 +216,7 @@ struct RecorderView: View {
                 if let session = recorder.lastSessionURL {
                     FullWidthDisclosure("Recorded input distribution") { InputFrequencyChart(directory: session) }
                 }
-                Button("Start recording manually", systemImage: "record.circle") {
-                    Task {
-                        saveCurrentProject()
-                        if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
-                    }
-                }.buttonStyle(.bordered).keyboardShortcut("r", modifiers: [.command]).disabled(recorder.availableTargets.isEmpty)
+
             }
         }
     }
@@ -233,15 +235,17 @@ struct RecorderView: View {
                 Text(recorder.selectedSourceDimensions).font(.caption).foregroundStyle(.secondary)
                 if let error = recorder.errorText { Text(error).foregroundStyle(.red) }
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
+                GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: viewport.size) {
                     liveChart(title: "Frames per minute", values: recorder.statistics.frameHistory).frame(height: 220).workspaceCell(.large)
                     liveChart(title: "Input events per minute", values: recorder.statistics.inputHistory).frame(height: 220).workspaceCell(.large)
-                    WorkspaceMetric(label: "Frames", value: String(recorder.statistics.frames)).workspaceCell(.tiny)
-                    WorkspaceMetric(label: "Elapsed", value: "\(Int(recorder.statistics.elapsed)) s").workspaceCell(.tiny)
+                    WorkspaceMetric(label: "Frames", value: String(recorder.statistics.frames)).workspaceCell(.small)
+                    WorkspaceMetric(label: "Elapsed", value: "\(Int(recorder.statistics.elapsed)) s").workspaceCell(.small)
                     WorkspaceMetric(label: "Size", value: ByteCountFormatter.string(fromByteCount: recorder.statistics.bytes, countStyle: .file)).workspaceCell(.small)
-                    WorkspaceMetric(label: "Keys", value: String(recorder.statistics.keys)).workspaceCell(.tiny)
+                    WorkspaceMetric(label: "Keys", value: String(recorder.statistics.keys)).workspaceCell(.small)
                     WorkspaceMetric(label: "Mouse moves", value: String(recorder.statistics.moves)).workspaceCell(.small)
-                    WorkspaceMetric(label: "Clicks", value: String(recorder.statistics.clicks)).workspaceCell(.tiny)
+                    WorkspaceMetric(label: "Clicks", value: String(recorder.statistics.clicks)).workspaceCell(.small)
+                }
                 }
             }
         }
