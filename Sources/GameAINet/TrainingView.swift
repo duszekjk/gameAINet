@@ -233,8 +233,9 @@ struct TrainingView: View {
                         Text("1%").tag(0.01)
                     }
                 }.workspaceCell(.small)
-                WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
+                Group {
                     if trainer.colorAugmentation {
+                        WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
                         HStack(alignment: .top, spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
                                 Toggle("Color and sharpness", isOn: $trainer.colorAugmentation)
@@ -266,10 +267,13 @@ struct TrainingView: View {
                                 hue: trainer.hueAugmentation)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
+                        }
                     } else {
-                        Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
+                        WorkspaceAction(title: "Image augmentation", icon: "photo.badge.plus") {
+                            trainer.colorAugmentation = true
+                        }.help("Enable image augmentation")
                     }
-                }.workspaceCell(trainer.colorAugmentation ? .medium : .small)
+                }.workspaceCell(trainer.colorAugmentation ? .medium : .tiny)
                 WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
                     Picker("Metric", selection: $trainer.qualityMetric) {
                         Text("Unweighted MSE").tag("mse")
