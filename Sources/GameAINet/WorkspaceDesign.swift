@@ -55,27 +55,29 @@ struct WorkspacePanel<Content: View>: View {
 
 struct WorkspaceSurface<Content: View>: View {
     @Environment(\.workspaceScreenshot) private var screenshot
+    @Environment(\.colorScheme) private var colorScheme
     var accent: Color = .blue
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         ZStack {
-            Color.white
+            (colorScheme == .dark ? Color.black : Color.white)
             if let screenshot {
                 GeometryReader { proxy in
                     Image(nsImage: screenshot).resizable().scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
-                        .clipped().blur(radius: 12)
-                        .overlay(.white.opacity(0.18))
+                        .clipped()
+                        .overlay(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.22))
                 }.clipped().transition(.opacity).allowsHitTesting(false)
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) { content() }
                     .padding(18)
                     .frame(maxWidth: .infinity)
-                    .frame(maxWidth: .infinity)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .clipped()
     }
 }
 
@@ -150,7 +152,7 @@ struct WorkspaceMosaic: Layout {
         var rowHeight: CGFloat = 66
         for (index, view) in subviews.enumerated() {
             let area = view[WorkspaceCellSizeKey.self].rawValue
-            let span = min(columns, area == 8 ? 4 : area == 4 ? 2 : area == 2 ? 2 : 1)
+            let span = min(columns, area >= 4 ? 4 : area == 2 ? 2 : 1)
             let rows = max(1, (area + span - 1) / span)
             var row = 0
             var column = 0
@@ -191,5 +193,35 @@ struct WorkspaceMosaic: Layout {
                 proposal: ProposedViewSize(width: CGFloat(p.width) * (unit + spacing) - spacing, height: CGFloat(p.height) * (rowHeight + spacing) - spacing)
             )
         }
+    }
+}
+
+struct WorkspaceSettingsColumns<Content: View>: View {
+    var expanded: Bool
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), alignment: .topLeading), count: expanded ? 2 : 1), alignment: .leading, spacing: 12) {
+            content()
+        }
+        .controlSize(.regular)
+    }
+}
+
+struct WorkspaceAction: View {
+    let title: String
+    let icon: String
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                Text(title).font(.caption).multilineTextAlignment(.center)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.glass)
+        .workspaceCell(.tiny)
     }
 }
