@@ -414,14 +414,14 @@ struct MLPTrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .disabled(controller.running)
-                Section("Dataset balancing") {
+                DisclosureGroup("Dataset balancing") {
                     Toggle("Balance training frames", isOn: $controller.simpleBalance)
                     Stepper("Average of top \(controller.simpleBalanceTop) keys", value: $controller.simpleBalanceTop, in: 1...20)
                         .disabled(!controller.simpleBalance)
                     Text("Training frames are shuffled every epoch. Balancing randomly limits common held-key and no-key situations to the average frame count of the most common selected keys. Rare keys are preserved. Validation is balanced once and its selected frames remain fixed across epochs.")
                         .font(.caption).foregroundStyle(.secondary)
                 }.disabled(controller.running)
-                Section("Keyboard classes") {
+                DisclosureGroup("Keyboard classes") {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset)
                 }.disabled(controller.running)
             } else {
@@ -485,7 +485,7 @@ struct MLPTrainingView: View {
                     Button("WASD") { controller.keys = "13,1,0,2,49" }
                     Button("IJKL") { controller.keys = "34,40,38,37,49" }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.glass)
                 .disabled(controller.running)
                 TextField("Accelerate, brake, left, right, handbrake (macOS keycodes)", text: $controller.keys)
                     .textFieldStyle(.roundedBorder)
@@ -496,7 +496,7 @@ struct MLPTrainingView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             }
-            Section("Checkpoint continuation") {
+            DisclosureGroup("Checkpoint continuation") {
                 Toggle("Resume from latest.pt (additional epochs)", isOn: $trainer.resumeTraining)
                 if !trainer.resumeTraining {
                     Toggle("Initialize from compatible checkpoint", isOn: Binding(
@@ -528,7 +528,7 @@ struct MLPTrainingView: View {
                     Button(simple ? "Train classifier" : "Train MLP") {
                         controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.glassProminent)
                 }
                 .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running)
                 if controller.running {
@@ -547,7 +547,7 @@ struct MLPTrainingView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !simple && !controller.previews.isEmpty {
-                Section("YOLO detection examples") {
+                DisclosureGroup("YOLO detection examples") {
                     Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge.")
                         .font(.caption).foregroundStyle(.secondary)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 8) {
@@ -568,7 +568,7 @@ struct MLPTrainingView: View {
                 }
             }
             if !controller.lines.isEmpty {
-                Section("Process output") {
+                DisclosureGroup("Process output") {
                     ForEach(controller.lines.indices, id: \.self) { index in
                         Text(controller.lines[index]).font(.system(.caption, design: .monospaced))
                             .textSelection(.enabled)
