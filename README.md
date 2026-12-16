@@ -24,14 +24,59 @@ The installer builds and signs `~/Applications/GameAINet.app` locally and opens 
 
 ### Windows (10/11 x64; Windows 11 ARM via x64 emulation, experimental)
 
-One-time prerequisites: [Git](https://git-scm.com/download/win), [Python 3.11 x64](https://www.python.org/downloads/) with the Python launcher, and [Visual Studio](https://visualstudio.microsoft.com/) with WinUI development support and .NET 10 SDK. For Parallels on Apple Silicon, use Windows 11 ARM and install the **x64** Python 3.11 and **x64** .NET 10 SDK (not ARM64 Python). Use CPU training; CUDA and Apple MPS are not available in this VM. The x64 application runs under Windows emulation; this configuration has not yet been validated. Open PowerShell and paste:
+Use Command Prompt (CMD). Skip any dependency already installed.
 
-```powershell
-Set-Location $env:LOCALAPPDATA
-git clone --branch feature/native-windows-winui https://github.com/duszekjk/gameAINet.git
-Set-Location gameAINet
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows.ps1
+**1. Install dependencies (administrator CMD):**
+
+```bat
+winget install --id Git.Git --exact --accept-package-agreements --accept-source-agreements
+winget install --id Python.Python.3.11 --exact --architecture x64 --accept-package-agreements --accept-source-agreements
+winget install --id Microsoft.DotNet.SDK.10 --exact --architecture x64 --accept-package-agreements --accept-source-agreements
+winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --accept-package-agreements --accept-source-agreements --override "--wait --passive --add Microsoft.VisualStudio.Workload.ManagedDesktopBuildTools --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
+
+If winget is missing, install App Installer from Microsoft Store. Restart CMD after installing dependencies (restart Windows if requested). Verify with:
+
+```bat
+git --version
+py -3.11-64 --version
+dotnet --list-sdks
+```
+
+**2. Download the source (normal CMD):**
+
+```bat
+git clone --branch feature/native-windows-winui https://github.com/duszekjk/gameAINet.git "%LOCALAPPDATA%\gameAINet"
+```
+
+**3. Install Python requirements, publish and launch:**
+
+```bat
+cd /d "%LOCALAPPDATA%\gameAINet"
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+```
+
+For Parallels on Apple Silicon, use Windows 11 ARM with x64 Python and x64 .NET. Replace the last command with:
+
+```bat
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Compute cpu
+```
+
+**4. Launch subsequently:**
+
+```bat
+start "" "%LOCALAPPDATA%\gameAINet\windows\native\installed\GameAINet.Windows.exe"
+```
+
+**5. Update (close GameAINet first):**
+
+```bat
+cd /d "%LOCALAPPDATA%\gameAINet"
+git pull --ff-only
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+```
+
+The dependency commands and ARM emulation installation have not yet been validated on a clean Windows machine. If a WinUI build prerequisite is missing, report the exact build error.
 
 The installer publishes the native C# / WinUI application, creates desktop and Start menu shortcuts, and launches it. No administrator access is required for the installer itself. The installer detects NVIDIA via `nvidia-smi`, installs CUDA 12.8 PyTorch on detected NVIDIA systems, and verifies a GPU tensor operation. Otherwise it installs CPU PyTorch. Update the NVIDIA driver if CUDA initialization fails. To explicitly select CPU or CUDA, rerun the installer with `-Compute cpu` or `-Compute cu128` (after the script path). Parallels users can explicitly select CPU. CUDA 12.8 is the initial supported wheel target; older GPUs may require a different build from the [PyTorch selector](https://pytorch.org/get-started/locally/).
 
