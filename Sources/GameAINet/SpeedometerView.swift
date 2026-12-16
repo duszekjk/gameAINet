@@ -27,6 +27,7 @@ struct SpeedometerView: View {
     @State private var filtered: NSImage?
     @State private var reading = ""
     @State private var testing = false
+    @State private var confirmRemaining = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -94,6 +95,8 @@ struct SpeedometerView: View {
                             Divider()
                             Button("No speedometer") { skip() }.disabled(testing)
                             Button("Continue") { save() }.disabled(region == nil || testing).keyboardShortcut(.defaultAction)
+                            Button("Apply to all remaining sessions…") { confirmRemaining = true }
+                                .disabled(region == nil || testing)
                             Button("Close") { dismiss() }
                             if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled) }
                         }.padding(.trailing, 4)
@@ -108,6 +111,12 @@ struct SpeedometerView: View {
             }
         }
         .padding(8).frame(minWidth: 850, idealWidth: 1400, minHeight: 650, idealHeight: 900)
+        .confirmationDialog("Apply current configuration to all remaining sessions?", isPresented: $confirmRemaining, titleVisibility: .visible) {
+            Button("Apply to \(max(0, samples.count - index)) sessions") { applyRemaining() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("This includes the current session and overwrites any existing speedometer settings in later sessions. Earlier sessions are unchanged.")
+        }
         .task { discover() }
         .onChange(of: color) { _ in refreshPreview() }
         .onChange(of: filter) { _ in refreshPreview() }
@@ -211,6 +220,20 @@ struct SpeedometerView: View {
         guard let r = region else { return }
         do { try JSONEncoder().encode(r).write(to:samples[index].folder.appendingPathComponent("speed_region.json"),options:.atomic); next() }
         catch { self.error = error.localizedDescription }
+    }
+    private func applyRemaining() {
+        guard let r = region, index < samples.count else { return }
+        do {
+            let data = try JSONEncoder().encode(r)
+            while index < samples.count {
+                try data.write(to: samples[index].folder.appendingPathComponent("speed_region.json"), options: .atomic)
+                if index + 1 == samples.count { dismiss(); return }
+                index += 1
+            }
+        } catch {
+            load()
+            self.error = "Bulk apply stopped at session \(index + 1): \(error.localizedDescription). Earlier writes were saved."
+        }
     }
     private func skip() {
         let url = samples[index].folder.appendingPathComponent("speed_region.json")
