@@ -14,6 +14,44 @@ public sealed class RecordingPage : UserControl
     private readonly TextBlock _frames = Ui.Text("Frames: —");
     private readonly TextBlock _events = Ui.Text("Events: —");
     private readonly TextBlock _lastSession = Ui.Text("");
+    private readonly TextBlock _datasetSummary = Ui.Text("No dataset");
+    private readonly ListView _sessions = new() { MaxHeight = 260 };
+    private readonly Image _sessionPreview = new() { Height = 220, Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform };
+    private readonly TextBlock _sessionDetails = Ui.Text("");
+    private sealed record SessionItem(string Folder, string Label) { public override string ToString() => Label; }
+    private int _scanVersion;
+    private async Task ScanSessionsAsync()
+    {
+        int version = ++_scanVersion;
+        string? root = _shell.ActiveProject?.Recordings;
+        _sessions.Items.Clear();
+        _sessionPreview.Source = null;
+        _sessionDetails.Text = "";
+        if (root is null) { _datasetSummary.Text = "No dataset"; return; }
+        try {
+            var rows = await Task.Run(() => Directory.EnumerateFiles(root, "frames.csv", SearchOption.AllDirectories)
+                .Select(file => {
+                    string folder = Path.GetDirectoryName(file)!;
+                    int count = Math.Max(0, File.ReadLines(file).Count() - 1);
+                    return (item: new SessionItem(folder, Path.GetRelativePath(root, folder) + " · " + count + " frames"), count);
+                }).OrderByDescending(x => x.item.Folder).ToList());
+            if (version != _scanVersion) return;
+            foreach (var row in rows) _sessions.Items.Add(row.item);
+            _datasetSummary.Text = rows.Count + " sessions · " + rows.Sum(x => (long)x.count) + " frames";
+        } catch (Exception ex) { if (version == _scanVersion) _datasetSummary.Text = ex.Message; }
+    }
+    private void PreviewSession()
+    {
+        _sessionPreview.Source = null;
+        if (_sessions.SelectedItem is not SessionItem item) return;
+        _sessionDetails.Text = item.Folder;
+        try {
+            var images = Directory.EnumerateFiles(item.Folder, "*", SearchOption.AllDirectories)
+                .Where(f => new[] { ".jpg", ".jpeg", ".png" }.Contains(Path.GetExtension(f).ToLowerInvariant()))
+                .OrderBy(f => f).ToArray();
+            if (images.Length > 0) _sessionPreview.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(images[images.Length / 2]));
+        } catch (Exception ex) { _sessionDetails.Text = ex.Message; }
+    }
     private readonly ComboBox _area = Ui.Choice(new[] {
         "Selected window", "Entire display", "Center of display" });
     private readonly ComboBox _display = Ui.Choice(new[] { "Display 1" });
@@ -97,6 +135,10 @@ public sealed class RecordingPage : UserControl
             Ui.Text("Speedometer boxes and color selection are saved per recording. Dataset equalization splits long sessions, retaining originals in a backup folder.")));
         body.Children.Add(Ui.Section("Latest session", _lastSession,
             Ui.Text("Recordings are saved directly to the selected project's recordings folder.")));
+        _sessions.SelectionChanged += (_,_) => PreviewSession();
+        body.Children.Add(Ui.Section("Recorded dataset", _datasetSummary,
+            Ui.Button("Refresh sessions", async (_,_) => await ScanSessionsAsync()),
+            _sessions, _sessionDetails, _sessionPreview));
         body.Children.Add(Ui.Section("Process output", _log));
         Content = new ScrollViewer {
             Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
@@ -211,6 +253,7 @@ public sealed class RecordingPage : UserControl
     {
         var project = _shell.ActiveProject;
         LoadSettings(project?.Root);
+        _ = ScanSessionsAsync();
         _destination.Text = project?.Recordings ?? "Create or open a project first";
         _lastSession.Text = "—";
         try
