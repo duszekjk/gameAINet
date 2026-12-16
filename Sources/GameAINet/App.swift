@@ -94,23 +94,15 @@ struct GameAINetApp: App {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             }
-            .padding(12)
+            .padding(selectedTab == 0 ? 0 : 12)
             .environment(\.workspaceScreenshot, workspaceScreenshot)
             .task(id: projects.selectedProjectID) {
                 let root = projects.project(id: projects.selectedProjectID)?.destinationPath
-                let latest = await Task.detached(priority: .utility) { () -> URL? in
-                    guard let root, let files = FileManager.default.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey], options: [.skipsHiddenFiles]) else { return nil }
-                    var newest: (URL, Date)?
-                    for case let url as URL in files {
-                        guard ["jpg", "jpeg", "png", "heic", "webp"].contains(url.pathExtension.lowercased()), let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]), values.isRegularFile == true, let date = values.contentModificationDate else { continue }
-                        if newest == nil || date > newest!.1 { newest = (url, date) }
-                    }
-                    return newest?.0
-                }.value
+                let latest = await Task.detached(priority: .utility) { Self.latestScreenshot(in: root) }.value
                 guard !Task.isCancelled else { return }
                 withAnimation(.smooth(duration: 0.4)) { workspaceScreenshot = latest.flatMap { NSImage(contentsOf: $0) } }
             }
-            .tint(selectedTab == 0 ? .red : selectedTab == 2 ? .teal : selectedTab == 4 ? .purple : .blue)
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             }
             .frame(minWidth: 640, minHeight: 480)
             .sheet(isPresented: $showKeyboardSettings) {
@@ -153,6 +145,16 @@ struct GameAINetApp: App {
                 Button("Project Management…") { openManagement() }.disabled(busy)
             }
         }
+    }
+
+    nonisolated private static func latestScreenshot(in root: String?) -> URL? {
+                    guard let root, let files = FileManager.default.enumerator(at: URL(fileURLWithPath: root), includingPropertiesForKeys: [.contentModificationDateKey, .isRegularFileKey], options: [.skipsHiddenFiles]) else { return nil }
+                    var newest: (URL, Date)?
+                    while let url = files.nextObject() as? URL {
+                        guard url.deletingLastPathComponent().lastPathComponent == "frames", ["jpg", "jpeg", "png", "heic", "webp"].contains(url.pathExtension.lowercased()), let values = try? url.resourceValues(forKeys: [.contentModificationDateKey, .isRegularFileKey]), values.isRegularFile == true, let date = values.contentModificationDate else { continue }
+                        if newest == nil || date > newest!.1 { newest = (url, date) }
+                    }
+                    return newest?.0
     }
 
     private var busy: Bool { recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running || player.starting || player.stopping }
