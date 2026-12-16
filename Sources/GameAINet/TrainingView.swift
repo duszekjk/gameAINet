@@ -150,7 +150,7 @@ struct TrainingView: View {
                     }
                 }
                 if !trainer.dataset.isEmpty {
-                    Section("Dataset input distribution") {
+                    DisclosureGroup("Dataset input distribution") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                     }
                 }
@@ -242,7 +242,7 @@ struct TrainingView: View {
                     Text("Six multi-scale frames · shared image encoder · 8192 recurrent features · 30 keyboard/button events + 30 mouse movements")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Structured input dropout") {
+                DisclosureGroup("Structured input dropout") {
                     Picker("Current frame", selection: $trainer.currentFrameDropout) {
                         Text("Off").tag(0.0)
                         Text("0.1%").tag(0.001)
@@ -258,7 +258,7 @@ struct TrainingView: View {
                     Text("Training only. Keyboard and mouse history are masked together; previous predictions remain available. Current-frame dropout masks its encoded features without altering the image cache.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Image augmentation") {
+                DisclosureGroup("Image augmentation") {
                     Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
                     if trainer.colorAugmentation {
                         HStack {
@@ -285,7 +285,7 @@ struct TrainingView: View {
                     Text("One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Target model quality") {
+                DisclosureGroup("Target model quality") {
                     Picker("Metric", selection: $trainer.qualityMetric) {
                         Text("Unweighted MSE").tag("mse")
                         Text("Weighted loss").tag("weighted")
@@ -400,27 +400,27 @@ struct TrainingView: View {
                 }
             }
             if !trainer.galleryPreviews.isEmpty {
-                Section("Preview gallery") {
+                DisclosureGroup("Preview gallery") {
                     Button("Open full-screen gallery (\(trainer.galleryPreviews.count) samples)") {
                         showGallery = true
                     }
                 }
             }
             if let trainInput = trainer.trainingPreviewInput, let trainPredicted = trainer.trainingPreviewPredicted, let trainDifference = trainer.trainingPreviewDifference {
-                Section("Training future-frame preview") {
+                DisclosureGroup("Training future-frame preview") {
                     Text("Training sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
                     futurePreview(input: trainInput, predicted: trainPredicted, difference: trainDifference)
                 }
             }
             if let input = trainer.previewInput, let predicted = trainer.previewPredicted, let difference = trainer.previewDifference {
-                Section("Validation future-frame preview") {
+                DisclosureGroup("Validation future-frame preview") {
                     Text("Validation sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
                     futurePreview(input: input, predicted: predicted, difference: difference)
                 }
             }
-            Section("Inference latency (batch 1)") {
+            DisclosureGroup("Inference latency (batch 1)") {
                 if let median = trainer.inferenceMedianMs, let p95 = trainer.inferenceP95Ms {
                     Text("Median: \(median.formatted(.number.precision(.fractionLength(1)))) ms · P95: \(p95.formatted(.number.precision(.fractionLength(1)))) ms")
                         .monospacedDigit()
@@ -430,7 +430,7 @@ struct TrainingView: View {
                     Text("Measured after the first epoch.").foregroundStyle(.secondary)
                 }
             }
-            Section("Training objective (weighted loss)") {
+            DisclosureGroup("Training objective (weighted loss)") {
                 if trainer.points.isEmpty {
                     Text("Loss curves will appear after the first epoch.")
                         .foregroundStyle(.secondary)
@@ -481,7 +481,7 @@ struct TrainingView: View {
                     }
                 }
             }
-            Section("Unweighted MSE (diagnostic)") {
+            DisclosureGroup("Unweighted MSE (diagnostic)") {
                 Text("Measured on the same model outputs without action-frequency weights. This is not the optimization objective.")
                     .font(.caption).foregroundStyle(.secondary)
                 if trainer.points.contains(where: { $0.trainMSE != nil }) {
@@ -503,7 +503,7 @@ struct TrainingView: View {
                         .foregroundStyle(.secondary)
                 }
             }
-            Section("Process output") {
+            DisclosureGroup("Process output") {
                 HStack {
                     Text(trainer.status).foregroundStyle(.secondary)
                     Spacer()
@@ -550,7 +550,7 @@ struct TrainingView: View {
                 HStack {
                     Label("Preprocessing dataset", systemImage: "photo.on.rectangle.angled").font(.title2.bold())
                     Spacer()
-                    Button("Stop preprocessing") { mlp.stop() }.buttonStyle(.borderedProminent).tint(.red)
+                    Button("Stop preprocessing") { mlp.stop() }.buttonStyle(.glassProminent).tint(.red)
                 }
                 Text(mlp.status).foregroundStyle(.secondary)
                 progressCard("Preprocessing progress", progress: mlp.phaseProgress,
@@ -623,11 +623,11 @@ struct TrainingView: View {
                         Spacer()
                         if isTraining {
                             Button("Stop training") { if mlp.running { mlp.stop() } else { trainer.stop() } }
-                                .buttonStyle(.borderedProminent).tint(.red)
+                                .buttonStyle(.glassProminent).tint(.red)
                         } else {
                             Button("Back to training settings") { summaryMode = nil }
                             Button("Test model in Play") { selectedTab = 2 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.glassProminent)
                                 .disabled(data.points.isEmpty || !FileManager.default.fileExists(atPath: summaryCheckpoint))
                         }
                     }
