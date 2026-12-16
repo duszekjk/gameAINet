@@ -1,4 +1,4 @@
-"""Compare YOLOPv2 input configurations on identical recorded frames."""
+"""Compare YOLOPv2 and YOLO26 Cityscapes semantic models."""
 import argparse, csv, json, random, time
 from pathlib import Path
 import numpy as np
@@ -57,6 +57,73 @@ class Variant(YOLOPv2Adapter):
         self.last_mask = mask
         return boxes,road_boundaries(mask,boxes)
 
+CITY_NAMES = ("road","sidewalk","building","wall","fence","pole","traffic light",
+              "traffic sign","vegetation","terrain","sky","person","rider","car",
+              "truck","bus","train","motorcycle","bicycle")
+SEM_CLASSES = (3,4,5,6,7,11,12,13,14,15,16,17,18)
+SEM_COLORS = {1:(180,90,180),3:(140,140,140),4:(190,140,90),5:(255,180,0),
+              6:(255,50,50),7:(255,230,0),11:(255,100,180),12:(200,70,200),
+              13:(50,110,255),14:(30,80,220),15:(70,170,255),16:(80,70,220),
+              17:(0,210,210),18:(0,180,180)}
+
+class SemanticVariant:
+    def __init__(self, model, size):
+        self.model = model
+        self.size = size
+        self.names = CITY_NAMES
+
+    def detect(self, frame, conf, device):
+        import cv2
+        h,w = frame.shape[:2]
+        # Ultralytics expects BGR arrays; explicit square input avoids auto padding.
+        small = cv2.resize(frame,(self.size,self.size),
+                           interpolation=cv2.INTER_AREA if self.size<=min(h,w) else cv2.INTER_LINEAR)
+        result = self.model.predict(np.ascontiguousarray(small[:,:,::-1]),
+                                    imgsz=self.size, rect=False, device=device, verbose=False)[0]
+        semantic = getattr(result,"semantic_mask",None)
+        if semantic is None:
+            raise RuntimeError("Installed Ultralytics does not return semantic_mask; upgrade Ultralytics.")
+        labels = semantic.data.detach().cpu().numpy()
+        if labels.ndim != 2 or labels.shape != (self.size,self.size):
+            raise RuntimeError(f"Unexpected semantic mask shape: {labels.shape}")
+        names = result.names
+        actual = tuple(str(names[i]).lower() for i in range(len(names)))
+        if actual != CITY_NAMES:
+            raise RuntimeError(f"Unexpected Cityscapes vocabulary: {actual}")
+        self.labels = cv2.resize(labels.astype(np.uint8),(w,h),interpolation=cv2.INTER_NEAREST)
+        self.last_mask = self.labels == 0
+        boxes = []
+        for k in SEM_CLASSES:
+            count,_,stats,_ = cv2.connectedComponentsWithStats((labels==k).astype(np.uint8),8)
+            for x,y,bw,bh,area in stats[1:]:
+                if area < 3: continue
+                boxes.append((k,1.,x*w/self.size,y*h/self.size,
+                              (x+bw)*w/self.size,(y+bh)*h/self.size))
+        # road_boundaries uses COCO vehicle IDs for ego rejection.
+        ego_ids = {13:2,14:7,15:5,17:3}
+        ego = [(ego_ids[k],s,x1,y1,x2,y2) for k,s,x1,y1,x2,y2 in boxes if k in ego_ids]
+        return boxes,road_boundaries(self.last_mask,ego)
+
+    def preview(self, frame, boxes, road, path):
+        from PIL import ImageDraw, ImageFont
+        overlay = frame.copy()
+        for k,color in {0:(0,255,0),**SEM_COLORS}.items():
+            mask = self.labels == k
+            overlay[mask] = (overlay[mask]*.65+np.array(color)*.35).astype(np.uint8)
+        # Reuse road geometry drawing without fake confidence labels or 15-box cap.
+        vector = np.concatenate((encode_boxes([],frame.shape[1],frame.shape[0],len(self.names)),road))
+        save_detection_preview(overlay,vector,self.names,path)
+        with Image.open(path) as source:
+            image = source.copy()
+        draw = ImageDraw.Draw(image)
+        font = ImageFont.load_default()
+        sx,sy = image.width/frame.shape[1],image.height/frame.shape[0]
+        for k,_,x1,y1,x2,y2 in boxes:
+            x1,y1,x2,y2 = x1*sx,y1*sy,x2*sx,y2*sy
+            draw.rectangle((x1,y1,x2,y2),outline=SEM_COLORS[k],width=1)
+            draw.text((x1,max(0,y1-10)),self.names[k],fill="white",font=font,stroke_width=1,stroke_fill="black")
+        image.save(path,quality=90)
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--dataset",required=True); p.add_argument("--output",required=True)
@@ -96,6 +163,23 @@ def main():
             models[name]=model;timings[name]=[]
         except Exception as e:
             failures[name]=str(e);announce("info",message=name+": "+str(e))
+    for variant in ("n","s","m"):
+        names = [f"sem{variant}{size}" for size in (640,512,256)]
+        try:
+            from ultralytics import YOLO
+            announce("info",message=f"Loading YOLO26{variant}-sem")
+            semantic_model = YOLO(f"yolo26{variant}-sem.pt",task="semantic")
+        except Exception as e:
+            for name in names: failures[name]=str(e)
+            continue
+        for size,name in zip((640,512,256),names):
+            resolutions[name]=f"{size} × {size} · full frame"
+            try:
+                model=SemanticVariant(semantic_model,size)
+                model.detect(first,args.confidence,device);sync()
+                models[name]=model;timings[name]=[]
+            except Exception as e:
+                failures[name]=str(e)
     for i,path in enumerate(files):
         frame=decode(path); folder=out/f"{i:04d}";folder.mkdir(exist_ok=True)
         Image.fromarray(frame).save(folder/"original.jpg")
@@ -104,6 +188,9 @@ def main():
                 sync(); start=time.perf_counter()
                 boxes,road=model.detect(frame,args.confidence,device);sync()
                 elapsed=(time.perf_counter()-start)*1000;timings[name].append(elapsed)
+                if isinstance(model,SemanticVariant):
+                    model.preview(frame,boxes,road,folder/(name+".jpg"))
+                    continue
                 overlay=frame.copy(); mask=model.last_mask.astype(bool)
                 overlay[mask]=(overlay[mask]*.65+np.array([0,255,0])*.35).astype("uint8")
                 vector=np.concatenate((encode_boxes(boxes,frame.shape[1],frame.shape[0],len(model.names)),road))

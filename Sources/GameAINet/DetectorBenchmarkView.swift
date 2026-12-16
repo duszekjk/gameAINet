@@ -17,7 +17,7 @@ struct DetectorBenchmarkView: View {
     @State private var stats: [String: [String: Double]] = [:]
     @State private var resolutions: [String: String] = [:]
     @State private var errors: [String: String] = [:]
-    private let names = ["original","full640","full512","full256","crop256","crop192","crop320"]
+    private let names = ["original","full640","full512","full256","crop256","crop192","crop320","semn640","semn512","semn256","sems640","sems512","sems256","semm640","semm512","semm256"]
     var body: some View {
         VStack {
             HStack {
@@ -34,7 +34,7 @@ struct DetectorBenchmarkView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 280))]) {
                     ForEach(names,id: \.self) { name in
                         VStack(alignment: .leading) {
-                            Text(["original":"Original","full640":"YOLOPv2 · Full 640","full512":"YOLOPv2 · Full 512","full256":"YOLOPv2 · Full 256","crop256":"YOLOPv2 · Crop 256 square","crop192":"YOLOPv2 · Crop 256 × 192","crop320":"YOLOPv2 · Crop 320 × 224"][name] ?? name).font(.headline)
+                            Text(["original":"Original","full640":"YOLOPv2 · Full 640","full512":"YOLOPv2 · Full 512","full256":"YOLOPv2 · Full 256","crop256":"YOLOPv2 · Crop 256 square","crop192":"YOLOPv2 · Crop 256 × 192","crop320":"YOLOPv2 · Crop 320 × 224","semn640":"YOLO26n-sem · 640","semn512":"YOLO26n-sem · 512","semn256":"YOLO26n-sem · 256","sems640":"YOLO26s-sem · 640","sems512":"YOLO26s-sem · 512","sems256":"YOLO26s-sem · 256","semm640":"YOLO26m-sem · 640","semm512":"YOLO26m-sem · 512","semm256":"YOLO26m-sem · 256"][name] ?? name).font(.headline)
                             if let resolution = resolutions[name] { Text(resolution).font(.subheadline).foregroundStyle(.secondary) }
                             if let stat = stats[name], let ms = stat["mean_ms"], let fps = stat["fps"], let p95 = stat["p95_ms"] {
                                 Text(String(format: "%.1f ms mean · %.1f ms p95 · %.1f FPS",ms,p95,fps)).font(.caption)
