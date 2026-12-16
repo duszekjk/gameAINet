@@ -1,5 +1,6 @@
 """Generate complete Cityscapes pseudo-labels and fine-tune YOLO26s-sem."""
-import argparse, csv, gc, json, random, sys, subprocess, time
+import argparse, csv, gc, json, random, sys, subprocess, time, os
+os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -49,17 +50,27 @@ def load_teacher(name,device):
     processor=AutoImageProcessor.from_pretrained(name)
     cls=SegformerForSemanticSegmentation if "segformer" in name else Mask2FormerForUniversalSegmentation
     model=cls.from_pretrained(name).eval().to(device)
-    return processor,model,mapping(model.config)
+    return [processor,model,mapping(model.config),device]
 
 def predict(teacher,image,device):
     import torch
-    processor,model,lut=teacher
+    processor,model,lut,actual_device=teacher
     inputs=processor(images=image,return_tensors="pt")
-    inputs={k:v.to(device) for k,v in inputs.items()}
-    with torch.inference_mode():
-        result=model(**inputs)
-        mask=processor.post_process_semantic_segmentation(result,target_sizes=[(image.height,image.width)])[0]
-    return lut[mask.cpu().numpy()]
+    def run(target):
+        with torch.inference_mode():
+            result=model(**{k:v.to(target) for k,v in inputs.items()})
+            mask=processor.post_process_semantic_segmentation(result,target_sizes=[(image.height,image.width)])[0]
+        return lut[mask.cpu().numpy()]
+    try:
+        return run(actual_device)
+    except (RuntimeError, NotImplementedError) as exc:
+        if actual_device != "mps":
+            raise
+        announce("info",message=f"Teacher {model.config._name_or_path} falling back to CPU: {exc}")
+    model.to("cpu")
+    teacher[3]="cpu"
+    torch.mps.empty_cache()
+    return run("cpu")
 
 def main():
     p=argparse.ArgumentParser()
@@ -90,13 +101,19 @@ def main():
     val_count=max(1,round(len(sessions)*.2))
     pools={"val":sessions[:val_count],"train":sessions[val_count:]}
     device=choose_device()
-    # CPU teachers avoid unsupported MPS operators; student uses selected accelerator.
-    teacher_device="cuda" if device=="cuda" else "cpu"
+    teacher_device=device
     teachers=[]
     for name in TEACHERS:
         announce("info",message="Loading "+name)
-        teachers.append(load_teacher(name,teacher_device))
+        try:
+            teachers.append(load_teacher(name,teacher_device))
+        except (RuntimeError, NotImplementedError) as exc:
+            if teacher_device != "mps": raise
+            announce("info",message=f"Teacher loading on CPU after MPS error: {exc}")
+            teachers.append(load_teacher(name,"cpu"))
     accepted=0
+    checked=0
+    started=time.perf_counter()
     with (root/"annotations.jsonl").open("w") as log:
         for split,target in (("val",args.count//5),("train",args.count-args.count//5)):
             for kind in ("images","masks"): (data/kind/split).mkdir(parents=True)
@@ -106,7 +123,7 @@ def main():
                 for group in list(groups):
                     if count>=target: break
                     if not group: groups.remove(group);continue
-                    path=group.pop();attempt+=1
+                    path=group.pop();attempt+=1;checked+=1
                     with Image.open(path) as source: image=source.convert("RGB")
                     primary=predict(teachers[0],image,teacher_device)
                     ok1,s1=agreement(primary,predict(teachers[1],image,teacher_device))
@@ -117,12 +134,15 @@ def main():
                         Image.fromarray(primary).save(data/"masks"/split/(stem+".png"))
                         log.write(json.dumps({"split":split,"stem":stem,"source":str(path),"agreement":[s1,s2]})+"\n");log.flush()
                         count+=1;accepted+=1
-                    announce("info",message=f"{split}: {count}/{target} accepted; {attempt} checked; total {accepted}/{args.count}")
+                    elapsed=time.perf_counter()-started
+                    eta=f"{(args.count-accepted)*elapsed/accepted/60:.1f} min ETA" if accepted else "ETA pending"
+                    announce("info",message=f"{split}: {count}/{target} accepted; total {accepted}/{args.count}; {checked} checked; {elapsed/checked:.2f} s/frame; {eta}")
             if count<target:
                 raise RuntimeError(f"Only {count}/{target} accepted in {split}; saved partial dataset, no training started.")
     del teachers
     gc.collect()
     if device=="cuda": torch.cuda.empty_cache()
+    elif device=="mps": torch.mps.empty_cache()
     config=data/"dataset.yaml"
     config.write_text(yaml.safe_dump({"path":str(data),"train":"images/train","val":"images/val","masks_dir":"masks","names":dict(enumerate(CITY_NAMES))}))
     announce("info",message="Fine-tuning YOLO26s-sem at 256 × 256")
