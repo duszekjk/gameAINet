@@ -344,6 +344,7 @@ enum EducationLessons {
             "speed = parse(OCR(crop(frame)))",
             "The recognized string and numeric speed are not guaranteed correct; confidence or plausibility validation may be required.",
             "An OCR output of 'O8' instead of '08' can corrupt speed unless corrected by explicit parsing rules.",
+            "Stylized digits, motion blur and poor contrast can cause recognition errors; validate the result before using it for control.",
             "GameAINet extracts a configured HUD region and uses speed OCR for driving assistance; OCR quality depends on crop, colors and preprocessing.",
             "PaddleOCR documentation",
             "https://www.paddleocr.ai/latest/en/index.html", ["driving-assistance","preprocessing"])
