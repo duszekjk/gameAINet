@@ -138,6 +138,41 @@ public sealed class TrainingPage : UserControl
     private readonly List<(int epoch, double train, double val)> _points = new();
     private string _current = "advanced";
     private bool _formBuilt;
+    private bool _restoring;
+    private string? _settingsRoot;
+    private void Persist()
+    {
+        if (_restoring || !_formBuilt || _settingsRoot is null) return;
+        StoreForm();
+        try {
+            string file = Path.Combine(_settingsRoot, "windows-training-settings.json");
+            File.WriteAllText(file + ".tmp", JsonSerializer.Serialize(new { values = _remembered, flags = _rememberedFlags }));
+            File.Move(file + ".tmp", file, true);
+        } catch (Exception ex) { _shell.Report("Cannot save training settings: " + ex.Message); }
+    }
+    private void RestoreProject(string? root)
+    {
+        Persist();
+        _settingsRoot = root;
+        _remembered.Clear();
+        _rememberedFlags.Clear();
+        _restoring = true;
+        try {
+            if (root is not null) {
+                string file = Path.Combine(root, "windows-training-settings.json");
+                if (File.Exists(file)) {
+                    var data = JsonNode.Parse(File.ReadAllText(file));
+                    foreach (var pair in data?["values"]?.Deserialize<Dictionary<string, Dictionary<string,string>>>() ?? new())
+                        _remembered[pair.Key] = pair.Value;
+                    foreach (var pair in data?["flags"]?.Deserialize<Dictionary<string, Dictionary<string,bool>>>() ?? new())
+                        _rememberedFlags[pair.Key] = pair.Value;
+                }
+            }
+        } catch (Exception ex) { _shell.Report("Cannot restore training settings: " + ex.Message); }
+        _formBuilt = false;
+        try { ChangeApproach(_current); }
+        finally { _restoring = false; }
+    }
 
     public TrainingPage(MainWindow shell)
     {
@@ -207,6 +242,7 @@ public sealed class TrainingPage : UserControl
     public void RefreshProject()
     {
         var project = _shell.ActiveProject;
+        if (!_restoring && project?.Root != _settingsRoot) RestoreProject(project?.Root);
         _dataset.Text = project?.Recordings ?? "Create or open a project first";
         _output.Text = project?.Output(_current) ?? "No project";
     }
@@ -220,7 +256,8 @@ public sealed class TrainingPage : UserControl
     public void ChangeApproach(string approach)
     {
         if (!Settings.ContainsKey(approach)) return;
-        if (_formBuilt) StoreForm();
+        if (_formBuilt) Persist();
+        _formBuilt = false;
         _current = approach;
         _config.Children.Clear();
         _flagArea.Children.Clear();
@@ -249,6 +286,8 @@ public sealed class TrainingPage : UserControl
             }
             else input = Ui.Entry(value);
             _editors[setting.Name] = input;
+            if (input is ComboBox choice) choice.SelectionChanged += (_,_) => Persist();
+            if (input is TextBox entry) entry.TextChanged += (_,_) => Persist();
             var cell = (FrameworkElement)Ui.Field(setting.Label, input);
             int row = index / 2;
             if (row >= grid.RowDefinitions.Count)
@@ -266,6 +305,8 @@ public sealed class TrainingPage : UserControl
             };
             _flagArea.Children.Add(checkbox);
             _switches[flag.Name] = checkbox;
+            checkbox.Checked += (_,_) => Persist();
+            checkbox.Unchecked += (_,_) => Persist();
         }
         _formBuilt = true;
         RefreshProject();
