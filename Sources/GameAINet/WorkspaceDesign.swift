@@ -227,7 +227,23 @@ extension View {
 }
 
 /// Fixed square lattice. All cells share one scale; content never changes row height.
-struct WorkspaceMosaic: Layout {
+struct WorkspaceMosaic<Content: View>: View {
+    var viewport: CGSize
+    var spacing: CGFloat = 48
+    @ViewBuilder var content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        WorkspaceMosaicLayout(viewport: viewport, spacing: spacing) {
+            content()
+        }
+        // Apply the transaction to the entire layout, so neighbouring cells
+        // move together even when only one cell changes its span.
+        .animation(reduceMotion ? nil : .easeInOut(duration: 1.0))
+    }
+}
+
+private struct WorkspaceMosaicLayout: Layout {
     var viewport: CGSize
     var spacing: CGFloat = 48
 
