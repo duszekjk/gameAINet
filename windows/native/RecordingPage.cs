@@ -367,10 +367,7 @@ public sealed class RecordingPage : UserControl
             });
             _liveRoot = project.Recordings;
             _lastPreviewFile = null;
-            _previewTimer.Start();
-            _status.Text = "Recording...";
-            _frames.Text = "Frames: 0";
-            _events.Text = "Events: 0";
+
         }
         catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
     }
@@ -385,8 +382,10 @@ public sealed class RecordingPage : UserControl
     {
         if (eventObject["status"] is { } status) _status.Text = status.ToString();
         string stage = Ui.Value(eventObject["stage"], "");
+        if (stage == "request_start") { _ = StartAsync(); return; }
+        if (stage == "starting") { _frames.Text = "Frames: 0"; _events.Text = "Events: 0"; }
         if (stage == "recording") { _liveRoot = _shell.ActiveProject?.Recordings; _lastPreviewFile = null; _previewTimer.Start(); }
-        if (stage == "exited" || stage == "error") { _previewTimer.Stop(); _liveRoot = null; RefreshProject(); }
+        if (stage == "exited" || stage == "error") { _previewTimer.Stop(); _liveRoot = null; if (stage == "error" || Ui.Integer(eventObject["exit_code"]) != 0) _shell.Report(_status.Text + "\n" + _log.Text, InfoBarSeverity.Error); }
         if (eventObject["line"] is not { } raw) return;
         string line = raw.ToString();
         _log.Text = (_log.Text + line + Environment.NewLine);
@@ -394,9 +393,10 @@ public sealed class RecordingPage : UserControl
         var counts = Regex.Match(line, @"Frames:\s*(\d+)\s*\|\s*Events:\s*(\d+)");
         if (counts.Success)
         {
+            _status.Text = "Recording";
             _frames.Text = "Frames: " + counts.Groups[1].Value;
             _events.Text = "Events: " + counts.Groups[2].Value;
         }
-        if (line.StartsWith("Saved ", StringComparison.OrdinalIgnoreCase)) RefreshProject();
+        // Dataset refresh is explicit to avoid scanning while the worker is flushing files.
     }
 }
