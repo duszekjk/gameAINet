@@ -12,6 +12,8 @@ import subprocess
 import sys
 import threading
 import time
+import tempfile
+from uuid import uuid4
 from pathlib import Path
 
 from mss import mss
@@ -53,6 +55,8 @@ class NativeBridge:
         self.engine = PlayEngine(self.play_events)
         self.recording = None
         self.training = None
+        self.analysis = None
+        self.record_stop_file = None
         self.last_record = None
         self.last_play = None
         self.last_keys = set()
@@ -123,6 +127,9 @@ class NativeBridge:
                     pass
                 self.emit(topic, line=line)
             status = process.wait()
+            if topic == "recording" and self.record_stop_file is not None:
+                self.record_stop_file.unlink(missing_ok=True)
+                self.record_stop_file = None
             self.emit(topic, stage="exited", exit_code=status,
                       status="Finished" if status == 0 else "Process exited: " + str(status))
         except Exception as exc:
@@ -139,6 +146,10 @@ class NativeBridge:
     def _start_recording(self, args):
         if self.recording is not None and self.recording.poll() is None:
             raise ValueError("Recording already active")
+        if self.training and self.training.poll() is None:
+            raise ValueError("Stop training before recording")
+        if self.engine.thread and self.engine.thread.is_alive():
+            raise ValueError("Stop AI control before recording")
         output = str(Path(args["output"]).expanduser().resolve())
         Path(output).mkdir(parents=True, exist_ok=True)
         fps = float(args.get("fps", 5))
@@ -152,6 +163,9 @@ class NativeBridge:
                 "--mode", str(args.get("mode", "screenshots")),
                 "--yolo", str(args.get("weights", "yolo11n.pt")),
                 "--confidence", str(float(args.get("confidence", .25)))]
+        if args.get("area") == "center":
+            argv.extend(["--center-fraction", str(float(args.get("center_fraction", 0.5))),
+                         "--center-ratio", str(args.get("center_ratio", "16:9"))])
         if args.get("area") == "window":
             hwnd = int(args.get("hwnd", 0))
             if not any(w == hwnd for w, _ in windows_list()):
@@ -167,6 +181,8 @@ class NativeBridge:
             argv.append("--no-mouse-buttons")
         if not args.get("scroll", True):
             argv.append("--no-scroll")
+        self.record_stop_file = Path(tempfile.gettempdir()) / ("gameainet-stop-" + uuid4().hex)
+        argv.extend(["--stop-file", str(self.record_stop_file)])
         self.last_record = dict(args)
         self.recording = self._launch(argv, "recording", record=True)
         self.emit("recording", stage="recording", status="Recording started")
@@ -175,9 +191,11 @@ class NativeBridge:
     def _stop_recording(self):
         if self.recording is None or self.recording.poll() is not None:
             return {"status": "idle"}
-        try:
-            self.recording.send_signal(signal.CTRL_BREAK_EVENT)
-        except (OSError, ValueError):
+        # A stop-file is polled inside the capture loop. It allows frames.csv
+        # and events.csv to be flushed even from a GUI process without a console.
+        if self.record_stop_file is not None:
+            self.record_stop_file.write_text("stop", encoding="utf-8")
+        else:
             self.recording.terminate()
         self.emit("recording", stage="stopping", status="Saving recording")
         return {"status": "stopping"}
@@ -185,6 +203,10 @@ class NativeBridge:
     def _start_training(self, args):
         if self.training is not None and self.training.poll() is None:
             raise ValueError("Training already active")
+        if self.recording and self.recording.poll() is None:
+            raise ValueError("Stop recording before training")
+        if self.engine.thread and self.engine.thread.is_alive():
+            raise ValueError("Stop AI control before training")
         mode = args.get("approach", "advanced")
         if mode not in TRAIN_SCRIPTS:
             raise ValueError("Invalid training approach")
@@ -224,12 +246,49 @@ class NativeBridge:
         hwnd = int(args.get("hwnd", 0))
         if not any(w == hwnd for w, _ in windows_list()):
             raise ValueError("Select an available game window")
+        if self.recording and self.recording.poll() is None:
+            raise ValueError("Stop recording before playing")
+        if self.training and self.training.poll() is None:
+            raise ValueError("Stop training before playing")
         self.last_play = dict(args)
         self.engine.start(hwnd, args["checkpoint"], float(args.get("threshold", .70)),
                           args.get("correction_root"), args.get("speed_session"),
-                          unlimited=bool(args.get("unlimited", False)))
+                          unlimited=bool(args.get("unlimited", False)),
+                          speed_limit=float(args.get("speed_limit", 0)),
+                          recovery_wait=float(args.get("recovery_wait", 0)),
+                          recovery_pulse=float(args.get("recovery_pulse", .5)))
         self.emit("play", stage="starting", status="Starting AI controller")
         return {"status": "starting"}
+
+    def _start_analysis(self, args):
+        if self.analysis and self.analysis.poll() is None:
+            raise ValueError("An analysis process is already running")
+        if self.training and self.training.poll() is None:
+            raise ValueError("Stop training before running an analysis")
+        kind = args.get("kind")
+        output = Path(args["output"]).expanduser().resolve()
+        output.mkdir(parents=True, exist_ok=True)
+        if kind == "benchmark":
+            dataset = Path(args["dataset"]).expanduser().resolve()
+            if not dataset.is_dir():
+                raise ValueError("Recording dataset directory is missing")
+            command = [sys.executable, "-u", str(ROOT / "training" / "detector_benchmark.py"),
+                       "--dataset", str(dataset), "--output", str(output),
+                       "--count", str(int(args.get("count", 200))),
+                       "--confidence", str(float(args.get("confidence", .25)))]
+        elif kind == "architecture":
+            command = [sys.executable, "-u", str(ROOT / "training" / "architecture_graph.py"),
+                       "--output", str(output)]
+        else:
+            raise ValueError("Unknown analysis type")
+        self.analysis = self._launch(command, "analysis")
+        self.emit("analysis", stage="started", status="Running " + kind)
+        return {"pid": self.analysis.pid}
+
+    def _stop_analysis(self):
+        if self.analysis and self.analysis.poll() is None:
+            self.analysis.terminate()
+        return {"status": "stopping"}
 
     def dispatch(self, command, args):
         if command == "ping":
@@ -255,6 +314,10 @@ class NativeBridge:
         if command == "play_resume":
             self.engine.resume()
             return {"status": "resumed"}
+        if command == "analysis_start":
+            return self._start_analysis(args)
+        if command == "analysis_stop":
+            return self._stop_analysis()
         if command == "status":
             return {"recording": bool(self.recording and self.recording.poll() is None),
                     "training": bool(self.training and self.training.poll() is None),
@@ -279,6 +342,7 @@ class NativeBridge:
         self.engine.stop()
         self._stop_recording()
         self._stop_training()
+        self._stop_analysis()
         self.hotkeys.stop()
         self.alive = False
         self.outgoing.put(None)

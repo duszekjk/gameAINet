@@ -180,7 +180,7 @@ class Session:
 
     def on_press(self, key):
         code = keycode(key)
-        if code is None:
+        if code is None or code in (119, 120, 123):
             return
         with self.lock:
             if code in self.held_keys:
@@ -190,7 +190,7 @@ class Session:
 
     def on_release(self, key):
         code = keycode(key)
-        if code is None:
+        if code is None or code in (119, 120, 123):
             return
         with self.lock:
             self.held_keys.discard(code)
@@ -332,6 +332,21 @@ class DetectionModel:
         return rows
 
 
+def center_region(source, fraction, ratio):
+    fraction = min(1., max(.1, fraction))
+    try:
+        numerator, denominator = map(float, ratio.split(":"))
+        aspect = numerator / denominator
+    except (ValueError, ZeroDivisionError):
+        aspect = 16 / 9
+    width = min(source["width"], source["height"] * aspect) * fraction
+    height = width / aspect
+    width, height = max(1, round(width)), max(1, round(height))
+    return {"left": source["left"] + (source["width"] - width) // 2,
+            "top": source["top"] + (source["height"] - height) // 2,
+            "width": width, "height": height}
+
+
 def record(args):
     with mss() as screen:
         if args.list_sources:
@@ -339,6 +354,8 @@ def record(args):
                 print(f"{index}: {source['width']}x{source['height']} at ({source['left']}, {source['top']})")
             return
         source = window_source(args.window) if args.window else source_at(screen.monitors, args.source)
+        if args.center_fraction:
+            source = center_region(source, args.center_fraction, args.center_ratio)
         output_size = tuple(args.size) if args.size else None
         root = Path(args.output).expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
@@ -347,7 +364,7 @@ def record(args):
         session = Session(root / session_name, source, args.fps, output_size, args.format,
                           args.quality, not args.no_keyboard, not args.no_mouse,
                           mode=args.mode, yolo_weights=args.yolo, confidence=args.confidence,
-                          capture_area="window" if args.window else "display",
+                          capture_area="center" if args.center_fraction else ("window" if args.window else "display"),
                           mouse_movement_enabled=not args.no_mouse_movement,
                           mouse_buttons_enabled=not args.no_mouse_buttons,
                           scroll_enabled=not args.no_scroll)
@@ -356,6 +373,8 @@ def record(args):
         try:
             session.start_input()
             while args.seconds == 0 or time.monotonic() - session.start < args.seconds:
+                if args.stop_file and Path(args.stop_file).is_file():
+                    break
                 wait = next_frame - time.monotonic()
                 if wait > 0:
                     time.sleep(min(wait, 0.02))
@@ -403,7 +422,12 @@ def main(argv=None):
     parser.add_argument("--no-mouse-movement", action="store_true")
     parser.add_argument("--no-mouse-buttons", action="store_true")
     parser.add_argument("--no-scroll", action="store_true")
+    parser.add_argument("--center-fraction", type=float, default=0.0)
+    parser.add_argument("--center-ratio", default="16:9")
+    parser.add_argument("--stop-file", default="")
     args = parser.parse_args(argv)
+    if not math.isfinite(args.center_fraction) or not 0 <= args.center_fraction <= 1:
+        parser.error("--center-fraction must be between 0 and 1")
     if args.fps <= 0 or not math.isfinite(args.fps) or args.fps > 120:
         parser.error("--fps must be between 0 and 120")
     if args.seconds < 0 or not math.isfinite(args.seconds):

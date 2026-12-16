@@ -117,7 +117,8 @@ class PlayEngine:
         self.latencies = deque(maxlen=200)
         self.prediction_times = deque(maxlen=100)
 
-    def start(self, hwnd, checkpoint, threshold, correction_root=None, speed_session=None, unlimited=False):
+    def start(self, hwnd, checkpoint, threshold, correction_root=None, speed_session=None, unlimited=False,
+              speed_limit=0.0, recovery_wait=0.0, recovery_pulse=.5):
         windows()
         if self.thread and self.thread.is_alive():
             raise RuntimeError("Already running.")
@@ -130,6 +131,9 @@ class PlayEngine:
         self.correction_root = Path(correction_root) if correction_root else None
         self.speed_session = Path(speed_session) if speed_session else None
         self.unlimited = bool(unlimited)
+        self.speed_limit = float(speed_limit)
+        self.recovery_wait = float(recovery_wait)
+        self.recovery_pulse = float(recovery_pulse)
         self.latencies.clear()
         self.prediction_times.clear()
         self.stop_event.clear()
@@ -313,7 +317,10 @@ class PlayEngine:
         try:
             self.worker = subprocess.Popen(
                 [sys.executable, "-u", str(WORKER), "--checkpoint", str(checkpoint),
-                 "--key-threshold", str(threshold)],
+                 "--key-threshold", str(threshold),
+                 "--speed-limit", str(self.speed_limit),
+                 "--recovery-wait", str(self.recovery_wait),
+                 "--recovery-pulse", str(self.recovery_pulse)],
                 cwd=str(ROOT/"training"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                 stderr=subprocess.PIPE, text=True, bufsize=1,
                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
