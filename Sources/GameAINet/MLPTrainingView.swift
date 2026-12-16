@@ -402,7 +402,7 @@ struct MLPTrainingView: View {
                 .pickerStyle(.menu)
             }.disabled(controller.running)
             if simple {
-                DisclosureGroup("Image classifier and optimization") {
+                FullWidthDisclosure("Image classifier and optimization") {
                     HStack { EducationInfoButton(topic: "simple"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Picker("Encoder", selection: $controller.simpleBackbone) {
                         ForEach(["mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"], id: \.self) { name in
@@ -420,7 +420,7 @@ struct MLPTrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 .disabled(controller.running)
-                DisclosureGroup("Dataset balancing") {
+                FullWidthDisclosure("Dataset balancing") {
                     HStack { EducationInfoButton(topic: "balancing"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Toggle("Balance training frames", isOn: $controller.simpleBalance)
                     Stepper("Average of top \(controller.simpleBalanceTop) keys", value: $controller.simpleBalanceTop, in: 1...20)
@@ -428,12 +428,12 @@ struct MLPTrainingView: View {
                     Text("Training frames are shuffled every epoch. Balancing randomly limits common held-key and no-key situations to the average frame count of the most common selected keys. Rare keys are preserved. Validation is balanced once and its selected frames remain fixed across epochs.")
                         .font(.caption).foregroundStyle(.secondary)
                 }.disabled(controller.running)
-                DisclosureGroup("Keyboard classes") {
+                FullWidthDisclosure("Keyboard classes") {
                     HStack { EducationInfoButton(topic: "keyboard-classes"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset)
                 }.disabled(controller.running)
             } else {
-            DisclosureGroup("Detector and feature preprocessing") {
+            FullWidthDisclosure("Detector and feature preprocessing") {
                     HStack { EducationInfoButton(topic: "detector"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 Picker("Detector", selection: $controller.detector) {
                     Text("Driving: Fine-tuned YOLO26s-sem 256 + YOLO26n 512").tag("yolo26roadft")
@@ -469,7 +469,7 @@ struct MLPTrainingView: View {
                 Text("YOLOPv2 converts the road mask to compact boundary samples and lane markings to approximate boxes. Other driving detectors identify traffic objects, not lane geometry. YOLOPv2 uses a dedicated TorchScript adapter and may fall back to CPU on macOS.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            DisclosureGroup("Dense MLP architecture and optimization") {
+            FullWidthDisclosure("Dense MLP architecture and optimization") {
                     HStack { EducationInfoButton(topic: "mlp"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 TextField("Hidden units (comma-separated)", text: $controller.hidden)
                     .textFieldStyle(.roundedBorder)
@@ -489,7 +489,7 @@ struct MLPTrainingView: View {
                         .textFieldStyle(.roundedBorder)
                 }
             }
-            DisclosureGroup("Driving controls") {
+            FullWidthDisclosure("Driving controls") {
                 HStack {
                     Button("Arrow keys") { controller.keys = "126,125,123,124,49" }
                     Button("WASD") { controller.keys = "13,1,0,2,49" }
@@ -506,7 +506,7 @@ struct MLPTrainingView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             }
-            DisclosureGroup("Checkpoint continuation") {
+            FullWidthDisclosure("Checkpoint continuation") {
                     HStack { EducationInfoButton(topic: "checkpoint"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 Toggle("Resume from latest.pt (additional epochs)", isOn: $trainer.resumeTraining)
                 if !trainer.resumeTraining {
@@ -558,7 +558,7 @@ struct MLPTrainingView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if !simple && !controller.previews.isEmpty {
-                DisclosureGroup("YOLO detection examples") {
+                FullWidthDisclosure("YOLO detection examples") {
                     Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge.")
                         .font(.caption).foregroundStyle(.secondary)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 8) {
@@ -579,7 +579,7 @@ struct MLPTrainingView: View {
                 }
             }
             if !controller.lines.isEmpty {
-                DisclosureGroup("Process output") {
+                FullWidthDisclosure("Process output") {
                     ForEach(controller.lines.indices, id: \.self) { index in
                         Text(controller.lines[index]).font(.system(.caption, design: .monospaced))
                             .textSelection(.enabled)
