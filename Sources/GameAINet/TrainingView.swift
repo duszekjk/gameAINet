@@ -11,6 +11,7 @@ struct TrainingView: View {
     @State private var learningRateText = ""
     @State private var stateClipText = ""
     @State private var showGallery = false
+    @State private var showEpochSignal = false
     @State private var galleryPhase = "train"
     @Binding var selectedTab: Int
     @State private var summaryMode: String? = nil
@@ -26,32 +27,10 @@ struct TrainingView: View {
     var body: some View {
         VStack(spacing: 0) {
             if !isTraining && summaryMode == nil {
-                DisclosureGroup("EpochSignal · remote training monitor") {
-                    TextField("Server URL (HTTPS)", text: $trainer.epochSignalURL)
-                        .textFieldStyle(.roundedBorder)
-                    if let project = projects.project(id: selectedProjectID) {
-                        LabeledContent("Project slug", value: Self.epochSignalSlug(project.name))
-                    } else {
-                        TextField("Project slug", text: $trainer.epochSignalProject)
-                            .textFieldStyle(.roundedBorder)
-                    }
-                    TextField("Version slug (blank = output folder name)", text: $trainer.epochSignalVersion)
-                        .textFieldStyle(.roundedBorder)
-                    SecureField("Upload token", text: $trainer.epochSignalToken)
-                        .textFieldStyle(.roundedBorder)
-                        
-                    Button("Test EpochSignal connection") {
-                        let slug = projects.project(id: selectedProjectID).map { Self.epochSignalSlug($0.name) } ?? trainer.epochSignalProject
-                        Task { await trainer.testEpochSignalConnection(project: slug) }
-                    }
-                    .disabled(trainer.epochSignalURL.isEmpty || trainer.epochSignalToken.isEmpty)
-                    Text(trainer.epochSignalConnectionStatus)
-                        .font(.caption).foregroundStyle(.secondary)
-                    Text("The saved token is passed to the training process through its environment. Uploads are asynchronous and optional.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                    .padding(.horizontal)
-                    .padding(.bottom, 8)
+                HStack {
+                    Button("EpochSignal · remote training monitor", systemImage: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.buttonStyle(.glass)
+                    Spacer()
+                }.padding(12)
             }
             Group {
                 if mlp.running && mlp.phase == "preprocess" {
@@ -78,6 +57,37 @@ struct TrainingView: View {
         }
         .onChange(of: modelMode) {  if !isTraining { summaryMode = nil } }
         .onChange(of: selectedProjectID) {  if !isTraining { summaryMode = nil } }
+        .sheet(isPresented: $showEpochSignal) {
+            VStack(alignment: .leading, spacing: 16) {
+                HStack { Text("EpochSignal · remote training monitor").font(.title2.bold()); Spacer(); Button("Done") { showEpochSignal = false }.buttonStyle(.glassProminent) }
+                Form {
+                    Section("Connection and experiment identity") {
+                    TextField("Server URL (HTTPS)", text: $trainer.epochSignalURL)
+                        .textFieldStyle(.roundedBorder)
+                    if let project = projects.project(id: selectedProjectID) {
+                        LabeledContent("Project slug", value: Self.epochSignalSlug(project.name))
+                    } else {
+                        TextField("Project slug", text: $trainer.epochSignalProject)
+                            .textFieldStyle(.roundedBorder)
+                    }
+                    TextField("Version slug (blank = output folder name)", text: $trainer.epochSignalVersion)
+                        .textFieldStyle(.roundedBorder)
+                    SecureField("Upload token", text: $trainer.epochSignalToken)
+                        .textFieldStyle(.roundedBorder)
+                        
+                    Button("Test EpochSignal connection") {
+                        let slug = projects.project(id: selectedProjectID).map { Self.epochSignalSlug($0.name) } ?? trainer.epochSignalProject
+                        Task { await trainer.testEpochSignalConnection(project: slug) }
+                    }
+                    .disabled(trainer.epochSignalURL.isEmpty || trainer.epochSignalToken.isEmpty)
+                    Text(trainer.epochSignalConnectionStatus)
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text("The saved token is passed to the training process through its environment. Uploads are asynchronous and optional.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                }.formStyle(.grouped)
+            }.padding(20).frame(minWidth: 620, minHeight: 420)
+        }
         .sheet(isPresented: $showGallery) { previewGallery }
         .sheet(isPresented: Binding(get: { selectedDetectionPreview != nil }, set: { if !$0 { selectedDetectionPreview = nil } })) {
             VStack {
@@ -154,11 +164,11 @@ struct TrainingView: View {
                     }
                 }
                 if !trainer.dataset.isEmpty {
-                    DisclosureGroup("Dataset input distribution") {
+                    FullWidthDisclosure("Dataset input distribution") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                     }
                 }
-                DisclosureGroup("Network architecture and initialization") {
+                FullWidthDisclosure("Network architecture and initialization") {
                     HStack { EducationInfoButton(topic: "encoder"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Picker("Image encoder", selection: $trainer.backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
@@ -247,7 +257,7 @@ struct TrainingView: View {
                     Text("Six multi-scale frames · shared image encoder · 8192 recurrent features · 30 keyboard/button events + 30 mouse movements")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                DisclosureGroup("Structured input dropout") {
+                FullWidthDisclosure("Structured input dropout") {
                     HStack { EducationInfoButton(topic: "dropout"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Picker("Current frame", selection: $trainer.currentFrameDropout) {
                         Text("Off").tag(0.0)
@@ -264,7 +274,7 @@ struct TrainingView: View {
                     Text("Training only. Keyboard and mouse history are masked together; previous predictions remain available. Current-frame dropout masks its encoded features without altering the image cache.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                DisclosureGroup("Image augmentation") {
+                FullWidthDisclosure("Image augmentation") {
                     HStack { EducationInfoButton(topic: "augmentation"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
                     if trainer.colorAugmentation {
@@ -292,7 +302,7 @@ struct TrainingView: View {
                     Text("One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                DisclosureGroup("Target model quality") {
+                FullWidthDisclosure("Target model quality") {
                     Picker("Metric", selection: $trainer.qualityMetric) {
                         Text("Unweighted MSE").tag("mse")
                         Text("Weighted loss").tag("weighted")
@@ -306,7 +316,7 @@ struct TrainingView: View {
                     Text("The same target is evaluated separately for validation and training. Validation is the primary quality indicator. Both forecasts use the latest 20 completed epochs (minimum 5).")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                DisclosureGroup("Optimization and training parameters") {
+                FullWidthDisclosure("Optimization and training parameters") {
                     HStack { EducationInfoButton(topic: "batch-size"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     HStack {
                         Text("Recurrent input clip (±)")
@@ -405,6 +415,8 @@ struct TrainingView: View {
                     }
                 }
                 Section {
+                    Text(trainer.status).font(.callout).textSelection(.enabled)
+                    if trainer.dataset.isEmpty || trainer.output.isEmpty { Text("Select a project with a dataset and checkpoint directory before training.").foregroundStyle(.secondary) }
                     Button("Start training", systemImage: "play.fill") { trainer.start() }
                         .buttonStyle(.glassProminent)
                         .controlSize(.large)
@@ -412,14 +424,14 @@ struct TrainingView: View {
                 }
             }
             if !trainer.galleryPreviews.isEmpty {
-                DisclosureGroup("Preview gallery") {
+                FullWidthDisclosure("Preview gallery") {
                     Button("Open full-screen gallery (\(trainer.galleryPreviews.count) samples)") {
                         showGallery = true
                     }
                 }
             }
             if let trainInput = trainer.trainingPreviewInput, let trainPredicted = trainer.trainingPreviewPredicted, let trainDifference = trainer.trainingPreviewDifference {
-                DisclosureGroup("Training future-frame preview") {
+                FullWidthDisclosure("Training future-frame preview") {
                     HStack { EducationInfoButton(topic: "future"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Text("Training sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -427,13 +439,13 @@ struct TrainingView: View {
                 }
             }
             if let input = trainer.previewInput, let predicted = trainer.previewPredicted, let difference = trainer.previewDifference {
-                DisclosureGroup("Validation future-frame preview") {
+                FullWidthDisclosure("Validation future-frame preview") {
                     Text("Validation sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
                     futurePreview(input: input, predicted: predicted, difference: difference)
                 }
             }
-            DisclosureGroup("Inference latency (batch 1)") {
+            FullWidthDisclosure("Inference latency (batch 1)") {
                     HStack { EducationInfoButton(topic: "latency"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 if let median = trainer.inferenceMedianMs, let p95 = trainer.inferenceP95Ms {
                     Text("Median: \(median.formatted(.number.precision(.fractionLength(1)))) ms · P95: \(p95.formatted(.number.precision(.fractionLength(1)))) ms")
@@ -444,7 +456,7 @@ struct TrainingView: View {
                     Text("Measured after the first epoch.").foregroundStyle(.secondary)
                 }
             }
-            DisclosureGroup("Training objective (weighted loss)") {
+            FullWidthDisclosure("Training objective (weighted loss)") {
                     HStack { EducationInfoButton(topic: "loss"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 trainingLossCard.frame(height: 340)
                 if !dashboard.classification {
@@ -452,12 +464,12 @@ struct TrainingView: View {
                     mouseLossCard.frame(height: 320)
                 }
             }
-            DisclosureGroup("Unweighted MSE (diagnostic)") {
+            FullWidthDisclosure("Unweighted MSE (diagnostic)") {
                     HStack { EducationInfoButton(topic: "mse"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 Text("Measured without action-frequency weights. This is not the optimization objective.").font(.caption).foregroundStyle(.secondary)
                 mseCard.frame(height: 320)
             }
-            DisclosureGroup("Process output") {
+            FullWidthDisclosure("Process output") {
                 HStack {
                     Text(trainer.status).foregroundStyle(.secondary)
                     Spacer()
