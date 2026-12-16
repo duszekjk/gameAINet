@@ -25,10 +25,21 @@ public partial class App : Application
     {
         try {
             Log("OnLaunched entered");
-            if (Environment.GetEnvironmentVariable("GAMEAINET_UI_TEST") == "1")
+            if (Environment.GetEnvironmentVariable("GAMEAINET_UI_TEST") is "1" or "2")
             {
                 _window = new Window { Title = "GameAINet WinUI diagnostic" };
                 _window.Content = new Microsoft.UI.Xaml.Controls.TextBlock { Text = "WinUI diagnostic window", FontSize = 24, Margin = new Thickness(24) };
+                if (Environment.GetEnvironmentVariable("GAMEAINET_UI_TEST") == "2")
+                {
+                    var panel = new Microsoft.UI.Xaml.Controls.StackPanel { Spacing = 8 };
+                    panel.Children.Add(new Microsoft.UI.Xaml.Controls.TextBlock { Text = "Control diagnostic" });
+                    panel.Children.Add(new Microsoft.UI.Xaml.Controls.Button { Content = "Button" });
+                    var combo = new Microsoft.UI.Xaml.Controls.ComboBox();
+                    combo.Items.Add("Example");
+                    combo.SelectedIndex = 0;
+                    panel.Children.Add(combo);
+                    _window.Content = panel;
+                }
                 Log("Minimal diagnostic window constructed");
                 _window.Activate();
                 Log("Minimal diagnostic window activated");
