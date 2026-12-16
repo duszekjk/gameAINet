@@ -21,14 +21,6 @@ struct DetectorBenchmarkView: View {
     @State private var stats: [String: [String: Double]] = [:]
     @State private var resolutions: [String: String] = [:]
     @State private var errors: [String: String] = [:]
-    private let groups: [(String, [String])] = [
-        ("YOLO26n-sem", ["semn640","semn512","semn256"]),
-        ("YOLO26m-sem", ["semm640","semm512","semm256"]),
-        ("YOLO26s-sem · Original", ["sems640","sems512","sems256"]),
-        ("YOLO26s-sem · Fine-tuned", ["semft640","semft512","semft256"]),
-        ("YOLOPv2", ["full640","full512","full256"]),
-        ("YOLOPv2 · Cropped", ["crop256","crop192","crop320"])
-    ]
     var body: some View {
         VStack {
             HStack {
@@ -58,29 +50,15 @@ struct DetectorBenchmarkView: View {
                 Text("Green: Cityscapes · Red: SegFormer · Blue: Mapillary · White: all three").font(.caption)
                 Spacer()
             } else {
-            GeometryReader { geometry in
-                let cellWidth = max(80, (geometry.size.width - 48) / 6)
-                ScrollView(.vertical) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        ForEach(0..<((groups.count + 1) / 2), id: \.self) { row in
-                            HStack(alignment: .top, spacing: 8) {
-                                ForEach((row * 2)..<min(row * 2 + 2, groups.count), id: \.self) { index in
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(groups[index].0).font(.subheadline.bold())
-                                        HStack(alignment: .top, spacing: 4) {
-                                            ForEach(groups[index].1, id: \.self) { name in
-                                                preview(name, title: columnTitle(name), width: cellWidth)
-                                            }
-                                        }
-                                    }
-                                }
-
-                            }
+                GeometryReader { geometry in
+                    let cellWidth = max(80, (geometry.size.width - 12) / 2)
+                    ScrollView(.vertical) {
+                        HStack(alignment: .top, spacing: 12) {
+                            preview("sems256", title: "YOLO26s-sem · Original · 256 × 256", width: cellWidth)
+                            preview("semft256", title: "YOLO26s-sem · Fine-tuned · 256 × 256", width: cellWidth)
                         }
-                        preview("original", title: "Original frame", width: cellWidth)
-                    }.padding(4)
+                    }
                 }
-            }
             }
         }.padding().onDisappear { process?.terminate() }
     }

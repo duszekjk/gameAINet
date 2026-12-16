@@ -155,24 +155,6 @@ def main():
         if device=="mps": torch.mps.synchronize()
         elif device=="cuda": torch.cuda.synchronize()
     first=decode(files[0])
-    base=None
-    for name,config in CONFIGS.items():
-        announce("info",message="Loading "+name)
-        try:
-            if base is None:
-                base=YOLOPv2Adapter()
-                base.model.to(device)
-                base.device=device
-            model=Variant(base,config)
-            model.detect(first,args.confidence,device);sync()
-            if model.device != device:
-                base.model.to(device)
-                raise RuntimeError("Requested device unsupported for this input shape")
-            w,h,crop=config
-            resolutions[name]=f"{w} × {h} · "+("cropped" if crop else "full frame")
-            models[name]=model;timings[name]=[]
-        except Exception as e:
-            failures[name]=str(e);announce("info",message=name+": "+str(e))
     pool = ThreadPoolExecutor(max_workers=1)
     detector = None
     detector_error = None
@@ -185,8 +167,8 @@ def main():
     fine_tuned=checkpoints[0] if checkpoints else None
     if fine_tuned:
         announce("info",message=f"Benchmarking fine-tuned checkpoint: {fine_tuned}")
-    for variant in ("n","s","ft","m"):
-        names = [f"sem{variant}{size}" for size in (640,512,256)]
+    for variant in ("s","ft"):
+        names = [f"sem{variant}{size}" for size in (256,)]
         try:
             if detector is None: raise RuntimeError(detector_error)
             from ultralytics import YOLO
@@ -197,7 +179,7 @@ def main():
         except Exception as e:
             for name in names: failures[name]=str(e)
             continue
-        for size,name in zip((640,512,256),names):
+        for size,name in zip((256,),names):
             resolutions[name]=f"{size} × {size} · YOLO26n boxes at 512"
             try:
                 model=SemanticVariant(semantic_model,detector,pool,size)
