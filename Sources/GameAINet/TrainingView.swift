@@ -587,7 +587,7 @@ struct TrainingView: View {
                 }
             }.frame(height: 490)
             if let previewExportError { Text(previewExportError).foregroundStyle(.red) }
-        }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+        }.padding(12).glassEffect(in: .rect(cornerRadius: 20))
     }
 
     private var trainingDashboard: some View {
@@ -674,7 +674,7 @@ struct TrainingView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+        .glassEffect(in: .rect(cornerRadius: 16))
         .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.09)))
     }
 
@@ -685,7 +685,7 @@ struct TrainingView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
+        .glassEffect(in: .rect(cornerRadius: 24))
     }
 
     private var latestMetricsCard: some View {
@@ -793,7 +793,7 @@ struct TrainingView: View {
         .font(.callout)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+        .glassEffect(in: .rect(cornerRadius: 20))
     }
 
     private func qualityForecastRow(_ title: String, forecast: QualityForecast) -> some View {
@@ -840,7 +840,7 @@ struct TrainingView: View {
             }
         }
         .padding(12)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+        .glassEffect(in: .rect(cornerRadius: 20))
     }
 
     private static func epochSignalSlug(_ name: String) -> String {

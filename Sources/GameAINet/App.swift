@@ -83,6 +83,7 @@ struct GameAINetApp: App {
                 }.pickerStyle(.menu).disabled(busy)),
                 keyboard: selectedTab == 4 ? nil : AnyView(Button("Keyboard settings", systemImage: "keyboard") { showKeyboardSettings = true }.buttonStyle(.glass).disabled(busy))
             ) : nil)
+            .background { WorkspaceBackground() }
             .environment(\.workspaceScreenshot, workspaceScreenshot)
             .task(id: projects.selectedProjectID) {
                 let root = projects.project(id: projects.selectedProjectID)?.destinationPath
@@ -353,7 +354,7 @@ private struct ExperimentComparisonView: View {
                                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
                         }
                     }
-                }.workspaceCell(.large).padding(16).background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 24))
+                }.workspaceCell(.large)
                 WorkspacePanel(title: "Recorded validation key accuracy", icon: "chart.xyaxis.line") {
                 HStack { Text("Recorded validation key accuracy").font(.title2.bold()); EducationInfoButton(topic: "accuracy") }
                 Text("Historical classifier measurements only · not a standardized evaluation").font(.caption).foregroundStyle(.secondary)
@@ -366,9 +367,9 @@ private struct ExperimentComparisonView: View {
                             }
                         }
                     }
-                }.workspaceCell(.large).chartYScale(domain: 0...100).chartXAxisLabel("Epoch").chartYAxisLabel("Accuracy (%)").frame(height: 300)
+                }.chartYScale(domain: 0...100).chartXAxisLabel("Epoch").chartYAxisLabel("Accuracy (%)").frame(height: 300)
                 Text("Advanced Vision does not currently record this classifier metric. A shared evaluation dataset and evaluator are required for a fair three-way comparison.").font(.caption).foregroundStyle(.secondary)
-                }
+                }.workspaceCell(.large)
             }
             }
             }

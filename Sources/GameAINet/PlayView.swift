@@ -69,6 +69,7 @@ struct PlayView: View {
 
     }
 
+    @State private var expandedDriving = false
     private var configurationForm: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
@@ -102,12 +103,16 @@ struct PlayView: View {
                 }
             }.workspaceCell(.medium)
             WorkspacePanel(title: "Driving assistance (YOLO + MLP)", icon: "slider.horizontal.3") {
+                Button(expandedDriving ? "Show less" : "More settings", systemImage: expandedDriving ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedDriving.toggle() } }.buttonStyle(.borderless)
                 Toggle("Virtual speed limiter", isOn: $player.speedLimiterEnabled)
+                if expandedDriving {
                 Slider(value: $player.speedLimit, in: 5...400, step: 5).disabled(!player.speedLimiterEnabled)
                 Stepper(value: $player.speedLimit, in: 5...400, step: 5) {
                     Text("Maximum speed: \(player.speedLimit, specifier: "%.0f") km/h")
                 }.disabled(!player.speedLimiterEnabled)
+                }
                 Toggle("Automatic standstill recovery", isOn: $player.recoveryEnabled)
+                if expandedDriving {
                 Stepper(value: $player.recoveryWait, in: 1...300, step: 1) {
                     Text("Standstill duration: \(player.recoveryWait, specifier: "%.0f") s")
                 }.disabled(!player.recoveryEnabled)
@@ -116,7 +121,8 @@ struct PlayView: View {
                 }.disabled(!player.recoveryEnabled)
                 Text("Requires valid live speedometer OCR. Settings apply when playback starts. Recovery timing follows inference ticks.")
                     .font(.caption).foregroundStyle(.secondary)
-            }.workspaceCell(.medium)
+                }
+            }.workspaceCell(expandedDriving ? .medium : .small)
             WorkspacePanel(title: "Project and model", icon: "brain.head.profile") {
                 HStack {
                     Text(player.checkpoint.isEmpty ? "No checkpoint selected" : player.checkpoint)
@@ -271,7 +277,7 @@ struct PlayView: View {
             }
         }
         .padding(16)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
+        .glassEffect(in: .rect(cornerRadius: 24))
     }
 
     private var mouseTrajectoryPanel: some View {
@@ -307,7 +313,7 @@ struct PlayView: View {
                 }
                 .overlay { if samples.isEmpty { Text("No recent mouse movement").foregroundStyle(.secondary) } }
             }.frame(height: 240).background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14))
-        }.padding(16).background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
+        }.padding(16).glassEffect(in: .rect(cornerRadius: 24))
     }
 
     private func latencyLabel(_ ms: Double) -> String {
@@ -321,7 +327,7 @@ struct PlayView: View {
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+        .glassEffect(in: .rect(cornerRadius: 16))
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
@@ -355,7 +361,7 @@ struct PlayView: View {
             Spacer(minLength: 0)
         }
         .padding(14)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+        .glassEffect(in: .rect(cornerRadius: 20))
     }
 
     private var scheduledActions: some View {
@@ -391,7 +397,7 @@ struct PlayView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+        .glassEffect(in: .rect(cornerRadius: 20))
     }
 
     private func restoreSpeedSession() {

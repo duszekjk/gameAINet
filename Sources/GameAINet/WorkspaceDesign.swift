@@ -146,31 +146,32 @@ struct WorkspacePanel<Content: View>: View {
     }
 }
 
-struct WorkspaceSurface<Content: View>: View {
+struct WorkspaceBackground: View {
     @Environment(\.workspaceScreenshot) private var screenshot
     @Environment(\.colorScheme) private var colorScheme
-    var accent: Color = .blue
-    @ViewBuilder var content: () -> Content
-
     var body: some View {
         ZStack {
-            (colorScheme == .dark ? Color.black : Color.white).ignoresSafeArea()
+            (colorScheme == .dark ? Color.black : Color.white)
             if let screenshot {
                 GeometryReader { proxy in
                     Image(nsImage: screenshot).resizable().scaledToFill()
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
                         .overlay(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.22))
-                }.clipped().transition(.opacity).allowsHitTesting(false)
-                    .ignoresSafeArea()
+                }.transition(.opacity)
             }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
-                    content()
-                }
-                    .padding(18)
-                    .frame(maxWidth: .infinity)
-            }
+        }.ignoresSafeArea().allowsHitTesting(false)
+    }
+}
+
+struct WorkspaceSurface<Content: View>: View {
+    var accent: Color = .blue
+    @ViewBuilder var content: () -> Content
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) { content() }
+                .padding(18)
+                .frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }

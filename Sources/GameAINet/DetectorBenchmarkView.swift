@@ -60,10 +60,10 @@ struct DetectorBenchmarkView: View {
             Text(status).font(.callout).foregroundStyle(.secondary)
             if fineTuning {
                 ProgressView(value: Double(trainingTotal > 0 ? trainingEpoch : annotationCount), total: Double(max(1,trainingTotal > 0 ? trainingTotal : fineTuneCount)))
-            }.workspaceCell(.small) else {
+            } else {
                 ProgressView(value: Double(max(0,latest+1)), total: Double(max(1,total)))
             }
-            }
+            }.workspaceCell(.small)
             if fineTuning && trainingTotal > 0 {
                 WorkspacePanel(title: "Fine-tuning results", icon: "slider.horizontal.3") {
                     VStack(alignment: .leading, spacing: 12) {
@@ -100,9 +100,9 @@ struct DetectorBenchmarkView: View {
                             } else { Text("Waiting for preview").font(.caption) }
                         }.frame(maxWidth: .infinity)
                     }
-                }.workspaceCell(.large)
-                Text("Mapillary overlay: 50% opacity · unmapped classes ignored in training").font(.caption)
                 }
+                Text("Mapillary overlay: 50% opacity · unmapped classes ignored in training").font(.caption)
+                }.workspaceCell(.large)
             } else {
                 GeometryReader { geometry in
                     let cellWidth = max(80, (geometry.size.width - 44) / 2)
