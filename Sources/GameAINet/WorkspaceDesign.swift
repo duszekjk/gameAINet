@@ -1,4 +1,15 @@
 import SwiftUI
+import AppKit
+
+private struct WorkspaceScreenshotKey: EnvironmentKey {
+    static let defaultValue: NSImage? = nil
+}
+extension EnvironmentValues {
+    var workspaceScreenshot: NSImage? {
+        get { self[WorkspaceScreenshotKey.self] }
+        set { self[WorkspaceScreenshotKey.self] = newValue }
+    }
+}
 
 enum WorkspacePanelKind {
     case settings, metric, chart, preview
@@ -38,17 +49,26 @@ struct WorkspacePanel<Content: View>: View {
         }
         .padding(kind.padding)
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18))
+        .glassEffect(.regular, in: .rect(cornerRadius: 18))
     }
 }
 
 struct WorkspaceSurface<Content: View>: View {
+    @Environment(\.workspaceScreenshot) private var screenshot
     var accent: Color = .blue
     @ViewBuilder var content: () -> Content
 
     var body: some View {
         ZStack {
-            LinearGradient(colors: [accent.opacity(0.13), Color(nsColor: .windowBackgroundColor), accent.opacity(0.06)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            Color.white
+            if let screenshot {
+                GeometryReader { proxy in
+                    Image(nsImage: screenshot).resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped().blur(radius: 12)
+                        .overlay(.white.opacity(0.18))
+                }.clipped().transition(.opacity).allowsHitTesting(false)
+            }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) { content() }
                     .padding(18)
@@ -63,10 +83,8 @@ struct WorkspaceGlassBar<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        GlassEffectContainer(spacing: 12) {
-            HStack(spacing: 12) { content() }
-                .controlSize(.regular)
-        }
+        HStack(spacing: 12) { content() }
+            .controlSize(.regular)
         .padding(10)
         .glassEffect(.regular, in: .rect(cornerRadius: 18))
     }
