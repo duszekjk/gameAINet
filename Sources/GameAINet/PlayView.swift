@@ -261,7 +261,7 @@ struct PlayView: View {
             }
             if player.captureConfiguration.captureKeyboard {
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 8)], alignment: .leading, spacing: 8) {
-                ForEach(Array(Set([13, 0, 1, 2, 126, 123, 125, 124, 49] + Array(player.activeKeys))).sorted(), id: \.self) { code in
+                ForEach(Array(Set(player.activeKeys)).sorted(), id: \.self) { code in
                     let held = player.activeKeys.contains(code)
                     VStack(spacing: 4) {
                         Text(keyLabel(code)).font(.system(.title3, design: .rounded).weight(.semibold))
@@ -307,10 +307,10 @@ struct PlayView: View {
                         points.append(CGPoint(x: last.x + sample.dx, y: last.y + sample.dy))
                     }
                     guard points.count == samples.count + 1, !samples.isEmpty else { return }
-                    let minX = points.map(\\.x).min() ?? 0
-                    let maxX = points.map(\\.x).max() ?? 0
-                    let minY = points.map(\\.y).min() ?? 0
-                    let maxY = points.map(\\.y).max() ?? 0
+                    let minX = points.map(\.x).min() ?? 0
+                    let maxX = points.map(\.x).max() ?? 0
+                    let minY = points.map(\.y).min() ?? 0
+                    let maxY = points.map(\.y).max() ?? 0
                     let scale = min(max(1, size.width - 32) / max(0.1, maxX - minX), max(1, size.height - 32) / max(0.1, maxY - minY))
                     func project(_ p: CGPoint) -> CGPoint {
                         CGPoint(x: size.width / 2 + (p.x - (minX + maxX) / 2) * scale,
