@@ -95,9 +95,10 @@ class YOLOPv2Adapter:
         import cv2
         import torch
         height, width = frame.shape[:2]
-        ratio = min(640 / height, 640 / width)
+        size = getattr(self, 'benchmark_size', 640)
+        ratio = min(size / height, size / width)
         new_w, new_h = round(width * ratio), round(height * ratio)
-        dw, dh = 640 - new_w, 640 - new_h
+        dw, dh = size - new_w, size - new_h
         left, top = round(dw / 2 - .1), round(dh / 2 - .1)
         right, bottom = round(dw / 2 + .1), round(dh / 2 + .1)
         resized = cv2.resize(frame, (new_w, new_h))
@@ -233,8 +234,9 @@ class PIDNetAdapter:
         shape = self.input.shape
         nhwc = shape[-1] == 3
         h, w = (shape[1:3] if nhwc else shape[2:4])
-        h = h if isinstance(h, int) else 256
-        w = w if isinstance(w, int) else 256
+        h = h if isinstance(h, int) else getattr(self, 'benchmark_size', 256)
+        w = w if isinstance(w, int) else getattr(self, 'benchmark_size', 256)
+        self.segment_resolution = (h,w)
         image = cv2.resize(frame, (w,h)).astype(np.float32) / 255.
         return image if nhwc else image.transpose(2,0,1)
 
@@ -275,7 +277,7 @@ class PIDNetAdapter:
 
     def object_batch(self, frames, conf, device):
         predictions = self.objects.predict(source=[f[:,:,::-1].copy() for f in frames],
-                                           conf=conf, imgsz=256, device=device,
+                                           conf=conf, imgsz=getattr(self, 'benchmark_object_size', 256), rect=False, device=device,
                                            verbose=False, batch=len(frames))
         if len(predictions) != len(frames):
             raise RuntimeError("Unexpected YOLO batch length")

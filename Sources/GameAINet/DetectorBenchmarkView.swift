@@ -15,6 +15,7 @@ struct DetectorBenchmarkView: View {
     @State private var automatic = true
     @State private var status = "Ready"
     @State private var stats: [String: [String: Double]] = [:]
+    @State private var resolutions: [String: String] = [:]
     @State private var errors: [String: String] = [:]
     private let names = ["original","pidnet","fastscnn","bisenetv2","yolop","yolopv2"]
     var body: some View {
@@ -34,6 +35,7 @@ struct DetectorBenchmarkView: View {
                     ForEach(names,id: \.self) { name in
                         VStack(alignment: .leading) {
                             Text(name.uppercased()).font(.headline)
+                            if let resolution = resolutions[name] { Text(resolution).font(.subheadline).foregroundStyle(.secondary) }
                             if let stat = stats[name], let ms = stat["mean_ms"], let fps = stat["fps"], let p95 = stat["p95_ms"] {
                                 Text(String(format: "%.1f ms mean · %.1f ms p95 · %.1f FPS",ms,p95,fps)).font(.caption)
                             }
@@ -50,7 +52,7 @@ struct DetectorBenchmarkView: View {
     private func start() {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let dir = URL(fileURLWithPath: output).appendingPathComponent("detector-benchmarks").appendingPathComponent(UUID().uuidString)
-        folder = dir.path; latest = -1; selected = 0; stats = [:]; errors = [:]; automatic = true
+        folder = dir.path; latest = -1; selected = 0; stats = [:]; errors = [:]; resolutions = [:]; automatic = true
         let p = Process()
         p.executableURL = URL(fileURLWithPath: python == ".venv/bin/python" ? root.appendingPathComponent(python).path : python)
         p.currentDirectoryURL = root
@@ -71,6 +73,7 @@ struct DetectorBenchmarkView: View {
                             if let i = event["index"] as? Int {
                                 latest = i; total = event["total"] as? Int ?? 200
                                 if automatic { selected = i }
+                                resolutions = event["resolutions"] as? [String:String] ?? [:]
                                 stats = event["stats"] as? [String:[String:Double]] ?? [:]
                                 errors = event["errors"] as? [String:String] ?? [:]
                                 status = "Compared \(i+1) / \(total)"

@@ -26,11 +26,19 @@ class MMSegAdapter:
         from mmseg.apis import inference_model
         from concurrent.futures import ThreadPoolExecutor
         def segment():
-            small = cv2.resize(frame,(256,256))[:,:,::-1].copy()
-            labels = inference_model(self.model, small).pred_sem_seg.data.squeeze().cpu().numpy()
+            size = self.benchmark_size
+            small = cv2.resize(frame,(size,size))[:,:,::-1].copy()
+            # MMSeg test pipelines may resize again; capture actual backbone input.
+            def record(module, inputs):
+                self.segment_resolution = tuple(inputs[0].shape[-2:])
+            hook = self.model.backbone.register_forward_pre_hook(record)
+            try:
+                labels = inference_model(self.model, small).pred_sem_seg.data.squeeze().cpu().numpy()
+            finally:
+                hook.remove()
             return cv2.resize((labels==0).astype("uint8"),(frame.shape[1],frame.shape[0]),interpolation=cv2.INTER_NEAREST)
         def objects():
-            p=self.objects_model.predict(frame[:,:,::-1].copy(),imgsz=256,conf=conf,device=device,verbose=False)[0]
+            p=self.objects_model.predict(frame[:,:,::-1].copy(),imgsz=self.benchmark_object_size,rect=False,conf=conf,device=device,verbose=False)[0]
             return [(int(k),float(s),*xy) for k,s,xy in zip(p.boxes.cls.cpu().tolist(),p.boxes.conf.cpu().tolist(),p.boxes.xyxy.cpu().tolist())]
         with ThreadPoolExecutor(2) as pool:
             future=pool.submit(segment)
@@ -47,7 +55,8 @@ class YOLOPAdapter:
         import torch, cv2
         from torchvision.ops import nms
         h,w=frame.shape[:2]
-        x=torch.from_numpy(cv2.resize(frame,(640,640)).copy()).permute(2,0,1)[None].float().to(device)/255
+        size=self.benchmark_size
+        x=torch.from_numpy(cv2.resize(frame,(size,size)).copy()).permute(2,0,1)[None].float().to(device)/255
         with torch.inference_mode():
             det,area,lane=self.model(x)
         pred=det[0][0].float().cpu()
@@ -56,9 +65,35 @@ class YOLOPAdapter:
         pred,scores=pred[keep],scores[keep]
         xy=pred[:,:2]; wh=pred[:,2:4]
         coords=torch.cat((xy-wh/2,xy+wh/2),1)
-        boxes=[(0,float(scores[i]),*(coords[i]*torch.tensor([w/640,h/640,w/640,h/640])).tolist()) for i in nms(coords,scores,.45).tolist()]
+        boxes=[(0,float(scores[i]),*(coords[i]*torch.tensor([w/size,h/size,w/size,h/size])).tolist()) for i in nms(coords,scores,.45).tolist()]
         self.last_mask=cv2.resize((area[0].argmax(0).cpu().numpy()==1).astype("uint8"),(w,h),interpolation=cv2.INTER_NEAREST)
         return boxes,road_boundaries(self.last_mask,boxes)
+
+def probe(model, name, frame, conf, device, sync):
+    # Test every stride-aligned square from 32 through 640, not just powers of two.
+    errors = []
+    for size in range(32,641,32):
+        model.benchmark_size = size
+        model.benchmark_object_size = size
+        try:
+            boxes, road = model.detect(frame,conf,device)
+            sync()
+            if model.last_mask.shape != frame.shape[:2] or not np.isfinite(road).all():
+                raise ValueError("Invalid mask or road geometry")
+            if getattr(model,"_failed_device",None)==device and device!="cpu":
+                raise RuntimeError("Accelerator failed; CPU fallback is not comparable")
+            actual = getattr(model,"segment_resolution",(size,size))
+            resolution = f"{actual[1]} × {actual[0]}"
+            if name in ("pidnet","fastscnn","bisenetv2"):
+                resolution += f" road · {size} × {size} YOLO"
+            announce("info",message=f"{name}: {resolution}")
+            return resolution
+        except Exception as e:
+            errors.append(f"{size}: {str(e)[:200]}")
+            # A failed small input must not permanently force the adapter to CPU.
+            if hasattr(model,"_failed_device"):
+                model._failed_device = None
+    raise RuntimeError("No supported tested resolution: " + "; ".join(errors))
 
 def main():
     p=argparse.ArgumentParser()
@@ -75,7 +110,7 @@ def main():
     if not files: raise RuntimeError("No recorded frames found")
     files=random.Random(args.seed).sample(files,min(args.count,len(files)))
     (out/"sample.json").write_text(json.dumps([str(f) for f in files],indent=2))
-    device=choose_device(); models={}; failures={}; timings={}
+    device=choose_device(); models={}; failures={}; timings={}; resolutions={}
     def decode(path):
         with Image.open(path) as im: return np.array(im.convert("RGB"))
     def sync():
@@ -89,6 +124,7 @@ def main():
             if name in ("fastscnn","bisenetv2"): model=MMSegAdapter(name,device)
             elif name=="yolop": model=YOLOPAdapter(device)
             else: model,_=load_detector(name)
+            resolutions[name]=probe(model,name,first,args.confidence,device,sync)
             model.detect(first,args.confidence,device);sync()
             models[name]=model;timings[name]=[]
         except Exception as e:
@@ -108,7 +144,7 @@ def main():
             except Exception as e:
                 failures[name]=str(e);del models[name];announce("info",message=name+": "+str(e))
         stats={n:{"mean_ms":float(np.mean(t)),"p95_ms":float(np.percentile(t,95)),"fps":1000/float(np.mean(t)),"count":len(t)} for n,t in timings.items() if t}
-        report={"index":i,"total":len(files),"stats":stats,"errors":failures,"folder":str(folder)}
+        report={"index":i,"total":len(files),"resolutions":resolutions,"stats":stats,"errors":failures,"folder":str(folder)}
         (out/"report.json").write_text(json.dumps(report,indent=2))
         announce("frame",**report)
     announce("done",message="Benchmark complete")
