@@ -27,14 +27,14 @@ public sealed class SpeedometerWizard : Window
     private readonly Canvas _canvas = new() { Width = 850, Height = 478 };
     private readonly Image _screenshot = new() { Width = 850, Height = 478, Stretch = Stretch.Fill };
     private readonly Rectangle _selection = new() {
-        Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(255, 40, 140, 250)),
+        Stroke = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 40, 140, 250)),
         StrokeThickness = 2,
-        Fill = new SolidColorBrush(Windows.UI.Color.FromArgb(40, 40, 140, 250))
+        Fill = new SolidColorBrush(global::Windows.UI.Color.FromArgb(40, 40, 140, 250))
     };
     private readonly ComboBox _unit = Ui.Choice(new[] { "km/h", "mph" });
     private readonly CheckBox _filterColor = new() { Content = "Filter text color" };
     private readonly ColorPicker _color = new() {
-        Color = Windows.UI.Color.FromArgb(255, 255, 255, 255),
+        Color = global::Windows.UI.Color.FromArgb(255, 255, 255, 255),
         IsAlphaEnabled = false, IsAlphaSliderVisible = false,
         IsAlphaTextInputVisible = false
     };
@@ -149,7 +149,7 @@ public sealed class SpeedometerWizard : Window
             {
                 try
                 {
-                    _color.Color = Windows.UI.Color.FromArgb(255,
+                    _color.Color = global::Windows.UI.Color.FromArgb(255,
                         Convert.ToByte(hex.Substring(1, 2), 16),
                         Convert.ToByte(hex.Substring(3, 2), 16),
                         Convert.ToByte(hex.Substring(5, 2), 16));
@@ -311,7 +311,7 @@ public sealed class SpeedometerWizard : Window
                 y = Math.Clamp(point.Y / _canvas.Height, 0, .99999)
             });
             string hex = Ui.Value(response["color"], "#FFFFFF");
-            _color.Color = Windows.UI.Color.FromArgb(255,
+            _color.Color = global::Windows.UI.Color.FromArgb(255,
                 Convert.ToByte(hex.Substring(1, 2), 16),
                 Convert.ToByte(hex.Substring(3, 2), 16),
                 Convert.ToByte(hex.Substring(5, 2), 16));

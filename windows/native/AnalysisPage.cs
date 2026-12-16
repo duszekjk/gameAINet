@@ -270,8 +270,8 @@ public sealed class AnalysisPage : UserControl
             var poly = new Polyline {
                 StrokeThickness = 2,
                 Stroke = new SolidColorBrush(training
-                    ? Windows.UI.Color.FromArgb(255, 75, 135, 230)
-                    : Windows.UI.Color.FromArgb(255, 240, 150, 65))
+                    ? global::Windows.UI.Color.FromArgb(255, 75, 135, 230)
+                    : global::Windows.UI.Color.FromArgb(255, 240, 150, 65))
             };
             foreach (var p in points)
                 poly.Points.Add(new Point(

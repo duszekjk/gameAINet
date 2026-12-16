@@ -184,9 +184,9 @@ public sealed class TrainingPage : UserControl
         body.Children.Add(Ui.Section("Prediction preview", _preview));
         body.Children.Add(Ui.Section("Python process output",
             Ui.Button("Copy all logs", (_, _) => {
-                var transfer = new Windows.ApplicationModel.DataTransfer.DataPackage();
+                var transfer = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
                 transfer.SetText(_logs.Text);
-                Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(transfer);
+                global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(transfer);
             }), _logs));
 
         Content = new ScrollViewer {
@@ -401,7 +401,7 @@ public sealed class TrainingPage : UserControl
         _chart.Children.Clear();
         double width = Math.Max(350, _chart.ActualWidth);
         double height = _chart.Height;
-        var lineBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(110, 125, 125, 125));
+        var lineBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(110, 125, 125, 125));
         var axis = new Line { X1 = 34, X2 = 34, Y1 = 12, Y2 = height - 23,
                               Stroke = lineBrush, StrokeThickness = 1 };
         _chart.Children.Add(axis);
@@ -412,8 +412,8 @@ public sealed class TrainingPage : UserControl
         int start = _points[0].epoch;
         int end = _points[^1].epoch;
         foreach (var (trainValues, color) in new[] {
-            (true, Windows.UI.Color.FromArgb(255, 75, 135, 230)),
-            (false, Windows.UI.Color.FromArgb(255, 240, 150, 65)) })
+            (true, global::Windows.UI.Color.FromArgb(255, 75, 135, 230)),
+            (false, global::Windows.UI.Color.FromArgb(255, 240, 150, 65)) })
         {
             var poly = new Polyline { Stroke = new SolidColorBrush(color), StrokeThickness = 2 };
             foreach (var p in _points)

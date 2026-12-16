@@ -295,7 +295,7 @@ public sealed class PlayPage : UserControl
         double mid = _mouseChart.Height / 2;
         _mouseChart.Children.Add(new Line {
             X1 = 0, X2 = width, Y1 = mid, Y2 = mid, StrokeThickness = 1,
-            Stroke = new SolidColorBrush(Windows.UI.Color.FromArgb(110, 125, 125, 125))
+            Stroke = new SolidColorBrush(global::Windows.UI.Color.FromArgb(110, 125, 125, 125))
         });
         if (_mouseHistory.Count == 0) return;
         foreach (bool xAxis in new[] { true, false })
@@ -303,8 +303,8 @@ public sealed class PlayPage : UserControl
             var poly = new Polyline {
                 StrokeThickness = 2,
                 Stroke = new SolidColorBrush(xAxis
-                    ? Windows.UI.Color.FromArgb(255, 75, 135, 230)
-                    : Windows.UI.Color.FromArgb(255, 240, 150, 65))
+                    ? global::Windows.UI.Color.FromArgb(255, 75, 135, 230)
+                    : global::Windows.UI.Color.FromArgb(255, 240, 150, 65))
             };
             for (int i = 0; i < _mouseHistory.Count; i++)
             {

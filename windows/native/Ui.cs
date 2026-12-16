@@ -22,9 +22,9 @@ internal static class Ui
         => new() {
             Child = content, CornerRadius = new CornerRadius(14),
             Padding = new Thickness(18), Margin = new Thickness(0, 0, 0, 12),
-            BorderBrush = new SolidColorBrush(Windows.UI.Color.FromArgb(70, 120, 120, 120)),
+            BorderBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(70, 120, 120, 120)),
             BorderThickness = new Thickness(1),
-            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(15, 120, 120, 120))
+            Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(15, 120, 120, 120))
         };
 
     public static UIElement Section(string heading, params UIElement[] elements)
