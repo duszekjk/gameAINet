@@ -93,6 +93,8 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument("--dataset",required=True);p.add_argument("--output",required=True)
     p.add_argument("--count",type=int,default=1000);p.add_argument("--epochs",type=int,default=50)
+    from epochsignal import add_monitor_arguments, open_monitor
+    add_monitor_arguments(p)
     args=p.parse_args()
     if not 200<=args.count<=2000: p.error("count must be 200–2000")
     try:
@@ -175,8 +177,70 @@ def main():
     config.write_text(yaml.safe_dump({"path":str(data),"train":"images/train","val":"images/val","masks_dir":"masks","names":dict(enumerate(CITY_NAMES))}))
     announce("info",message="Fine-tuning YOLO26s-sem at 256 × 256")
     model=YOLO("yolo26s-sem.pt",task="semantic")
-    model.train(data=str(config),imgsz=256,epochs=args.epochs,batch=16,device=device,
-                workers=0,lr0=.0005,optimizer="AdamW",project=str(root),name="student",exist_ok=True)
+    import math
+    from epochsignal_visuals import loss_plot
+    args.epochsignal_version = (args.epochsignal_version or "detector") + "-semantic-" + root.name
+    monitor = open_monitor(args, announce)
+    history = []
+    last_epoch = 0
+    last_metrics = {}
+    epoch_started = time.perf_counter()
+    training_started = epoch_started
+    def report(trainer):
+        nonlocal last_epoch, last_metrics, epoch_started
+        try:
+            epoch = int(trainer.epoch)+1
+            raw = dict(trainer.label_loss_items(trainer.tloss, prefix="train"))
+            raw.update(trainer.metrics or {})
+            metrics = {}
+            for key, value in raw.items():
+                try:
+                    value = float(value)
+                    if math.isfinite(value): metrics[str(key)] = value
+                except (ValueError, TypeError): pass
+            for prefix, name in (("train/", "train_loss"), ("val/", "val_loss")):
+                losses = [v for k,v in metrics.items() if k.startswith(prefix) and "loss" in k.lower()]
+                if losses: metrics[name] = sum(losses)
+            last_epoch, last_metrics = epoch, metrics
+            history.append(dict(epoch=epoch, **metrics))
+            keys = ["epoch"] + sorted({k for row in history for k in row if k != "epoch"})
+            with (root/"metrics.csv").open("w",newline="") as stream:
+                writer = csv.DictWriter(stream,fieldnames=keys)
+                writer.writeheader(); writer.writerows(history)
+            now = time.perf_counter()
+            seconds = now-epoch_started
+            elapsed = now-training_started
+            epoch_started = now
+            plots = loss_plot(root/"metrics.csv",root,epoch)
+            # Ultralytics validation plots are copied to immutable epoch paths.
+            import shutil
+            preview = None
+            candidates = sorted(Path(trainer.save_dir).glob("val_batch*pred*"))
+            if candidates:
+                target = root/f"epoch_{epoch:04d}_preview{candidates[0].suffix}"
+                shutil.copyfile(candidates[0],target)
+                preview = str(target)
+            announce("fine_epoch",epoch=epoch,total=args.epochs,metrics=metrics,
+                     elapsed=elapsed,eta=elapsed/epoch*max(0,args.epochs-epoch),
+                     plots=plots or "",preview=preview or "")
+            if monitor:
+                monitor.update(epoch,metrics,epoch_seconds=seconds,preview=preview,plots=plots,reset=epoch==1)
+        except Exception as exc:
+            announce("info",message=f"Fine-tuning monitoring error: {exc}")
+    model.add_callback("on_fit_epoch_end",report)
+    announce("fine_start",total=args.epochs)
+    status = "failed"
+    try:
+        model.train(data=str(config),imgsz=256,epochs=args.epochs,batch=16,device=device,
+                workers=0,lr0=.0005,optimizer="AdamW",project=str(root),name="student",exist_ok=True,plots=True)
+        status = "finished"
+    except KeyboardInterrupt:
+        status = "stopped"
+        raise
+    finally:
+        if monitor:
+            monitor.update(last_epoch,last_metrics,status=status)
+            monitor.close()
     best=Path(model.trainer.best)
     if not best.is_file(): raise RuntimeError("Training did not produce best.pt")
     announce("info",message=f"Fine-tuned weights: {best}")

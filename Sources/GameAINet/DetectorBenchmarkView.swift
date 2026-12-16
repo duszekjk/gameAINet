@@ -7,6 +7,16 @@ struct DetectorBenchmarkView: View {
     let python: String
     let confidence: Double
     let busy: Bool
+    let monitor: TrainingController
+    @State private var trainingEpoch = 0
+    @State private var trainingTotal = 0
+    @State private var trainingMetrics: [String: Double] = [:]
+    @State private var trainingPlot = ""
+    @State private var trainingPreview = ""
+    @State private var trainingElapsed = 0.0
+    @State private var trainingETA = 0.0
+    @State private var consoleLog = ""
+    @State private var annotationCount = 0
     @State private var fineTuneCount = 1000
     @State private var fineTuning = false
     @State private var teacherFolder = ""
@@ -34,8 +44,36 @@ struct DetectorBenchmarkView: View {
                 Text("\(latest < 0 ? 0 : selected+1) / \(total)")
             }
             Text(status).font(.caption)
-            ProgressView(value: Double(max(0,latest+1)), total: Double(max(1,total)))
             if fineTuning {
+                ProgressView(value: Double(trainingTotal > 0 ? trainingEpoch : annotationCount), total: Double(max(1,trainingTotal > 0 ? trainingTotal : fineTuneCount)))
+            } else {
+                ProgressView(value: Double(max(0,latest+1)), total: Double(max(1,total)))
+            }
+            if fineTuning && trainingTotal > 0 {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Epoch \(trainingEpoch) / \(trainingTotal)").font(.title2.bold())
+                        Text(String(format: "Elapsed %.1f min · ETA %.1f min", trainingElapsed / 60, trainingETA / 60))
+                        ForEach(trainingMetrics.keys.sorted(), id: \.self) { key in
+                            HStack {
+                                Text(key)
+                                Spacer()
+                                Text(String(format: "%.5f", trainingMetrics[key] ?? 0)).monospacedDigit()
+                            }
+                        }
+                        if let image = NSImage(contentsOfFile: trainingPlot) {
+                            Image(nsImage: image).resizable().scaledToFit()
+                        }
+                        if let image = NSImage(contentsOfFile: trainingPreview) {
+                            Text("Validation predictions").font(.headline)
+                            Image(nsImage: image).resizable().scaledToFit()
+                        }
+                        DisclosureGroup("Training log") {
+                            Text(consoleLog).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                        }
+                    }
+                }
+            } else if fineTuning {
                 Text(teacherStatus).font(.headline)
                 HStack(alignment: .top) {
                     ForEach(["original","mapillary"], id: \.self) { name in
@@ -94,6 +132,7 @@ struct DetectorBenchmarkView: View {
     private func start(fineTune: Bool = false) {
         fineTuning = fineTune
         teacherFolder = ""; teacherStatus = ""
+        trainingEpoch = 0; trainingTotal = 0; trainingMetrics = [:]; trainingPlot = ""; trainingPreview = ""; trainingElapsed = 0; trainingETA = 0; consoleLog = ""; annotationCount = 0
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let dir = URL(fileURLWithPath: output).appendingPathComponent("detector-benchmarks").appendingPathComponent(UUID().uuidString)
         folder = dir.path; latest = -1; selected = 0; stats = [:]; errors = [:]; resolutions = [:]; automatic = true
@@ -103,6 +142,12 @@ struct DetectorBenchmarkView: View {
         p.arguments = ["-u",root.appendingPathComponent("training/detector_benchmark.py").path,"--dataset",dataset,"--output",folder,"--confidence",String(confidence),"--fine-tuned-root",URL(fileURLWithPath: output).deletingLastPathComponent().appendingPathComponent("detector-fine-tuning").path]
         if fineTune {
             p.arguments = ["-u", root.appendingPathComponent("training/fine_tune_detector.py").path, "--dataset", dataset, "--output", URL(fileURLWithPath: output).deletingLastPathComponent().appendingPathComponent("detector-fine-tuning").path, "--count", String(fineTuneCount)]
+        }
+        if fineTune, !monitor.epochSignalURL.isEmpty {
+            p.arguments?.append(contentsOf: ["--epochsignal-url", monitor.epochSignalURL, "--epochsignal-project", monitor.epochSignalProject, "--epochsignal-version", monitor.epochSignalVersion])
+            var environment = ProcessInfo.processInfo.environment
+            environment["EPOCHSIGNAL_TOKEN"] = monitor.epochSignalToken
+            p.environment = environment
         }
         let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
         process = p; status = "Loading models…"
@@ -117,7 +162,20 @@ struct DetectorBenchmarkView: View {
                     let line = Data(pending[..<end]); pending.removeSubrange(...end)
                     if let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
                         DispatchQueue.main.async {
-                            if let path = event["teacher_preview"] as? String {
+                            if event["kind"] as? String == "fine_start" {
+                                trainingTotal = event["total"] as? Int ?? 50
+                                status = "Fine-tuning detector"
+                            } else if event["kind"] as? String == "fine_epoch" {
+                                trainingEpoch = event["epoch"] as? Int ?? 0
+                                trainingTotal = event["total"] as? Int ?? 50
+                                trainingMetrics = event["metrics"] as? [String: Double] ?? [:]
+                                trainingElapsed = event["elapsed"] as? Double ?? 0
+                                trainingETA = event["eta"] as? Double ?? 0
+                                trainingPlot = event["plots"] as? String ?? ""
+                                trainingPreview = event["preview"] as? String ?? ""
+                                status = "Fine-tuning detector"
+                            } else if let path = event["teacher_preview"] as? String {
+                                if event["accepted"] as? Bool == true { annotationCount = min(fineTuneCount, annotationCount + 1) }
                                 teacherFolder = path
                                 let unmapped = event["unmapped_fraction"] as? Double ?? 0
                                 teacherStatus = ((event["accepted"] as? Bool ?? false) ? "Accepted" : "Rejected") + String(format: " · Unmapped pixels: %.1f%%", unmapped * 100)
@@ -131,7 +189,7 @@ struct DetectorBenchmarkView: View {
                             } else if let message = event["message"] as? String { status = message }
                         }
                     } else if fineTune, let message = String(data: line, encoding: .utf8), !message.isEmpty {
-                        DispatchQueue.main.async { status = message }
+                        DispatchQueue.main.async { consoleLog = String((consoleLog + "\n" + message).suffix(16000)) }
                     }
                 }
             }
