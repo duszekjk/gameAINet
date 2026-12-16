@@ -1,0 +1,114 @@
+// !$*UTF8*$!
+{
+ archiveVersion = 1;
+ classes = {};
+ objectVersion = 56;
+ objects = {
+ 000000000000000000000064 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "App.swift"; sourceTree = "<group>"; };
+000000000000000000000065 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ArchitectureComparisonView.swift"; sourceTree = "<group>"; };
+000000000000000000000066 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Configuration.swift"; sourceTree = "<group>"; };
+000000000000000000000067 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "DetectorBenchmarkView.swift"; sourceTree = "<group>"; };
+000000000000000000000068 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EducationView.swift"; sourceTree = "<group>"; };
+000000000000000000000069 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "EventLog.swift"; sourceTree = "<group>"; };
+00000000000000000000006A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "FullWidthDisclosure.swift"; sourceTree = "<group>"; };
+00000000000000000000006B = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "GlobalHotkey.swift"; sourceTree = "<group>"; };
+00000000000000000000006C = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "InputFrequencyChart.swift"; sourceTree = "<group>"; };
+00000000000000000000006D = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "InputMonitor.swift"; sourceTree = "<group>"; };
+00000000000000000000006E = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "MLPTrainingView.swift"; sourceTree = "<group>"; };
+00000000000000000000006F = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayController.swift"; sourceTree = "<group>"; };
+000000000000000000000070 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "PlayView.swift"; sourceTree = "<group>"; };
+000000000000000000000071 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ProjectStore.swift"; sourceTree = "<group>"; };
+000000000000000000000072 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Recorder.swift"; sourceTree = "<group>"; };
+000000000000000000000073 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RecorderView.swift"; sourceTree = "<group>"; };
+000000000000000000000074 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "RecordingMetrics.swift"; sourceTree = "<group>"; };
+000000000000000000000075 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "ShortcutKeyHint.swift"; sourceTree = "<group>"; };
+000000000000000000000076 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "SpeedometerView.swift"; sourceTree = "<group>"; };
+000000000000000000000077 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrainingController.swift"; sourceTree = "<group>"; };
+000000000000000000000078 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrainingRunModePicker.swift"; sourceTree = "<group>"; };
+000000000000000000000079 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "TrainingView.swift"; sourceTree = "<group>"; };
+00000000000000000000007A = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "WorkspaceDesign.swift"; sourceTree = "<group>"; };
+ 0000000000000000000000C8 = {isa = PBXBuildFile; fileRef = 000000000000000000000064; };
+0000000000000000000000C9 = {isa = PBXBuildFile; fileRef = 000000000000000000000065; };
+0000000000000000000000CA = {isa = PBXBuildFile; fileRef = 000000000000000000000066; };
+0000000000000000000000CB = {isa = PBXBuildFile; fileRef = 000000000000000000000067; };
+0000000000000000000000CC = {isa = PBXBuildFile; fileRef = 000000000000000000000068; };
+0000000000000000000000CD = {isa = PBXBuildFile; fileRef = 000000000000000000000069; };
+0000000000000000000000CE = {isa = PBXBuildFile; fileRef = 00000000000000000000006A; };
+0000000000000000000000CF = {isa = PBXBuildFile; fileRef = 00000000000000000000006B; };
+0000000000000000000000D0 = {isa = PBXBuildFile; fileRef = 00000000000000000000006C; };
+0000000000000000000000D1 = {isa = PBXBuildFile; fileRef = 00000000000000000000006D; };
+0000000000000000000000D2 = {isa = PBXBuildFile; fileRef = 00000000000000000000006E; };
+0000000000000000000000D3 = {isa = PBXBuildFile; fileRef = 00000000000000000000006F; };
+0000000000000000000000D4 = {isa = PBXBuildFile; fileRef = 000000000000000000000070; };
+0000000000000000000000D5 = {isa = PBXBuildFile; fileRef = 000000000000000000000071; };
+0000000000000000000000D6 = {isa = PBXBuildFile; fileRef = 000000000000000000000072; };
+0000000000000000000000D7 = {isa = PBXBuildFile; fileRef = 000000000000000000000073; };
+0000000000000000000000D8 = {isa = PBXBuildFile; fileRef = 000000000000000000000074; };
+0000000000000000000000D9 = {isa = PBXBuildFile; fileRef = 000000000000000000000075; };
+0000000000000000000000DA = {isa = PBXBuildFile; fileRef = 000000000000000000000076; };
+0000000000000000000000DB = {isa = PBXBuildFile; fileRef = 000000000000000000000077; };
+0000000000000000000000DC = {isa = PBXBuildFile; fileRef = 000000000000000000000078; };
+0000000000000000000000DD = {isa = PBXBuildFile; fileRef = 000000000000000000000079; };
+0000000000000000000000DE = {isa = PBXBuildFile; fileRef = 00000000000000000000007A; };
+ 000000000000000000000001 = {isa = PBXProject; attributes = {LastSwiftUpdateCheck = 2600; LastUpgradeCheck = 2600;}; buildConfigurationList = 00000000000000000000000A; compatibilityVersion = "Xcode 14.0"; developmentRegion = en; knownRegions = (en, Base); mainGroup = 000000000000000000000002; productRefGroup = 000000000000000000000004; projectDirPath = ""; projectRoot = ""; targets = (000000000000000000000005,); };
+ 000000000000000000000002 = {isa = PBXGroup; children = (000000000000000000000003, 000000000000000000000004,); sourceTree = "<group>"; };
+ 000000000000000000000003 = {isa = PBXGroup; children = (000000000000000000000064,
+000000000000000000000065,
+000000000000000000000066,
+000000000000000000000067,
+000000000000000000000068,
+000000000000000000000069,
+00000000000000000000006A,
+00000000000000000000006B,
+00000000000000000000006C,
+00000000000000000000006D,
+00000000000000000000006E,
+00000000000000000000006F,
+000000000000000000000070,
+000000000000000000000071,
+000000000000000000000072,
+000000000000000000000073,
+000000000000000000000074,
+000000000000000000000075,
+000000000000000000000076,
+000000000000000000000077,
+000000000000000000000078,
+000000000000000000000079,
+00000000000000000000007A,); name = GameAINet; path = Sources/GameAINet; sourceTree = "<group>"; };
+ 000000000000000000000004 = {isa = PBXGroup; children = (000000000000000000000006,); name = Products; sourceTree = "<group>"; };
+ 000000000000000000000005 = {isa = PBXNativeTarget; buildConfigurationList = 00000000000000000000000B; buildPhases = (000000000000000000000007, 000000000000000000000008, 000000000000000000000009,); buildRules = (); dependencies = (); name = GameAINet; productName = GameAINet; productReference = 000000000000000000000006; productType = "com.apple.product-type.application"; };
+ 000000000000000000000006 = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GameAINet.app; sourceTree = BUILT_PRODUCTS_DIR; };
+ 000000000000000000000007 = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (0000000000000000000000C8,
+0000000000000000000000C9,
+0000000000000000000000CA,
+0000000000000000000000CB,
+0000000000000000000000CC,
+0000000000000000000000CD,
+0000000000000000000000CE,
+0000000000000000000000CF,
+0000000000000000000000D0,
+0000000000000000000000D1,
+0000000000000000000000D2,
+0000000000000000000000D3,
+0000000000000000000000D4,
+0000000000000000000000D5,
+0000000000000000000000D6,
+0000000000000000000000D7,
+0000000000000000000000D8,
+0000000000000000000000D9,
+0000000000000000000000DA,
+0000000000000000000000DB,
+0000000000000000000000DC,
+0000000000000000000000DD,
+0000000000000000000000DE,); runOnlyForDeploymentPostprocessing = 0; };
+ 000000000000000000000008 = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+ 000000000000000000000009 = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (); runOnlyForDeploymentPostprocessing = 0; };
+ 00000000000000000000000A = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000000C, 00000000000000000000000D,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+ 00000000000000000000000B = {isa = XCConfigurationList; buildConfigurations = (00000000000000000000000E, 00000000000000000000000F,); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+ 00000000000000000000000C = {isa = XCBuildConfiguration; name = Debug; buildSettings = {SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 26.0; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; SWIFT_OPTIMIZATION_LEVEL = "-Onone"; DEBUG_INFORMATION_FORMAT = dwarf; ENABLE_TESTABILITY = YES; }; };
+00000000000000000000000D = {isa = XCBuildConfiguration; name = Release; buildSettings = {SDKROOT = macosx; MACOSX_DEPLOYMENT_TARGET = 26.0; SWIFT_VERSION = 5.0; CLANG_ENABLE_MODULES = YES; SWIFT_COMPILATION_MODE = wholemodule; }; };
+ 00000000000000000000000E = {isa = XCBuildConfiguration; name = Debug; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = com.duszekjk.gameAINet; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_NSHumanReadableCopyright = ""; INFOPLIST_KEY_NSMicrophoneUsageDescription = "Capture audio when recording gameplay."; CODE_SIGN_STYLE = Automatic; CODE_SIGN_IDENTITY = "-"; ENABLE_APP_SANDBOX = NO; ENABLE_HARDENED_RUNTIME = NO; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; SWIFT_EMIT_LOC_STRINGS = YES; }; };
+00000000000000000000000F = {isa = XCBuildConfiguration; name = Release; buildSettings = {PRODUCT_NAME = "$(TARGET_NAME)"; PRODUCT_BUNDLE_IDENTIFIER = com.duszekjk.gameAINet; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_KEY_NSHumanReadableCopyright = ""; INFOPLIST_KEY_NSMicrophoneUsageDescription = "Capture audio when recording gameplay."; CODE_SIGN_STYLE = Automatic; CODE_SIGN_IDENTITY = "-"; ENABLE_APP_SANDBOX = NO; ENABLE_HARDENED_RUNTIME = NO; MARKETING_VERSION = 1.0; CURRENT_PROJECT_VERSION = 1; SWIFT_EMIT_LOC_STRINGS = YES; }; };
+ };
+ rootObject = 000000000000000000000001;
+}
