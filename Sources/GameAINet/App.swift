@@ -10,6 +10,7 @@ struct GameAINetApp: App {
     @StateObject private var player = PlayController()
     @StateObject private var projects = ProjectStore()
     @State private var selectedTab = 0
+    @State private var showKeyboardSettings = false
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     @AppStorage("GameAINet.simple.simultaneous") private var simultaneous = true
     @AppStorage("GameAINet.simple.includeNone") private var includeNone = true
@@ -22,7 +23,7 @@ struct GameAINetApp: App {
     var body: some Scene {
         WindowGroup("Game AI Recorder — " + (projects.project(id: projects.selectedProjectID)?.name ?? "No project")) {
             NavigationSplitView {
-                List(selection: $selectedTab) {
+                List(selection: Binding<Int?>(get: { selectedTab }, set: { if let value = $0 { selectedTab = value } })) {
                     Section("Workspace") {
                         Label("Recording", systemImage: "record.circle").tag(0)
                         Label("Training", systemImage: "chart.xyaxis.line").tag(1)
@@ -55,20 +56,28 @@ struct GameAINetApp: App {
                             Text("Vision + controls (simple)").tag("simple")
                             Text("YOLO boxes → MLP").tag("mlp")
                         }.pickerStyle(.segmented)
+                        DisclosureGroup("Keyboard settings", isExpanded: $showKeyboardSettings) {
                         HStack {
-                            Text("Keyboard settings").font(.headline)
                             Toggle("Allow simultaneous keys", isOn: $simultaneous)
                             Toggle("Include no-key class", isOn: $includeNone).disabled(simultaneous)
                             Spacer()
                         }
                         Text("Use the same keyboard settings as the trained checkpoint during playback.").font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                     .padding(14)
                     .glassEffect(.regular, in: .rect(cornerRadius: 22))
                     .disabled(recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running)
                 }
             if projects.selectedProjectID.isEmpty {
-                VStack { Text("Create or open a project to begin."); Button("New Project…") { projects.promptNew() }; Button("Open Project…") { projects.openPanel() } }.frame(maxHeight: .infinity)
+                VStack(spacing: 20) {
+                    Image(systemName: "gamecontroller.fill").font(.system(size: 64)).foregroundStyle(.tint)
+                    Text("GameAINet").font(.largeTitle.bold())
+                    Text("Record gameplay, train a model and let AI take control.").foregroundStyle(.secondary)
+                    GlassEffectContainer(spacing: 16) {
+                        HStack { Button("New Project…", systemImage: "plus") { projects.promptNew() }.buttonStyle(.glassProminent); Button("Open Project…", systemImage: "folder") { projects.openPanel() }.buttonStyle(.glass) }
+                    }
+                }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
             Group {
                 switch selectedTab {
