@@ -376,6 +376,26 @@ struct MLPTrainingView: View {
                 Label(simple ? "Simple Vision" : "YOLO + MLP", systemImage: simple ? "eye" : "viewfinder").font(.title2.bold()).foregroundStyle(simple ? Color.purple : Color.teal)
                 Text(simple ? "Single-frame image classifier · keyboard state" : "Frozen object detector · compact features · dense classifier").font(.callout).foregroundStyle(.secondary)
             }
+            Section("Start new training or resume") {
+                    HStack { EducationInfoButton(topic: "checkpoint"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+                TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: simple ? "simple" : "mlp")
+                if !trainer.resumeTraining {
+                    Toggle("Initialize from compatible checkpoint", isOn: Binding(
+                        get: { trainer.initializationMode == "full" },
+                        set: { trainer.initializationMode = $0 ? "full" : "imagenet" }))
+                    if trainer.initializationMode == "full" {
+                        TextField("Checkpoint path", text: $trainer.initializationCheckpoint)
+                        Button("Choose checkpoint…") {
+                            let panel = NSOpenPanel()
+                            panel.canChooseFiles = true
+                            panel.canChooseDirectories = false
+                            if panel.runModal() == .OK, let url = panel.url {
+                                trainer.initializationCheckpoint = url.path
+                            }
+                        }
+                    }
+                }
+            }
             Section("Dataset and output") {
                 HStack {
                     Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
@@ -428,7 +448,7 @@ struct MLPTrainingView: View {
                     Text("Training frames are shuffled every epoch. Balancing randomly limits common held-key and no-key situations to the average frame count of the most common selected keys. Rare keys are preserved. Validation is balanced once and its selected frames remain fixed across epochs.")
                         .font(.caption).foregroundStyle(.secondary)
                 }.disabled(controller.running)
-                FullWidthDisclosure("Keyboard classes") {
+                Section("Select keyboard inputs to include") {
                     HStack { EducationInfoButton(topic: "keyboard-classes"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset)
                 }.disabled(controller.running)
@@ -489,7 +509,7 @@ struct MLPTrainingView: View {
                         .textFieldStyle(.roundedBorder)
                 }
             }
-            FullWidthDisclosure("Driving controls") {
+            Section("Select driving keys (MLP outputs)") {
                 HStack {
                     Button("Arrow keys") { controller.keys = "126,125,123,124,49" }
                     Button("WASD") { controller.keys = "13,1,0,2,49" }
@@ -505,26 +525,6 @@ struct MLPTrainingView: View {
                 Text("Choose a preset or enter four or five custom keycodes in accelerate, brake, left, right, handbrake order. Space (49) is automatically added to four-key configurations. Simultaneous keys are supported. Physical gamepads and joysticks are not supported by this keyboard-only MLP.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            }
-            FullWidthDisclosure("Checkpoint continuation") {
-                    HStack { EducationInfoButton(topic: "checkpoint"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
-                Toggle("Resume from latest.pt (additional epochs)", isOn: $trainer.resumeTraining)
-                if !trainer.resumeTraining {
-                    Toggle("Initialize from compatible checkpoint", isOn: Binding(
-                        get: { trainer.initializationMode == "full" },
-                        set: { trainer.initializationMode = $0 ? "full" : "imagenet" }))
-                    if trainer.initializationMode == "full" {
-                        TextField("Checkpoint path", text: $trainer.initializationCheckpoint)
-                        Button("Choose checkpoint…") {
-                            let panel = NSOpenPanel()
-                            panel.canChooseFiles = true
-                            panel.canChooseDirectories = false
-                            if panel.runModal() == .OK, let url = panel.url {
-                                trainer.initializationCheckpoint = url.path
-                            }
-                        }
-                    }
-                }
             }
             Section("Preprocessing and training") {
                 HStack {
