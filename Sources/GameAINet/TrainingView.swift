@@ -1016,6 +1016,7 @@ private struct EpochMetricChart: View {
 }
 
 private struct AugmentationPreviewGrid: View {
+    @Environment(\.workspaceCellBounds) private var cellBounds
     let dataset: String
     let brightness: Double
     let contrast: Double
@@ -1027,12 +1028,21 @@ private struct AugmentationPreviewGrid: View {
 
     private var parameters: [Double] { [brightness, contrast, saturation, sharpness, hue] }
 
+    private var tileSide: CGFloat {
+        let bounds = cellBounds ?? CGSize(width: 576, height: 288)
+        let padding = 2 * WorkspacePanelKind.settings.padding
+        let availableWidth = (bounds.width - padding - 10) / 2
+        let availableHeight = bounds.height - padding - 24 - 18 - 8
+        return max(1, min((availableWidth - 12) / 2, (availableHeight - 4) / 2))
+    }
+
     var body: some View {
         VStack(spacing: 3) {
             HStack {
                 Text("−\(Int(hue * 360))°").frame(maxWidth: .infinity)
                 Text("+\(Int(hue * 360))°").frame(maxWidth: .infinity)
-            }.font(.caption2).foregroundStyle(.secondary)
+            }.frame(width: tileSide * 2 + 4)
+                .font(.caption2).foregroundStyle(.secondary)
             ForEach(0..<2, id: \.self) { row in
                 HStack(spacing: 4) {
                     ForEach(0..<2, id: \.self) { column in
@@ -1044,8 +1054,7 @@ private struct AugmentationPreviewGrid: View {
                                 ProgressView().controlSize(.small)
                             }
                         }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .aspectRatio(1, contentMode: .fit)
+                        .frame(width: tileSide, height: tileSide)
                         .overlay(alignment: .bottomLeading) {
                             Text(row == 0 ? "Min" : "Max").font(.caption2)
                                 .padding(3).background(.thinMaterial, in: .rect(cornerRadius: 4))
