@@ -41,6 +41,7 @@ public sealed class MainWindow : Window
         Title = "GameAINet";
         try
         {
+            if (Environment.GetEnvironmentVariable("GAMEAINET_NO_BACKEND") == "1") throw new InvalidOperationException("Backend disabled for diagnostic");
             _bridge = new PythonBridge();
             _bridge.EventReceived += message =>
                 DispatcherQueue.TryEnqueue(() => Receive(message));
@@ -56,6 +57,7 @@ public sealed class MainWindow : Window
         AppWindow.Resize(new SizeInt32(1240, 850));
         Closed += (_, _) => _bridge?.Dispose();
 
+        if (Environment.GetEnvironmentVariable("GAMEAINET_NO_REFRESH") == "1") return;
         RefreshProjects();
         _training.ChangeApproach(Approach);
         _play.ChangeApproach(Approach);
@@ -71,7 +73,7 @@ public sealed class MainWindow : Window
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _notice.Margin = new Thickness(12, 8, 12, 4);
-        root.Children.Add(_notice);
+        if (Environment.GetEnvironmentVariable("GAMEAINET_NO_INFOBAR") != "1") root.Children.Add(_notice);
 
         _navigation.Children.Add(Ui.Text("WORKSPACE", 13, true));
         void AddPage(string caption, string tag) {
