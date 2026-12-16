@@ -1,0 +1,5 @@
+# Detector benchmark
+
+The macOS Benchmark tab samples up to 200 distinct recorded frames with seed 42. Each model sees the same images. Green overlay is the actual road mask, cyan lines are extracted geometry, and boxes are the encoded detections. Mean and p95 measure warmed single-frame detector latency including postprocessing, excluding OCR, image decoding and preview rendering. FPS is reciprocal mean latency, not batched throughput.
+
+PIDNet and YOLOPv2 use existing dependencies. YOLOP uses upstream PyTorch Hub. Fast-SCNN and BiSeNet V2 require a working MMSegmentation installation (including compatible MMCV) and Cityscapes checkpoints/configs. See https://github.com/open-mmlab/mmsegmentation/tree/main/configs/fastscnn and https://github.com/open-mmlab/mmsegmentation/tree/main/configs/bisenetv2. Put one resolved standalone config and its matching .pth in ~/.cache/gameainet/models/fastscnn or bisenetv2. Configs must use road train ID 0. Missing or failed models are explicitly reported; other models continue. No training checkpoints are changed.

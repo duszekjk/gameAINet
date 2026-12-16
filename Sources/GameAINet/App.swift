@@ -63,6 +63,9 @@ struct GameAINetApp: App {
                 PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder)
                     .tabItem { Label("Play", systemImage: "gamecontroller") }
                     .tag(2)
+                DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy)
+                    .tabItem { Label("Benchmark", systemImage: "speedometer") }
+                    .tag(4)
                 ArchitectureComparisonView()
                     .tabItem { Label("Architecture", systemImage: "point.3.connected.trianglepath.dotted") }
                     .tag(3)

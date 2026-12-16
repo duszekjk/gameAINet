@@ -192,9 +192,8 @@ class YOLOPv2Adapter:
         if lane_prob.min() < 0 or lane_prob.max() > 1:
             lane_prob = lane_prob.sigmoid()
         lines = lane_prob.cpu().numpy() >= .5
-        road_features = road_boundaries(cv2.resize(
-            area.astype("uint8"), (width, height), interpolation=cv2.INTER_NEAREST
-        ), detections)
+        self.last_mask = cv2.resize(area.astype("uint8"), (width, height), interpolation=cv2.INTER_NEAREST)
+        road_features = road_boundaries(self.last_mask, detections)
         for class_id, mask in ((80, lines),):
             full = cv2.resize(mask.astype("uint8"), (width, height),
                               interpolation=cv2.INTER_NEAREST)
@@ -289,7 +288,9 @@ class PIDNetAdapter:
         objects = self.branches.submit(self.object_batch, frames, conf, device)
         masks = self.branches.submit(self.segment_batch, frames)
         boxes = objects.result()
-        return [(b, road_boundaries(m, b)) for b,m in zip(boxes,masks.result())]
+        resolved = masks.result()
+        self.last_mask = resolved[-1]
+        return [(b, road_boundaries(m, b)) for b,m in zip(boxes,resolved)]
 
     def detect(self, frame, conf, device):
         return self.detect_batch([frame], conf, device)[0]
