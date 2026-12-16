@@ -26,7 +26,7 @@ struct RecorderView: View {
             await recorder.refreshTargets()
             while !Task.isCancelled {
                 recorder.refreshStatistics()
-                try? await Task.sleep(nanoseconds: 10_000_000_000)
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
             }
         }
         .onAppear {
@@ -62,29 +62,32 @@ struct RecorderView: View {
     }
 
     private var configurationForm: some View {
-        Form {
-            Section {
-                ShortcutKeyHint(key: "§ / ±", action: "Start or stop recording")
-                Text("Global shortcut · works while the game is focused").font(.caption).foregroundStyle(.secondary)
-                if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
-            }
-            if recorder.isRecording || recorder.isWaiting {
-                Section("Recording status") {
-                    HStack {
-                        Text(recorder.status)
-                            .font(.headline)
-                        Spacer()
-                        if recorder.isWaiting {
-                            Button("Cancel waiting") { recorder.cancelWaiting() }.buttonStyle(.glass)
-                        } else {
-                            Button("Stop recording") { Task { await recorder.stop() } }
-                        }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 22) {
+                HStack(alignment: .center, spacing: 20) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Label("Recording studio", systemImage: "record.circle").font(.largeTitle.bold())
+                        Text("Capture gameplay and synchronized controls").foregroundStyle(.secondary)
+                        Label(recorder.status, systemImage: "circle.fill").font(.callout).foregroundStyle(.secondary)
                     }
-                    recordingDashboard
+                    Spacer()
+                    ShortcutKeyHint(key: "§ / ±", action: "Start / stop recording")
                 }
-            } else {
-            FullWidthDisclosure("Crop settings") {
-                if recorder.configuration.area == .center {
+                .padding(22)
+                .background(Color.red.opacity(0.08), in: RoundedRectangle(cornerRadius: 26))
+                if let hotkeyError { Text(hotkeyError).foregroundStyle(.red).textSelection(.enabled) }
+                if let error = recorder.errorText { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 18)], alignment: .leading, spacing: 18) {
+                    workspaceCard("Capture source", icon: "macwindow", tint: .blue) {
+                        Picker("Area", selection: $recorder.configuration.area) {
+                            ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
+                        }
+                        Picker("Window or display", selection: $recorder.selectedTargetID) {
+                            Text("Choose a source").tag("")
+                            ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
+                        }
+                        Button("Refresh sources", systemImage: "arrow.clockwise") { Task { await recorder.refreshTargets() } }.buttonStyle(.glass)
+                        if recorder.configuration.area == .center {
                     Picker("Crop aspect ratio", selection: Binding(
                         get: { recorder.configuration.centerAspectRatio ?? .widescreen },
                         set: { recorder.configuration.centerAspectRatio = $0 }
@@ -118,10 +121,9 @@ struct RecorderView: View {
                     Text("Crop is centered and preserves the selected aspect ratio. Output resolution is configured separately.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-            }
-
-            Section("Screenshots") {
-                Picker("Resolution", selection: $recorder.configuration.outputSize) {
+                    }
+                    workspaceCard("Screenshots", icon: "camera", tint: .purple) {
+                        Picker("Resolution", selection: $recorder.configuration.outputSize) {
                     ForEach(OutputSize.allCases) { Text($0.rawValue).tag($0) }
                 }
                 if recorder.configuration.outputSize == .custom {
@@ -163,85 +165,61 @@ struct RecorderView: View {
                         Text("\(Int(recorder.configuration.jpegQuality * 100))%")
                     }
                 }
-            }
-
-            FullWidthDisclosure("Game audio") {
-                Toggle("Record low-quality game audio", isOn: $recorder.configuration.captureGameAudio)
-                Text("System/game audio only, no microphone. Saved as 16 kHz mono AAC at 24 kbps for detecting sound events.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-
-            FullWidthDisclosure("Timestamped events") {
-                Toggle("Keyboard key down/up", isOn: $recorder.configuration.captureKeyboard)
+                    }
+                    workspaceCard("Recorded controls", icon: "keyboard", tint: .teal) {
+                        Toggle("Keyboard key down/up", isOn: $recorder.configuration.captureKeyboard)
                 Toggle("Mouse button down/up and dragging", isOn: $recorder.configuration.captureMouseButtons)
                 Toggle("Mouse movement", isOn: $recorder.configuration.captureMouseMovement)
                 Toggle("Scrolling", isOn: $recorder.configuration.captureScroll)
                 Text("Events are recorded independently of screenshot frequency. Physical keycodes are stored, not typed characters.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-
-            Section("Recording location") {
-                HStack {
-                    Text(destination.path).lineLimit(1).truncationMode(.middle)
-                    Spacer()
-
-                }
-            }
-
-            Section {
-                HStack {
-                    if recorder.isWaiting {
-                        Button("Cancel waiting") { recorder.cancelWaiting() }
-                    } else if recorder.isRecording {
-                        Button("Stop recording") { Task { await recorder.stop() } }
-                            .keyboardShortcut(".", modifiers: [.command])
-                    } else {
-                        Button("Start recording") {
-                            Task {
-                                saveCurrentProject()
-                                if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
+                    }
+                    workspaceCard("Audio", icon: "waveform", tint: .orange) {
+                        Toggle("Record low-quality game audio", isOn: $recorder.configuration.captureGameAudio)
+                Text("System/game audio only, no microphone. Saved as 16 kHz mono AAC at 24 kbps for detecting sound events.")
+                    .font(.caption).foregroundStyle(.secondary)
+                    }
+                    workspaceCard("Dataset tools", icon: "folder", tint: .blue) {
+                        Text(destination.path).font(.caption).textSelection(.enabled)
+                        if let path = recorder.lastSessionURL {
+                            Text("Last session: " + path.lastPathComponent).font(.caption)
+                            Button("Reveal in Finder", systemImage: "folder") { NSWorkspace.shared.activateFileViewerSelecting([path]) }.buttonStyle(.glass)
+                        }
+                        Text("Configure OCR regions for speed digits after recording.").font(.caption).foregroundStyle(.secondary)
+                        GlassEffectContainer(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 10) {
+                                Button("Configure speedometers…", systemImage: "speedometer") { showSpeedometers = true }.buttonStyle(.glass)
+                                Button("Equalize dataset…", systemImage: "square.split.2x1") { launchSpeedWizard(scriptName: "equalize_dataset.py") }.buttonStyle(.glass)
+                                    .disabled(projects.project(id: selectedProjectID) == nil)
                             }
                         }
-                        .buttonStyle(.glassProminent).controlSize(.large)
-                        .tint(.red)
-                        .keyboardShortcut("r", modifiers: [.command])
-                        .disabled(recorder.availableTargets.isEmpty)
-                    }
-                    Spacer()
-                    Text(recorder.status)
-                        .foregroundStyle(recorder.isRecording ? .red : .secondary)
-                }
-                if let path = recorder.lastSessionURL {
-                    HStack {
-                        Text("Last session: \(path.lastPathComponent)").lineLimit(1)
-                        Spacer()
-                        Button("Reveal in Finder") { NSWorkspace.shared.activateFileViewerSelecting([path]) }
                     }
                 }
-                if let error = recorder.errorText {
-                    Text(error).foregroundStyle(.red).textSelection(.enabled)
+                if recorder.lastSessionURL != nil {
+                    workspaceCard("Last recording", icon: "chart.bar.xaxis", tint: .red) { recordingDashboard }
                 }
-            }
-            FullWidthDisclosure("Speedometer OCR (optional, YOLO + MLP)") {
-                Text("After recording, select a rectangle around the speed digits for each session. The wizard uses a middle frame and carries the box forward.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Button("Configure speedometers for all sessions…") { showSpeedometers = true }
-                Button("Equalize dataset…") { launchSpeedWizard(scriptName: "equalize_dataset.py") }
-                    .disabled(projects.project(id: selectedProjectID) == nil)
-            }
-            Section("Last recording") {
-                recordingDashboard
-            }
-            if !recorder.isRecording, let session = recorder.lastSessionURL {
-                FullWidthDisclosure("Recorded input distribution") {
-                    InputFrequencyChart(directory: session)
+                if let session = recorder.lastSessionURL {
+                    FullWidthDisclosure("Recorded input distribution") { InputFrequencyChart(directory: session) }
                 }
-            }
-            }
+                Button("Start recording manually", systemImage: "record.circle") {
+                    Task {
+                        saveCurrentProject()
+                        if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
+                    }
+                }.buttonStyle(.glass).keyboardShortcut("r", modifiers: [.command]).disabled(recorder.availableTargets.isEmpty)
+            }.padding(20).frame(maxWidth: 1400)
         }
-        .formStyle(.grouped)
-        .padding(12)
-        .disabled(recorder.isRecording && recorder.status == "Stopping…")
+    }
+
+    private func workspaceCard<Content: View>(_ title: String, icon: String, tint: Color, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            Label(title, systemImage: icon).font(.title3.bold()).foregroundStyle(tint)
+            content()
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
+        .background(.background, in: RoundedRectangle(cornerRadius: 22))
+        .overlay(RoundedRectangle(cornerRadius: 22).strokeBorder(tint.opacity(0.16)))
     }
 
     private var liveDashboard: some View {
