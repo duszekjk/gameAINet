@@ -20,6 +20,37 @@ public sealed class RecordingPage : UserControl
     private readonly TextBlock _sessionDetails = Ui.Text("");
     private sealed record SessionItem(string Folder, string Label) { public override string ToString() => Label; }
     private int _scanVersion;
+    private readonly Image _livePreview = new() { Height = 240, Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform };
+    private readonly TextBlock _liveInfo = Ui.Text("Waiting for recorded frames");
+    private readonly DispatcherTimer _previewTimer = new() { Interval = TimeSpan.FromSeconds(1) };
+    private string? _liveRoot;
+    private string? _lastPreviewFile;
+    private bool _previewBusy;
+    private async Task RefreshLivePreviewAsync()
+    {
+        if (_previewBusy || _liveRoot is not { } root) return;
+        _previewBusy = true;
+        try {
+            string? file = await Task.Run(() => {
+                var session = Directory.EnumerateDirectories(root, "session_*").OrderByDescending(x => x).FirstOrDefault();
+                if (session is null) return null;
+                string frames = Path.Combine(session, "frames");
+                if (!Directory.Exists(frames)) return null;
+                return Directory.EnumerateFiles(frames).Where(x => new[] { ".jpg", ".jpeg", ".png" }.Contains(Path.GetExtension(x).ToLowerInvariant())).OrderByDescending(x => x).FirstOrDefault();
+            });
+            if (root != _liveRoot || file is null || file == _lastPreviewFile) return;
+            var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage();
+            bitmap.DecodePixelWidth = 640;
+            var storageFile = await global::Windows.Storage.StorageFile.GetFileFromPathAsync(file);
+            using var stream = await storageFile.OpenAsync(global::Windows.Storage.FileAccessMode.Read);
+            await bitmap.SetSourceAsync(stream);
+            if (root != _liveRoot) return;
+            _livePreview.Source = bitmap;
+            _lastPreviewFile = file;
+            _liveInfo.Text = Path.GetFileName(file);
+        } catch (Exception ex) { _liveInfo.Text = "Preview: " + ex.Message; }
+        finally { _previewBusy = false; }
+    }
     private async Task ScanSessionsAsync()
     {
         int version = ++_scanVersion;
@@ -100,6 +131,10 @@ public sealed class RecordingPage : UserControl
         ));
         toolbar.Children.Add(Ui.Row(_frames, _events));
         body.Children.Add(Ui.Card(toolbar));
+        body.Children.Add(Ui.Section("Live recording preview", _liveInfo, _livePreview));
+        _previewTimer.Tick += async (_,_) => await RefreshLivePreviewAsync();
+        Unloaded += (_,_) => _previewTimer.Stop();
+        Loaded += (_,_) => { if (_liveRoot is not null) _previewTimer.Start(); };
 
         var capture = Ui.Stack();
         capture.Children.Add(Ui.Field("Output directory (active project)", _destination));
@@ -315,6 +350,9 @@ public sealed class RecordingPage : UserControl
                 center_fraction = _centerFraction.Value,
                 center_ratio = Ui.Chosen(_ratio)
             });
+            _liveRoot = project.Recordings;
+            _lastPreviewFile = null;
+            _previewTimer.Start();
             _status.Text = "Recording...";
             _frames.Text = "Frames: 0";
             _events.Text = "Events: 0";
@@ -331,7 +369,9 @@ public sealed class RecordingPage : UserControl
     public void Receive(JsonObject eventObject)
     {
         if (eventObject["status"] is { } status) _status.Text = status.ToString();
-        if (Ui.Value(eventObject["stage"], "") == "exited") RefreshProject();
+        string stage = Ui.Value(eventObject["stage"], "");
+        if (stage == "recording") { _liveRoot = _shell.ActiveProject?.Recordings; _lastPreviewFile = null; _previewTimer.Start(); }
+        if (stage == "exited" || stage == "error") { _previewTimer.Stop(); _liveRoot = null; RefreshProject(); }
         if (eventObject["line"] is not { } raw) return;
         string line = raw.ToString();
         _log.Text = (_log.Text + line + Environment.NewLine);
