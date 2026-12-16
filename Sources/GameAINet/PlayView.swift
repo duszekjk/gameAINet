@@ -71,7 +71,7 @@ struct PlayView: View {
 
     private var configurationForm: some View {
         Form {
-            DisclosureGroup("Speedometer OCR (optional, YOLO + MLP)") {
+            FullWidthDisclosure("Speedometer OCR (optional, YOLO + MLP)") {
                     HStack { EducationInfoButton(topic: "ocr"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 Text("Select a configured recording session from the current game. Its speedometer region is used for live OCR.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -128,14 +128,14 @@ struct PlayView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if modelMode == "simple" || modelMode == "mlp" {
-                DisclosureGroup("Inference frame rate") {
+                FullWidthDisclosure("Inference frame rate") {
                     HStack { EducationInfoButton(topic: "fps"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Toggle("Unlimited inference FPS", isOn: $player.unlimitedInferenceFPS)
                     Text("Process the next available frame immediately after prediction. Recording and correction recording retain their configured FPS.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            DisclosureGroup("Keyboard prediction") {
+            FullWidthDisclosure("Keyboard prediction") {
                 HStack {
                     EducationLabel(title: "Minimum event confidence", topic: "threshold")
                     Slider(value: $player.keyConfidenceThreshold, in: 0.5...0.99, step: 0.01)
