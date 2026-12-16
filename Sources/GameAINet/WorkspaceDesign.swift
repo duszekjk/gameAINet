@@ -285,6 +285,8 @@ private struct WorkspaceScaledCell<Content: View>: View {
         .id(scrollID)
         .onPreferenceChange(WorkspaceSearchTitles.self) { searchTitles = $0 }
         .opacity(filteredOut ? 0 : 1)
+        .clipped()
+        .animation(nil, value: filteredOut)
         .allowsHitTesting(!filteredOut)
         .accessibilityHidden(filteredOut)
         .layoutValue(key: WorkspaceCellHiddenKey.self, value: filteredOut)
@@ -310,6 +312,7 @@ struct WorkspaceMosaic<Content: View>: View {
         WorkspaceMosaicLayout(viewport: viewport, spacing: spacing) {
             content()
         }
+        .clipped()
         // Apply the transaction to the entire layout, so neighbouring cells
         // move together even when only one cell changes its span.
         .animation(reduceMotion ? nil : .easeInOut(duration: 1.0))
@@ -384,7 +387,8 @@ private struct WorkspaceMosaicLayout: Layout {
         let (pitch, placements) = plan(width: max(1, bounds.width), subviews: subviews)
         let gap = 12.0
         for view in subviews where view[WorkspaceCellHiddenKey.self] {
-            view.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: 1, height: 1))
+            view.place(at: CGPoint(x: bounds.minX - 10000, y: bounds.minY - 10000),
+                       anchor: .topLeading, proposal: ProposedViewSize(width: 0, height: 0))
         }
         for p in placements {
             let width = max(1, CGFloat(p.width) * pitch - gap)
