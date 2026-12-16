@@ -40,7 +40,7 @@ struct GameAINetApp: App {
                 .navigationSplitViewColumnWidth(min: 170, ideal: 205, max: 260)
             } detail: {
             VStack(spacing: 12) {
-                if selectedTab != 3 && selectedTab != 5 && selectedTab != 6 {
+                if selectedTab != 0 && selectedTab != 3 && selectedTab != 5 && selectedTab != 6 {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             Picker("Area", selection: $recorder.configuration.area) {
@@ -96,7 +96,7 @@ struct GameAINetApp: App {
             .padding(12)
             .tint(selectedTab == 0 ? .red : selectedTab == 2 ? .teal : selectedTab == 4 ? .purple : .blue)
             }
-            .frame(minWidth: 950, minHeight: 680)
+            .frame(minWidth: 640, minHeight: 480)
             .sheet(isPresented: $showKeyboardSettings) {
                 VStack(alignment: .leading, spacing: 20) {
                     Label("Keyboard settings", systemImage: "keyboard").font(.title2.bold())
