@@ -1,4 +1,5 @@
 import SwiftUI
+import Charts
 import AppKit
 
 @main
@@ -29,6 +30,7 @@ struct GameAINetApp: App {
                     }
                     Section("Analysis") {
                         Label("Benchmark", systemImage: "speedometer").tag(4)
+                        Label("Experiments", systemImage: "chart.bar.xaxis").tag(5)
                         Label("Architecture", systemImage: "point.3.connected.trianglepath.dotted").tag(3)
                     }
                 }
@@ -36,7 +38,7 @@ struct GameAINetApp: App {
                 .navigationSplitViewColumnWidth(min: 170, ideal: 205, max: 260)
             } detail: {
             VStack(spacing: 12) {
-                if selectedTab != 3 {
+                if selectedTab != 3 && selectedTab != 5 {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             Picker("Area", selection: $recorder.configuration.area) {
@@ -74,6 +76,7 @@ struct GameAINetApp: App {
                 case 2: PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder)
                 case 4: DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer)
                 case 3: ArchitectureComparisonView()
+                case 5: ExperimentComparisonView(output: trainer.output)
                 default: RecorderView(recorder: recorder, projects: projects)
                 }
             }
@@ -164,5 +167,110 @@ private final class WindowObserverView: NSView {
     }
     deinit {
         NotificationCenter.default.removeObserver(self)
+    }
+}
+
+private struct ExperimentComparisonView: View {
+    let output: String
+    @State private var histories: [History] = []
+    @State private var selectedEpoch: Int?
+    @State private var validation = true
+    private struct Sample: Identifiable {
+        let epoch: Int
+        let train: Double?
+        let validation: Double?
+        let accuracy: Double?
+        var id: Int { epoch }
+    }
+    private struct History: Identifiable {
+        let id: String
+        let title: String
+        let samples: [Sample]
+    }
+    private func reload() {
+        guard !output.isEmpty else { histories = []; return }
+        histories = [("advanced", "Advanced Vision"), ("simple", "Simple Vision"), ("mlp", "YOLO + MLP")].map { folder, title in
+            let url = URL(fileURLWithPath: output).appendingPathComponent(folder).appendingPathComponent("metrics.csv")
+            guard let csv = try? String(contentsOf: url, encoding: .utf8) else { return History(id: folder, title: title, samples: []) }
+            let rows = csv.split(whereSeparator: \.isNewline)
+            guard let first = rows.first else { return History(id: folder, title: title, samples: []) }
+            let headers = first.split(separator: ",", omittingEmptySubsequences: false).map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+            var samples: [Int: Sample] = [:]
+            for row in rows.dropFirst() {
+                let fields = row.split(separator: ",", omittingEmptySubsequences: false)
+                func value(_ names: [String]) -> Double? {
+                    guard let index = headers.firstIndex(where: { names.contains($0) }), fields.indices.contains(index),
+                          let v = Double(fields[index].trimmingCharacters(in: .whitespacesAndNewlines)), v.isFinite else { return nil }
+                    return v
+                }
+                guard let e = value(["epoch"]), let epoch = Int(exactly: e) else { continue }
+                samples[epoch] = Sample(epoch: epoch, train: value(["train_loss", "train"]), validation: value(["val_loss", "validation_loss", "val"]), accuracy: folder == "advanced" ? nil : value(["accuracy", "val_accuracy", "validation_accuracy", "key_accuracy", "val_key_accuracy"]))
+            }
+            return History(id: folder, title: title, samples: samples.values.sorted { $0.epoch < $1.epoch })
+        }
+    }
+    private func number(_ v: Double?) -> String { v.map { String(format: "%.6g", $0) } ?? "—" }
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 20) {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("Experiment comparison").font(.largeTitle.bold())
+                        Text("Saved training histories · current project").foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Refresh", systemImage: "arrow.clockwise") { reload() }.buttonStyle(.glass)
+                }
+                Text("Loss objectives and validation splits may differ. Raw losses are descriptive, not a cross-model quality ranking.").font(.callout).foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220))], spacing: 12) {
+                    ForEach(histories) { h in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(h.title).font(.headline)
+                            if h.samples.isEmpty { Text("No saved history").foregroundStyle(.secondary) }
+                            else {
+                                LabeledContent("Completed epoch", value: String(h.samples.last?.epoch ?? 0))
+                                LabeledContent("Final train loss", value: number(h.samples.last?.train))
+                                LabeledContent("Final validation loss", value: number(h.samples.last?.validation))
+                                LabeledContent("Best validation loss", value: number(h.samples.compactMap(\.validation).min()))
+                                LabeledContent("Best loss epoch", value: h.samples.filter { $0.validation != nil }.min { ($0.validation ?? .infinity) < ($1.validation ?? .infinity) }.map { String($0.epoch) } ?? "—")
+                                LabeledContent("Final key accuracy", value: h.samples.last?.accuracy.map { String(format: "%.2f%%", $0 * 100) } ?? "—")
+                                LabeledContent("Best key accuracy", value: h.samples.compactMap(\.accuracy).max().map { String(format: "%.2f%%", $0 * 100) } ?? "—")
+                            }
+                        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+                    }
+                }
+                Picker("Loss", selection: $validation) { Text("Training").tag(false); Text("Validation").tag(true) }.pickerStyle(.segmented)
+                Text("Loss history · original objectives").font(.title2.bold())
+                Chart {
+                    ForEach(histories) { h in
+                        ForEach(h.samples) { p in
+                            if let v = validation ? p.validation : p.train {
+                                LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", v)).foregroundStyle(by: .value("Method", h.title))
+                                PointMark(x: .value("Epoch", p.epoch), y: .value("Loss", v)).foregroundStyle(by: .value("Method", h.title)).symbolSize(12)
+                            }
+                        }
+                    }
+                    if let selectedEpoch { RuleMark(x: .value("Epoch", selectedEpoch)).foregroundStyle(.secondary) }
+                }.chartXAxisLabel("Epoch").chartYAxisLabel("Original loss").chartXSelection(value: $selectedEpoch).frame(height: 320)
+                if let selectedEpoch {
+                    ForEach(histories) { h in
+                        LabeledContent(h.title, value: number(h.samples.first { $0.epoch == selectedEpoch }.flatMap { validation ? $0.validation : $0.train }))
+                    }
+                }
+                Text("Recorded validation key accuracy").font(.title2.bold())
+                Chart {
+                    ForEach(histories) { h in
+                        ForEach(h.samples) { p in
+                            if let v = p.accuracy {
+                                LineMark(x: .value("Epoch", p.epoch), y: .value("Accuracy (%)", v * 100)).foregroundStyle(by: .value("Method", h.title))
+                                PointMark(x: .value("Epoch", p.epoch), y: .value("Accuracy (%)", v * 100)).foregroundStyle(by: .value("Method", h.title)).symbolSize(12)
+                            }
+                        }
+                    }
+                }.chartYScale(domain: 0...100).chartXAxisLabel("Epoch").chartYAxisLabel("Accuracy (%)").frame(height: 300)
+                Text("Advanced Vision does not currently record this classifier metric. A shared evaluation dataset and evaluator are required for a fair three-way comparison.").font(.caption).foregroundStyle(.secondary)
+            }.padding(20)
+        }.task(id: output) { reload() }
     }
 }
