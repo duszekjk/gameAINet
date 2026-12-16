@@ -95,12 +95,12 @@ class NativeBridge:
         self.last_keys.add(key)
         if key == keyboard.Key.f12:
             self.engine.stop()
-        elif key == keyboard.Key.f8 and self.last_record:
+        elif key == keyboard.Key.f8:
             try:
                 if self.recording and self.recording.poll() is None:
                     self._stop_recording()
                 else:
-                    self._start_recording(self.last_record)
+                    self.emit("recording", stage="request_start")
             except Exception as exc:
                 self.emit("recording", status=str(exc), stage="error")
         elif key == keyboard.Key.f9 and self.last_play:
@@ -130,7 +130,7 @@ class NativeBridge:
                     pass
                 self.emit(topic, line=line)
             status = process.wait()
-            if topic == "recording" and self.record_stop_file is not None:
+            if topic == "recording" and self.recording is process and self.record_stop_file is not None:
                 self.record_stop_file.unlink(missing_ok=True)
                 self.record_stop_file = None
             self.emit(topic, stage="exited", exit_code=status,
@@ -188,7 +188,7 @@ class NativeBridge:
         argv.extend(["--stop-file", str(self.record_stop_file)])
         self.last_record = dict(args)
         self.recording = self._launch(argv, "recording", record=True)
-        self.emit("recording", stage="recording", status="Recording started")
+        self.emit("recording", stage="starting", status="Waiting for first captured frame")
         return {"pid": self.recording.pid}
 
     def _stop_recording(self):
