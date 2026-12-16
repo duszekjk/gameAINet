@@ -78,7 +78,6 @@ struct WorkspaceSurface<Content: View>: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .clipped()
     }
 }
 
@@ -130,7 +129,7 @@ extension View {
 struct WorkspaceMosaic: Layout {
     var viewport: CGSize
     var spacing: CGFloat = 12
-    var minimumUnit: CGFloat = 100
+    var minimumUnit: CGFloat = 125
 
     private struct Placement {
         var index: Int
@@ -144,16 +143,16 @@ struct WorkspaceMosaic: Layout {
         let aspect = width / max(viewport.height, 1)
         // Four horizontal units per full plot. Increase plot columns
         // with viewport aspect ratio, subject to readable minimum widths.
-        let preferredPlotColumns = max(1, Int((aspect + 0.5).rounded(.down)))
+        _ = aspect
         let availableUnits = max(1, Int((width + spacing) / (minimumUnit + spacing)))
-        let columns = min(preferredPlotColumns * 4, availableUnits)
+        let columns = max(1, availableUnits)
         let unit = max(1, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
         var occupied = Set<Int>()
         var placements: [Placement] = []
-        var rowHeight: CGFloat = 90
+        var rowHeight: CGFloat = max(90, unit * 0.85)
         for (index, view) in subviews.enumerated() {
             let area = view[WorkspaceCellSizeKey.self].rawValue
-            let span = min(columns, area == 8 ? 4 : area == 4 ? 4 : area == 2 ? 2 : 1)
+            let span = min(columns, area == 8 ? 4 : area == 4 ? 2 : area == 2 ? 2 : 1)
             let rows = max(1, (area + span - 1) / span)
             var row = 0
             var column = 0
@@ -179,7 +178,8 @@ struct WorkspaceMosaic: Layout {
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = max(1, proposal.width ?? viewport.width)
+        let proposed = proposal.width ?? viewport.width
+        let width = max(1, proposed.isFinite ? proposed : viewport.width)
         let (_, _, rowHeight, placements) = plan(width: width, subviews: subviews)
         let rows = placements.map { $0.row + $0.height }.max() ?? 0
         return CGSize(width: width, height: max(0, CGFloat(rows) * (rowHeight + spacing) - spacing))
@@ -202,7 +202,7 @@ struct WorkspaceSettingsColumns<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        LazyVGrid(columns: Array(repeating: GridItem(.flexible(minimum: 0), alignment: .topLeading), count: expanded ? 2 : 1), alignment: .leading, spacing: 12) {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 155), spacing: 12, alignment: .topLeading)], alignment: .leading, spacing: 12) {
             content()
         }
         .controlSize(.regular)
@@ -212,6 +212,7 @@ struct WorkspaceSettingsColumns<Content: View>: View {
 struct WorkspaceAction: View {
     let title: String
     let icon: String
+    var active: Bool = false
     let action: () -> Void
 
     var body: some View {
@@ -220,9 +221,11 @@ struct WorkspaceAction: View {
                 Image(systemName: icon)
                 Text(title).font(.caption).multilineTextAlignment(.center)
             }
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(8)
         }
         .buttonStyle(.glass)
+        .tint(active ? .red : nil)
         .workspaceCell(.tiny)
     }
 }

@@ -10,8 +10,9 @@ struct ShortcutKeyHint: View {
                 .font(.system(size: 24, weight: .semibold, design: .rounded))
                 .padding(.horizontal, 14)
                 .frame(minWidth: 64, minHeight: 48)
-                .glassEffect(.regular, in: .rect(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.secondary.opacity(0.35)))
+                .foregroundStyle(.white)
+                .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.25)))
             VStack(alignment: .leading, spacing: 3) {
                 Text(action).font(.headline)
                 Text("Global keyboard shortcut").font(.caption).foregroundStyle(.secondary)

@@ -74,10 +74,7 @@ struct RecorderView: View {
                         Label(recorder.status, systemImage: "circle.fill").font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
-                    VStack(alignment: .trailing) {
-                        Text("§ / ±").font(.title2.monospaced().bold())
-                        Text("Start / stop recording").font(.caption)
-                    }
+                    ShortcutKeyHint(key: "§ / ±", action: "Start / stop recording")
                 }
                 .padding(14)
                 .glassEffect(in: .rect(cornerRadius: 18))
@@ -230,10 +227,7 @@ struct RecorderView: View {
                         .font(.headline)
                         .foregroundStyle(recorder.isRecording ? .red : .primary)
                     Spacer()
-                    VStack(alignment: .trailing) {
-                        Text("§ / ±").font(.title2.monospaced().bold())
-                        Text(recorder.isWaiting ? "Cancel waiting" : "Stop recording").font(.caption)
-                    }
+                    ShortcutKeyHint(key: "§ / ±", action: recorder.isWaiting ? "Cancel waiting" : "Stop recording")
                 }
                 Text(recorder.status).font(.callout)
                 Text(recorder.selectedSourceDimensions).font(.caption).foregroundStyle(.secondary)
@@ -241,6 +235,9 @@ struct RecorderView: View {
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: viewport.size) {
+                    WorkspaceAction(title: recorder.isWaiting ? "Cancel waiting" : "Stop recording", icon: "stop.circle", active: true) {
+                        Task { if recorder.isWaiting { recorder.cancelWaiting() } else { await recorder.stop() } }
+                    }
                     liveChart(title: "Frames per minute", values: recorder.statistics.frameHistory).frame(height: 220).workspaceCell(.large)
                     liveChart(title: "Input events per minute", values: recorder.statistics.inputHistory).frame(height: 220).workspaceCell(.large)
                     WorkspaceMetric(label: "Frames", value: String(recorder.statistics.frames)).workspaceCell(.small)

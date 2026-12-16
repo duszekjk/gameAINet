@@ -102,6 +102,8 @@ struct GameAINetApp: App {
                 guard !Task.isCancelled else { return }
                 withAnimation(.smooth(duration: 0.4)) { workspaceScreenshot = latest.flatMap { NSImage(contentsOf: $0) } }
             }
+            .tint(selectedTab == 0 ? .red : selectedTab == 2 ? .teal : selectedTab == 4 ? .purple : .blue)
+            .accentColor(selectedTab == 0 ? .red : selectedTab == 2 ? .teal : selectedTab == 4 ? .purple : .blue)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             }
             .frame(minWidth: 640, minHeight: 480)
@@ -196,6 +198,8 @@ private final class WindowObserverView: NSView {
         }
         observedWindow = window
         if let window {
+            window.titlebarAppearsTransparent = true
+            window.styleMask.insert(.fullSizeContentView)
             NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)), name: NSWindow.willCloseNotification, object: window)
         }
     }
