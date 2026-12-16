@@ -55,8 +55,8 @@ struct RecorderView: View {
             hotkey?.stop()
             hotkey = nil
         }
-        .onChange(of: selectedProjectID) { _ in restoreActiveProject() }
-        .onChange(of: recorder.configuration.area) { _ in
+        .onChange(of: selectedProjectID) {  restoreActiveProject() }
+        .onChange(of: recorder.configuration.area) { 
             Task { await recorder.refreshTargets() }
         }
     }
