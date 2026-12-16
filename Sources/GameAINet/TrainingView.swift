@@ -578,9 +578,9 @@ struct TrainingView: View {
                     }
                     if isTraining { Group {
                         progressCard("Current epoch", progress: data.phaseProgress,
-                            subtitle: "Epoch \(data.epoch)/\(data.epochs) · \(data.phase) · ETA \(etaText(data.epochETA))").workspaceCell(.medium)
+                            subtitle: "Epoch \(data.epoch)/\(data.epochs) · \(data.phase) · ETA \(etaText(data.epochETA))").workspaceCell(.wide)
                         progressCard("Overall progress", progress: data.overallProgress,
-                            subtitle: "ETA \(etaText(data.totalETA))").workspaceCell(.medium)
+                            subtitle: "ETA \(etaText(data.totalETA))").workspaceCell(.wide)
                     } }
                     Group {
                         trainingLossCard.workspaceCell(.large)

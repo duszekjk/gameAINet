@@ -217,13 +217,14 @@ struct WorkspaceMetric: View {
     }
 }
 
-enum WorkspaceCellSize: Int {
-    case tiny = 1, small = 2, medium = 8, large = 32
+enum WorkspaceCellSize: Equatable {
+    case tiny, small, medium, wide, large
+    var area: Int { columns * rows }
     var columns: Int {
-        switch self { case .tiny: 1; case .small: 2; case .medium: 4; case .large: 8 }
+        switch self { case .tiny: 1; case .small: 2; case .medium: 4; case .wide, .large: 8 }
     }
     var rows: Int {
-        switch self { case .tiny, .small: 1; case .medium: 2; case .large: 4 }
+        switch self { case .tiny, .small, .wide: 1; case .medium: 2; case .large: 4 }
     }
 }
 
@@ -323,7 +324,7 @@ private struct WorkspaceMosaicLayout: Layout {
             let rows = max(1, placements.map { $0.row + $0.height }.max() ?? 1)
             let gridAspect = CGFloat(columns) / CGFloat(rows)
             let scale = pitch / 144
-            let empty = CGFloat(columns * rows - subviews.reduce(0) { $0 + $1[WorkspaceCellSizeKey.self].rawValue }) / CGFloat(columns * rows)
+            let empty = CGFloat(columns * rows - subviews.reduce(0) { $0 + $1[WorkspaceCellSizeKey.self].area }) / CGFloat(columns * rows)
             let score = abs(log(gridAspect / max(0.1, aspect))) + empty * 0.5 + max(0, scale - 1) * 2 + max(0, 0.6 - scale) * 4
             if best == nil || score < best!.2 { best = (pitch, placements, score) }
         }

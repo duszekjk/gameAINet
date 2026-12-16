@@ -65,7 +65,7 @@ struct DetectorBenchmarkView: View {
             } else {
                 ProgressView(value: Double(max(0,latest+1)), total: Double(max(1,total)))
             }
-            }.workspaceCell(.small)
+            }.workspaceCell(.wide)
             if fineTuning && trainingTotal > 0 {
                 WorkspacePanel(title: "Fine-tuning results", icon: "slider.horizontal.3") {
                     VStack(alignment: .leading, spacing: 12) {
