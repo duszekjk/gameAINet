@@ -1,99 +1,60 @@
-"""Compare frozen driving detectors on a reproducible shared sample."""
-import argparse, csv, json, random, time, traceback
+"""Compare YOLOPv2 input configurations on identical recorded frames."""
+import argparse, csv, json, random, time
 from pathlib import Path
 import numpy as np
 from PIL import Image
-from mlp_pipeline import (load_detector, choose_device, encode_boxes, road_boundaries,
-                          save_detection_preview, announce, sessions_under, PIDNetAdapter)
+from mlp_pipeline import (YOLOPv2Adapter, choose_device, encode_boxes, road_boundaries,
+                          save_detection_preview, announce, sessions_under)
 
-MODELS = ("pidnet", "fastscnn", "bisenetv2", "yolop", "yolopv2")
+CONFIGS = {
+    "full640": (640,640,False),
+    "full256": (256,256,False),
+    "crop256": (256,256,True),
+    "crop192": (256,192,True),
+    "crop320": (320,224,True),
+}
 
-class MMSegAdapter:
-    def __init__(self, name, device):
-        from mmseg.apis import init_model
-        root = Path.home()/".cache/gameainet/models"/name
-        configs = sorted(root.glob("*.py"))
-        weights = sorted(root.glob("*.pth"))
-        if len(configs)!=1 or len(weights)!=1:
-            raise RuntimeError(f"Place one MMSeg config and checkpoint in {root}; see training/BENCHMARK.md")
-        self.model = init_model(str(configs[0]), str(weights[0]), device=device)
-        self.objects = PIDNetAdapter.object_batch.__get__(self)
-        from ultralytics import YOLO
-        self.objects_model = YOLO("yolo11n.pt")
-        self.names = list(self.objects_model.names.values())
+class Variant(YOLOPv2Adapter):
+    def __init__(self, base, config):
+        self.model = base.model
+        self.device = base.device
+        self.config = config
+
+    def _prepare(self, frame):
+        import torch, cv2
+        w,h,_ = self.config
+        # Input has already been resized by detect; no square padding.
+        assert frame.shape[:2] == (h,w)
+        tensor = torch.from_numpy(np.ascontiguousarray(frame.transpose(2,0,1))).unsqueeze(0).float().div_(255)
+        return tensor, (h,w,1.,w,h,0,0,(h,w))
+
     def detect(self, frame, conf, device):
         import cv2
-        from mmseg.apis import inference_model
-        from concurrent.futures import ThreadPoolExecutor
-        def segment():
-            size = self.benchmark_size
-            small = cv2.resize(frame,(size,size))[:,:,::-1].copy()
-            # MMSeg test pipelines may resize again; capture actual backbone input.
-            def record(module, inputs):
-                self.segment_resolution = tuple(inputs[0].shape[-2:])
-            hook = self.model.backbone.register_forward_pre_hook(record)
-            try:
-                labels = inference_model(self.model, small).pred_sem_seg.data.squeeze().cpu().numpy()
-            finally:
-                hook.remove()
-            return cv2.resize((labels==0).astype("uint8"),(frame.shape[1],frame.shape[0]),interpolation=cv2.INTER_NEAREST)
-        def objects():
-            p=self.objects_model.predict(frame[:,:,::-1].copy(),imgsz=self.benchmark_object_size,rect=False,conf=conf,device=device,verbose=False)[0]
-            return [(int(k),float(s),*xy) for k,s,xy in zip(p.boxes.cls.cpu().tolist(),p.boxes.conf.cpu().tolist(),p.boxes.xyxy.cpu().tolist())]
-        with ThreadPoolExecutor(2) as pool:
-            future=pool.submit(segment)
-            boxes=objects()
-            self.last_mask=future.result()
-        return boxes,road_boundaries(self.last_mask,boxes)
-
-class YOLOPAdapter:
-    names=["vehicle"]
-    def __init__(self, device):
-        import torch
-        self.model=torch.hub.load("hustvl/yolop","yolop",pretrained=True,trust_repo=True).eval().to(device)
-    def detect(self, frame, conf, device):
-        import torch, cv2
-        from torchvision.ops import nms
-        h,w=frame.shape[:2]
-        size=self.benchmark_size
-        x=torch.from_numpy(cv2.resize(frame,(size,size)).copy()).permute(2,0,1)[None].float().to(device)/255
-        with torch.inference_mode():
-            det,area,lane=self.model(x)
-        pred=det[0][0].float().cpu()
-        scores=pred[:,4]*pred[:,5]
-        keep=scores>=conf
-        pred,scores=pred[keep],scores[keep]
-        xy=pred[:,:2]; wh=pred[:,2:4]
-        coords=torch.cat((xy-wh/2,xy+wh/2),1)
-        boxes=[(0,float(scores[i]),*(coords[i]*torch.tensor([w/size,h/size,w/size,h/size])).tolist()) for i in nms(coords,scores,.45).tolist()]
-        self.last_mask=cv2.resize((area[0].argmax(0).cpu().numpy()==1).astype("uint8"),(w,h),interpolation=cv2.INTER_NEAREST)
-        return boxes,road_boundaries(self.last_mask,boxes)
-
-def probe(model, name, frame, conf, device, sync):
-    # Test every stride-aligned square from 256 through 640, not just powers of two.
-    errors = []
-    for size in range(256,641,32):
-        model.benchmark_size = size
-        model.benchmark_object_size = size
+        w,h,crop = self.config
+        H,W = frame.shape[:2]
+        top = round(H*96/512) if crop else 0
+        bottom = H-round(H*64/512) if crop else H
+        roi = frame[top:bottom]
+        small = cv2.resize(roi,(w,h),interpolation=cv2.INTER_AREA if w<=W and h<=len(roi) else cv2.INTER_LINEAR)
+        self.model.to(device)
+        self.device = device
+        self._failed_device = None
         try:
-            boxes, road = model.detect(frame,conf,device)
-            sync()
-            if model.last_mask.shape != frame.shape[:2] or not np.isfinite(road).all():
-                raise ValueError("Invalid mask or road geometry")
-            if getattr(model,"_failed_device",None)==device and device!="cpu":
-                raise RuntimeError("Accelerator failed; CPU fallback is not comparable")
-            actual = getattr(model,"segment_resolution",(size,size))
-            resolution = f"{actual[1]} × {actual[0]}"
-            if name in ("pidnet","fastscnn","bisenetv2"):
-                resolution += f" road · {size} × {size} YOLO"
-            announce("info",message=f"{name}: {resolution}")
-            return resolution
-        except Exception as e:
-            errors.append(f"{size}: {str(e)[:200]}")
-            # A failed small input must not permanently force the adapter to CPU.
-            if hasattr(model,"_failed_device"):
-                model._failed_device = None
-    raise RuntimeError("No supported tested resolution: " + "; ".join(errors))
+            boxes,_ = super().detect(small,conf,device)
+            if self.device != device:
+                raise RuntimeError("Requested accelerator unsupported for this input shape")
+        finally:
+            if self.device != device:
+                self.model.to(device)
+                self.device = device
+        sx,sy = W/w,(bottom-top)/h
+        boxes = [(k,s,max(0,min(W,x1*sx)),max(top,min(bottom,y1*sy+top)),
+                  max(0,min(W,x2*sx)),max(top,min(bottom,y2*sy+top)))
+                 for k,s,x1,y1,x2,y2 in boxes]
+        mask = np.zeros((H,W),dtype=np.uint8)
+        mask[top:bottom] = cv2.resize(self.last_mask.astype("uint8"),(W,bottom-top),interpolation=cv2.INTER_NEAREST)
+        self.last_mask = mask
+        return boxes,road_boundaries(mask,boxes)
 
 def main():
     p=argparse.ArgumentParser()
@@ -118,14 +79,19 @@ def main():
         if device=="mps": torch.mps.synchronize()
         elif device=="cuda": torch.cuda.synchronize()
     first=decode(files[0])
-    for name in MODELS:
+    base=YOLOPv2Adapter()
+    base.model.to(device)
+    base.device=device
+    for name,config in CONFIGS.items():
         announce("info",message="Loading "+name)
         try:
-            if name in ("fastscnn","bisenetv2"): model=MMSegAdapter(name,device)
-            elif name=="yolop": model=YOLOPAdapter(device)
-            else: model,_=load_detector(name)
-            resolutions[name]=probe(model,name,first,args.confidence,device,sync)
+            model=Variant(base,config)
             model.detect(first,args.confidence,device);sync()
+            if model.device != device:
+                base.model.to(device)
+                raise RuntimeError("Requested device unsupported for this input shape")
+            w,h,crop=config
+            resolutions[name]=f"{w} × {h} · "+("cropped" if crop else "full frame")
             models[name]=model;timings[name]=[]
         except Exception as e:
             failures[name]=str(e);announce("info",message=name+": "+str(e))
