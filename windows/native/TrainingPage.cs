@@ -216,6 +216,7 @@ public sealed class TrainingPage : UserControl
                 Ui.Text("Windows VK codes and macOS CGKeyCodes are different. Do not copy keycode lists between platforms.")
             }
         }));
+        body.Children.Add(Ui.Section("Dataset keyboard vocabulary", Ui.Button("Inspect recorded keys…", async (_,_) => await SelectKeysAsync())));
         body.Children.Add(Ui.Section("Model configuration", _config));
         body.Children.Add(Ui.Section("Additional options", _flagArea));
 
@@ -245,6 +246,33 @@ public sealed class TrainingPage : UserControl
         if (!_restoring && project?.Root != _settingsRoot) RestoreProject(project?.Root);
         _dataset.Text = project?.Recordings ?? "Create or open a project first";
         _output.Text = project?.Output(_current) ?? "No project";
+    }
+
+    private async Task SelectKeysAsync()
+    {
+        if (_shell.ActiveProject is not { } project) { _shell.Report("Select a project first"); return; }
+        if (_current == "mlp") { _shell.Report("MLP requires ordered accelerate, brake, left, right and handbrake keys. Use the presets or edit the ordered list."); return; }
+        try {
+            var result = await _shell.SendAsync("dataset_keys", new { dataset = project.Recordings });
+            if (result["keys"] is not JsonArray keys || keys.Count == 0) { _shell.Report("No recorded keyboard events found"); return; }
+            var existing = _editors.TryGetValue("keys", out var editor) && editor is TextBox entry ? entry.Text.Split(',').Select(x => x.Trim()).ToHashSet() : new HashSet<string>();
+            var choices = new List<(string code, CheckBox box)>();
+            var panel = Ui.Stack(6);
+            panel.Children.Add(Ui.Text("Key-down event counts across " + Ui.Value(result["sessions"]) + " sessions (not frame frequencies)."));
+            foreach (var key in keys.OfType<JsonObject>()) {
+                string code = Ui.Value(key["code"]);
+                int vk = Ui.Integer(key["code"]);
+                string name = vk switch { 32 => "Space", 37 => "Left", 38 => "Up", 39 => "Right", 40 => "Down", 13 => "Enter", 27 => "Escape", >= 48 and <= 57 or >= 65 and <= 90 => ((char)vk).ToString(), _ => "VK " + code };
+                var box = new CheckBox { Content = name + " · " + Ui.Value(key["count"]) + " presses", IsChecked = existing.Count == 0 || existing.Contains("") || existing.Contains(code) };
+                choices.Add((code,box)); panel.Children.Add(box);
+            }
+            var dialog = new ContentDialog { Title = "Training keyboard selection", Content = new ScrollViewer { Content = panel, MaxHeight = 420 }, PrimaryButtonText = "Apply", CloseButtonText = "Cancel", XamlRoot = XamlRoot };
+            if (await dialog.ShowAsync() == ContentDialogResult.Primary) {
+                var selected = choices.Where(x => x.box.IsChecked == true).Select(x => x.code).ToArray();
+                if (selected.Length == 0) { _shell.Report("Select at least one key"); return; }
+                SetKeys(string.Join(",", selected));
+            }
+        } catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
     }
 
     private void SetKeys(string keys)
