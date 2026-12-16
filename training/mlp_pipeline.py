@@ -299,7 +299,61 @@ class PIDNetAdapter:
 
 
 
+class YOLO26RoadAdapter:
+    """Benchmark-selected semantic road/car union plus independent COCO detection."""
+    def __init__(self):
+        from ultralytics import YOLO
+        from concurrent.futures import ThreadPoolExecutor
+        self.semantic = YOLO("yolo26s-sem.pt", task="semantic")
+        self.objects = YOLO("yolo26n.pt", task="detect")
+        self.names = [str(self.objects.names[i]) for i in range(len(self.objects.names))]
+        self.pool = ThreadPoolExecutor(max_workers=1)
+
+    def object_batch(self, frames, conf, device):
+        results = self.objects.predict([np.ascontiguousarray(f[:,:,::-1]) for f in frames],
+                                       imgsz=512, rect=False, conf=conf, device=device, verbose=False)
+        return [[(int(k),float(s),*map(float,xy)) for xy,k,s in zip(
+            r.boxes.xyxy.cpu().numpy(),r.boxes.cls.cpu().numpy(),r.boxes.conf.cpu().numpy())] for r in results]
+
+    def segment_batch(self, frames, device):
+        import cv2
+        inputs = [np.ascontiguousarray(cv2.resize(f,(256,256),
+                  interpolation=cv2.INTER_AREA if min(f.shape[:2])>=256 else cv2.INTER_LINEAR)[:,:,::-1]) for f in frames]
+        results = self.semantic.predict(inputs,imgsz=256,rect=False,device=device,verbose=False)
+        masks = []
+        for f,r in zip(frames,results):
+            if r.names[0] != "road" or r.names[13] != "car":
+                raise RuntimeError("Unexpected semantic vocabulary")
+            labels = r.semantic_mask.data.detach().cpu().numpy()
+            if labels.shape != (256,256):
+                raise RuntimeError(f"Unexpected semantic mask shape: {labels.shape}")
+            masks.append(cv2.resize(((labels==0)|(labels==13)).astype(np.uint8),
+                                    (f.shape[1],f.shape[0]),interpolation=cv2.INTER_NEAREST))
+        return masks
+
+    def detect_batch(self, frames, conf, device):
+        output = []
+        # Bound activation memory while overlapping the two independent models.
+        for start in range(0,len(frames),16):
+            chunk = frames[start:start+16]
+            future = self.pool.submit(self.object_batch,chunk,conf,device)
+            try:
+                masks = self.segment_batch(chunk,device)
+            finally:
+                boxes = future.result()
+            if len(masks)!=len(chunk) or len(boxes)!=len(chunk):
+                raise RuntimeError("Incomplete YOLO26 batch")
+            output.extend((b,road_boundaries(m,b)) for m,b in zip(masks,boxes))
+        return output
+
+    def detect(self, frame, conf, device):
+        return self.detect_batch([frame],conf,device)[0]
+
+
 def load_detector(preset: str, custom: str = ""):
+    if preset == "yolo26road":
+        instance = YOLO26RoadAdapter()
+        return instance, instance.names
     if preset == "pidnet":
         instance = PIDNetAdapter()
         return instance, instance.names
@@ -432,7 +486,7 @@ def encode_boxes(detections, width: int, height: int, n_classes: int):
 def predict_features(model, frame, class_count: int, conf: float, device: str):
     """frame: HxWx3 RGB numpy array; results from Ultralytics are in image pixels."""
     height, width = frame.shape[:2]
-    if isinstance(model, (YOLOPv2Adapter, PIDNetAdapter)):
+    if isinstance(model, (YOLOPv2Adapter, PIDNetAdapter, YOLO26RoadAdapter)):
         detections, road = model.detect(frame, conf, device)
         return np.concatenate((
             encode_boxes(detections, width, height, class_count), road
@@ -497,8 +551,10 @@ def cache_signature(source, frames, preset, custom, conf, keys):
         "schema": SCHEMA, "group_schema": 2, "source": str(source.resolve()), "preset": preset,
         "custom": custom, "confidence": conf, "keys": keys
     }, sort_keys=True).encode())
-    if preset in ("yolopv2", "pidnet"):
+    if preset in ("yolopv2", "pidnet", "yolo26road"):
         digest.update(repr((ROAD_GEOMETRY_VERSION, ROAD_SAMPLE_HEIGHTS)).encode())
+    if preset == "yolo26road":
+        digest.update(b"yolo26s-sem256-union-yolo26n512-v1")
     if preset == "pidnet":
         digest.update(b"pidnet-parallel-yolo256-v1")
     if custom:
@@ -673,7 +729,7 @@ def prepare(args):
             images = [f.result() for f in pending]
             pending = [pool.submit(decode, item) for item in frames[offset + batch_size:offset + 2 * batch_size]]
             speed_future = ocr_pool.submit(read_batch_speed, chunk, images) if uses_speed else None
-            if isinstance(model, (YOLOPv2Adapter, PIDNetAdapter)):
+            if isinstance(model, (YOLOPv2Adapter, PIDNetAdapter, YOLO26RoadAdapter)):
                 results = model.detect_batch(images, args.confidence, device)
                 vectors = [np.concatenate((encode_boxes(boxes, image.shape[1], image.shape[0], len(classes)), road))
                            for image, (boxes, road) in zip(images, results)]
@@ -732,7 +788,7 @@ def prepare(args):
     full_count = len(classes)
     box_matrix = raw[:, :SLOTS * (full_count + 6)].reshape(-1, SLOTS, full_count + 6)
     active_ids = np.flatnonzero(np.any(box_matrix[:, :, :full_count] > 0, axis=(0, 1))).tolist()
-    has_road = args.detector in ("yolopv2", "pidnet")
+    has_road = args.detector in ("yolopv2", "pidnet", "yolo26road")
     compact = compact_features(raw, full_count, active_ids, road=has_road)
     detector_feature_count = compact.shape[1]
     if uses_speed:
@@ -1046,7 +1102,7 @@ def cli():
     p.add_argument("command", choices=["prepare", "train", "worker"])
     p.add_argument("--dataset", default="")
     p.add_argument("--output", default="")
-    p.add_argument("--detector", default="bdd11n", choices=[*PRESETS, "yolopv2", "pidnet", "custom"])
+    p.add_argument("--detector", default="yolo26road", choices=[*PRESETS, "yolopv2", "pidnet", "yolo26road", "custom"])
     p.add_argument("--weights", default="", help="Custom Ultralytics .pt weights")
     p.add_argument("--confidence", type=float, default=.25)
     p.add_argument("--keys", default="126,125,123,124",
