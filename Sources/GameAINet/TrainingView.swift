@@ -59,7 +59,7 @@ struct TrainingView: View {
         .onChange(of: selectedProjectID) {  if !isTraining { summaryMode = nil } }
         .sheet(isPresented: $showEpochSignal) {
             VStack(alignment: .leading, spacing: 16) {
-                HStack { Text("EpochSignal · remote training monitor").font(.title2.bold()); Spacer(); Button("Done") { showEpochSignal = false }.buttonStyle(.glassProminent) }
+                HStack { Text("EpochSignal · remote training monitor").font(.title2.bold()); Spacer(); Button("Done") { showEpochSignal = false }.buttonStyle(.glassProminent).controlSize(.large) }
                 Form {
                     Section("Connection and experiment identity") {
                     TextField("Server URL (HTTPS)", text: $trainer.epochSignalURL)
@@ -425,7 +425,7 @@ struct TrainingView: View {
                     Text(trainer.status).font(.callout).textSelection(.enabled)
                     if trainer.dataset.isEmpty || trainer.output.isEmpty { Text("Select a project with a dataset and checkpoint directory before training.").foregroundStyle(.secondary) }
                     Button("Start training", systemImage: "play.fill") { trainer.start() }
-                        .buttonStyle(.glassProminent)
+                        .buttonStyle(.glassProminent).controlSize(.large)
                         .controlSize(.large)
                         .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty)
                 }
@@ -523,7 +523,7 @@ struct TrainingView: View {
                 HStack {
                     Label("Preprocessing dataset", systemImage: "photo.on.rectangle.angled").font(.title2.bold())
                     Spacer()
-                    Button("Stop preprocessing") { mlp.stop() }.buttonStyle(.glassProminent).tint(.red)
+                    Button("Stop preprocessing") { mlp.stop() }.buttonStyle(.glassProminent).controlSize(.large).tint(.red)
                 }
                 Text(mlp.status).foregroundStyle(.secondary)
                 progressCard("Preprocessing progress", progress: mlp.phaseProgress,
@@ -596,11 +596,11 @@ struct TrainingView: View {
                         Spacer()
                         if isTraining {
                             Button("Stop training") { if mlp.running { mlp.stop() } else { trainer.stop() } }
-                                .buttonStyle(.glassProminent).tint(.red)
+                                .buttonStyle(.glassProminent).controlSize(.large).tint(.red)
                         } else {
                             Button("Back to training settings") { summaryMode = nil }
                             Button("Test model in Play") { selectedTab = 2 }
-                                .buttonStyle(.glassProminent)
+                                .buttonStyle(.glassProminent).controlSize(.large)
                                 .disabled(data.points.isEmpty || !FileManager.default.fileExists(atPath: summaryCheckpoint))
                         }
                     }
