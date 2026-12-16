@@ -67,7 +67,7 @@ private struct WorkspaceScrollFocusKey: EnvironmentKey {
 private struct WorkspaceCellBoundsKey: EnvironmentKey {
     static let defaultValue: CGSize? = nil
 }
-private extension EnvironmentValues {
+extension EnvironmentValues {
     var workspaceCellSpan: WorkspaceCellSize {
         get { self[WorkspaceCellSpanKey.self] }
         set { self[WorkspaceCellSpanKey.self] = newValue }
