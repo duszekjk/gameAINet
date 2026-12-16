@@ -38,16 +38,16 @@ struct DetectorBenchmarkView: View {
             if fineTuning {
                 Text(teacherStatus).font(.headline)
                 HStack(alignment: .top) {
-                    ForEach(["cityscapes","segformer","mapillary","agreement"], id: \.self) { name in
+                    ForEach(["original","mapillary"], id: \.self) { name in
                         VStack {
-                            Text(name == "agreement" ? "Road agreement" : name.capitalized).font(.caption.bold())
+                            Text(name == "mapillary" ? "Mapillary · 512 × 512" : "Original").font(.caption.bold())
                             if !teacherFolder.isEmpty, let image = NSImage(contentsOfFile: URL(fileURLWithPath: teacherFolder).appendingPathComponent(name + ".png").path) {
                                 Image(nsImage: image).resizable().interpolation(.none).scaledToFit()
                             } else { Text("Waiting for preview").font(.caption) }
                         }.frame(maxWidth: .infinity)
                     }
                 }
-                Text("Green: Cityscapes · Red: SegFormer · Blue: Mapillary · White: all three").font(.caption)
+                Text("Mapillary overlay: 50% opacity · unmapped classes ignored in training").font(.caption)
                 Spacer()
             } else {
                 GeometryReader { geometry in
@@ -119,8 +119,8 @@ struct DetectorBenchmarkView: View {
                         DispatchQueue.main.async {
                             if let path = event["teacher_preview"] as? String {
                                 teacherFolder = path
-                                let scores = (event["road_iou"] as? [Double] ?? []).map { String(format: "%.1f%%", $0 * 100) }.joined(separator: " / ")
-                                teacherStatus = ((event["accepted"] as? Bool ?? false) ? "Passed" : "Rejected") + " · Road IoU: " + scores
+                                let unmapped = event["unmapped_fraction"] as? Double ?? 0
+                                teacherStatus = ((event["accepted"] as? Bool ?? false) ? "Accepted" : "Rejected") + String(format: " · Unmapped pixels: %.1f%%", unmapped * 100)
                             } else if let i = event["index"] as? Int {
                                 latest = i; total = event["total"] as? Int ?? 200
                                 if automatic { selected = i }

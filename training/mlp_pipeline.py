@@ -663,7 +663,7 @@ def epoch_prediction_preview(directory, epoch, samples, model, x, y, metadata, d
     from PIL import Image, ImageDraw, ImageFont
     folder = directory / "prediction_previews"
     folder.mkdir(parents=True, exist_ok=True)
-    width, height = 640, 430
+    width, height = 640, 455
     sheet = Image.new("RGB", (width*2, height*((len(samples)+1)//2)), "#17191d")
     draw = ImageDraw.Draw(sheet)
     try:
@@ -688,9 +688,15 @@ def epoch_prediction_preview(directory, epoch, samples, model, x, y, metadata, d
             save_detection_preview(np.array(image.convert("RGB")),vector,classes,annotated)
         ox,oy = (j%2)*width,(j//2)*height
         with Image.open(annotated) as image:
-            image.thumbnail((width-20, height-100))
-            sheet.paste(image,(ox+(width-image.width)//2,oy+30))
+            image.thumbnail((width-20, height-125))
+            sheet.paste(image,(ox+(width-image.width)//2,oy+55))
         draw.text((ox+10,oy+5),f"{phase} | Epoch {epoch} | Frame {index}",fill="white",font=font)
+        speed_label = "Speed input: disabled"
+        if metadata.get("speed_features", 0) == 2:
+            offset = metadata["detector_feature_count"]
+            value, valid = x[index][offset:offset+2]
+            speed_label = f"Speed input: {value*200:.1f} km/h" if valid > 0.5 else "Speed input: unavailable (OCR)"
+        draw.text((ox+10,oy+29),speed_label,fill="white",font=font)
         for k, (code,actual,pred) in enumerate(zip(metadata["keys"],y[index],predicted)):
             left=ox+10+k*155
             color="#2b8a57" if bool(actual)==bool(pred) else "#b54a48"

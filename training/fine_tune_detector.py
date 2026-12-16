@@ -7,15 +7,7 @@ from PIL import Image
 from mlp_pipeline import sessions_under, choose_device, announce
 from detector_benchmark import CITY_NAMES
 
-TEACHERS = (
-    "facebook/mask2former-swin-large-cityscapes-semantic",
-    "nvidia/segformer-b5-finetuned-cityscapes-1024-1024",
-    "facebook/mask2former-swin-large-mapillary-vistas-semantic",
-)
-GROUPS = {"road":([0],.93),"vehicles":(list(range(13,19)),.70),
-          "sidewalk":([1],.70),"person":([11],.70),"fence":([4],.70),
-          "wall":([3],.60),"pole":([5],.60),"traffic light":([6],.60),
-          "traffic sign":([7],.60),"rider":([12],.60)}
+TEACHERS = ("facebook/mask2former-swin-large-mapillary-vistas-semantic",)
 ALIASES = {"lane marking - general":"road","lane marking - crosswalk":"road",
            "crosswalk - plain":"road","curb cut":"sidewalk","curb":"sidewalk",
            "bike lane":"road","service lane":"road","parking":"road",
@@ -36,14 +28,6 @@ def mapping(config):
         raise RuntimeError(f"Teacher has incompatible labels: {config.id2label}")
     return lut
 
-def agreement(a,b):
-    scores={}
-    for name,(ids,threshold) in GROUPS.items():
-        x,y=np.isin(a,ids),np.isin(b,ids)
-        union=np.count_nonzero(x|y)
-        scores[name]=float(np.count_nonzero(x&y)/union) if union else 1.
-    return all(scores[n]>=v[1] for n,v in GROUPS.items()),scores
-
 def load_teacher(name,device):
     import torch
     from transformers import AutoImageProcessor, Mask2FormerForUniversalSegmentation, SegformerForSemanticSegmentation
@@ -60,7 +44,9 @@ def predict_batch(teacher,images):
     if len(images)>limit:
         return [mask for i in range(0,len(images),limit)
                 for mask in predict_batch(teacher,images[i:i+limit])]
-    inputs=processor(images=images,return_tensors="pt")
+    inputs=processor(images=images,size={"height":512,"width":512},return_tensors="pt")
+    if tuple(inputs["pixel_values"].shape[-2:]) != (512,512):
+        raise RuntimeError(f"Unexpected teacher input shape: {inputs['pixel_values'].shape}")
     def run(target):
         with torch.inference_mode():
             result=model(**{k:v.to(target) for k,v in inputs.items()})
@@ -88,7 +74,7 @@ def predict_batch(teacher,images):
     torch.mps.empty_cache()
     return run("cpu")
 
-def save_teacher_preview(root,index,masks,accepted,scores,original):
+def save_teacher_preview(root,index,mask,accepted,original):
     folder=root/"previews"/f"{index:06d}"
     folder.mkdir(parents=True,exist_ok=True)
     palette=np.array([(128,64,128),(244,35,232),(70,70,70),(102,102,156),
@@ -96,14 +82,12 @@ def save_teacher_preview(root,index,masks,accepted,scores,original):
         (152,251,152),(70,130,180),(220,20,60),(255,0,0),(0,0,142),
         (0,0,70),(0,60,100),(0,80,100),(0,0,230),(119,11,32)],dtype=np.uint8)
     lut=np.zeros((256,3),dtype=np.uint8);lut[:19]=palette
-    for name,mask in zip(("cityscapes","segformer","mapillary"),masks):
-        background=original.convert("RGB").resize((mask.shape[1],mask.shape[0]),Image.Resampling.BILINEAR)
-        Image.blend(background,Image.fromarray(lut[mask]),0.5).save(folder/(name+".png"))
-    a,b,c=masks
-    rgb=np.stack((b==0,a==0,c==0),axis=-1).astype(np.uint8)*255
-    Image.fromarray(rgb).save(folder/"agreement.png")
+    background=original.convert("RGB").resize((mask.shape[1],mask.shape[0]),Image.Resampling.BILINEAR)
+    background.save(folder/"original.png")
+    overlay=Image.blend(background,Image.fromarray(lut[mask]),0.5)
+    overlay.save(folder/"mapillary.png")
     print(json.dumps({"teacher_preview":str(folder),"accepted":bool(accepted),
-        "road_iou":[score["road"] for score in scores]}),flush=True)
+        "unmapped_fraction":float(np.mean(mask==255))}),flush=True)
 
 def main():
     p=argparse.ArgumentParser()
@@ -167,32 +151,15 @@ def main():
                 images=[]
                 for path in paths:
                     with Image.open(path) as source: images.append(source.convert("RGB"))
-                primary=predict_batch(teachers[0],images)
-                second=predict_batch(teachers[1],images)
-                candidates=[]
-                for i,(a,b) in enumerate(zip(primary,second)):
-                    ok,scores=agreement(a,b)
-                    if ok and np.all(a<19) and np.any(a==0):
-                        candidates.append((i,scores))
-                candidate_ids={i for i,_ in candidates}
-                rejected=next((i for i in range(len(images)) if i not in candidate_ids),None)
-                third_ids=[i for i,_ in candidates]
-                if rejected is not None: third_ids.append(rejected)
-                third_masks=dict(zip(third_ids,predict_batch(teachers[2],[images[i] for i in third_ids])))
-                third=[third_masks[i] for i,_ in candidates]
-                preview_ids=([rejected] if rejected is not None else [])+([candidates[0][0]] if candidates else [])
-                for j,i in enumerate(preview_ids):
-                    ok1,s1=agreement(primary[i],second[i])
-                    ok2,s2=agreement(primary[i],third_masks[i])
-                    save_teacher_preview(root,checked*2+j,[primary[i],second[i],third_masks[i]],
-                        ok1 and ok2 and np.all(primary[i]<19) and np.any(primary[i]==0),[s1,s2],images[i])
-                for (i,s1),mask in zip(candidates,third):
-                    ok2,s2=agreement(primary[i],mask)
-                    if ok2 and count<target:
+                masks=predict_batch(teachers[0],images)
+                for i,mask in enumerate(masks):
+                    valid=bool(np.any(mask<19))
+                    save_teacher_preview(root,checked+i,mask,valid,images[i])
+                    if valid and count<target:
                         stem=f"{count:06d}"
-                        images[i].save(data/"images"/split/(stem+".png"))
-                        Image.fromarray(primary[i]).save(data/"masks"/split/(stem+".png"))
-                        log.write(json.dumps({"split":split,"stem":stem,"source":str(paths[i]),"agreement":[s1,s2]})+"\n");log.flush()
+                        images[i].resize((256,256),Image.Resampling.BILINEAR).save(data/"images"/split/(stem+".png"))
+                        Image.fromarray(mask).resize((256,256),Image.Resampling.NEAREST).save(data/"masks"/split/(stem+".png"))
+                        log.write(json.dumps({"split":split,"stem":stem,"source":str(paths[i]),"teacher":TEACHERS[0],"unmapped_fraction":float(np.mean(mask==255))})+"\n");log.flush()
                         count+=1;accepted+=1
                 attempt+=len(paths);checked+=len(paths)
                 elapsed=time.perf_counter()-started
