@@ -168,6 +168,14 @@ struct TrainingView: View {
                     }
                 }
                 if !trainer.dataset.isEmpty {
+                    Section("Select keyboard keys to include") {
+                        Text("Exclude accidental key presses. Excluded keys are ignored in training and validation without modifying recordings.").font(.caption).foregroundStyle(.secondary)
+                        if trainer.resumeTraining || trainer.initializationMode == "full" {
+                            Text("The existing checkpoint fixes the keyboard vocabulary. Start a new run with random, ImageNet or shared-core initialization to change it.").font(.caption).foregroundStyle(.secondary)
+                        }
+                        KeyboardSelectionView(directory: trainer.dataset, selection: $trainer.selectedAdvancedKeys, selectionDataset: $trainer.advancedSelectionDataset)
+                            .disabled(trainer.resumeTraining || trainer.initializationMode == "full")
+                    }
                     FullWidthDisclosure("Dataset input distribution") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                     }
