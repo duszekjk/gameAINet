@@ -120,10 +120,10 @@ struct SpeedometerView: View {
             Text("This includes the current session and overwrites any existing speedometer settings in later sessions. Earlier sessions are unchanged.")
         }
         .task { discover() }
-        .onChange(of: color) { _ in refreshPreview() }
-        .onChange(of: filter) { _ in refreshPreview() }
-        .onChange(of: tolerance) { _ in refreshPreview() }
-        .onChange(of: unit) { _ in reading = "" }
+        .onChange(of: color) {  refreshPreview() }
+        .onChange(of: filter) {  refreshPreview() }
+        .onChange(of: tolerance) {  refreshPreview() }
+        .onChange(of: unit) {  reading = "" }
     }
 
     private func image(_ rep: NSBitmapImageRep) -> NSImage {
