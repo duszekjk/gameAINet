@@ -519,7 +519,6 @@ struct TrainingView: View {
     private var trainingDashboard: some View {
         let data = dashboard
         return GeometryReader { area in
-            let compact = area.size.height < 680
             WorkspaceSurface {
                 WorkspaceHeading(title: "Training studio", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : (modelMode == "vision" ? trainer.status : mlp.status), running: isTraining)
                 GlassEffectContainer(spacing: 12) {
@@ -1058,16 +1057,7 @@ private struct AugmentationPreviewGrid: View {
         .task(id: dataset) {
             let path = dataset
             let selected = await Task.detached(priority: .utility) { () -> URL? in
-                guard !path.isEmpty, let files = FileManager.default.enumerator(at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return nil }
-                var chosen: URL?
-                var count = 0
-                for case let url as URL in files {
-                    guard url.deletingLastPathComponent().lastPathComponent == "frames",
-                          ["png", "jpg", "jpeg", "webp"].contains(url.pathExtension.lowercased()) else { continue }
-                    count += 1
-                    if Int.random(in: 1...count) == 1 { chosen = url }
-                }
-                return chosen
+                Self.randomFrame(in: path)
             }.value
             guard !Task.isCancelled else { return }
             source = selected.flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage
@@ -1076,11 +1066,24 @@ private struct AugmentationPreviewGrid: View {
         .onChange(of: parameters) { _, _ in refresh() }
     }
 
+    nonisolated private static func randomFrame(in path: String) -> URL? {
+        guard !path.isEmpty, let files = FileManager.default.enumerator(at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return nil }
+        var chosen: URL?
+        var count = 0
+        while let url = files.nextObject() as? URL {
+            guard url.deletingLastPathComponent().lastPathComponent == "frames",
+                  ["png", "jpg", "jpeg", "webp"].contains(url.pathExtension.lowercased()) else { continue }
+            count += 1
+            if Int.random(in: 1...count) == 1 { chosen = url }
+        }
+        return chosen
+    }
+
     private func refresh() {
         guard let source else { return }
         let side = 128
         guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
-            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, colorSpaceName: .deviceRGB,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
             bytesPerRow: side * 4, bitsPerPixel: 32),
             let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return }
         NSGraphicsContext.saveGraphicsState()
@@ -1095,7 +1098,15 @@ private struct AugmentationPreviewGrid: View {
             let p = index * 4
             return SIMD3(Double(bytes[p])/255, Double(bytes[p+1])/255, Double(bytes[p+2])/255)
         }
-        let mean = rgb.reduce(0.0) { $0 + 0.2989*$1.x + 0.587*$1.y + 0.114*$1.z } / Double(count)
+        func luminance(_ pixel: SIMD3<Double>) -> Double {
+            let red: Double = 0.2989 * pixel.x
+            let green: Double = 0.587 * pixel.y
+            let blue: Double = 0.114 * pixel.z
+            return red + green + blue
+        }
+        var total: Double = 0
+        for pixel in rgb { total += luminance(pixel) }
+        let mean: Double = total / Double(count)
         func clamp(_ v: SIMD3<Double>) -> SIMD3<Double> {
             SIMD3(min(1,max(0,v.x)), min(1,max(0,v.y)), min(1,max(0,v.z)))
         }
@@ -1103,19 +1114,29 @@ private struct AugmentationPreviewGrid: View {
             let sign = index < 2 ? -1.0 : 1.0
             let angle = (index % 2 == 0 ? -1.0 : 1.0) * hue * 2 * Double.pi
             let transformed = rgb.map { pixel -> SIMD3<Double> in
-                let gray = 0.2989*pixel.x + 0.587*pixel.y + 0.114*pixel.z
+                let gray = luminance(pixel)
                 let g = SIMD3<Double>(repeating: gray)
                 let m = SIMD3<Double>(repeating: mean)
-                let saturated = g + (pixel-g)*(1+sign*saturation)
-                let v = (m+(saturated-m)*(1+sign*contrast))*(1+sign*brightness)
-                let y = 0.299*v.x + 0.587*v.y + 0.114*v.z
-                let i = 0.596*v.x - 0.274*v.y - 0.322*v.z
-                let q = 0.211*v.x - 0.523*v.y + 0.312*v.z
+                let saturationFactor: Double = 1 + sign * saturation
+                let contrastFactor: Double = 1 + sign * contrast
+                let brightnessFactor: Double = 1 + sign * brightness
+                let saturated: SIMD3<Double> = g + (pixel - g) * saturationFactor
+                let contrasted: SIMD3<Double> = m + (saturated - m) * contrastFactor
+                let v: SIMD3<Double> = contrasted * brightnessFactor
+                let r: Double = v.x
+                let green: Double = v.y
+                let blue: Double = v.z
+                let y: Double = 0.299 * r + 0.587 * green + 0.114 * blue
+                let i: Double = 0.596 * r - 0.274 * green - 0.322 * blue
+                let q: Double = 0.211 * r - 0.523 * green + 0.312 * blue
                 let ir = i*cos(angle)-q*sin(angle), qr = i*sin(angle)+q*cos(angle)
-                return clamp(SIMD3(y+0.956*ir+0.621*qr, y-0.272*ir-0.647*qr, y-1.106*ir+1.703*qr))
+                let redOut: Double = y + 0.956 * ir + 0.621 * qr
+                let greenOut: Double = y - 0.272 * ir - 0.647 * qr
+                let blueOut: Double = y - 1.106 * ir + 1.703 * qr
+                return clamp(SIMD3<Double>(redOut, greenOut, blueOut))
             }
             guard let output = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
-                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, colorSpaceName: .deviceRGB,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
                 bytesPerRow: side*4, bitsPerPixel: 32), let dest = output.bitmapData else { return nil }
             for p in 0..<count {
                 var value = transformed[p]
