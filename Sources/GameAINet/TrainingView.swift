@@ -149,6 +149,10 @@ struct TrainingView: View {
                     .font(.caption).monospacedDigit()
                 }
             } else {
+                Section("Start new training or resume") {
+                    TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: "advanced")
+                    Text(trainer.resumeTraining ? "Continue with the saved model and optimizer. Epochs are additional." : "Start a new run using the initialization settings below. Existing checkpoints may be overwritten.").font(.caption).foregroundStyle(.secondary)
+                }
                 Section("Dataset and checkpoints") {
                     HStack {
                         Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
@@ -168,7 +172,7 @@ struct TrainingView: View {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                     }
                 }
-                FullWidthDisclosure("Network architecture and initialization") {
+                FullWidthDisclosure("Model architecture and initial weights") {
                     HStack { EducationInfoButton(topic: "encoder"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Picker("Image encoder", selection: $trainer.backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
@@ -350,11 +354,6 @@ struct TrainingView: View {
                         Text("1000×").tag(1000.0)
                     }
                     Text("The shared action GRU predicts keyboard and mouse jointly. Default loss weights: keyboard 100×, mouse 500×. Requires fresh training; previous separate-decoder checkpoints cannot be resumed.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Toggle("Resume from latest.pt", isOn: $trainer.resumeTraining)
-                    Text(trainer.resumeTraining
-                         ? "Epochs specifies additional epochs. Loads model and AdamW optimizer from the selected output folder; keeps existing metrics and previews."
-                         : "Starts a new model. Existing checkpoints in the selected output folder will be overwritten.")
                         .font(.caption).foregroundStyle(.secondary)
                     Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: $trainer.epochs) {
                         ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in Text(n.formatted()).tag(n) }
