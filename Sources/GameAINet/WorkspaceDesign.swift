@@ -11,6 +11,30 @@ extension EnvironmentValues {
     }
 }
 
+enum WorkspacePalette {
+    static func color(for tab: Int) -> Color {
+        switch tab {
+        case 0: Color(red: 0.94, green: 0.32, blue: 0.47)
+        case 1: .blue
+        case 2: .teal
+        case 4: .purple
+        case 5: .indigo
+        case 6: .mint
+        default: .cyan
+        }
+    }
+}
+
+private struct WorkspaceAccentKey: EnvironmentKey {
+    static let defaultValue: Color = .blue
+}
+extension EnvironmentValues {
+    var workspaceAccent: Color {
+        get { self[WorkspaceAccentKey.self] }
+        set { self[WorkspaceAccentKey.self] = newValue }
+    }
+}
+
 enum WorkspacePanelKind {
     case settings, metric, chart, preview
     var padding: CGFloat {
@@ -111,25 +135,46 @@ struct WorkspaceMetric: View {
 }
 
 enum WorkspaceCellSize: Int {
-    case tiny = 1, small = 2, medium = 4, large = 8
+    case tiny = 1, small = 2, medium = 8, large = 32
+    var columns: Int {
+        switch self { case .tiny: 1; case .small: 2; case .medium: 4; case .large: 8 }
+    }
+    var rows: Int {
+        switch self { case .tiny, .small: 1; case .medium: 2; case .large: 4 }
+    }
 }
 
 private struct WorkspaceCellSizeKey: LayoutValueKey {
     static let defaultValue: WorkspaceCellSize = .medium
 }
 
-extension View {
-    func workspaceCell(_ size: WorkspaceCellSize) -> some View {
-        layoutValue(key: WorkspaceCellSizeKey.self, value: size)
+private struct WorkspaceScaledCell<Content: View>: View {
+    let size: WorkspaceCellSize
+    let content: Content
+    var body: some View {
+        GeometryReader { proxy in
+            let referenceWidth = CGFloat(size.columns) * 144 - 12
+            let referenceHeight = referenceWidth * CGFloat(size.rows) / CGFloat(size.columns)
+            let scale = min(proxy.size.width / referenceWidth, proxy.size.height / referenceHeight)
+            content
+                .frame(width: referenceWidth, height: referenceHeight)
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
+        }
     }
 }
 
-/// Packs mixed-size tiles into a responsive occupancy grid.
-/// The viewport determines column count; content can increase row height.
+extension View {
+    func workspaceCell(_ size: WorkspaceCellSize) -> some View {
+        WorkspaceScaledCell(size: size, content: self)
+            .layoutValue(key: WorkspaceCellSizeKey.self, value: size)
+    }
+}
+
+/// Fixed square lattice. All cells share one scale; content never changes row height.
 struct WorkspaceMosaic: Layout {
     var viewport: CGSize
     var spacing: CGFloat = 12
-    var minimumUnit: CGFloat = 125
 
     private struct Placement {
         var index: Int
@@ -139,60 +184,67 @@ struct WorkspaceMosaic: Layout {
         var height: Int
     }
 
-    private func plan(width: CGFloat, subviews: Subviews) -> (Int, CGFloat, CGFloat, [Placement]) {
-        let aspect = width / max(viewport.height, 1)
-        // Four horizontal units per full plot. Increase plot columns
-        // with viewport aspect ratio, subject to readable minimum widths.
-        _ = aspect
-        let availableUnits = max(1, Int((width + spacing) / (minimumUnit + spacing)))
-        let columns = max(1, availableUnits)
-        let unit = max(1, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
+    private func pack(columns: Int, subviews: Subviews) -> [Placement] {
         var occupied = Set<Int>()
-        var placements: [Placement] = []
-        var rowHeight: CGFloat = max(90, unit * 0.85)
+        var result: [Placement] = []
         for (index, view) in subviews.enumerated() {
-            let area = view[WorkspaceCellSizeKey.self].rawValue
-            let span = min(columns, area == 8 ? 4 : area == 4 ? 2 : area == 2 ? 2 : 1)
-            let rows = max(1, (area + span - 1) / span)
+            let size = view[WorkspaceCellSizeKey.self]
+            let span = size.columns
+            let rows = size.rows
             var row = 0
             var column = 0
             while true {
                 if column + span <= columns &&
-                    (row..<(row + rows)).allSatisfy({ y in
-                        (column..<(column + span)).allSatisfy { x in !occupied.contains(y * columns + x) }
+                    (row..<(row+rows)).allSatisfy({ y in
+                        (column..<(column+span)).allSatisfy { x in !occupied.contains(y*columns+x) }
                     }) { break }
                 column += 1
                 if column >= columns { column = 0; row += 1 }
             }
-            for y in row..<(row + rows) {
-                for x in column..<(column + span) { occupied.insert(y * columns + x) }
+            for y in row..<(row+rows) {
+                for x in column..<(column+span) { occupied.insert(y*columns+x) }
             }
-            let tileWidth = CGFloat(span) * unit + CGFloat(span - 1) * spacing
-            let ideal = view.sizeThatFits(ProposedViewSize(width: tileWidth, height: nil))
-            if ideal.height.isFinite {
-                rowHeight = max(rowHeight, (ideal.height - CGFloat(rows - 1) * spacing) / CGFloat(rows))
-            }
-            placements.append(Placement(index: index, column: column, row: row, width: span, height: rows))
+            result.append(Placement(index: index, column: column, row: row, width: span, height: rows))
         }
-        return (columns, unit, rowHeight, placements)
+        return result
+    }
+
+    private func plan(width: CGFloat, subviews: Subviews) -> (CGFloat, [Placement]) {
+        let minimum = subviews.map { $0[WorkspaceCellSizeKey.self].columns }.max() ?? 1
+        let maximum = max(minimum, Int(width / (144 * 0.6)))
+        let aspect = width / max(1, viewport.height - 110)
+        var best: (CGFloat, [Placement], CGFloat)?
+        for columns in minimum...maximum {
+            let pitch = width / CGFloat(columns)
+            let placements = pack(columns: columns, subviews: subviews)
+            let rows = max(1, placements.map { $0.row + $0.height }.max() ?? 1)
+            let gridAspect = CGFloat(columns) / CGFloat(rows)
+            let scale = pitch / 144
+            let empty = CGFloat(columns * rows - subviews.reduce(0) { $0 + $1[WorkspaceCellSizeKey.self].rawValue }) / CGFloat(columns * rows)
+            let score = abs(log(gridAspect / max(0.1, aspect))) + empty * 0.5 + max(0, scale - 1) * 2 + max(0, 0.6 - scale) * 4
+            if best == nil || score < best!.2 { best = (pitch, placements, score) }
+        }
+        return (best!.0, best!.1)
     }
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let proposed = proposal.width ?? viewport.width
         let width = max(1, proposed.isFinite ? proposed : viewport.width)
-        let (_, _, rowHeight, placements) = plan(width: width, subviews: subviews)
-        let rows = placements.map { $0.row + $0.height }.max() ?? 0
-        return CGSize(width: width, height: max(0, CGFloat(rows) * (rowHeight + spacing) - spacing))
+        let (pitch, placements) = plan(width: width, subviews: subviews)
+        return CGSize(width: width, height: CGFloat(placements.map { $0.row + $0.height }.max() ?? 0) * pitch)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (_, unit, rowHeight, placements) = plan(width: bounds.width, subviews: subviews)
+        let (pitch, placements) = plan(width: max(1, bounds.width), subviews: subviews)
+        let gap = min(spacing, pitch * spacing / 144)
         for p in placements {
+            let width = CGFloat(p.width) * pitch - gap
+            let height = width * CGFloat(p.height) / CGFloat(p.width)
             subviews[p.index].place(
-                at: CGPoint(x: bounds.minX + CGFloat(p.column) * (unit + spacing), y: bounds.minY + CGFloat(p.row) * (rowHeight + spacing)),
+                at: CGPoint(x: bounds.minX + CGFloat(p.column)*pitch + gap/2,
+                            y: bounds.minY + CGFloat(p.row)*pitch + (CGFloat(p.height)*pitch-height)/2),
                 anchor: .topLeading,
-                proposal: ProposedViewSize(width: CGFloat(p.width) * (unit + spacing) - spacing, height: CGFloat(p.height) * (rowHeight + spacing) - spacing)
-            )
+                proposal: ProposedViewSize(width: width, height: height))
         }
     }
 }
@@ -226,6 +278,5 @@ struct WorkspaceAction: View {
         }
         .buttonStyle(.glass)
         .tint(active ? .red : nil)
-        .workspaceCell(.tiny)
     }
 }

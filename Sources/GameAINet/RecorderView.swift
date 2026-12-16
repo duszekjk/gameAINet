@@ -197,15 +197,15 @@ struct RecorderView: View {
                             Button("Reveal last session") { NSWorkspace.shared.activateFileViewerSelecting([path]) }
                         }
                     }.glassEffectID("dataset", in: glassNamespace).workspaceCell(.small)
-                    WorkspaceAction(title: "Speedometers", icon: "speedometer") { showSpeedometers = true }
+                    WorkspaceAction(title: "Speedometers", icon: "speedometer") { showSpeedometers = true }.workspaceCell(.tiny)
                     WorkspaceAction(title: "Equalize dataset", icon: "square.split.2x1") { launchSpeedWizard(scriptName: "equalize_dataset.py") }
-                        .disabled(projects.project(id: selectedProjectID) == nil)
+                        .disabled(projects.project(id: selectedProjectID) == nil).workspaceCell(.tiny)
                     WorkspaceAction(title: "Start recording", icon: "record.circle") {
                         Task {
                             saveCurrentProject()
                             if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
                         }
-                    }.keyboardShortcut("r", modifiers: [.command]).disabled(recorder.availableTargets.isEmpty)
+                    }.keyboardShortcut("r", modifiers: [.command]).disabled(recorder.availableTargets.isEmpty).workspaceCell(.tiny)
                 }
                 }
                 if recorder.lastSessionURL != nil {
@@ -237,9 +237,9 @@ struct RecorderView: View {
                 WorkspaceMosaic(viewport: viewport.size) {
                     WorkspaceAction(title: recorder.isWaiting ? "Cancel waiting" : "Stop recording", icon: "stop.circle", active: true) {
                         Task { if recorder.isWaiting { recorder.cancelWaiting() } else { await recorder.stop() } }
-                    }
-                    liveChart(title: "Frames per minute", values: recorder.statistics.frameHistory).frame(height: 220).workspaceCell(.large)
-                    liveChart(title: "Input events per minute", values: recorder.statistics.inputHistory).frame(height: 220).workspaceCell(.large)
+                    }.workspaceCell(.tiny)
+                    liveChart(title: "Frames per minute", values: recorder.statistics.frameHistory).workspaceCell(.large)
+                    liveChart(title: "Input events per minute", values: recorder.statistics.inputHistory).workspaceCell(.large)
                     WorkspaceMetric(label: "Frames", value: String(recorder.statistics.frames)).workspaceCell(.small)
                     WorkspaceMetric(label: "Elapsed", value: "\(Int(recorder.statistics.elapsed)) s").workspaceCell(.small)
                     WorkspaceMetric(label: "Size", value: ByteCountFormatter.string(fromByteCount: recorder.statistics.bytes, countStyle: .file)).workspaceCell(.small)

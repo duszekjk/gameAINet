@@ -26,15 +26,15 @@ struct GameAINetApp: App {
             NavigationSplitView {
                 List(selection: Binding<Int?>(get: { selectedTab }, set: { if let value = $0, !recorder.isRecording, !recorder.isWaiting, !player.running, !player.starting, !player.stopping { selectedTab = value } })) {
                     Section("Workspace") {
-                        Label("Recording", systemImage: "record.circle").tag(0)
-                        Label("Training", systemImage: "chart.xyaxis.line").tag(1)
-                        Label("Play", systemImage: "gamecontroller").tag(2)
+                        Label { Text("Recording") } icon: { Image(systemName: "record.circle").foregroundStyle(WorkspacePalette.color(for: 0)) }.tag(0)
+                        Label { Text("Training") } icon: { Image(systemName: "chart.xyaxis.line").foregroundStyle(WorkspacePalette.color(for: 1)) }.tag(1)
+                        Label { Text("Play") } icon: { Image(systemName: "gamecontroller").foregroundStyle(WorkspacePalette.color(for: 2)) }.tag(2)
                     }
                     Section("Analysis") {
-                        Label("Benchmark", systemImage: "speedometer").tag(4)
-                        Label("Experiments", systemImage: "chart.bar.xaxis").tag(5)
-                        Label("AI Knowledge Base", systemImage: "book").tag(6)
-                        Label("Architecture", systemImage: "point.3.connected.trianglepath.dotted").tag(3)
+                        Label { Text("Benchmark") } icon: { Image(systemName: "speedometer").foregroundStyle(WorkspacePalette.color(for: 4)) }.tag(4)
+                        Label { Text("Experiments") } icon: { Image(systemName: "chart.bar.xaxis").foregroundStyle(WorkspacePalette.color(for: 5)) }.tag(5)
+                        Label { Text("AI Knowledge Base") } icon: { Image(systemName: "book").foregroundStyle(WorkspacePalette.color(for: 6)) }.tag(6)
+                        Label { Text("Architecture") } icon: { Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(WorkspacePalette.color(for: 3)) }.tag(3)
                     }
                 }
                 .listStyle(.sidebar)
@@ -102,8 +102,8 @@ struct GameAINetApp: App {
                 guard !Task.isCancelled else { return }
                 withAnimation(.smooth(duration: 0.4)) { workspaceScreenshot = latest.flatMap { NSImage(contentsOf: $0) } }
             }
-            .tint(selectedTab == 0 ? .red : selectedTab == 2 ? .teal : selectedTab == 4 ? .purple : .blue)
-            .accentColor(selectedTab == 0 ? .red : selectedTab == 2 ? .teal : selectedTab == 4 ? .purple : .blue)
+            .tint(WorkspacePalette.color(for: selectedTab))
+            .environment(\.workspaceAccent, WorkspacePalette.color(for: selectedTab))
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             }
             .frame(minWidth: 640, minHeight: 480)
