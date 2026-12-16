@@ -7,6 +7,8 @@ struct DetectorBenchmarkView: View {
     let python: String
     let confidence: Double
     let busy: Bool
+    @State private var fineTuneCount = 1000
+    @State private var fineTuning = false
     @State private var process: Process?
     @State private var folder = ""
     @State private var latest = -1
@@ -28,6 +30,8 @@ struct DetectorBenchmarkView: View {
         VStack {
             HStack {
                 Button("Benchmark 200 frames") { start() }.disabled(process != nil || busy || dataset.isEmpty)
+                Stepper("Fine-tune frames: \(fineTuneCount)", value: $fineTuneCount, in: 200...2000, step: 200).disabled(process != nil)
+                Button("Fine-tune detector") { start(fineTune: true) }.disabled(process != nil || busy || dataset.isEmpty)
                 Button("Stop") { process?.terminate() }.disabled(process == nil)
                 Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { value in if value { selected = max(0,latest) } }
                 Button("Previous") { automatic = false; selected -= 1 }.disabled(selected <= 0)
@@ -91,7 +95,8 @@ struct DetectorBenchmarkView: View {
         }.frame(width: width, alignment: .leading)
     }
 
-    private func start() {
+    private func start(fineTune: Bool = false) {
+        fineTuning = fineTune
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let dir = URL(fileURLWithPath: output).appendingPathComponent("detector-benchmarks").appendingPathComponent(UUID().uuidString)
         folder = dir.path; latest = -1; selected = 0; stats = [:]; errors = [:]; resolutions = [:]; automatic = true
@@ -99,6 +104,9 @@ struct DetectorBenchmarkView: View {
         p.executableURL = URL(fileURLWithPath: python == ".venv/bin/python" ? root.appendingPathComponent(python).path : python)
         p.currentDirectoryURL = root
         p.arguments = ["-u",root.appendingPathComponent("training/detector_benchmark.py").path,"--dataset",dataset,"--output",folder,"--confidence",String(confidence)]
+        if fineTune {
+            p.arguments = ["-u", root.appendingPathComponent("training/fine_tune_detector.py").path, "--dataset", dataset, "--output", URL(fileURLWithPath: output).deletingLastPathComponent().appendingPathComponent("detector-fine-tuning").path, "--count", String(fineTuneCount)]
+        }
         let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
         process = p; status = "Loading models…"
         p.terminationHandler = { finished in DispatchQueue.main.async { process = nil; status = "Finished (exit \(finished.terminationStatus))" } }
@@ -121,6 +129,8 @@ struct DetectorBenchmarkView: View {
                                 status = "Compared \(i+1) / \(total)"
                             } else if let message = event["message"] as? String { status = message }
                         }
+                    } else if fineTune, let message = String(data: line, encoding: .utf8), !message.isEmpty {
+                        DispatchQueue.main.async { status = message }
                     }
                 }
             }
