@@ -117,7 +117,7 @@ struct ProjectManagementView: View {
                 ForEach(store.projects) { p in
                     VStack(alignment: .leading) { Text(p.name); Text(p.id).font(.caption).foregroundStyle(.secondary) }.tag(p.id)
                 }
-            }.onChange(of: selected) { id in name = store.project(id: id)?.name ?? "" }
+            }.onChange(of: selected) { _, id in name = store.project(id: id)?.name ?? "" }
             HStack {
                 TextField("Project name", text: $name)
                 Button("Rename") { store.rename(selected, to: name) }.disabled(selected.isEmpty)
