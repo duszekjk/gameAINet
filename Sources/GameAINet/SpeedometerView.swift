@@ -74,7 +74,8 @@ struct SpeedometerView: View {
                     Divider()
                     ScrollView {
                         VStack(alignment: .leading, spacing: 14) {
-                            Text("Configure speedometers").font(.headline)
+                            Text("Speedometer setup").font(.title2.bold())
+                            ProgressView(value: Double(index + 1), total: Double(samples.count))
                             Text("Session \(index + 1) / \(samples.count)").font(.subheadline.bold())
                             Text(samples[index].folder.lastPathComponent).font(.caption).textSelection(.enabled)
                             Text(picking ? "Click a digit to sample its color." : "Drag a rectangle tightly around the speed digits.").foregroundStyle(.secondary)
@@ -91,17 +92,17 @@ struct SpeedometerView: View {
                             Divider()
                             cropView("Original crop", preview)
                             cropView("OCR input", filtered)
-                            Button("Test OCR") { testOCR() }.disabled(testing || region == nil)
+                            Button("Test OCR", systemImage: "viewfinder") { testOCR() }.buttonStyle(.glass).disabled(testing || region == nil)
                             Text(reading).foregroundStyle(.secondary)
                             Divider()
                             Button("No speedometer") { skip() }.disabled(testing)
-                            Button("Continue") { save() }.disabled(region == nil || testing).keyboardShortcut(.defaultAction)
-                            Button("Apply to all remaining sessions…") { confirmRemaining = true }
+                            Button("Continue", systemImage: "arrow.right") { save() }.buttonStyle(.glassProminent).disabled(region == nil || testing).keyboardShortcut(.defaultAction)
+                            Button("Apply to all remaining sessions…") { confirmRemaining = true }.buttonStyle(.glass)
                                 .disabled(region == nil || testing)
                             Button("Close") { dismiss() }
                             if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled) }
                         }.padding(.trailing, 4)
-                    }.frame(width: 260)
+                    }.frame(minWidth: 300, idealWidth: 340, maxWidth: 400)
                 }
             } else {
                 HStack {
@@ -111,7 +112,7 @@ struct SpeedometerView: View {
                 }
             }
         }
-        .padding(8).frame(minWidth: 850, idealWidth: 1400, minHeight: 650, idealHeight: 900)
+        .padding(20).frame(minWidth: 850, idealWidth: 1400, minHeight: 650, idealHeight: 900)
         .confirmationDialog("Apply current configuration to all remaining sessions?", isPresented: $confirmRemaining, titleVisibility: .visible) {
             Button("Apply to \(max(0, samples.count - index)) sessions") { applyRemaining() }
             Button("Cancel", role: .cancel) {}
@@ -135,7 +136,8 @@ struct SpeedometerView: View {
             Text(title).font(.caption)
             if let img { Image(nsImage: img).resizable().scaledToFit() }
             else { Text("Select a region").foregroundStyle(.secondary) }
-        }.frame(maxWidth: .infinity).frame(height: 130)
+        }.frame(maxWidth: .infinity).frame(height: 160)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
     }
     private func normalized(_ p: CGPoint, _ w: CGFloat, _ h: CGFloat) -> CGPoint {
         CGPoint(x: max(0,min(1,p.x/w)), y: max(0,min(1,p.y/h)))
