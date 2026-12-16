@@ -17,7 +17,13 @@ struct DetectorBenchmarkView: View {
     @State private var stats: [String: [String: Double]] = [:]
     @State private var resolutions: [String: String] = [:]
     @State private var errors: [String: String] = [:]
-    private let names = ["original","full640","full512","full256","crop256","crop192","crop320","semn640","semn512","semn256","sems640","sems512","sems256","semm640","semm512","semm256"]
+    private let groups: [(String, [String])] = [
+        ("YOLOPv2", ["full640","full512","full256"]),
+        ("YOLO26n-sem", ["semn640","semn512","semn256"]),
+        ("YOLO26s-sem", ["sems640","sems512","sems256"]),
+        ("YOLO26m-sem", ["semm640","semm512","semm256"]),
+        ("YOLOPv2 · Cropped", ["crop256","crop192","crop320"])
+    ]
     var body: some View {
         VStack {
             HStack {
@@ -30,25 +36,55 @@ struct DetectorBenchmarkView: View {
             }
             Text(status).font(.caption)
             ProgressView(value: Double(max(0,latest+1)), total: Double(max(1,total)))
-            ScrollView {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 280))]) {
-                    ForEach(names,id: \.self) { name in
-                        VStack(alignment: .leading) {
-                            Text(["original":"Original","full640":"YOLOPv2 · Full 640","full512":"YOLOPv2 · Full 512","full256":"YOLOPv2 · Full 256","crop256":"YOLOPv2 · Crop 256 square","crop192":"YOLOPv2 · Crop 256 × 192","crop320":"YOLOPv2 · Crop 320 × 224","semn640":"YOLO26n-sem · 640","semn512":"YOLO26n-sem · 512","semn256":"YOLO26n-sem · 256","sems640":"YOLO26s-sem · 640","sems512":"YOLO26s-sem · 512","sems256":"YOLO26s-sem · 256","semm640":"YOLO26m-sem · 640","semm512":"YOLO26m-sem · 512","semm256":"YOLO26m-sem · 256"][name] ?? name).font(.headline)
-                            if let resolution = resolutions[name] { Text(resolution).font(.subheadline).foregroundStyle(.secondary) }
-                            if let stat = stats[name], let ms = stat["mean_ms"], let fps = stat["fps"], let p95 = stat["p95_ms"] {
-                                Text(String(format: "%.1f ms mean · %.1f ms p95 · %.1f FPS",ms,p95,fps)).font(.caption)
+            GeometryReader { geometry in
+                let cellWidth = max(240, (geometry.size.width - 32) / 3)
+                ScrollView([.vertical, .horizontal]) {
+                    VStack(alignment: .leading, spacing: 16) {
+                        preview("original", title: "Original", width: cellWidth)
+                        ForEach(groups.indices, id: \.self) { index in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(groups[index].0).font(.title3.bold())
+                                HStack(alignment: .top, spacing: 8) {
+                                    ForEach(groups[index].1, id: \.self) { name in
+                                        preview(name, title: columnTitle(name), width: cellWidth)
+                                    }
+                                }
                             }
-                            if let error = errors[name] { Text(error).font(.caption).foregroundStyle(.red) }
-                            if latest >= 0, let image = NSImage(contentsOfFile: URL(fileURLWithPath: folder).appendingPathComponent(String(format:"%04d",selected)).appendingPathComponent(name+".jpg").path) {
-                                Image(nsImage: image).resizable().scaledToFit()
-                            } else { Text("No result").frame(minHeight: 100) }
-                        }.padding(6)
-                    }
+                            Divider()
+                        }
+                    }.padding(8)
                 }
             }
         }.padding().onDisappear { process?.terminate() }
     }
+    private func columnTitle(_ name: String) -> String {
+        switch name {
+        case "crop256": return "256 × 256 · stretched"
+        case "crop192": return "256 × 192"
+        case "crop320": return "320 × 224"
+        default:
+            let size = String(name.suffix(3))
+            return "\(size) × \(size)"
+        }
+    }
+
+    private func preview(_ name: String, title: String, width: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.headline)
+            if let stat = stats[name], let ms = stat["mean_ms"], let fps = stat["fps"], let p95 = stat["p95_ms"] {
+                Text(String(format: "%.1f ms mean · %.1f ms p95 · %.1f FPS", ms, p95, fps)).font(.caption)
+            }
+            if let error = errors[name] {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
+            if latest >= 0, let image = NSImage(contentsOfFile: URL(fileURLWithPath: folder).appendingPathComponent(String(format: "%04d", selected)).appendingPathComponent(name + ".jpg").path) {
+                Image(nsImage: image).resizable().scaledToFit()
+            } else {
+                Text("No result").frame(maxWidth: .infinity, minHeight: 100)
+            }
+        }.frame(width: width, alignment: .leading)
+    }
+
     private func start() {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let dir = URL(fileURLWithPath: output).appendingPathComponent("detector-benchmarks").appendingPathComponent(UUID().uuidString)
