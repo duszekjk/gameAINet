@@ -70,7 +70,7 @@ struct RecorderView: View {
                             .font(.headline)
                         Spacer()
                         if recorder.isWaiting {
-                            Button("Cancel waiting") { recorder.cancelWaiting() }
+                            Button("Cancel waiting") { recorder.cancelWaiting() }.buttonStyle(.glass)
                         } else {
                             Button("Stop recording") { Task { await recorder.stop() } }
                         }
@@ -121,12 +121,12 @@ struct RecorderView: View {
                 }
                 if recorder.configuration.outputSize == .custom {
                     Picker("Preset resolution", selection: $recorder.configuration.resolutionPreset) {
-                        DisclosureGroup("AI training") {
+                        Section("AI training") {
                             ForEach(ResolutionPreset.ai) { preset in
                                 Text("AI · " + preset.rawValue).tag(preset)
                             }
                         }
-                        DisclosureGroup("Games") {
+                        Section("Games") {
                             ForEach(ResolutionPreset.games) { preset in
                                 Text("Game · " + preset.rawValue).tag(preset)
                             }
@@ -214,6 +214,8 @@ struct RecorderView: View {
                                 if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
                             }
                         }
+                        .buttonStyle(.glassProminent)
+                        .tint(.red)
                         .keyboardShortcut("r", modifiers: [.command])
                         .disabled(recorder.availableTargets.isEmpty)
                     }
@@ -311,11 +313,11 @@ struct RecorderView: View {
     private func liveMetric(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.title3.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(value).font(.system(.largeTitle, design: .rounded).weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func liveChart(title: String, values: [Int]) -> some View {
@@ -334,7 +336,7 @@ struct RecorderView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func restoreActiveProject() {
