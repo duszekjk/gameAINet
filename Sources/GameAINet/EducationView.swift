@@ -4,7 +4,7 @@ import Charts
 struct EducationTopic: Identifiable {
     let id: String
     let title: String
-    var ready: Bool { ["learning-rate", "mse"].contains(id) || Self.notes[id] != nil }
+    var ready: Bool { ["learning-rate", "mse"].contains(id) || EducationLessons.all[id] != nil }
     static let all: [Self] = [
         ("driving-keys","Driving keys"),("driving-assistance","Driving assistance"),("capture-source","Capture source"),("recorded-controls","Recorded controls"),("quality","Target model quality"),("tbptt","Recurrent backpropagation"),("prefetch","Prefetch"),("learning-rate","Learning rate"),("mse","Mean squared error"),("epochs","Epochs"),("batch-size","Batch size"),("gradient-accumulation","Gradient accumulation"),("dropout","Dropout"),("augmentation","Image augmentation"),("initialization","Weight initialization"),("encoder","Visual encoders"),("fusion","Feature fusion"),("gru","GRU and recurrent state"),("advanced","Advanced Vision"),("simple","Simple Vision"),("mlp","YOLO + MLP"),("detector","Object detection and YOLO"),("confidence","Detection confidence"),("balancing","Class imbalance and balancing"),("keyboard-classes","Keyboard state representation"),("checkpoint","Checkpoints and transfer learning"),("loss","Training and validation loss"),("gap","Generalization gap"),("standardized-evaluation","Standardized evaluation"),("f1","Macro and micro F1"),("precision","Precision"),("recall","Recall"),("accuracy","Accuracy and exact match"),("balanced-accuracy","Balanced accuracy"),("frequency-mae","Action frequency MAE"),("latency","Inference latency and throughput"),("fps","Frames per second"),("ocr","Optical character recognition"),("cache","Dataset caching"),("future","Future-frame prediction"),("threshold","Prediction threshold"),("distribution","Keyboard state distribution"),("preprocessing","Feature preprocessing"),("resolution","Image resolution"),("segmentation","Semantic segmentation"),("iou","Intersection over Union"),("bce","Binary cross-entropy"),("ce","Cross-entropy")
     ].map { Self(id: $0.0, title: $0.1) }
@@ -67,7 +67,7 @@ struct EducationLibrary: View {
                             Button { selected = topic } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(topic.title).font(.headline)
-                                    Text(topic.ready ? "Example" : "Pending").font(.caption).foregroundStyle(.secondary)
+                                    Text(topic.ready ? "Lesson" : "Pending").font(.caption).foregroundStyle(.secondary)
                                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
                             }.buttonStyle(.glass).workspaceSearchable(topic.title).workspaceCell(.tiny)
                         }
@@ -86,7 +86,7 @@ struct EducationSheet: View {
             HStack {
                 VStack(alignment: .leading) {
                     Text(topic.title).font(.largeTitle.bold())
-                    Text(topic.ready ? "Educational example" : "Content pending").foregroundStyle(.secondary)
+                    Text(topic.ready ? "Educational lesson" : "Content pending").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(.glassProminent).keyboardShortcut(.cancelAction)
@@ -98,10 +98,10 @@ struct EducationSheet: View {
                     case "learning-rate": LearningRateLesson()
                     case "mse": MSELesson()
                     default:
-                        if let notes = EducationTopic.notes[topic.id] {
-                            ForEach(notes, id: \.self) { note in Text(note) }
+                        if let lesson = EducationLessons.all[topic.id] {
+                            EducationReferenceLesson(topic: topic, lesson: lesson)
                         } else {
-                            ContentUnavailableView("Lesson not yet authored", systemImage: "book.closed", description: Text("This topic is registered for future educational content."))
+                            ContentUnavailableView("Lesson not yet authored", systemImage: "book.closed", description: Text("No reviewed lesson is registered for this topic."))
                         }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
@@ -127,7 +127,9 @@ private struct LearningRateLesson: View {
         }.chartYScale(domain: 0...9).chartXAxisLabel("Update").chartYAxisLabel("Loss").frame(height: 220)
         Text("For this quadratic, 0 < η < 1 converges; η = 1 oscillates without improvement. This bound is specific to the example, not a universal neural-network rule.")
         Text("In GameAINet, the learning rate is configured before training. This demonstration does not change the actual training configuration.")
-        Text("Further reading: Goodfellow, Bengio and Courville, Deep Learning (2016), Chapter 8.").font(.caption)
+        Text("Further reading").font(.title2.bold())
+        Link("Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 8 — free official online text", destination: URL(string: "https://www.deeplearningbook.org/")!)
+        Link("Buy the book — MIT Press", destination: URL(string: "https://mitpress.mit.edu/9780262035613/deep-learning/")!)
     }
 }
 
@@ -149,6 +151,7 @@ private struct MSELesson: View {
         }.chartXAxisLabel("Prediction").chartYAxisLabel("Squared error").frame(height: 220)
         Text("Squared error: " + (prediction*prediction).formatted(.number.precision(.fractionLength(3))))
         Text("GameAINet reports unweighted MSE as a diagnostic for advanced vision training. Its exact aggregation and target components must be documented from the training implementation before interpreting it across experiments.")
-        Text("Further reading: Bishop, Pattern Recognition and Machine Learning (2006), Chapter 1.").font(.caption)
+        Text("Further reading").font(.title2.bold())
+        Link("Bishop (2006), Pattern Recognition and Machine Learning, Chapter 1 — buy from Springer", destination: URL(string: "https://link.springer.com/book/9780387310732")!)
     }
 }
