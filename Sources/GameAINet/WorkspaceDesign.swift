@@ -200,6 +200,9 @@ struct WorkspaceSurface<Content: View>: View {
         ScrollViewReader { reader in
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) { content() }
+                    .buttonStyle(.glass)
+                    .pickerStyle(.menu)
+                    .controlSize(.regular)
                     .padding(18)
                     .frame(maxWidth: .infinity)
             }
