@@ -33,7 +33,7 @@ Set-Location gameAINet
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/install-windows.ps1
 ```
 
-The installer publishes the native C# / WinUI application, creates desktop and Start menu shortcuts, and launches it. No administrator access is required for the installer itself. For NVIDIA acceleration, install the matching CUDA PyTorch build into `.venv` using the [PyTorch selector](https://pytorch.org/get-started/locally/).
+The installer publishes the native C# / WinUI application, creates desktop and Start menu shortcuts, and launches it. No administrator access is required for the installer itself. The installer detects NVIDIA via `nvidia-smi`, installs CUDA 12.8 PyTorch on detected NVIDIA systems, and verifies a GPU tensor operation. Otherwise it installs CPU PyTorch. Update the NVIDIA driver if CUDA initialization fails. To explicitly select CPU or CUDA, rerun the installer with `-Compute cpu` or `-Compute cu128` (after the script path). Parallels users can explicitly select CPU. CUDA 12.8 is the initial supported wheel target; older GPUs may require a different build from the [PyTorch selector](https://pytorch.org/get-started/locally/).
 
 ### Updating
 
