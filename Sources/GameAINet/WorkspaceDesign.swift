@@ -111,7 +111,7 @@ struct WorkspacePanel<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     private var panelContent: some View {
-        VStack(alignment: .leading, spacing: compact ? 3 : 10) {
+        VStack(alignment: .leading, spacing: 3) {
             if !title.isEmpty {
             HStack(spacing: 5) {
             Label(title, systemImage: icon)
@@ -123,7 +123,7 @@ struct WorkspacePanel<Content: View>: View {
             }
             }
             if settingsColumns {
-                WorkspaceSettingsFlow(columns: cellSpan == .large ? 3 : cellSpan == .medium ? 2 : 1, spacing: compact ? 4 : 10) { content() }
+                WorkspaceSettingsFlow(columns: cellSpan == .large ? 3 : cellSpan == .medium ? 2 : 1, spacing: 3) { content() }
             } else { content() }
         }
     }
@@ -355,7 +355,7 @@ private struct WorkspaceMosaicLayout: Layout {
 
 private struct GridSettingsLayout: Layout {
     var expanded: Bool
-    var spacing: CGFloat = 10
+    var spacing: CGFloat = 3
     private func metrics(_ width: CGFloat, _ views: Subviews) -> (Int, CGFloat, [CGFloat]) {
         let count = max(1, min(views.count, Int(min(CGFloat(max(1, views.count)), max(1, width.isFinite ? (width + spacing) / (155 + spacing) : 1)))))
         let columnWidth = max(1, (width - CGFloat(count - 1) * spacing) / CGFloat(count))
