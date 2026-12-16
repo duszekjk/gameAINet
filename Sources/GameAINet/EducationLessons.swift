@@ -516,6 +516,8 @@ private struct EducationInteractiveFigure: View {
                 LearningCurveExperiment()
             } else if ["iou", "detector", "confidence"].contains(topicID) {
                 BoxOverlapExperiment()
+            } else if ["batch-size", "gradient-accumulation", "dropout", "gru", "tbptt", "latency", "fps", "resolution", "cache", "balancing", "initialization", "mlp"].contains(topicID) {
+                EducationParameterExperiment(topicID: topicID)
             }
         }
     }
@@ -670,5 +672,112 @@ private struct BoxOverlapExperiment: View {
             Text("Equal-size boxes move horizontally. The overlap score measures geometry only; confidence and object class are separate.")
                 .font(.caption).foregroundStyle(.secondary)
         }
+    }
+}
+
+
+/// Independent mathematical toy models; none reads or changes experiment settings.
+private struct EducationParameterExperiment: View {
+    let topicID: String
+    @State private var fraction = 0.5
+    private var parameter: Int { Int((fraction * 15).rounded()) + 1 }
+    private var label: String {
+        switch topicID {
+        case "batch-size": return "Examples per batch"
+        case "gradient-accumulation": return "Microbatches per update"
+        case "dropout": return "Mask probability"
+        case "gru": return "Previous-state retention gate"
+        case "tbptt": return "Gradient window (frames)"
+        case "latency", "fps": return "Serial processing time (ms)"
+        case "resolution": return "Square image width (pixels)"
+        case "cache": return "Cached fraction"
+        case "balancing": return "Retained common examples"
+        case "initialization": return "Fan-in"
+        default: return "Hidden layer width"
+        }
+    }
+    private var setting: Double {
+        switch topicID {
+        case "dropout": return fraction * 0.9
+        case "gru", "cache": return fraction
+        case "latency", "fps": return 10 + 190 * fraction
+        case "resolution": return Double(parameter * 64)
+        case "balancing": return Double(parameter * 50)
+        case "initialization", "mlp": return Double(parameter * 16)
+        default: return Double(parameter)
+        }
+    }
+    private var description: String {
+        switch topicID {
+        case "batch-size": return "For 128 independent samples, this shows the number of minibatches, including a partial final batch."
+        case "gradient-accumulation": return "For 64 microbatches, this shows optimizer updates assuming a final partial accumulation is flushed."
+        case "dropout": return "Expected retained and masked activations out of 100. Actual random masks vary."
+        case "gru": return "A scalar GRU illustration with candidate state 1, initial state 0 and a fixed update gate. Real gates and candidates vary."
+        case "tbptt": return "Gradient contributions are permitted within the selected window only. Forward state can persist beyond it."
+        case "latency", "fps": return "Ideal serial throughput, assuming no overlap or additional overhead."
+        case "resolution": return "RGB float32 input storage alone, excluding activations and model weights."
+        case "cache": return "Idealized repeated requests over 100 equally likely items; cached items always hit."
+        case "balancing": return "Synthetic dataset with 800 common and 100 rare examples before subsampling. Rare examples are preserved."
+        case "initialization": return "He initialization target standard deviation for independent ReLU weights: sqrt(2 / fan-in)."
+        default: return "Parameter count for a toy dense network with 32 inputs, one hidden layer and four outputs, including biases."
+        }
+    }
+    private var result: String {
+        switch topicID {
+        case "batch-size": return "\(Int(ceil(128 / setting))) minibatches"
+        case "gradient-accumulation": return "\(Int(ceil(64 / setting))) updates"
+        case "dropout": return "\(Int((100 * (1-setting)).rounded())) expected retained activations"
+        case "gru": return "State after 8 steps: \((1-pow(setting,8)).formatted(.number.precision(.fractionLength(3))))"
+        case "tbptt": return "\(Int(setting)) differentiable recurrent steps"
+        case "latency", "fps": return "\((1000/setting).formatted(.number.precision(.fractionLength(1)))) FPS"
+        case "resolution": return "\((setting*setting*12/1048576).formatted(.number.precision(.fractionLength(2)))) MiB per image"
+        case "cache": return "\(setting.formatted(.percent.precision(.fractionLength(0)))) expected hit rate"
+        case "balancing": return "\((100/(100+setting)).formatted(.percent.precision(.fractionLength(1)))) rare examples after sampling"
+        case "initialization": return "σ = \(sqrt(2/setting).formatted(.number.precision(.fractionLength(3))))"
+        default: return "\(Int(37*setting+4)) trainable parameters"
+        }
+    }
+    private var bars: [(String, Double)] {
+        switch topicID {
+        case "dropout": return [("Retained",100*(1-setting)),("Masked",100*setting)]
+        case "cache": return [("Hits",100*setting),("Misses",100*(1-setting))]
+        case "balancing": return [("Common before",800),("Common after",setting),("Rare",100)]
+        case "tbptt": return [("Gradient window",setting),("Outside window",16-setting)]
+        case "batch-size": return [("Batch size",setting),("Batches",ceil(128/setting))]
+        case "gradient-accumulation": return [("Accumulation",setting),("Updates",ceil(64/setting))]
+        case "resolution": return [("Selected",setting*setting*12/1048576),("1024² reference",12)]
+        case "mlp": return [("Input → hidden",33*setting),("Hidden → output",4*setting+4)]
+        default: return []
+        }
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Interactive example · synthetic").font(.headline)
+            Slider(value: $fraction, in: 0...1, step: 0.01) { Text(label) }
+            Text("\(label): \(setting.formatted(.number.precision(.fractionLength(0...2))))")
+            Text(result).font(.title3.monospacedDigit())
+            if topicID == "gru" {
+                Chart(0...16, id: \.self) { t in
+                    LineMark(x: .value("Step", t), y: .value("State", t == 0 ? 0 : 1-pow(setting,Double(t))))
+                }.chartYScale(domain: 0...1).chartXAxisLabel("Recurrent step").frame(height: 180)
+            } else if topicID == "latency" || topicID == "fps" || topicID == "initialization" {
+                Chart {
+                    ForEach(1...16, id: \.self) { i in
+                        let x = topicID == "initialization" ? Double(i*16) : 10+190*Double(i-1)/15
+                        LineMark(x: .value(label,x), y: .value("Result",topicID == "initialization" ? sqrt(2/x) : 1000/x))
+                    }
+                    PointMark(x: .value(label,setting), y: .value("Result",topicID == "initialization" ? sqrt(2/setting) : 1000/setting))
+                        .foregroundStyle(.orange).symbolSize(80)
+                }.chartXAxisLabel(label).chartYAxisLabel(topicID == "initialization" ? "Standard deviation" : "FPS").frame(height: 180)
+            } else {
+                Chart {
+                    ForEach(bars.indices, id: \.self) { i in
+                        BarMark(x: .value("Category",bars[i].0), y: .value("Value",bars[i].1))
+                    }
+                }.frame(height: 180)
+            }
+            Text(description).font(.caption).foregroundStyle(.secondary)
+        }
+        .accessibilityElement(children: .contain)
     }
 }
