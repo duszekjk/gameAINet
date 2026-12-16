@@ -376,3 +376,37 @@ struct WorkspaceAction: View {
         .tint(active ? .red : nil)
     }
 }
+
+// Expandable settings and visualization cells use the same mosaic as Recording.
+struct WorkspaceExpandableCell<Content: View>: View {
+    let title: String
+    var size: WorkspaceCellSize = .medium
+    var expandable = true
+    @State private var expanded = false
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.6)
+                Spacer()
+                if expandable {
+                    Button {
+                        withAnimation(.smooth) { expanded.toggle() }
+                    } label: {
+                        Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                    }.buttonStyle(.glass)
+                    .help(expanded ? "Reduce panel" : "Expand panel")
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 8) { content() }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .glassEffect(in: .rect(cornerRadius: 18))
+        .workspaceCell(expanded ? .large : size)
+    }
+}

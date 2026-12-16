@@ -70,13 +70,16 @@ struct PlayView: View {
     }
 
     private var configurationForm: some View {
-        Form {
-            Section("Global keyboard shortcuts") {
+        GeometryReader { viewport in
+            WorkspaceSurface {
+                GlassEffectContainer(spacing: 12) {
+                    WorkspaceMosaic(viewport: viewport.size) {
+            WorkspaceExpandableCell(title: "Global keyboard shortcuts", size: .small) {
                 ShortcutKeyHint(key: "F1", action: "Start AI control")
                 ShortcutKeyHint(key: "F12", action: "Emergency stop")
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }
-            FullWidthDisclosure("Speedometer OCR (optional, YOLO + MLP)") {
+            WorkspaceExpandableCell(title: "Speedometer OCR (optional, YOLO + MLP)", size: .medium) {
                     HStack { EducationInfoButton(topic: "ocr"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 Text("Select a configured recording session from the current game. Its speedometer region is used for live OCR.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -97,7 +100,7 @@ struct PlayView: View {
                     Button("Clear") { speedSessionPath = ""; UserDefaults.standard.set("", forKey: speedPreferenceKey) }.disabled(speedSessionPath.isEmpty)
                 }
             }
-            Section("Driving assistance (YOLO + MLP)") {
+            WorkspaceExpandableCell(title: "Driving assistance (YOLO + MLP)", size: .medium) {
                 Toggle("Virtual speed limiter", isOn: $player.speedLimiterEnabled)
                 Slider(value: $player.speedLimit, in: 5...400, step: 5).disabled(!player.speedLimiterEnabled)
                 Stepper(value: $player.speedLimit, in: 5...400, step: 5) {
@@ -113,7 +116,7 @@ struct PlayView: View {
                 Text("Requires valid live speedometer OCR. Settings apply when playback starts. Recovery timing follows inference ticks.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Project and model") {
+            WorkspaceExpandableCell(title: "Project and model", size: .medium) {
                 HStack {
                     Text(player.checkpoint.isEmpty ? "No checkpoint selected" : player.checkpoint)
                         .lineLimit(1).truncationMode(.middle)
@@ -133,14 +136,14 @@ struct PlayView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if modelMode == "simple" || modelMode == "mlp" {
-                FullWidthDisclosure("Inference frame rate") {
+                WorkspaceExpandableCell(title: "Inference frame rate", size: .small) {
                     HStack { EducationInfoButton(topic: "fps"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Toggle("Unlimited inference FPS", isOn: $player.unlimitedInferenceFPS)
                     Text("Process the next available frame immediately after prediction. Recording and correction recording retain their configured FPS.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            FullWidthDisclosure("Keyboard prediction") {
+            WorkspaceExpandableCell(title: "Keyboard prediction", size: .medium) {
                 HStack {
                     EducationLabel(title: "Minimum event confidence", topic: "threshold")
                     Slider(value: $player.keyConfidenceThreshold, in: 0.5...0.99, step: 0.01)
@@ -150,12 +153,12 @@ struct PlayView: View {
                 Text("Multiple confident key transitions can occur in the same prediction tick. Applies on next play session.")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            Section("Playback status") {
+            WorkspaceExpandableCell(title: "Playback status", size: .small) {
                 Text(player.status).textSelection(.enabled)
                 Text(lastStartRequest).font(.caption).foregroundStyle(.secondary)
                 if player.starting || player.stopping { ProgressView() }
             }
-            Section("Control") {
+            WorkspaceExpandableCell(title: "Control", size: .medium) {
                 Text(player.status)
                 ShortcutKeyHint(key: "F1", action: "Start AI control")
                 ShortcutKeyHint(key: "F12", action: "Emergency stop")
@@ -165,16 +168,21 @@ struct PlayView: View {
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }
         }
-        .formStyle(.grouped)
+        }
+        }
+        }
+
     }
 
     private var playingDashboard: some View {
         GeometryReader { area in
             let wide = area.size.width >= 760
             let compact = area.size.height < 600
-            ScrollView {
-            VStack(spacing: compact ? 6 : 12) {
-                HStack {
+            WorkspaceSurface {
+            GlassEffectContainer(spacing: 12) {
+            WorkspaceMosaic(viewport: area.size) {
+                WorkspaceExpandableCell(title: "Playback", size: .medium) {
+                    HStack {
                     Label(player.humanTakeover ? "Human correction recording" : "AI playing",
                           systemImage: player.humanTakeover ? "record.circle" : "gamecontroller.fill")
                         .font(.title2.bold())
@@ -184,27 +192,24 @@ struct PlayView: View {
                     ShortcutKeyHint(key: "F12", action: "Stop AI")
 
                 }
-                HStack(spacing: 8) {
-                    metric("Frames", String(player.capturedFrames))
-                    metric("Predictions", String(player.predictions))
-                    metric("Actions sent", String(player.executedActions))
-                    metric("Last prediction", player.predictionAge)
+                }
+                Group {
+                    metric("Frames", String(player.capturedFrames)).workspaceCell(.small)
+                    metric("Predictions", String(player.predictions)).workspaceCell(.small)
+                    metric("Actions sent", String(player.executedActions)).workspaceCell(.small)
+                    metric("Last prediction", player.predictionAge).workspaceCell(.small)
 
                 }
-                VStack(spacing: 4) {
-                    HStack(spacing: 8) {
-                        metric("Latest latency", latencyLabel(player.latestLatencyMs))
-                        metric("Mean latency", latencyLabel(player.meanLatencyMs))
-                        metric("Max latency", latencyLabel(player.maxLatencyMs))
-                        metric("P95 latency", latencyLabel(player.p95LatencyMs))
-                    }
-                    HStack(spacing: 8) {
-                        metric("Processing FPS", player.meanLatencyMs > 0 ? String(format: "%.1f", 1000 / player.meanLatencyMs) : "—")
-                        metric("Actual FPS (5 s)", String(format: "%.1f", player.actualInferenceFPS))
-                    }
+                Group {
+                        metric("Latest latency", latencyLabel(player.latestLatencyMs)).workspaceCell(.small)
+                        metric("Mean latency", latencyLabel(player.meanLatencyMs)).workspaceCell(.small)
+                        metric("Max latency", latencyLabel(player.maxLatencyMs)).workspaceCell(.small)
+                        metric("P95 latency", latencyLabel(player.p95LatencyMs)).workspaceCell(.small)
+                        metric("Processing FPS", player.meanLatencyMs > 0 ? String(format: "%.1f", 1000 / player.meanLatencyMs) : "—").workspaceCell(.small)
+                        metric("Actual FPS (5 s)", String(format: "%.1f", player.actualInferenceFPS)).workspaceCell(.small)
                 }
-                if player.captureConfiguration.captureKeyboard || player.captureConfiguration.captureMouseButtons { liveKeyboardPanel }
-                if player.captureConfiguration.captureMouseMovement { mouseTrajectoryPanel }
+                if player.captureConfiguration.captureKeyboard || player.captureConfiguration.captureMouseButtons { liveKeyboardPanel.workspaceCell(.medium) }
+                if player.captureConfiguration.captureMouseMovement { mouseTrajectoryPanel.workspaceCell(.large) }
                 if modelMode == "mlp" && !speedSessionPath.isEmpty && !player.humanTakeover {
                     HStack(spacing: 24) {
                         DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
@@ -218,20 +223,13 @@ struct PlayView: View {
                         Spacer()
                     }
                     .padding(20)
-                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 28))
+                    .glassEffect(in: .rect(cornerRadius: 28))
+                    .workspaceCell(.large)
                 }
-                if wide {
-                    HStack(alignment: .top, spacing: 12) {
-                        diagnostics.frame(maxWidth: .infinity, minHeight: 340)
-                        scheduledActions.frame(maxWidth: .infinity, minHeight: 340)
-                    }
-                } else {
-                    diagnostics.frame(maxWidth: .infinity, maxHeight: .infinity)
-                    scheduledActions.frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
+                WorkspaceExpandableCell(title: "Diagnostics", size: .medium) { diagnostics }
+                WorkspaceExpandableCell(title: "Scheduled actions", size: .medium) { scheduledActions }
             }
-            .padding(compact ? 7 : 14)
-            .frame(maxWidth: .infinity)
+            }
             }
         }
     }
