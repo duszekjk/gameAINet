@@ -48,8 +48,8 @@ struct WorkspacePanel<Content: View>: View {
             content()
         }
         .padding(kind.padding)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .glassEffect(in: .rect(cornerRadius: 18))
     }
 }
 
@@ -61,7 +61,7 @@ struct WorkspaceSurface<Content: View>: View {
 
     var body: some View {
         ZStack {
-            (colorScheme == .dark ? Color.black : Color.white)
+            (colorScheme == .dark ? Color.black : Color.white).ignoresSafeArea()
             if let screenshot {
                 GeometryReader { proxy in
                     Image(nsImage: screenshot).resizable().scaledToFill()
@@ -69,6 +69,7 @@ struct WorkspaceSurface<Content: View>: View {
                         .clipped()
                         .overlay(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.22))
                 }.clipped().transition(.opacity).allowsHitTesting(false)
+                    .ignoresSafeArea()
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) { content() }
@@ -88,7 +89,7 @@ struct WorkspaceGlassBar<Content: View>: View {
         HStack(spacing: 12) { content() }
             .controlSize(.regular)
         .padding(10)
-        .glassEffect(.regular, in: .rect(cornerRadius: 18))
+        .glassEffect(in: .rect(cornerRadius: 18))
     }
 }
 
@@ -129,7 +130,7 @@ extension View {
 struct WorkspaceMosaic: Layout {
     var viewport: CGSize
     var spacing: CGFloat = 12
-    var minimumUnit: CGFloat = 110
+    var minimumUnit: CGFloat = 100
 
     private struct Placement {
         var index: Int
@@ -149,10 +150,10 @@ struct WorkspaceMosaic: Layout {
         let unit = max(1, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
         var occupied = Set<Int>()
         var placements: [Placement] = []
-        var rowHeight: CGFloat = 66
+        var rowHeight: CGFloat = 90
         for (index, view) in subviews.enumerated() {
             let area = view[WorkspaceCellSizeKey.self].rawValue
-            let span = min(columns, area >= 4 ? 4 : area == 2 ? 2 : 1)
+            let span = min(columns, area == 8 ? 4 : area == 4 ? 4 : area == 2 ? 2 : 1)
             let rows = max(1, (area + span - 1) / span)
             var row = 0
             var column = 0
