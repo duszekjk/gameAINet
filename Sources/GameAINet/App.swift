@@ -32,6 +32,7 @@ struct GameAINetApp: App {
                     Section("Analysis") {
                         Label("Benchmark", systemImage: "speedometer").tag(4)
                         Label("Experiments", systemImage: "chart.bar.xaxis").tag(5)
+                        Label("AI Knowledge Base", systemImage: "book").tag(6)
                         Label("Architecture", systemImage: "point.3.connected.trianglepath.dotted").tag(3)
                     }
                 }
@@ -39,7 +40,7 @@ struct GameAINetApp: App {
                 .navigationSplitViewColumnWidth(min: 170, ideal: 205, max: 260)
             } detail: {
             VStack(spacing: 12) {
-                if selectedTab != 3 && selectedTab != 5 {
+                if selectedTab != 3 && selectedTab != 5 && selectedTab != 6 {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             Picker("Area", selection: $recorder.configuration.area) {
@@ -69,7 +70,7 @@ struct GameAINetApp: App {
                     .glassEffect(.regular, in: .rect(cornerRadius: 22))
                     .disabled(recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running)
                 }
-            if projects.selectedProjectID.isEmpty {
+            if selectedTab == 6 { EducationLibrary().frame(maxWidth: .infinity, maxHeight: .infinity) } else if projects.selectedProjectID.isEmpty {
                 VStack(spacing: 20) {
                     Image(systemName: "gamecontroller.fill").font(.system(size: 64)).foregroundStyle(.tint)
                     Text("GameAINet").font(.largeTitle.bold())
@@ -86,6 +87,7 @@ struct GameAINetApp: App {
                 case 4: DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer)
                 case 3: ArchitectureComparisonView()
                 case 5: ExperimentComparisonView(output: trainer.output)
+                case 6: EducationLibrary()
                 default: RecorderView(recorder: recorder, projects: projects)
                 }
             }
@@ -250,7 +252,7 @@ private struct ExperimentComparisonView: View {
                     }
                 }
                 Picker("Loss", selection: $validation) { Text("Training").tag(false); Text("Validation").tag(true) }.pickerStyle(.segmented)
-                Text("Architecture-specific loss histories").font(.title2.bold())
+                HStack { Text("Architecture-specific loss histories").font(.title2.bold()); EducationInfoButton(topic: "loss") }
                 Text("Independent scales and objectives. Inspect convergence within each architecture, not relative model quality.").font(.caption).foregroundStyle(.secondary)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                     ForEach(histories) { h in
@@ -282,7 +284,7 @@ private struct ExperimentComparisonView: View {
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
                     }
                 }
-                Text("Generalization gap").font(.title2.bold())
+                HStack { Text("Generalization gap").font(.title2.bold()); EducationInfoButton(topic: "gap") }
                 Text("Validation minus training loss, within each method. A growing gap can indicate overfitting, but different objectives and training-time augmentation affect interpretation.").font(.caption).foregroundStyle(.secondary)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                     ForEach(histories) { h in
@@ -325,7 +327,7 @@ private struct ExperimentComparisonView: View {
                         }
                     }
                 }.padding(16).background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 24))
-                Text("Recorded validation key accuracy").font(.title2.bold())
+                HStack { Text("Recorded validation key accuracy").font(.title2.bold()); EducationInfoButton(topic: "accuracy") }
                 Text("Historical classifier measurements only · not a standardized evaluation").font(.caption).foregroundStyle(.secondary)
                 Chart {
                     ForEach(histories) { h in
