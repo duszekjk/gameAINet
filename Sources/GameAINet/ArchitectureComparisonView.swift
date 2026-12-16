@@ -12,7 +12,7 @@ struct ArchitectureComparisonView: View {
         WorkspaceSurface {
         GlassEffectContainer(spacing: 12) {
         WorkspaceMosaic(viewport: viewport.size) {
-            WorkspaceExpandableCell(title: "Architecture controls", size: .medium) {
+            WorkspacePanel(title: "Architecture controls", icon: "brain.head.profile") {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Network architecture").font(.largeTitle.bold())
                     Text("GameAINet (ResNet-50) / AlexNet").foregroundStyle(.secondary)
@@ -24,7 +24,7 @@ struct ArchitectureComparisonView: View {
                 if isGenerating { ProgressView().controlSize(.small) }
             Text(status).font(.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            }
+            }.workspaceCell(.medium)
             if let documentURL {
                 ArchitectureWebView(url: documentURL)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).workspaceCell(.large)

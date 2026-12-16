@@ -125,12 +125,13 @@ struct TrainingView: View {
             WorkspaceSurface {
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
-            WorkspaceExpandableCell(title: "Overview", size: .medium) {
+                        WorkspaceSharedControls()
+            WorkspacePanel(title: "Overview", icon: "slider.horizontal.3") {
                 Label("Advanced Vision", systemImage: "brain.head.profile").font(.title2.bold()).foregroundStyle(Color.blue)
                 Text("Visual encoder · recurrent control prediction · future-frame learning").font(.callout).foregroundStyle(.secondary)
-            }
+            }.workspaceCell(.medium)
             if trainer.running {
-                WorkspaceExpandableCell(title: "Training status", size: .medium) {
+                WorkspacePanel(title: "Training status", icon: "slider.horizontal.3") {
                     HStack {
                         Text(trainer.status)
                         Spacer()
@@ -150,13 +151,13 @@ struct TrainingView: View {
                         Text("ETA: \(etaText(trainer.totalETA))")
                     }
                     .font(.caption).monospacedDigit()
-                }
+                }.workspaceCell(.medium)
             } else {
-                WorkspaceExpandableCell(title: "Start new training or resume", size: .medium) {
+                WorkspacePanel(title: "Start new training or resume", icon: "slider.horizontal.3") {
                     TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: "advanced")
                     Text(trainer.resumeTraining ? "Continue with the saved model and optimizer. Epochs are additional." : "Start a new run using the initialization settings below. Existing checkpoints may be overwritten.").font(.caption).foregroundStyle(.secondary)
-                }
-                WorkspaceExpandableCell(title: "Dataset and checkpoints", size: .small) {
+                }.workspaceCell(.medium)
+                WorkspacePanel(title: "Dataset and checkpoints", icon: "slider.horizontal.3") {
                     HStack {
                         Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
                             .lineLimit(1).truncationMode(.middle)
@@ -169,21 +170,21 @@ struct TrainingView: View {
                         Spacer()
 
                     }
-                }
+                }.workspaceCell(.small)
                 if !trainer.dataset.isEmpty {
-                    WorkspaceExpandableCell(title: "Select keyboard keys to include", size: .large) {
+                    WorkspacePanel(title: "Select keyboard keys to include", icon: "keyboard") {
                         Text("Exclude accidental key presses. Excluded keys are ignored in training and validation without modifying recordings.").font(.caption).foregroundStyle(.secondary)
                         if trainer.resumeTraining || trainer.initializationMode == "full" {
                             Text("The existing checkpoint fixes the keyboard vocabulary. Start a new run with random, ImageNet or shared-core initialization to change it.").font(.caption).foregroundStyle(.secondary)
                         }
                         KeyboardSelectionView(directory: trainer.dataset, selection: $trainer.selectedAdvancedKeys, selectionDataset: $trainer.advancedSelectionDataset)
                             .disabled(trainer.resumeTraining || trainer.initializationMode == "full")
-                    }
-                    WorkspaceExpandableCell(title: "Dataset input distribution", size: .large) {
+                    }.workspaceCell(.large)
+                    WorkspacePanel(title: "Dataset input distribution", icon: "chart.xyaxis.line") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
-                    }
+                    }.workspaceCell(.large)
                 }
-                WorkspaceExpandableCell(title: "Model architecture and initial weights", size: .large) {
+                WorkspacePanel(title: "Model architecture and initial weights", icon: "brain.head.profile") {
                     HStack { EducationInfoButton(topic: "encoder"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Picker("Image encoder", selection: $trainer.backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
@@ -271,8 +272,8 @@ struct TrainingView: View {
                     }
                     Text("Six multi-scale frames · shared image encoder · 8192 recurrent features · 30 keyboard/button events + 30 mouse movements")
                         .font(.caption).foregroundStyle(.secondary)
-                }
-                WorkspaceExpandableCell(title: "Structured input dropout", size: .medium) {
+                }.workspaceCell(.large)
+                WorkspacePanel(title: "Structured input dropout", icon: "slider.horizontal.3") {
                     HStack { EducationInfoButton(topic: "dropout"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Picker("Current frame", selection: $trainer.currentFrameDropout) {
                         Text("Off").tag(0.0)
@@ -288,8 +289,8 @@ struct TrainingView: View {
                     }
                     Text("Training only. Keyboard and mouse history are masked together; previous predictions remain available. Current-frame dropout masks its encoded features without altering the image cache.")
                         .font(.caption).foregroundStyle(.secondary)
-                }
-                WorkspaceExpandableCell(title: "Image augmentation", size: .medium) {
+                }.workspaceCell(.medium)
+                WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3") {
                     HStack { EducationInfoButton(topic: "augmentation"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
                     if trainer.colorAugmentation {
@@ -316,8 +317,8 @@ struct TrainingView: View {
                     }
                     Text("One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.")
                         .font(.caption).foregroundStyle(.secondary)
-                }
-                WorkspaceExpandableCell(title: "Target model quality", size: .medium) {
+                }.workspaceCell(.medium)
+                WorkspacePanel(title: "Target model quality", icon: "brain.head.profile") {
                     Picker("Metric", selection: $trainer.qualityMetric) {
                         Text("Unweighted MSE").tag("mse")
                         Text("Weighted loss").tag("weighted")
@@ -330,8 +331,8 @@ struct TrainingView: View {
                     }
                     Text("The same target is evaluated separately for validation and training. Validation is the primary quality indicator. Both forecasts use the latest 20 completed epochs (minimum 5).")
                         .font(.caption).foregroundStyle(.secondary)
-                }
-                WorkspaceExpandableCell(title: "Optimization and training parameters", size: .large) {
+                }.workspaceCell(.medium)
+                WorkspacePanel(title: "Optimization and training parameters", icon: "slider.horizontal.3") {
                     HStack { EducationInfoButton(topic: "batch-size"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     HStack {
                         Text("Recurrent input clip (±)")
@@ -423,39 +424,39 @@ struct TrainingView: View {
                         TextField("python3", text: $trainer.python)
                             .textFieldStyle(.roundedBorder)
                     }
-                }
-                WorkspaceExpandableCell(title: "Overview", size: .medium) {
+                }.workspaceCell(.large)
+                WorkspacePanel(title: "Overview", icon: "slider.horizontal.3") {
                     Text(trainer.status).font(.callout).textSelection(.enabled)
                     if trainer.dataset.isEmpty || trainer.output.isEmpty { Text("Select a project with a dataset and checkpoint directory before training.").foregroundStyle(.secondary) }
                     Button("Start training", systemImage: "play.fill") { trainer.start() }
                         .buttonStyle(.glassProminent).controlSize(.large)
                         .controlSize(.large)
                         .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty)
-                }
+                }.workspaceCell(.medium)
             }
             if !trainer.galleryPreviews.isEmpty {
-                WorkspaceExpandableCell(title: "Preview gallery", size: .small) {
+                WorkspacePanel(title: "Preview gallery", icon: "photo") {
                     Button("Open full-screen gallery (\(trainer.galleryPreviews.count) samples)") {
                         showGallery = true
                     }
-                }
+                }.workspaceCell(.small)
             }
             if let trainInput = trainer.trainingPreviewInput, let trainPredicted = trainer.trainingPreviewPredicted, let trainDifference = trainer.trainingPreviewDifference {
-                WorkspaceExpandableCell(title: "Training future-frame preview", size: .large) {
+                WorkspacePanel(title: "Training future-frame preview", icon: "photo") {
                     HStack { EducationInfoButton(topic: "future"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Text("Training sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
                     futurePreview(input: trainInput, predicted: trainPredicted, difference: trainDifference)
-                }
+                }.workspaceCell(.large)
             }
             if let input = trainer.previewInput, let predicted = trainer.previewPredicted, let difference = trainer.previewDifference {
-                WorkspaceExpandableCell(title: "Validation future-frame preview", size: .large) {
+                WorkspacePanel(title: "Validation future-frame preview", icon: "photo") {
                     Text("Validation sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
                     futurePreview(input: input, predicted: predicted, difference: difference)
-                }
+                }.workspaceCell(.large)
             }
-            WorkspaceExpandableCell(title: "Inference latency (batch 1)", size: .small) {
+            WorkspacePanel(title: "Inference latency (batch 1)", icon: "clock") {
                     HStack { EducationInfoButton(topic: "latency"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 if let median = trainer.inferenceMedianMs, let p95 = trainer.inferenceP95Ms {
                     Text("Median: \(median.formatted(.number.precision(.fractionLength(1)))) ms · P95: \(p95.formatted(.number.precision(.fractionLength(1)))) ms")
@@ -465,21 +466,21 @@ struct TrainingView: View {
                 } else {
                     Text("Measured after the first epoch.").foregroundStyle(.secondary)
                 }
-            }
-            WorkspaceExpandableCell(title: "Training objective (weighted loss)", size: .large) {
+            }.workspaceCell(.small)
+            WorkspacePanel(title: "Training objective (weighted loss)", icon: "chart.xyaxis.line") {
                     HStack { EducationInfoButton(topic: "loss"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 trainingLossCard.frame(height: 340)
                 if !dashboard.classification {
                     actionLossCard.frame(height: 320)
                     mouseLossCard.frame(height: 320)
                 }
-            }
-            WorkspaceExpandableCell(title: "Unweighted MSE (diagnostic)", size: .large) {
+            }.workspaceCell(.large)
+            WorkspacePanel(title: "Unweighted MSE (diagnostic)", icon: "slider.horizontal.3") {
                     HStack { EducationInfoButton(topic: "mse"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 Text("Measured without action-frequency weights. This is not the optimization objective.").font(.caption).foregroundStyle(.secondary)
                 mseCard.frame(height: 320)
-            }
-            WorkspaceExpandableCell(title: "Process output", size: .large) {
+            }.workspaceCell(.large)
+            WorkspacePanel(title: "Process output", icon: "slider.horizontal.3") {
                 HStack {
                     Text(trainer.status).foregroundStyle(.secondary)
                     Spacer()
@@ -496,7 +497,7 @@ struct TrainingView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(minHeight: 160, maxHeight: 300)
-            }
+            }.workspaceCell(.large)
         }
         }
         }
@@ -597,7 +598,7 @@ struct TrainingView: View {
             WorkspaceSurface {
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: area.size) {
-                    WorkspaceExpandableCell(title: "Training control", size: .medium) {
+                    WorkspacePanel(title: "Training control", icon: "slider.horizontal.3") {
                         Label(isTraining ? "Training in progress" : "Training summary", systemImage: isTraining ? "cpu" : "chart.bar.xaxis").font(.title2.bold())
                         Text(data.status).lineLimit(1).foregroundStyle(.secondary)
                         if isTraining {
@@ -609,7 +610,7 @@ struct TrainingView: View {
                                 .buttonStyle(.glassProminent).controlSize(.large)
                                 .disabled(data.points.isEmpty || !FileManager.default.fileExists(atPath: summaryCheckpoint))
                         }
-                    }
+                    }.workspaceCell(.medium)
                     if !isTraining {
                         chartCard("Run summary") {
                             HStack {
@@ -653,7 +654,7 @@ struct TrainingView: View {
                     }
                     latestMetricsCard.workspaceCell(.medium)
                     if !data.classification { qualityCard.workspaceCell(.medium) }
-                    WorkspaceExpandableCell(title: "Process output", size: .medium) { logCard }
+                    WorkspacePanel(title: "Process output", icon: "slider.horizontal.3") { logCard }.workspaceCell(.medium)
                 }
                 }
             }

@@ -74,12 +74,13 @@ struct PlayView: View {
             WorkspaceSurface {
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
-            WorkspaceExpandableCell(title: "Global keyboard shortcuts", size: .small) {
+                        WorkspaceSharedControls()
+            WorkspacePanel(title: "", icon: "keyboard") {
                 ShortcutKeyHint(key: "F1", action: "Start AI control")
                 ShortcutKeyHint(key: "F12", action: "Emergency stop")
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
-            }
-            WorkspaceExpandableCell(title: "Speedometer OCR (optional, YOLO + MLP)", size: .medium) {
+            }.workspaceCell(.small)
+            WorkspacePanel(title: "Speedometer OCR (optional, YOLO + MLP)", icon: "slider.horizontal.3") {
                     HStack { EducationInfoButton(topic: "ocr"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 Text("Select a configured recording session from the current game. Its speedometer region is used for live OCR.")
                     .font(.caption).foregroundStyle(.secondary)
@@ -99,8 +100,8 @@ struct PlayView: View {
                     }
                     Button("Clear") { speedSessionPath = ""; UserDefaults.standard.set("", forKey: speedPreferenceKey) }.disabled(speedSessionPath.isEmpty)
                 }
-            }
-            WorkspaceExpandableCell(title: "Driving assistance (YOLO + MLP)", size: .medium) {
+            }.workspaceCell(.medium)
+            WorkspacePanel(title: "Driving assistance (YOLO + MLP)", icon: "slider.horizontal.3") {
                 Toggle("Virtual speed limiter", isOn: $player.speedLimiterEnabled)
                 Slider(value: $player.speedLimit, in: 5...400, step: 5).disabled(!player.speedLimiterEnabled)
                 Stepper(value: $player.speedLimit, in: 5...400, step: 5) {
@@ -115,8 +116,8 @@ struct PlayView: View {
                 }.disabled(!player.recoveryEnabled)
                 Text("Requires valid live speedometer OCR. Settings apply when playback starts. Recovery timing follows inference ticks.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-            WorkspaceExpandableCell(title: "Project and model", size: .medium) {
+            }.workspaceCell(.medium)
+            WorkspacePanel(title: "Project and model", icon: "brain.head.profile") {
                 HStack {
                     Text(player.checkpoint.isEmpty ? "No checkpoint selected" : player.checkpoint)
                         .lineLimit(1).truncationMode(.middle)
@@ -134,16 +135,16 @@ struct PlayView: View {
                 }
                 Text("Uses the trained checkpoint directly, including its vocabulary, mouse mode and recurrent state.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
+            }.workspaceCell(.medium)
             if modelMode == "simple" || modelMode == "mlp" {
-                WorkspaceExpandableCell(title: "Inference frame rate", size: .small) {
+                WorkspacePanel(title: "Inference frame rate", icon: "slider.horizontal.3") {
                     HStack { EducationInfoButton(topic: "fps"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Toggle("Unlimited inference FPS", isOn: $player.unlimitedInferenceFPS)
                     Text("Process the next available frame immediately after prediction. Recording and correction recording retain their configured FPS.")
                         .font(.caption).foregroundStyle(.secondary)
-                }
+                }.workspaceCell(.small)
             }
-            WorkspaceExpandableCell(title: "Keyboard prediction", size: .medium) {
+            WorkspacePanel(title: "Keyboard prediction", icon: "keyboard") {
                 HStack {
                     EducationLabel(title: "Minimum event confidence", topic: "threshold")
                     Slider(value: $player.keyConfidenceThreshold, in: 0.5...0.99, step: 0.01)
@@ -152,21 +153,19 @@ struct PlayView: View {
                 }
                 Text("Multiple confident key transitions can occur in the same prediction tick. Applies on next play session.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-            WorkspaceExpandableCell(title: "Playback status", size: .small) {
+            }.workspaceCell(.medium)
+            WorkspacePanel(title: "Playback status", icon: "slider.horizontal.3") {
                 Text(player.status).textSelection(.enabled)
                 Text(lastStartRequest).font(.caption).foregroundStyle(.secondary)
                 if player.starting || player.stopping { ProgressView() }
-            }
-            WorkspaceExpandableCell(title: "Control", size: .medium) {
+            }.workspaceCell(.small)
+            WorkspacePanel(title: "Control", icon: "slider.horizontal.3") {
                 Text(player.status)
-                ShortcutKeyHint(key: "F1", action: "Start AI control")
-                ShortcutKeyHint(key: "F12", action: "Emergency stop")
                 Text("Global shortcuts · use Fn if required by your keyboard").font(.caption).foregroundStyle(.secondary)
                 Text("F1 starts or resumes AI control. Physical keyboard or mouse input starts a correction recording; F12 stops.")
                     .font(.caption).foregroundStyle(.secondary)
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
-            }
+            }.workspaceCell(.medium)
         }
         }
         }
@@ -181,7 +180,7 @@ struct PlayView: View {
             WorkspaceSurface {
             GlassEffectContainer(spacing: 12) {
             WorkspaceMosaic(viewport: area.size) {
-                WorkspaceExpandableCell(title: "Playback", size: .medium) {
+                WorkspacePanel(title: "Playback", icon: "slider.horizontal.3") {
                     HStack {
                     Label(player.humanTakeover ? "Human correction recording" : "AI playing",
                           systemImage: player.humanTakeover ? "record.circle" : "gamecontroller.fill")
@@ -191,7 +190,7 @@ struct PlayView: View {
                     if player.humanTakeover { ShortcutKeyHint(key: "F1", action: "Resume AI") }
                     ShortcutKeyHint(key: "F12", action: "Stop AI")
 
-                }
+                }.workspaceCell(.medium)
                 }
                 Group {
                     metric("Frames", String(player.capturedFrames)).workspaceCell(.small)
@@ -226,8 +225,8 @@ struct PlayView: View {
                     .glassEffect(in: .rect(cornerRadius: 28))
                     .workspaceCell(.large)
                 }
-                WorkspaceExpandableCell(title: "Diagnostics", size: .medium) { diagnostics }
-                WorkspaceExpandableCell(title: "Scheduled actions", size: .medium) { scheduledActions }
+                WorkspacePanel(title: "Diagnostics", icon: "slider.horizontal.3") { diagnostics }.workspaceCell(.medium)
+                WorkspacePanel(title: "Scheduled actions", icon: "slider.horizontal.3") { scheduledActions }.workspaceCell(.medium)
             }
             }
             }

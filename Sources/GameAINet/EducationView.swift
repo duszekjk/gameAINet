@@ -41,10 +41,10 @@ struct EducationLibrary: View {
             WorkspaceSurface {
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
-                        WorkspaceExpandableCell(title: "AI Knowledge Base", size: .medium) {
+                        WorkspacePanel(title: "AI Knowledge Base", icon: "slider.horizontal.3") {
                             Text("Theory, mathematical foundations and practical experiments").foregroundStyle(.secondary)
                             TextField("Search concepts", text: $query).textFieldStyle(.roundedBorder)
-                        }
+                        }.workspaceCell(.medium)
                         ForEach(EducationTopic.all.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) { topic in
                             Button { selected = topic } label: {
                                 VStack(alignment: .leading, spacing: 6) {

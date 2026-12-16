@@ -375,11 +375,12 @@ struct MLPTrainingView: View {
             WorkspaceSurface {
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
-            WorkspaceExpandableCell(title: "Overview", size: .medium) {
+                        WorkspaceSharedControls()
+            WorkspacePanel(title: "Overview", icon: "slider.horizontal.3") {
                 Label(simple ? "Simple Vision" : "YOLO + MLP", systemImage: simple ? "eye" : "viewfinder").font(.title2.bold()).foregroundStyle(simple ? Color.purple : Color.teal)
                 Text(simple ? "Single-frame image classifier · keyboard state" : "Frozen object detector · compact features · dense classifier").font(.callout).foregroundStyle(.secondary)
-            }
-            WorkspaceExpandableCell(title: "Start new training or resume", size: .medium) {
+            }.workspaceCell(.medium)
+            WorkspacePanel(title: "Start new training or resume", icon: "slider.horizontal.3") {
                     HStack { EducationInfoButton(topic: "checkpoint"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: simple ? "simple" : "mlp")
                 if !trainer.resumeTraining {
@@ -398,8 +399,8 @@ struct MLPTrainingView: View {
                         }
                     }
                 }
-            }
-            WorkspaceExpandableCell(title: "Dataset and output", size: .small) {
+            }.workspaceCell(.medium)
+            WorkspacePanel(title: "Dataset and output", icon: "slider.horizontal.3") {
                 HStack {
                     Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
                         .lineLimit(1).truncationMode(.middle)
@@ -414,8 +415,8 @@ struct MLPTrainingView: View {
                 }
                 Text(simple ? "Simple checkpoints and labels are stored under output/simple/." : "The original frames and advanced best.pt/latest.pt are never modified. MLP files are stored under output/mlp/.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-            WorkspaceExpandableCell(title: "Training duration", size: .small) {
+            }.workspaceCell(.small)
+            WorkspacePanel(title: "Training duration", icon: "clock") {
                     HStack { EducationInfoButton(topic: "epochs"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: simple ? $controller.simpleEpochs : $controller.epochs) {
                     ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in
@@ -423,9 +424,9 @@ struct MLPTrainingView: View {
                     }
                 }
                 .pickerStyle(.menu)
-            }.disabled(controller.running)
+            }.workspaceCell(.small).disabled(controller.running)
             if simple {
-                WorkspaceExpandableCell(title: "Image classifier and optimization", size: .large) {
+                WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizontal.3") {
                     HStack { EducationInfoButton(topic: "simple"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Picker("Encoder", selection: $controller.simpleBackbone) {
                         ForEach(["mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"], id: \.self) { name in
@@ -441,22 +442,22 @@ struct MLPTrainingView: View {
                     TextField("Learning rate", value: $controller.simpleLR, format: .number)
                     Text("Each screenshot predicts all held keyboard keys at the next screenshot. Vocabulary is extracted from training data.")
                         .font(.caption).foregroundStyle(.secondary)
-                }
+                }.workspaceCell(.large)
                 .disabled(controller.running)
-                WorkspaceExpandableCell(title: "Dataset balancing", size: .medium) {
+                WorkspacePanel(title: "Dataset balancing", icon: "slider.horizontal.3") {
                     HStack { EducationInfoButton(topic: "balancing"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Toggle("Balance training frames", isOn: $controller.simpleBalance)
                     Stepper("Average of top \(controller.simpleBalanceTop) keys", value: $controller.simpleBalanceTop, in: 1...20)
                         .disabled(!controller.simpleBalance)
                     Text("Training frames are shuffled every epoch. Balancing randomly limits common held-key and no-key situations to the average frame count of the most common selected keys. Rare keys are preserved. Validation is balanced once and its selected frames remain fixed across epochs.")
                         .font(.caption).foregroundStyle(.secondary)
-                }.disabled(controller.running)
-                WorkspaceExpandableCell(title: "Select keyboard inputs to include", size: .large) {
+                }.workspaceCell(.medium).disabled(controller.running)
+                WorkspacePanel(title: "Select keyboard inputs to include", icon: "keyboard") {
                     HStack { EducationInfoButton(topic: "keyboard-classes"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset)
-                }.disabled(controller.running)
+                }.workspaceCell(.large).disabled(controller.running)
             } else {
-            WorkspaceExpandableCell(title: "Detector and feature preprocessing", size: .medium) {
+            WorkspacePanel(title: "Detector and feature preprocessing", icon: "slider.horizontal.3") {
                     HStack { EducationInfoButton(topic: "detector"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 Picker("Detector", selection: $controller.detector) {
                     Text("Driving: Fine-tuned YOLO26s-sem 256 + YOLO26n 512").tag("yolo26roadft")
@@ -491,8 +492,8 @@ struct MLPTrainingView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Text("YOLOPv2 converts the road mask to compact boundary samples and lane markings to approximate boxes. Other driving detectors identify traffic objects, not lane geometry. YOLOPv2 uses a dedicated TorchScript adapter and may fall back to CPU on macOS.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
-            WorkspaceExpandableCell(title: "Dense MLP architecture and optimization", size: .large) {
+            }.workspaceCell(.medium)
+            WorkspacePanel(title: "Dense MLP architecture and optimization", icon: "brain.head.profile") {
                     HStack { EducationInfoButton(topic: "mlp"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 TextField("Hidden units (comma-separated)", text: $controller.hidden)
                     .textFieldStyle(.roundedBorder)
@@ -511,8 +512,8 @@ struct MLPTrainingView: View {
                     TextField("0.001", value: $controller.learningRate, format: .number)
                         .textFieldStyle(.roundedBorder)
                 }
-            }
-            WorkspaceExpandableCell(title: "Select driving keys (MLP outputs)", size: .medium) {
+            }.workspaceCell(.large)
+            WorkspacePanel(title: "Select driving keys (MLP outputs)", icon: "slider.horizontal.3") {
                 HStack {
                     Button("Arrow keys") { controller.keys = "126,125,123,124,49" }
                     Button("WASD") { controller.keys = "13,1,0,2,49" }
@@ -527,9 +528,9 @@ struct MLPTrainingView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Text("Choose a preset or enter four or five custom keycodes in accelerate, brake, left, right, handbrake order. Space (49) is automatically added to four-key configurations. Simultaneous keys are supported. Physical gamepads and joysticks are not supported by this keyboard-only MLP.")
                     .font(.caption).foregroundStyle(.secondary)
+            }.workspaceCell(.medium)
             }
-            }
-            WorkspaceExpandableCell(title: "Preprocessing and training", size: .medium) {
+            WorkspacePanel(title: "Preprocessing and training", icon: "slider.horizontal.3") {
                 HStack {
                     Button("Preprocess dataset") {
                         controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
@@ -559,9 +560,9 @@ struct MLPTrainingView: View {
                 }
                 Text(simple ? "Uses existing PyTorch training dependencies." : "Run once: .venv/bin/python -m pip install -r training/mlp-requirements.txt. On Apple Silicon, PyTorch uses MPS when available.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
+            }.workspaceCell(.medium)
             if !simple && !controller.previews.isEmpty {
-                WorkspaceExpandableCell(title: "YOLO detection examples", size: .large) {
+                WorkspacePanel(title: "YOLO detection examples", icon: "photo") {
                     Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge.")
                         .font(.caption).foregroundStyle(.secondary)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 8) {
@@ -579,15 +580,15 @@ struct MLPTrainingView: View {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: first)])
                         }
                     }
-                }
+                }.workspaceCell(.large)
             }
             if !controller.lines.isEmpty {
-                WorkspaceExpandableCell(title: "Process output", size: .large) {
+                WorkspacePanel(title: "Process output", icon: "slider.horizontal.3") {
                     ForEach(controller.lines.indices, id: \.self) { index in
                         Text(controller.lines[index]).font(.system(.caption, design: .monospaced))
                             .textSelection(.enabled)
                     }
-                }
+                }.workspaceCell(.large)
             }
         }
         }

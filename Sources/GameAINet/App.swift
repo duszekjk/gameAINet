@@ -41,35 +41,6 @@ struct GameAINetApp: App {
                 .navigationSplitViewColumnWidth(min: 170, ideal: 205, max: 260)
             } detail: {
             VStack(spacing: 12) {
-                if selectedTab != 0 && selectedTab != 3 && selectedTab != 5 && selectedTab != 6 {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Picker("Area", selection: $recorder.configuration.area) {
-                                ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
-                            }
-                            Picker("Source", selection: $recorder.selectedTargetID) {
-                                Text("Choose a source").tag("")
-                                ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
-                            }
-                            Button("Refresh sources", systemImage: "arrow.clockwise") { Task { await recorder.refreshTargets() } }.buttonStyle(.glass).controlSize(.large)
-                        }
-                        Picker("Training approach", selection: $modelMode) {
-                            Text("Vision + controls (advanced)").tag("vision")
-                            Text("Vision + controls (simple)").tag("simple")
-                            Text("YOLO boxes → MLP").tag("mlp")
-                        }.pickerStyle(.segmented)
-                        if selectedTab == 1 || selectedTab == 2 {
-                            HStack {
-                                Spacer()
-                                Button("Keyboard settings", systemImage: "keyboard") { showKeyboardSettings = true }
-                                    .buttonStyle(.glass)
-                            }
-                        }
-                    }
-                    .padding(14)
-                    .background(.background, in: RoundedRectangle(cornerRadius: 22))
-                    .disabled(recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running)
-                }
             if selectedTab == 6 { EducationLibrary().frame(maxWidth: .infinity, maxHeight: .infinity) } else if projects.selectedProjectID.isEmpty {
                 VStack(spacing: 20) {
                     Image(systemName: "gamecontroller.fill").font(.system(size: 64)).foregroundStyle(.tint)
@@ -94,7 +65,24 @@ struct GameAINetApp: App {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             }
-            .padding(selectedTab == 0 ? 0 : 12)
+            .environment(\.workspaceSharedControls, [1, 2, 4].contains(selectedTab) ? WorkspaceSharedControlsData(
+                source: AnyView(WorkspaceSettingsColumns(expanded: false) {
+                    Picker("Area", selection: $recorder.configuration.area) {
+                        ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    Picker("Window or display", selection: $recorder.selectedTargetID) {
+                        Text("Choose a source").tag("")
+                        ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
+                    }
+                    Button("Refresh sources", systemImage: "arrow.clockwise") { Task { await recorder.refreshTargets() } }.buttonStyle(.bordered)
+                }.disabled(busy)),
+                approach: AnyView(Picker("Training approach", selection: $modelMode) {
+                    Text("Advanced Vision").tag("vision")
+                    Text("Simple Vision").tag("simple")
+                    Text("YOLO + MLP").tag("mlp")
+                }.pickerStyle(.menu).disabled(busy)),
+                keyboard: selectedTab == 4 ? nil : AnyView(Button("Keyboard settings", systemImage: "keyboard") { showKeyboardSettings = true }.buttonStyle(.glass).disabled(busy))
+            ) : nil)
             .environment(\.workspaceScreenshot, workspaceScreenshot)
             .task(id: projects.selectedProjectID) {
                 let root = projects.project(id: projects.selectedProjectID)?.destinationPath
@@ -259,7 +247,7 @@ private struct ExperimentComparisonView: View {
             WorkspaceSurface {
             GlassEffectContainer(spacing: 12) {
             WorkspaceMosaic(viewport: viewport.size) {
-                WorkspaceExpandableCell(title: "Experiment comparison", size: .medium) {
+                WorkspacePanel(title: "Experiment comparison", icon: "slider.horizontal.3") {
                     VStack(alignment: .leading) {
                         Text("Experiment comparison").font(.largeTitle.bold())
                         Text("Saved training histories · current project").foregroundStyle(.secondary)
@@ -267,7 +255,7 @@ private struct ExperimentComparisonView: View {
                     Spacer()
                     Button("Refresh", systemImage: "arrow.clockwise") { reload() }.buttonStyle(.glass)
                 Text("Loss objectives and validation splits may differ. Raw losses are descriptive, not a cross-model quality ranking.").font(.callout).foregroundStyle(.secondary)
-                }
+                }.workspaceCell(.medium)
                 Group {
                     ForEach(histories) { h in
                         VStack(alignment: .leading, spacing: 10) {
@@ -286,11 +274,11 @@ private struct ExperimentComparisonView: View {
                             .glassEffect(in: .rect(cornerRadius: 20)).workspaceCell(.medium)
                     }
                 }
-                WorkspaceExpandableCell(title: "Loss display", size: .small) {
+                WorkspacePanel(title: "Loss display", icon: "chart.xyaxis.line") {
                 Picker("Loss", selection: $validation) { Text("Training").tag(false); Text("Validation").tag(true) }.pickerStyle(.segmented)
                 HStack { Text("Architecture-specific loss histories").font(.title2.bold()); EducationInfoButton(topic: "loss") }
                 Text("Independent scales and objectives. Inspect convergence within each architecture, not relative model quality.").font(.caption).foregroundStyle(.secondary)
-                }
+                }.workspaceCell(.small)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                     ForEach(histories) { h in
                         VStack(alignment: .leading, spacing: 12) {
@@ -321,10 +309,10 @@ private struct ExperimentComparisonView: View {
                             .glassEffect(in: .rect(cornerRadius: 24)).workspaceCell(.large)
                     }
                 }
-                WorkspaceExpandableCell(title: "Generalization gap", size: .small) {
+                WorkspacePanel(title: "Generalization gap", icon: "slider.horizontal.3") {
                 HStack { Text("Generalization gap").font(.title2.bold()); EducationInfoButton(topic: "gap") }
                 Text("Validation minus training loss, within each method. A growing gap can indicate overfitting, but different objectives and training-time augmentation affect interpretation.").font(.caption).foregroundStyle(.secondary)
-                }
+                }.workspaceCell(.small)
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                     ForEach(histories) { h in
                         VStack(alignment: .leading, spacing: 10) {
@@ -352,7 +340,7 @@ private struct ExperimentComparisonView: View {
                             .glassEffect(in: .rect(cornerRadius: 24)).workspaceCell(.large)
                     }
                 }
-                WorkspaceExpandableCell(title: "Standardized evaluation", size: .large) {
+                WorkspacePanel(title: "Standardized evaluation", icon: "slider.horizontal.3") {
                     Label("Standardized evaluation", systemImage: "checkmark.seal").font(.title2.bold())
                     Text("Common evaluation results are not available yet. No cross-model ranking is calculated from incompatible losses.").foregroundStyle(.secondary)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 10) {
@@ -365,8 +353,8 @@ private struct ExperimentComparisonView: View {
                                 .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
                         }
                     }
-                }.padding(16).background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 24))
-                WorkspaceExpandableCell(title: "Recorded validation key accuracy", size: .large) {
+                }.workspaceCell(.large).padding(16).background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 24))
+                WorkspacePanel(title: "Recorded validation key accuracy", icon: "chart.xyaxis.line") {
                 HStack { Text("Recorded validation key accuracy").font(.title2.bold()); EducationInfoButton(topic: "accuracy") }
                 Text("Historical classifier measurements only · not a standardized evaluation").font(.caption).foregroundStyle(.secondary)
                 Chart {
@@ -378,7 +366,7 @@ private struct ExperimentComparisonView: View {
                             }
                         }
                     }
-                }.chartYScale(domain: 0...100).chartXAxisLabel("Epoch").chartYAxisLabel("Accuracy (%)").frame(height: 300)
+                }.workspaceCell(.large).chartYScale(domain: 0...100).chartXAxisLabel("Epoch").chartYAxisLabel("Accuracy (%)").frame(height: 300)
                 Text("Advanced Vision does not currently record this classifier metric. A shared evaluation dataset and evaluator are required for a fair three-way comparison.").font(.caption).foregroundStyle(.secondary)
                 }
             }

@@ -36,35 +36,36 @@ struct DetectorBenchmarkView: View {
         WorkspaceSurface {
         GlassEffectContainer(spacing: 12) {
         WorkspaceMosaic(viewport: viewport.size) {
-            WorkspaceExpandableCell(title: "Detector benchmark", size: .medium) {
+                        WorkspaceSharedControls()
+            WorkspacePanel(title: "Detector benchmark", icon: "slider.horizontal.3") {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Detector benchmark").font(.largeTitle.bold())
                     Text("Compare inference and fine-tune your detector").foregroundStyle(.secondary)
                 }
                 Spacer()
-            }
-            WorkspaceExpandableCell(title: "Benchmark and fine-tuning", size: .medium) {
+            }.workspaceCell(.medium)
+            WorkspacePanel(title: "Benchmark and fine-tuning", icon: "slider.horizontal.3") {
                 Button("Benchmark 200 frames", systemImage: "speedometer") { start() }.buttonStyle(.glassProminent).disabled(process != nil || busy || dataset.isEmpty)
                 Stepper("Fine-tune frames: \(fineTuneCount)", value: $fineTuneCount, in: 200...2000, step: 200).disabled(process != nil)
                 Button("Fine-tune detector") { start(fineTune: true) }.buttonStyle(.glass).disabled(process != nil || busy || dataset.isEmpty)
                 Button("Stop", systemImage: "stop.fill") { process?.terminate() }.buttonStyle(.glass).tint(.red).disabled(process == nil)
-            }
-            WorkspaceExpandableCell(title: "Preview navigation", size: .medium) {
+            }.workspaceCell(.medium)
+            WorkspacePanel(title: "Preview navigation", icon: "photo") {
                 Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { _, value in if value { selected = max(0,latest) } }
                 Button("Previous", systemImage: "chevron.left") { automatic = false; selected -= 1 }.buttonStyle(.glass).disabled(selected <= 0)
                 Button("Next", systemImage: "chevron.right") { automatic = false; selected += 1 }.buttonStyle(.glass).disabled(selected >= latest)
                 Text("\(latest < 0 ? 0 : selected+1) / \(total)")
-            }
-            WorkspaceExpandableCell(title: "Progress", size: .small) {
+            }.workspaceCell(.medium)
+            WorkspacePanel(title: "Progress", icon: "clock") {
             Text(status).font(.callout).foregroundStyle(.secondary)
             if fineTuning {
                 ProgressView(value: Double(trainingTotal > 0 ? trainingEpoch : annotationCount), total: Double(max(1,trainingTotal > 0 ? trainingTotal : fineTuneCount)))
-            } else {
+            }.workspaceCell(.small) else {
                 ProgressView(value: Double(max(0,latest+1)), total: Double(max(1,total)))
             }
             }
             if fineTuning && trainingTotal > 0 {
-                WorkspaceExpandableCell(title: "Fine-tuning results", size: .large) {
+                WorkspacePanel(title: "Fine-tuning results", icon: "slider.horizontal.3") {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Epoch \(trainingEpoch) / \(trainingTotal)").font(.title2.bold())
                         Text(String(format: "Elapsed %.1f min · ETA %.1f min", trainingElapsed / 60, trainingETA / 60))
@@ -86,9 +87,9 @@ struct DetectorBenchmarkView: View {
                             Text(consoleLog).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                         }
                     }
-                }
+                }.workspaceCell(.large)
             } else if fineTuning {
-                WorkspaceExpandableCell(title: "Teacher annotations", size: .large) {
+                WorkspacePanel(title: "Teacher annotations", icon: "slider.horizontal.3") {
                 Text(teacherStatus).font(.headline)
                 HStack(alignment: .top) {
                     ForEach(["original","mapillary"], id: \.self) { name in
@@ -99,7 +100,7 @@ struct DetectorBenchmarkView: View {
                             } else { Text("Waiting for preview").font(.caption) }
                         }.frame(maxWidth: .infinity)
                     }
-                }
+                }.workspaceCell(.large)
                 Text("Mapillary overlay: 50% opacity · unmapped classes ignored in training").font(.caption)
                 }
             } else {

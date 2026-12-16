@@ -115,11 +115,13 @@ struct WorkspacePanel<Content: View>: View {
 
     private var panelContent: some View {
         VStack(alignment: .leading, spacing: 10) {
+            if !title.isEmpty {
             Label(title, systemImage: icon)
                 .font(.headline)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .foregroundStyle(.secondary)
+            }
             content()
         }
     }
@@ -222,11 +224,11 @@ private struct WorkspaceScaledCell<Content: View>: View {
     let content: Content
     var body: some View {
         GeometryReader { proxy in
-            let referenceWidth = CGFloat(size.columns) * 144 - 24
-            let referenceHeight = CGFloat(size.rows) * 144 - 24
+            let referenceWidth = max(1, proxy.size.width)
+            let referenceHeight = max(1, proxy.size.height)
             content
                 .environment(\.workspaceCellBounds, CGSize(width: referenceWidth, height: referenceHeight))
-                .frame(width: referenceWidth-24, height: referenceHeight-24)
+                .frame(width: referenceWidth, height: referenceHeight)
                 .minimumScaleFactor(0.3)
         }
     }
@@ -377,36 +379,31 @@ struct WorkspaceAction: View {
     }
 }
 
-// Expandable settings and visualization cells use the same mosaic as Recording.
-struct WorkspaceExpandableCell<Content: View>: View {
-    let title: String
-    var size: WorkspaceCellSize = .medium
-    var expandable = true
-    @State private var expanded = false
-    @ViewBuilder var content: () -> Content
 
+
+struct WorkspaceSharedControlsData {
+    var source: AnyView
+    var approach: AnyView
+    var keyboard: AnyView?
+}
+private struct WorkspaceSharedControlsKey: EnvironmentKey {
+    static let defaultValue: WorkspaceSharedControlsData? = nil
+}
+extension EnvironmentValues {
+    var workspaceSharedControls: WorkspaceSharedControlsData? {
+        get { self[WorkspaceSharedControlsKey.self] }
+        set { self[WorkspaceSharedControlsKey.self] = newValue }
+    }
+}
+struct WorkspaceSharedControls: View {
+    @Environment(\.workspaceSharedControls) private var controls
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text(title).font(.headline).lineLimit(1).minimumScaleFactor(0.6)
-                Spacer()
-                if expandable {
-                    Button {
-                        withAnimation(.smooth) { expanded.toggle() }
-                    } label: {
-                        Image(systemName: expanded ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
-                    }.buttonStyle(.glass)
-                    .help(expanded ? "Reduce panel" : "Expand panel")
-                }
-            }
-            ScrollView {
-                VStack(alignment: .leading, spacing: 8) { content() }
-                    .frame(maxWidth: .infinity, alignment: .leading)
+        if let controls {
+            WorkspacePanel(title: "Capture source", icon: "macwindow") { controls.source }.workspaceCell(.small)
+            WorkspacePanel(title: "Training approach", icon: "brain.head.profile") { controls.approach }.workspaceCell(.small)
+            if let keyboard = controls.keyboard {
+                WorkspacePanel(title: "", icon: "keyboard") { keyboard }.workspaceCell(.small)
             }
         }
-        .padding(16)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .glassEffect(in: .rect(cornerRadius: 18))
-        .workspaceCell(expanded ? .large : size)
     }
 }
