@@ -67,6 +67,9 @@ struct ArchitectureComparisonView: View {
                     : [root.appendingPathComponent("training/architecture_graph.py").path,
                        "--output", output.path]
                 process.currentDirectoryURL = root
+                var environment = ProcessInfo.processInfo.environment
+                environment["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"].joined(separator: ":")
+                process.environment = environment
                 let log = Pipe()
                 process.standardOutput = log
                 process.standardError = log
