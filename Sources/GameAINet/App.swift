@@ -99,12 +99,12 @@ struct GameAINetApp: App {
             }
             .frame(minWidth: 950, minHeight: 680)
             .task { await recorder.refreshTargets() }
-            .onChange(of: recorder.configuration.area) { _ in Task { await recorder.refreshTargets() } }
-            .onChange(of: recorder.selectedTargetID) { id in player.selectedTargetID = id }
-            .onChange(of: recorder.configuration) { config in
+            .onChange(of: recorder.configuration.area) {  Task { await recorder.refreshTargets() } }
+            .onChange(of: recorder.selectedTargetID) { _, id in player.selectedTargetID = id }
+            .onChange(of: recorder.configuration) { _, config in
                 if let p = projects.project(id: projects.selectedProjectID) { projects.save(id: p.id, name: p.name, configuration: config, destination: URL(fileURLWithPath: p.destinationPath)) }
             }
-            .onChange(of: projects.selectedProjectID) { _ in applyProject() }
+            .onChange(of: projects.selectedProjectID) {  applyProject() }
             .onAppear { applyProject() }
             .onAppear {
                 NSApplication.shared.setActivationPolicy(.regular)
