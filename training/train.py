@@ -739,6 +739,7 @@ def physical_memory_gib():
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--dataset",required=True);p.add_argument("--output",required=True)
+    p.add_argument("--keys", default=None, help="Comma-separated allowed keyboard keycodes; empty excludes all keyboard keys")
     p.add_argument("--epochsignal-url",default=os.environ.get("EPOCHSIGNAL_URL",""),help="EpochSignal server origin, e.g. https://example.com")
     p.add_argument("--epochsignal-project",default=os.environ.get("EPOCHSIGNAL_PROJECT","gameainet"))
     p.add_argument("--epochsignal-version",default=os.environ.get("EPOCHSIGNAL_VERSION",""))
@@ -868,6 +869,15 @@ def main():
     # Freeze output dimensions and mouse interpretation on resume. Unknown actions
     # map to UNK, preserving the existing model and AdamW optimizer shapes.
     vocab=checkpoint["vocab"] if checkpoint is not None else vocab_for(sessions)
+    if args.keys is not None:
+        if checkpoint is not None or init_mode == "full":
+            p.error("Keyboard vocabulary cannot be changed when resuming or loading all weights")
+        try:
+            allowed_keys = {"k"+str(int(key.strip())) for key in args.keys.split(",") if key.strip()}
+        except ValueError:
+            p.error("--keys must contain integer keycodes")
+        vocab = [key for key in vocab if not key.startswith("k") or key in allowed_keys]
+        emit(kind="info", message="Selected keyboard vocabulary: "+", ".join(key for key in vocab if key.startswith("k")))
     mode=checkpoint["mouse_mode"] if checkpoint is not None and args.mouse=="auto" else detected_mode
     if checkpoint is not None:
         new_actions=sorted(set(vocab_for(sessions))-set(vocab))
