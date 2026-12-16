@@ -628,7 +628,7 @@ struct KeyboardSelectionView: View {
                     }
                 }
                 .padding(.vertical, 2)
-                Text("\(selection?.intersection(Set(counts.keys)).count ?? counts.count) of \(counts.count) keys selected. Only selected keys observed in training targets become output classes.")
+                Text("\(selection?.intersection(Set(counts.keys)).count ?? counts.count) of \(counts.count) keys selected.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }

@@ -136,7 +136,7 @@ struct TrainingView: View {
                     WorkspacePanel(title: "Select keyboard keys to include", icon: "keyboard", infoTopic: "keyboard-classes", compact: true) {
                         
                         if trainer.resumeTraining || trainer.initializationMode == "full" {
-                            Text("The existing checkpoint fixes the keyboard vocabulary. Start a new run with random, ImageNet or shared-core initialization to change it.").font(.caption).foregroundStyle(.secondary)
+                            Label("Keyboard vocabulary locked", systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary)
                         }
                         KeyboardSelectionView(directory: trainer.dataset, selection: $trainer.selectedAdvancedKeys, selectionDataset: $trainer.advancedSelectionDataset, onCount: { keyboardCount = $0 })
                             .disabled(trainer.resumeTraining || trainer.initializationMode == "full")
