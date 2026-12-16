@@ -22,9 +22,9 @@ bash scripts/install-macos.sh
 
 The installer builds and signs `~/Applications/GameAINet.app` locally and opens it. Find it in Finder → Home → Applications or Spotlight. Grant Screen Recording, Accessibility and Input Monitoring when requested; restart the app after granting permissions. Keep the checkout in place because the Swift backend paths reference it.
 
-### Windows (10/11, x64)
+### Windows (10/11 x64; Windows 11 ARM via x64 emulation, experimental)
 
-One-time prerequisites: [Git](https://git-scm.com/download/win), [Python 3.11 x64](https://www.python.org/downloads/) with the Python launcher, and [Visual Studio](https://visualstudio.microsoft.com/) with WinUI development support and .NET 10 SDK. Open PowerShell and paste:
+One-time prerequisites: [Git](https://git-scm.com/download/win), [Python 3.11 x64](https://www.python.org/downloads/) with the Python launcher, and [Visual Studio](https://visualstudio.microsoft.com/) with WinUI development support and .NET 10 SDK. For Parallels on Apple Silicon, use Windows 11 ARM and install the **x64** Python 3.11 and **x64** .NET 10 SDK (not ARM64 Python). Use CPU training; CUDA and Apple MPS are not available in this VM. The x64 application runs under Windows emulation; this configuration has not yet been validated. Open PowerShell and paste:
 
 ```powershell
 Set-Location $env:LOCALAPPDATA
