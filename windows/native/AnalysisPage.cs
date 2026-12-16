@@ -321,14 +321,17 @@ public sealed class AnalysisPage : UserControl
         void Flush()
         {
             if (paragraphs.Count == 0) return;
-            var expander = new Expander {
-                Header = title,
-                Content = new TextBlock {
-                    Text = string.Join(Environment.NewLine, paragraphs),
-                    TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true
-                }
+            var paragraph = new TextBlock {
+                Text = string.Join(Environment.NewLine, paragraphs),
+                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
+                Visibility = Visibility.Collapsed
             };
-            _content.Children.Add(expander);
+            var toggle = Ui.Button(title, (_, _) => {
+                paragraph.Visibility = paragraph.Visibility == Visibility.Visible
+                    ? Visibility.Collapsed : Visibility.Visible;
+            });
+            toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _content.Children.Add(Ui.Card(new StackPanel { Spacing = 8, Children = { toggle, paragraph } }));
             paragraphs.Clear();
         }
         foreach (var line in lines)
