@@ -73,6 +73,7 @@ struct PlayView: View {
     private var configurationForm: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
+                WorkspaceHeading(title: "Play studio", subtitle: "Run trained models and monitor gameplay", icon: "gamecontroller")
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
@@ -183,6 +184,7 @@ struct PlayView: View {
         GeometryReader { area in
             let wide = area.size.width >= 760
             WorkspaceSurface {
+                WorkspaceHeading(title: "Play studio", subtitle: "Run trained models and monitor gameplay", icon: "gamecontroller")
             GlassEffectContainer(spacing: 12) {
             WorkspaceMosaic(viewport: area.size) {
                 WorkspacePanel(title: "Playback", icon: "slider.horizontal.3") {

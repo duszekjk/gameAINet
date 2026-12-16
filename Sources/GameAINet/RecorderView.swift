@@ -90,11 +90,13 @@ struct RecorderView: View {
                         Picker("Area", selection: $recorder.configuration.area) {
                             ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
                         }
-                        Picker("Window or display", selection: $recorder.selectedTargetID) {
+                        HStack {
+Picker("Window or display", selection: $recorder.selectedTargetID) {
                             Text("Choose a source").tag("")
                             ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
                         }
-                        Button("Refresh sources", systemImage: "arrow.clockwise") { Task { await recorder.refreshTargets() } }.buttonStyle(.bordered)
+Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
+}
                         if expandedCapture && recorder.configuration.area == .center {
                     Picker("Crop aspect ratio", selection: Binding(
                         get: { recorder.configuration.centerAspectRatio ?? .widescreen },

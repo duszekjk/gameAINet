@@ -365,6 +365,7 @@ final class MLPTrainingController: ObservableObject {
 }
 
 struct MLPTrainingView: View {
+    var openEpochSignal: () -> Void = {}
     @ObservedObject var controller: MLPTrainingController
     @ObservedObject var trainer: TrainingController
     var simple = false
@@ -373,13 +374,11 @@ struct MLPTrainingView: View {
     var body: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
+                WorkspaceHeading(title: simple ? "Simple Vision" : "YOLO + MLP", subtitle: "Configure and train gameplay models", icon: "brain.head.profile")
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
-            WorkspacePanel(title: "Overview", icon: "slider.horizontal.3") {
-                Label(simple ? "Simple Vision" : "YOLO + MLP", systemImage: simple ? "eye" : "viewfinder").font(.title2.bold()).foregroundStyle(simple ? Color.purple : Color.teal)
-                Text(simple ? "Single-frame image classifier · keyboard state" : "Frozen object detector · compact features · dense classifier").font(.callout).foregroundStyle(.secondary)
-            }.workspaceCell(.medium)
+            WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right", action: openEpochSignal).workspaceCell(.tiny)
             WorkspacePanel(title: "Start new training or resume", icon: "slider.horizontal.3") {
                     HStack { EducationInfoButton(topic: "checkpoint"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: simple ? "simple" : "mlp")
@@ -530,6 +529,9 @@ struct MLPTrainingView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }.workspaceCell(.medium)
             }
+            WorkspaceAction(title: "Start training", icon: "play.fill") {
+                controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
+            }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running).workspaceCell(.tiny)
             WorkspacePanel(title: "Preprocessing and training", icon: "slider.horizontal.3") {
                 HStack {
                     Button("Preprocess dataset") {
@@ -540,10 +542,7 @@ struct MLPTrainingView: View {
                             controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: false, monitor: trainer, forcePreprocess: true)
                         }
                     }
-                    Button(simple ? "Train classifier" : "Train MLP", systemImage: "play.fill") {
-                        controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
-                    }
-                    .buttonStyle(.glassProminent).controlSize(.large)
+
                 }
                 .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running)
                 if controller.running {

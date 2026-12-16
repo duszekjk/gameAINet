@@ -34,16 +34,11 @@ struct DetectorBenchmarkView: View {
     var body: some View {
         GeometryReader { viewport in
         WorkspaceSurface {
+                WorkspaceHeading(title: "Detector benchmark", subtitle: "Compare inference and fine-tune detectors", icon: "speedometer")
         GlassEffectContainer(spacing: 12) {
         WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
-            WorkspacePanel(title: "Detector benchmark", icon: "slider.horizontal.3") {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Detector benchmark").font(.largeTitle.bold())
-                    Text("Compare inference and fine-tune your detector").foregroundStyle(.secondary)
-                }
-                Spacer()
-            }.workspaceCell(.medium)
+
             WorkspacePanel(title: "Benchmark and fine-tuning", icon: "slider.horizontal.3") {
                 Button("Benchmark 200 frames", systemImage: "speedometer") { start() }.buttonStyle(.glassProminent).disabled(process != nil || busy || dataset.isEmpty)
                 Stepper("Fine-tune frames: \(fineTuneCount)", value: $fineTuneCount, in: 200...2000, step: 200).disabled(process != nil)

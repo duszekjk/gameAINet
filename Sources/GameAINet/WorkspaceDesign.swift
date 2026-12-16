@@ -383,8 +383,25 @@ struct WorkspaceSharedControls: View {
             WorkspacePanel(title: "Capture source", icon: "macwindow") { controls.source }.workspaceCell(.small)
             WorkspacePanel(title: "Training approach", icon: "brain.head.profile") { controls.approach }.workspaceCell(.small)
             if let keyboard = controls.keyboard {
-                WorkspacePanel(title: "", icon: "keyboard") { keyboard }.workspaceCell(.small)
+                WorkspacePanel(title: "Keyboard settings", icon: "keyboard") { keyboard }.workspaceCell(.small)
             }
         }
+    }
+}
+
+struct WorkspaceHeading: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(title, systemImage: icon).font(.largeTitle.bold())
+                Text(subtitle).foregroundStyle(.secondary)
+            }
+            Spacer()
+        }
+        .padding(14)
+        .glassEffect(in: .rect(cornerRadius: 18))
     }
 }

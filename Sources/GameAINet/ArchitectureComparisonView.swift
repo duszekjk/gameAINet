@@ -10,6 +10,7 @@ struct ArchitectureComparisonView: View {
     var body: some View {
         GeometryReader { viewport in
         WorkspaceSurface {
+                WorkspaceHeading(title: "Network architecture", subtitle: "Inspect model structure", icon: "point.3.connected.trianglepath.dotted")
         GlassEffectContainer(spacing: 12) {
         WorkspaceMosaic(viewport: viewport.size) {
             WorkspacePanel(title: "Architecture controls", icon: "brain.head.profile") {

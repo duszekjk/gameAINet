@@ -11,7 +11,6 @@ struct GameAINetApp: App {
     @StateObject private var projects = ProjectStore()
     @State private var selectedTab = 0
     @State private var workspaceScreenshot: NSImage?
-    @State private var showKeyboardSettings = false
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     @AppStorage("GameAINet.simple.simultaneous") private var simultaneous = true
     @AppStorage("GameAINet.simple.includeNone") private var includeNone = true
@@ -70,18 +69,23 @@ struct GameAINetApp: App {
                     Picker("Area", selection: $recorder.configuration.area) {
                         ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
                     }
-                    Picker("Window or display", selection: $recorder.selectedTargetID) {
+                    HStack {
+Picker("Window or display", selection: $recorder.selectedTargetID) {
                         Text("Choose a source").tag("")
                         ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
                     }
-                    Button("Refresh sources", systemImage: "arrow.clockwise") { Task { await recorder.refreshTargets() } }.buttonStyle(.bordered)
+Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
+}
                 }.disabled(busy)),
                 approach: AnyView(Picker("Training approach", selection: $modelMode) {
                     Text("Advanced Vision").tag("vision")
                     Text("Simple Vision").tag("simple")
                     Text("YOLO + MLP").tag("mlp")
                 }.pickerStyle(.menu).disabled(busy)),
-                keyboard: selectedTab == 4 ? nil : AnyView(Button("Keyboard settings", systemImage: "keyboard") { showKeyboardSettings = true }.buttonStyle(.glass).disabled(busy))
+                keyboard: selectedTab == 4 ? nil : AnyView(VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Allow simultaneous keys", isOn: $simultaneous)
+                    Toggle("Include no-key class", isOn: $includeNone).disabled(simultaneous)
+                }.disabled(busy).help("Use the same keyboard settings as the trained checkpoint during playback."))
             ) : nil)
             .background { WorkspaceBackground() }
             .environment(\.workspaceScreenshot, workspaceScreenshot)
@@ -99,15 +103,6 @@ struct GameAINetApp: App {
             // maximum sidebar width and space for the split divider/header.
             .frame(minWidth: 8 * 144 + 2 * 18 + 2 * 12 + 260 + 8,
                    minHeight: 4 * 144 + 2 * 18 + 2 * 12 + 110)
-            .sheet(isPresented: $showKeyboardSettings) {
-                VStack(alignment: .leading, spacing: 20) {
-                    Label("Keyboard settings", systemImage: "keyboard").font(.title2.bold())
-                    Toggle("Allow simultaneous keys", isOn: $simultaneous)
-                    Toggle("Include no-key class", isOn: $includeNone).disabled(simultaneous)
-                    Text("Use the same keyboard settings as the trained checkpoint during playback.").foregroundStyle(.secondary)
-                    HStack { Spacer(); Button("Done") { showKeyboardSettings = false }.buttonStyle(.glassProminent) }
-                }.padding(24).frame(width: 460)
-            }
             .task { await recorder.refreshTargets() }
             .onChange(of: recorder.configuration.area) {  Task { await recorder.refreshTargets() } }
             .onChange(of: recorder.selectedTargetID) { _, id in player.selectedTargetID = id }
@@ -246,6 +241,7 @@ private struct ExperimentComparisonView: View {
     var body: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
+                WorkspaceHeading(title: "Experiments", subtitle: "Compare training results", icon: "chart.xyaxis.line")
             GlassEffectContainer(spacing: 12) {
             WorkspaceMosaic(viewport: viewport.size) {
                 WorkspacePanel(title: "Experiment comparison", icon: "slider.horizontal.3") {

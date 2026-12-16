@@ -39,9 +39,10 @@ struct EducationLibrary: View {
     var body: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
+                WorkspaceHeading(title: "AI Knowledge Base", subtitle: "Theory and practical experiments", icon: "book")
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
-                        WorkspacePanel(title: "AI Knowledge Base", icon: "slider.horizontal.3") {
+                        WorkspacePanel(title: "Search", icon: "slider.horizontal.3") {
                             Text("Theory, mathematical foundations and practical experiments").foregroundStyle(.secondary)
                             TextField("Search concepts", text: $query).textFieldStyle(.roundedBorder)
                         }.workspaceCell(.medium)
