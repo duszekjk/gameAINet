@@ -13,8 +13,8 @@ struct ClassifierEpoch: Identifiable {
 
 @MainActor
 final class MLPTrainingController: ObservableObject {
-    @Published var detector = UserDefaults.standard.string(forKey: "GameAINet.mlp.detector") ?? "yolo26road" {
-        didSet { UserDefaults.standard.set(detector, forKey: "GameAINet.mlp.detector") }
+    @Published var detector = UserDefaults.standard.string(forKey: "GameAINet.mlp.detector.v2") ?? "yolo26roadft" {
+        didSet { UserDefaults.standard.set(detector, forKey: "GameAINet.mlp.detector.v2") }
     }
     @Published var customWeights = UserDefaults.standard.string(forKey: "GameAINet.mlp.weights") ?? "" {
         didSet { UserDefaults.standard.set(customWeights, forKey: "GameAINet.mlp.weights") }
@@ -425,7 +425,8 @@ struct MLPTrainingView: View {
             } else {
             Section("Frozen pretrained YOLO (feature preprocessing)") {
                 Picker("Detector", selection: $controller.detector) {
-                    Text("Driving: YOLO26s-sem 256 + YOLO26n 512").tag("yolo26road")
+                    Text("Driving: Fine-tuned YOLO26s-sem 256 + YOLO26n 512").tag("yolo26roadft")
+                    Text("Driving: Original YOLO26s-sem 256 + YOLO26n 512").tag("yolo26road")
                     Text("Driving: YOLOPv2 (objects + road + lanes)").tag("yolopv2")
                     Text("Driving: YOLO11n + PIDNet-S (objects + road)").tag("pidnet")
                     Text("Driving: BDD100K YOLO11 Nano").tag("bdd11n")

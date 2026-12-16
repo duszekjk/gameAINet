@@ -299,12 +299,23 @@ class PIDNetAdapter:
 
 
 
+def bundled_semantic_weights():
+    path = Path(__file__).resolve().parents[1] / "models" / "yolo26s-sem-driving-v1.pt"
+    if not path.is_file():
+        raise FileNotFoundError(f"Bundled driving model missing: {path}")
+    return path
+
+
+def bundled_semantic_hash():
+    return hashlib.sha256(bundled_semantic_weights().read_bytes()).hexdigest()
+
+
 class YOLO26RoadAdapter:
     """Benchmark-selected semantic road/car union plus independent COCO detection."""
-    def __init__(self):
+    def __init__(self, semantic_weights="yolo26s-sem.pt"):
         from ultralytics import YOLO
         from concurrent.futures import ThreadPoolExecutor
-        self.semantic = YOLO("yolo26s-sem.pt", task="semantic")
+        self.semantic = YOLO(str(semantic_weights), task="semantic")
         self.objects = YOLO("yolo26n.pt", task="detect")
         self.names = [str(self.objects.names[i]) for i in range(len(self.objects.names))]
         self.pool = ThreadPoolExecutor(max_workers=1)
@@ -351,8 +362,8 @@ class YOLO26RoadAdapter:
 
 
 def load_detector(preset: str, custom: str = ""):
-    if preset == "yolo26road":
-        instance = YOLO26RoadAdapter()
+    if preset in ("yolo26road", "yolo26roadft"):
+        instance = YOLO26RoadAdapter(bundled_semantic_weights() if preset == "yolo26roadft" else "yolo26s-sem.pt")
         return instance, instance.names
     if preset == "pidnet":
         instance = PIDNetAdapter()
@@ -551,10 +562,13 @@ def cache_signature(source, frames, preset, custom, conf, keys):
         "schema": SCHEMA, "group_schema": 2, "source": str(source.resolve()), "preset": preset,
         "custom": custom, "confidence": conf, "keys": keys
     }, sort_keys=True).encode())
-    if preset in ("yolopv2", "pidnet", "yolo26road"):
+    if preset in ("yolopv2", "pidnet", "yolo26road", "yolo26roadft"):
         digest.update(repr((ROAD_GEOMETRY_VERSION, ROAD_SAMPLE_HEIGHTS)).encode())
     if preset == "yolo26road":
         digest.update(b"yolo26s-sem256-union-yolo26n512-v1")
+    if preset == "yolo26roadft":
+        digest.update(b"yolo26s-sem256-union-yolo26n512-v1")
+        digest.update(bundled_semantic_hash().encode())
     if preset == "pidnet":
         digest.update(b"pidnet-parallel-yolo256-v1")
     if custom:
@@ -836,7 +850,7 @@ def prepare(args):
     full_count = len(classes)
     box_matrix = raw[:, :SLOTS * (full_count + 6)].reshape(-1, SLOTS, full_count + 6)
     active_ids = np.flatnonzero(np.any(box_matrix[:, :, :full_count] > 0, axis=(0, 1))).tolist()
-    has_road = args.detector in ("yolopv2", "pidnet", "yolo26road")
+    has_road = args.detector in ("yolopv2", "pidnet", "yolo26road", "yolo26roadft")
     compact = compact_features(raw, full_count, active_ids, road=has_road)
     detector_feature_count = compact.shape[1]
     if uses_speed:
@@ -851,6 +865,7 @@ def prepare(args):
         **({"road_sample_heights": list(ROAD_SAMPLE_HEIGHTS)} if has_road else {}),
         "keys": keys,
         "detector": args.detector, "weights": args.weights,
+        **({"semantic_sha256": bundled_semantic_hash()} if args.detector == "yolo26roadft" else {}),
         **({"pidnet_pipeline": 1, "yolo_imgsz": 256} if args.detector == "pidnet" else {}),
         "confidence": args.confidence,
         "feature_count": compact.shape[1],
@@ -1091,6 +1106,8 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
     model.load_state_dict(state["model"])
     device = choose_device()
     model.to(device).eval()
+    if metadata["detector"] == "yolo26roadft" and metadata.get("semantic_sha256") != bundled_semantic_hash():
+        raise ValueError("Bundled semantic weights changed since preprocessing; retrain the MLP.")
     detector, classes = load_detector(metadata["detector"], metadata["weights"])
     if classes != metadata["classes"]:
         raise ValueError("YOLO class vocabulary changed since preprocessing.")
@@ -1157,7 +1174,7 @@ def cli():
     p.add_argument("command", choices=["prepare", "train", "worker"])
     p.add_argument("--dataset", default="")
     p.add_argument("--output", default="")
-    p.add_argument("--detector", default="yolo26road", choices=[*PRESETS, "yolopv2", "pidnet", "yolo26road", "custom"])
+    p.add_argument("--detector", default="yolo26roadft", choices=[*PRESETS, "yolopv2", "pidnet", "yolo26road", "yolo26roadft", "custom"])
     p.add_argument("--weights", default="", help="Custom Ultralytics .pt weights")
     p.add_argument("--confidence", type=float, default=.25)
     p.add_argument("--keys", default="126,125,123,124",
