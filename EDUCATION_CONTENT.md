@@ -11,7 +11,7 @@ EducationTopic.all is the stable topic registry. EducationInfoButton(topic:) ope
 All 48 IDs in `EducationTopic.all` now have a lesson entry:
 - Learning rate and MSE retain their dedicated native Swift Charts interactive examples.
 - The other 46 topics have authored definitions, equations or formal notation, symbol explanations, worked examples, tradeoffs, GameAINet-specific explanations, external reference links and related-topic navigation in `EducationLessons.swift`.
-- Interactive, explicitly synthetic charts demonstrate confusion matrices and thresholds, binary/categorical loss, train/validation curves and detection-box overlap.
+- Interactive, explicitly synthetic charts demonstrate confusion matrices and thresholds, binary/categorical loss, train/validation curves, detection-box overlap, batch size, gradient accumulation, dropout, GRU state retention, TBPTT, latency/FPS, image resolution, caching, class balancing, initialization and MLP parameter counts. Including the two original lessons, there are 17 distinct experiments; related topics can share an experiment.
 - Existing app-specific implementation notes are preserved as additional context rather than treated as the entire lesson.
 - Every lesson works offline except for optional Further Reading links.
 - The two textbook citations now have clickable official destinations: Goodfellow's authorized online text and MIT Press sales page; Bishop's Springer sales page. Papers and documentation link directly to their authorized online pages or PDF.
