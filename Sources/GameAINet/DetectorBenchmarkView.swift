@@ -49,14 +49,14 @@ struct DetectorBenchmarkView: View {
             }.workspaceCell(.small)
             WorkspacePanel(title: "Preview navigation", icon: "photo", compact: true) {
                 HStack {
-                Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { _, value in if value { selected = max(0,latest) } }
-                Spacer()
-                }
+                    Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { _, value in if value { selected = max(0,latest) } }
+                    Spacer()
+                    Text("\(latest < 0 ? 0 : selected+1) / \(total)")
                 }
                 HStack {
-                Button("Previous", systemImage: "chevron.left") { automatic = false; selected -= 1 }.buttonStyle(.glass).disabled(selected <= 0)
-                Button("Next", systemImage: "chevron.right") { automatic = false; selected += 1 }.buttonStyle(.glass).disabled(selected >= latest)
-                Text("\(latest < 0 ? 0 : selected+1) / \(total)")
+                    Button("Previous", systemImage: "chevron.left") { automatic = false; selected -= 1 }.buttonStyle(.glass).disabled(selected <= 0)
+                    Button("Next", systemImage: "chevron.right") { automatic = false; selected += 1 }.buttonStyle(.glass).disabled(selected >= latest)
+                }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Progress", icon: "clock") {
             Text(status).font(.callout).foregroundStyle(.secondary)
