@@ -52,21 +52,37 @@ def load_teacher(name,device):
     model=cls.from_pretrained(name).eval().to(device)
     return [processor,model,mapping(model.config),device]
 
-def predict(teacher,image,device):
+def predict_batch(teacher,images):
     import torch
+    if not images: return []
     processor,model,lut,actual_device=teacher
-    inputs=processor(images=image,return_tensors="pt")
+    limit=teacher[4] if len(teacher)>4 else 16
+    if len(images)>limit:
+        return [mask for i in range(0,len(images),limit)
+                for mask in predict_batch(teacher,images[i:i+limit])]
+    inputs=processor(images=images,return_tensors="pt")
     def run(target):
         with torch.inference_mode():
             result=model(**{k:v.to(target) for k,v in inputs.items()})
-            mask=processor.post_process_semantic_segmentation(result,target_sizes=[(image.height,image.width)])[0]
-        return lut[mask.cpu().numpy()]
+            masks=processor.post_process_semantic_segmentation(
+                result,target_sizes=[(im.height,im.width) for im in images])
+            if len(masks)!=len(images): raise RuntimeError("Incomplete teacher batch")
+            return [lut[mask.cpu().numpy()] for mask in masks]
     try:
         return run(actual_device)
     except (RuntimeError, NotImplementedError) as exc:
-        if actual_device != "mps":
-            raise
-        announce("info",message=f"Teacher {model.config._name_or_path} falling back to CPU: {exc}")
+        error=str(exc)
+        if actual_device not in ("mps","cuda"): raise
+    gc.collect()
+    if actual_device=="mps": torch.mps.empty_cache()
+    else: torch.cuda.empty_cache()
+    if len(images)>1:
+        limit=max(1,len(images)//2)
+        teacher[4:]=[limit]
+        announce("info",message=f"Teacher {model.config._name_or_path}: reducing batch to {limit}: {error}")
+        return predict_batch(teacher,images)
+    if actual_device!="mps": raise RuntimeError(error)
+    announce("info",message=f"Teacher {model.config._name_or_path} falling back to CPU: {error}")
     model.to("cpu")
     teacher[3]="cpu"
     torch.mps.empty_cache()
@@ -119,24 +135,41 @@ def main():
             for kind in ("images","masks"): (data/kind/split).mkdir(parents=True)
             count=0;attempt=0
             groups=pools[split]
+            cursor=0
             while groups and count<target:
-                for group in list(groups):
-                    if count>=target: break
-                    if not group: groups.remove(group);continue
-                    path=group.pop();attempt+=1;checked+=1
-                    with Image.open(path) as source: image=source.convert("RGB")
-                    primary=predict(teachers[0],image,teacher_device)
-                    ok1,s1=agreement(primary,predict(teachers[1],image,teacher_device))
-                    ok2,s2=agreement(primary,predict(teachers[2],image,teacher_device)) if ok1 else (False,{})
-                    if ok1 and ok2 and np.all(primary<19) and np.any(primary==0):
+                paths=[]
+                while groups and len(paths)<16:
+                    cursor %= len(groups)
+                    group=groups[cursor]
+                    if not group:
+                        groups.pop(cursor)
+                        continue
+                    paths.append(group.pop())
+                    cursor+=1
+                if not paths: break
+                images=[]
+                for path in paths:
+                    with Image.open(path) as source: images.append(source.convert("RGB"))
+                primary=predict_batch(teachers[0],images)
+                second=predict_batch(teachers[1],images)
+                candidates=[]
+                for i,(a,b) in enumerate(zip(primary,second)):
+                    ok,scores=agreement(a,b)
+                    if ok and np.all(a<19) and np.any(a==0):
+                        candidates.append((i,scores))
+                third=predict_batch(teachers[2],[images[i] for i,_ in candidates])
+                for (i,s1),mask in zip(candidates,third):
+                    ok2,s2=agreement(primary[i],mask)
+                    if ok2 and count<target:
                         stem=f"{count:06d}"
-                        image.save(data/"images"/split/(stem+".png"))
-                        Image.fromarray(primary).save(data/"masks"/split/(stem+".png"))
-                        log.write(json.dumps({"split":split,"stem":stem,"source":str(path),"agreement":[s1,s2]})+"\n");log.flush()
+                        images[i].save(data/"images"/split/(stem+".png"))
+                        Image.fromarray(primary[i]).save(data/"masks"/split/(stem+".png"))
+                        log.write(json.dumps({"split":split,"stem":stem,"source":str(paths[i]),"agreement":[s1,s2]})+"\n");log.flush()
                         count+=1;accepted+=1
-                    elapsed=time.perf_counter()-started
-                    eta=f"{(args.count-accepted)*elapsed/accepted/60:.1f} min ETA" if accepted else "ETA pending"
-                    announce("info",message=f"{split}: {count}/{target} accepted; total {accepted}/{args.count}; {checked} checked; {elapsed/checked:.2f} s/frame; {eta}")
+                attempt+=len(paths);checked+=len(paths)
+                elapsed=time.perf_counter()-started
+                eta=f"{(args.count-accepted)*elapsed/accepted/60:.1f} min ETA" if accepted else "ETA pending"
+                announce("info",message=f"{split}: {count}/{target} accepted; total {accepted}/{args.count}; {checked} checked; {elapsed/checked:.2f} s/frame; {eta}")
             if count<target:
                 raise RuntimeError(f"Only {count}/{target} accepted in {split}; saved partial dataset, no training started.")
     del teachers
