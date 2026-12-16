@@ -124,6 +124,7 @@ struct TrainingView: View {
                         WorkspaceSharedControls()
             WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.workspaceCell(.tiny)
             if !trainer.running {
+                WorkspaceAction(title: "Start training", icon: "play.fill") { trainer.start() }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty).workspaceCell(.tiny)
                 WorkspacePanel(title: "Dataset and checkpoints", icon: "folder", compact: true) {
                     TrainingDirectoryRow(title: "Dataset", path: $trainer.dataset)
                     TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
@@ -375,7 +376,6 @@ struct TrainingView: View {
                     }
                 }.workspaceCell(.small)
 
-                WorkspaceAction(title: "Start training", icon: "play.fill") { trainer.start() }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty).workspaceCell(.tiny)
             }
             if !trainer.galleryPreviews.isEmpty {
                 WorkspacePanel(title: "Preview gallery", icon: "photo") {
