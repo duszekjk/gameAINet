@@ -370,6 +370,23 @@ class NativeBridge:
         return {"pid": self.utility.pid}
 
     def dispatch(self, command, args):
+        if command == "dataset_keys":
+            from collections import Counter
+            root = Path(args["dataset"]).resolve()
+            if not root.is_dir():
+                raise ValueError("Dataset directory does not exist")
+            counts = Counter()
+            sessions = 0
+            for file in root.rglob("events.csv"):
+                with file.open(newline="", encoding="utf-8-sig") as stream:
+                    sessions += 1
+                    for row in csv.DictReader(stream):
+                        if row.get("type") == "key_down" and row.get("keycode"):
+                            try:
+                                counts[int(row["keycode"])] += 1
+                            except ValueError:
+                                continue
+            return {"sessions": sessions, "keys": [{"code": k, "count": v} for k, v in sorted(counts.items())]}
         if command == "compute_info":
             import torch
             cuda = torch.cuda.is_available()
