@@ -250,24 +250,40 @@ private struct ExperimentComparisonView: View {
                     }
                 }
                 Picker("Loss", selection: $validation) { Text("Training").tag(false); Text("Validation").tag(true) }.pickerStyle(.segmented)
-                Text("Loss history · original objectives").font(.title2.bold())
-                Chart {
+                Text("Architecture-specific loss histories").font(.title2.bold())
+                Text("Independent scales and objectives. Inspect convergence within each architecture, not relative model quality.").font(.caption).foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                     ForEach(histories) { h in
-                        ForEach(h.samples) { p in
-                            if let v = validation ? p.validation : p.train {
-                                LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", v)).foregroundStyle(by: .value("Method", h.title))
-                                PointMark(x: .value("Epoch", p.epoch), y: .value("Loss", v)).foregroundStyle(by: .value("Method", h.title)).symbolSize(12)
+                        VStack(alignment: .leading, spacing: 12) {
+                            Text(h.title).font(.headline)
+                            if h.samples.isEmpty {
+                                ContentUnavailableView("No saved history", systemImage: "chart.xyaxis.line")
+                            } else {
+                                Chart {
+                                    ForEach(h.samples) { p in
+                                        if let v = validation ? p.validation : p.train {
+                                            LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", v))
+                                                .foregroundStyle(h.id == "advanced" ? Color.blue : h.id == "simple" ? Color.purple : Color.teal)
+                                            PointMark(x: .value("Epoch", p.epoch), y: .value("Loss", v))
+                                                .foregroundStyle(h.id == "advanced" ? Color.blue : h.id == "simple" ? Color.purple : Color.teal)
+                                                .symbolSize(16)
+                                        }
+                                    }
+                                    if let selectedEpoch { RuleMark(x: .value("Epoch", selectedEpoch)).foregroundStyle(.secondary) }
+                                }
+                                .chartXAxisLabel("Epoch").chartYAxisLabel("Original loss")
+                                .chartXSelection(value: $selectedEpoch)
+                                .frame(height: 240)
+                                if let selectedEpoch {
+                                    LabeledContent("Epoch \(selectedEpoch)", value: number(h.samples.first { $0.epoch == selectedEpoch }.flatMap { validation ? $0.validation : $0.train }))
+                                }
                             }
-                        }
-                    }
-                    if let selectedEpoch { RuleMark(x: .value("Epoch", selectedEpoch)).foregroundStyle(.secondary) }
-                }.chartXAxisLabel("Epoch").chartYAxisLabel("Original loss").chartXSelection(value: $selectedEpoch).frame(height: 320)
-                if let selectedEpoch {
-                    ForEach(histories) { h in
-                        LabeledContent(h.title, value: number(h.samples.first { $0.epoch == selectedEpoch }.flatMap { validation ? $0.validation : $0.train }))
+                        }.padding(16).frame(maxWidth: .infinity, minHeight: 300, alignment: .topLeading)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
                     }
                 }
                 Text("Recorded validation key accuracy").font(.title2.bold())
+                Text("Historical classifier measurements only · not a standardized evaluation").font(.caption).foregroundStyle(.secondary)
                 Chart {
                     ForEach(histories) { h in
                         ForEach(h.samples) { p in
