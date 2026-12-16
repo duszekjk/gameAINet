@@ -78,7 +78,7 @@ struct RecorderView: View {
                     recordingDashboard
                 }
             } else {
-            DisclosureGroup("Crop settings") {
+            FullWidthDisclosure("Crop settings") {
                 if recorder.configuration.area == .center {
                     Picker("Crop aspect ratio", selection: Binding(
                         get: { recorder.configuration.centerAspectRatio ?? .widescreen },
@@ -160,13 +160,13 @@ struct RecorderView: View {
                 }
             }
 
-            DisclosureGroup("Game audio") {
+            FullWidthDisclosure("Game audio") {
                 Toggle("Record low-quality game audio", isOn: $recorder.configuration.captureGameAudio)
                 Text("System/game audio only, no microphone. Saved as 16 kHz mono AAC at 24 kbps for detecting sound events.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            DisclosureGroup("Timestamped events") {
+            FullWidthDisclosure("Timestamped events") {
                 Toggle("Keyboard key down/up", isOn: $recorder.configuration.captureKeyboard)
                 Toggle("Mouse button down/up and dragging", isOn: $recorder.configuration.captureMouseButtons)
                 Toggle("Mouse movement", isOn: $recorder.configuration.captureMouseMovement)
@@ -175,7 +175,7 @@ struct RecorderView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            DisclosureGroup("Global recording shortcut") {
+            FullWidthDisclosure("Global recording shortcut") {
                 HStack {
                     Text("Toggle recording")
                     Spacer()
@@ -234,7 +234,7 @@ struct RecorderView: View {
                     Text(error).foregroundStyle(.red).textSelection(.enabled)
                 }
             }
-            DisclosureGroup("Speedometer OCR (optional, YOLO + MLP)") {
+            FullWidthDisclosure("Speedometer OCR (optional, YOLO + MLP)") {
                 Text("After recording, select a rectangle around the speed digits for each session. The wizard uses a middle frame and carries the box forward.")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("Configure speedometers for all sessions…") { showSpeedometers = true }
@@ -245,7 +245,7 @@ struct RecorderView: View {
                 recordingDashboard
             }
             if !recorder.isRecording, let session = recorder.lastSessionURL {
-                DisclosureGroup("Recorded input distribution") {
+                FullWidthDisclosure("Recorded input distribution") {
                     InputFrequencyChart(directory: session)
                 }
             }
