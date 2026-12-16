@@ -50,24 +50,23 @@ struct GameAINetApp: App {
                                 Text("Choose a source").tag("")
                                 ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
                             }
-                            Button("Refresh sources", systemImage: "arrow.clockwise") { Task { await recorder.refreshTargets() } }.buttonStyle(.glass)
+                            Button("Refresh sources", systemImage: "arrow.clockwise") { Task { await recorder.refreshTargets() } }.buttonStyle(.glass).controlSize(.large)
                         }
                         Picker("Training approach", selection: $modelMode) {
                             Text("Vision + controls (advanced)").tag("vision")
                             Text("Vision + controls (simple)").tag("simple")
                             Text("YOLO boxes → MLP").tag("mlp")
                         }.pickerStyle(.segmented)
-                        DisclosureGroup("Keyboard settings", isExpanded: $showKeyboardSettings) {
-                        HStack {
-                            Toggle("Allow simultaneous keys", isOn: $simultaneous)
-                            Toggle("Include no-key class", isOn: $includeNone).disabled(simultaneous)
-                            Spacer()
-                        }
-                        Text("Use the same keyboard settings as the trained checkpoint during playback.").font(.caption).foregroundStyle(.secondary)
+                        if selectedTab == 1 || selectedTab == 2 {
+                            HStack {
+                                Spacer()
+                                Button("Keyboard settings", systemImage: "keyboard") { showKeyboardSettings = true }
+                                    .buttonStyle(.glass)
+                            }
                         }
                     }
                     .padding(14)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 22))
+                    .background(.background, in: RoundedRectangle(cornerRadius: 22))
                     .disabled(recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running)
                 }
             if selectedTab == 6 { EducationLibrary().frame(maxWidth: .infinity, maxHeight: .infinity) } else if projects.selectedProjectID.isEmpty {
@@ -98,6 +97,15 @@ struct GameAINetApp: App {
             .tint(selectedTab == 0 ? .red : selectedTab == 2 ? .teal : selectedTab == 4 ? .purple : .blue)
             }
             .frame(minWidth: 950, minHeight: 680)
+            .sheet(isPresented: $showKeyboardSettings) {
+                VStack(alignment: .leading, spacing: 20) {
+                    Label("Keyboard settings", systemImage: "keyboard").font(.title2.bold())
+                    Toggle("Allow simultaneous keys", isOn: $simultaneous)
+                    Toggle("Include no-key class", isOn: $includeNone).disabled(simultaneous)
+                    Text("Use the same keyboard settings as the trained checkpoint during playback.").foregroundStyle(.secondary)
+                    HStack { Spacer(); Button("Done") { showKeyboardSettings = false }.buttonStyle(.glassProminent) }
+                }.padding(24).frame(width: 460)
+            }
             .task { await recorder.refreshTargets() }
             .onChange(of: recorder.configuration.area) {  Task { await recorder.refreshTargets() } }
             .onChange(of: recorder.selectedTargetID) { _, id in player.selectedTargetID = id }
