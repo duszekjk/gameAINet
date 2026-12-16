@@ -4,6 +4,8 @@ on:
   pull_request:
     paths:
       - "windows/**"
+      - "scripts/install-windows.ps1"
+      - "training/**"
       - "education/racing-ai/windows_record.py"
       - "training/equalize_dataset.py"
       - ".github/workflows/windows-native.yml"
@@ -24,6 +26,6 @@ jobs:
       - name: Python syntax
         shell: pwsh
         run: py -3 -m py_compile windows/native_bridge.py windows/play_ui.py education/racing-ai/windows_record.py training/equalize_dataset.py
-      - name: Build WinUI3
+      - name: Publish WinUI3
         shell: pwsh
-        run: dotnet build windows/native/GameAINet.Windows.csproj --configuration Release -p:Platform=x64
+        run: dotnet publish windows/native/GameAINet.Windows.csproj --configuration Release -p:Platform=x64 -r win-x64 --self-contained true -o $env:RUNNER_TEMP/GameAINet
