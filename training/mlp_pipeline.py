@@ -225,14 +225,14 @@ class PIDNetAdapter:
         self.objects = YOLO("yolo11n.pt")
         self.names = [str(self.objects.names[k]) for k in sorted(self.objects.names)]
 
-    def detect(self, frame, conf, device):
+    def segment(self, frame):
         import cv2
         height, width = frame.shape[:2]
         shape = self.input.shape
         nhwc = shape[-1] == 3
         h, w = (shape[1:3] if nhwc else shape[2:4])
-        h = h if isinstance(h, int) else 512
-        w = w if isinstance(w, int) else 1024
+        h = h if isinstance(h, int) else 256
+        w = w if isinstance(w, int) else 256
         image = cv2.resize(frame, (w,h)).astype(np.float32) / 255.
         tensor = image[None] if nhwc else image.transpose(2,0,1)[None]
         result = np.asarray(self.session.run(None, {self.input.name: tensor})[0])
@@ -247,14 +247,30 @@ class PIDNetAdapter:
         if labels.ndim != 2:
             raise ValueError(f"Unexpected PIDNet segmentation shape: {labels.shape}")
         mask = cv2.resize((labels == 0).astype(np.uint8), (width,height), interpolation=cv2.INTER_NEAREST)
-        prediction = self.objects.predict(source=frame[:,:,::-1].copy(), conf=conf,
-                                          imgsz=640, device=device, verbose=False)[0]
-        boxes = []
-        if prediction.boxes is not None:
-            boxes = [(int(k),float(s),*xy) for k,s,xy in zip(
-                prediction.boxes.cls.cpu().tolist(), prediction.boxes.conf.cpu().tolist(),
-                prediction.boxes.xyxy.cpu().tolist())]
-        return boxes, road_boundaries(mask, boxes)
+        return mask
+
+    def object_batch(self, frames, conf, device):
+        predictions = self.objects.predict(source=[f[:,:,::-1].copy() for f in frames],
+                                           conf=conf, imgsz=256, device=device,
+                                           verbose=False, batch=len(frames))
+        if len(predictions) != len(frames):
+            raise RuntimeError("Unexpected YOLO batch length")
+        return [[(int(k),float(s),*xy) for k,s,xy in zip(
+            p.boxes.cls.cpu().tolist(), p.boxes.conf.cpu().tolist(),
+            p.boxes.xyxy.cpu().tolist())] if p.boxes is not None else []
+            for p in predictions]
+
+    def detect_batch(self, frames, conf, device):
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            objects = pool.submit(self.object_batch, frames, conf, device)
+            masks = pool.submit(lambda: [self.segment(f) for f in frames])
+            boxes = objects.result()
+            return [(b, road_boundaries(m, b)) for b,m in zip(boxes,masks.result())]
+
+    def detect(self, frame, conf, device):
+        return self.detect_batch([frame], conf, device)[0]
+
 
 
 def load_detector(preset: str, custom: str = ""):
@@ -457,6 +473,8 @@ def cache_signature(source, frames, preset, custom, conf, keys):
     }, sort_keys=True).encode())
     if preset in ("yolopv2", "pidnet"):
         digest.update(repr((ROAD_GEOMETRY_VERSION, ROAD_SAMPLE_HEIGHTS)).encode())
+    if preset == "pidnet":
+        digest.update(b"pidnet-parallel-yolo256-v1")
     if custom:
         stat = Path(custom).stat()
         digest.update(str((stat.st_size, stat.st_mtime_ns)).encode())
@@ -619,18 +637,20 @@ def prepare(args):
     start = time.monotonic()
     announce("info", message=f"YOLO preprocessing: {workers} image workers, batch {batch_size}, device {device}")
     # Bound decoded images in memory; overlap the next batch's loading with inference.
-    with ThreadPoolExecutor(max_workers=workers) as pool:
+    def read_batch_speed(chunk, images):
+        return [speed_features(read_speed(image, regions[item[2].parent.parent]))
+                for item, image in zip(chunk, images)]
+    with ThreadPoolExecutor(max_workers=workers) as pool, ThreadPoolExecutor(max_workers=1) as ocr_pool:
         pending = [pool.submit(decode, item) for item in frames[:batch_size]]
         for offset in range(0, len(frames), batch_size):
             chunk = frames[offset:offset + batch_size]
             images = [f.result() for f in pending]
             pending = [pool.submit(decode, item) for item in frames[offset + batch_size:offset + 2 * batch_size]]
-            if isinstance(model, YOLOPv2Adapter):
+            speed_future = ocr_pool.submit(read_batch_speed, chunk, images) if uses_speed else None
+            if isinstance(model, (YOLOPv2Adapter, PIDNetAdapter)):
                 results = model.detect_batch(images, args.confidence, device)
                 vectors = [np.concatenate((encode_boxes(boxes, image.shape[1], image.shape[0], len(classes)), road))
                            for image, (boxes, road) in zip(images, results)]
-            elif isinstance(model, PIDNetAdapter):
-                vectors = [predict_features(model, image, len(classes), args.confidence, device) for image in images]
             else:
                 predictions = model.predict(source=[image[:, :, ::-1].copy() for image in images],
                                             conf=args.confidence, imgsz=640, device=device, verbose=False,
@@ -654,10 +674,8 @@ def prepare(args):
                     save_detection_preview(image,vector,classes,path)
                     announce("preview",path=str(path.resolve()))
             feature_vectors.extend(vectors)
-            if uses_speed:
-                for item, image in zip(chunk, images):
-                    speed = read_speed(image, regions[item[2].parent.parent]) if regions[item[2].parent.parent] else None
-                    speed_vectors.append(speed_features(speed))
+            if speed_future is not None:
+                speed_vectors.extend(speed_future.result())
             labels.extend(item[3] for item in chunk)
             groups.extend(item[0] for item in chunk)
             completed = offset + len(chunk)
@@ -703,6 +721,7 @@ def prepare(args):
         **({"road_sample_heights": list(ROAD_SAMPLE_HEIGHTS)} if has_road else {}),
         "keys": keys,
         "detector": args.detector, "weights": args.weights,
+        **({"pidnet_pipeline": 1, "yolo_imgsz": 256} if args.detector == "pidnet" else {}),
         "confidence": args.confidence,
         "feature_count": compact.shape[1],
         "detector_feature_count": detector_feature_count,
@@ -929,6 +948,8 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
     metadata = state["features"]
     if metadata.get("road_features") and metadata.get("road_sample_heights") != list(ROAD_SAMPLE_HEIGHTS):
         raise ValueError("Road sampling changed; rebuild YOLO features and train a new checkpoint.")
+    if metadata["detector"] == "pidnet" and metadata.get("pidnet_pipeline") != 1:
+        raise ValueError("PIDNet inference resolution changed; rebuild features and retrain.")
     single = state.get("single_action", False)
     offset = int(single and state.get("include_none", True))
     model = build_mlp(metadata["feature_count"], state["hidden"], state["dropout"], 4+offset)
@@ -942,6 +963,8 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
     announce("ready", mouse_mode="disabled", message="MLP + frozen YOLO ready")
     from speed_ocr import load_region, read_speed, speed_features
     region_cache = {}
+    from concurrent.futures import ThreadPoolExecutor
+    ocr_pool = ThreadPoolExecutor(max_workers=1)
     for line in sys.stdin:
         try:
             request = json.loads(line)
@@ -950,19 +973,20 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False):
                 continue
             with Image.open(request["image"]) as image:
                 frame = np.array(image.convert("RGB"))
+            speed_future = None
+            if metadata.get("speed_features", 0):
+                session = request.get("speed_session", "")
+                if session not in region_cache:
+                    region_cache[session] = load_region(Path(session)) if session else None
+                speed_future = ocr_pool.submit(read_speed, frame, region_cache[session])
             features = predict_features(detector, frame, len(classes),
                                         metadata["confidence"], device)
             features = compact_features(
                 features, len(classes), metadata["active_class_ids"],
                 road=bool(metadata["road_features"])
             )
-            speed = None
+            speed = speed_future.result() if speed_future is not None else None
             if metadata.get("speed_features", 0):
-                session = request.get("speed_session", "")
-                if session not in region_cache:
-                    region_cache[session] = load_region(Path(session)) if session else None
-                region = region_cache[session]
-                speed = read_speed(frame, region) if region else None
                 features = np.concatenate((features, speed_features(speed)))
             with torch.no_grad():
                 tensor = torch.from_numpy(features).unsqueeze(0).to(device)
@@ -1009,7 +1033,7 @@ def cli():
     p.add_argument("--checkpoint", default="")
     p.add_argument("--force", action="store_true")
     p.add_argument("--workers", type=int, default=20)
-    p.add_argument("--detect-batch", type=int, default=16)
+    p.add_argument("--detect-batch", type=int, default=64)
     p.add_argument('--single-action', action='store_true')
     p.add_argument('--force-key', action='store_true')
     p.add_argument('--resume', action='store_true')

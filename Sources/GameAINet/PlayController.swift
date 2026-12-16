@@ -173,7 +173,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let outputSize = settings.outputDimensions(for: size)
             config.width = max(1, Int(outputSize.width))
             config.height = max(1, Int(outputSize.height))
-            config.minimumFrameInterval = CMTime(value: 1, timescale: 5)
+            config.minimumFrameInterval = CMTime(seconds: 1.0 / max(0.1, settings.framesPerSecond), preferredTimescale: 60000)
             config.pixelFormat = kCVPixelFormatType_32BGRA
             config.showsCursor = false
             config.capturesAudio = false
@@ -320,7 +320,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         }
         guard workerReady, !waitingForPrediction, process?.isRunning == true else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard now-lastCapture >= 0.19 else { return }
+        guard now-lastCapture >= 1.0 / max(0.1, captureConfiguration.framesPerSecond) else { return }
         lastCapture = now
         capturedFrames += 1
         waitingForPrediction = true
@@ -639,7 +639,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 "capture_target": "AI takeover: selected game window",
                 "capture_area": activeCaptureArea.rawValue,
                 "capture_requested_width": Int(windowFrame.width), "capture_requested_height": Int(windowFrame.height),
-                "output_width": 960, "output_height": 540, "fps": 5,
+                "output_width": 960, "output_height": 540, "fps": captureConfiguration.framesPerSecond,
                 "image_format": "jpg", "audio": ["enabled": false],
                 "recording_configuration": ["keyboard": true, "mouse_movement": true, "mouse_buttons": true, "scroll": true],
                 "correction": ["takeover_at_seconds": takeoverTime-startTime,
@@ -685,7 +685,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private func saveCorrectionFrame(_ buffer: CVPixelBuffer) {
         guard let directory = correctionFrameDirectory, let log = correctionFrames else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard now - correctionLastFrame >= 0.19 else { return }
+        guard now - correctionLastFrame >= 1.0 / max(0.1, captureConfiguration.framesPerSecond) else { return }
         correctionLastFrame = now
         let image = CIImage(cvPixelBuffer: buffer)
         let size = CGSize(width: 960, height: 540)
