@@ -608,7 +608,7 @@ struct MLPTrainingView: View {
     }
 }
 
-private struct KeyboardSelectionView: View {
+struct KeyboardSelectionView: View {
     let directory: String
     @Binding var selection: Set<Int>?
     @Binding var selectionDataset: String?
