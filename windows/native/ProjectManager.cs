@@ -57,9 +57,21 @@ public sealed class ProjectManager
                 name,
                 configuration = new {
                     area = "Entire display",
+                    centerFraction = 0.5,
+                    centerAspectRatio = "16:9",
+                    centerCustomWidth = 16.0,
+                    centerCustomHeight = 9.0,
                     outputSize = "Half resolution",
-                    framesPerSecond = 5,
-                    imageEncoding = "JPEG"
+                    resolutionPreset = "960×540",
+                    framesPerSecond = 5.0,
+                    parallelRecordingStreams = 1,
+                    imageEncoding = "JPEG",
+                    jpegQuality = 0.85,
+                    captureKeyboard = true,
+                    captureMouseMovement = true,
+                    captureMouseButtons = true,
+                    captureScroll = true,
+                    captureGameAudio = false
                 }
             }));
         return Open(root);

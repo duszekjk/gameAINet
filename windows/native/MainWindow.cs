@@ -86,7 +86,7 @@ public sealed class MainWindow : Window
         _navigation.MenuItems.Add(Nav("Play", Symbol.Play, "play"));
         _navigation.MenuItems.Add(new NavigationViewItemSeparator());
         _navigation.MenuItems.Add(new NavigationViewItemHeader { Content = "ANALYSIS" });
-        _navigation.MenuItems.Add(Nav("Benchmark", Symbol.Statistics, "benchmark"));
+        _navigation.MenuItems.Add(Nav("Benchmark", Symbol.ShowResults, "benchmark"));
         _navigation.MenuItems.Add(Nav("Experiments", Symbol.Document, "experiments"));
         _navigation.MenuItems.Add(Nav("Architecture", Symbol.View, "architecture"));
         _navigation.MenuItems.Add(Nav("AI Knowledge Base", Symbol.Help, "education"));

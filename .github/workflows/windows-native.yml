@@ -1,0 +1,29 @@
+name: Windows native UI
+
+on:
+  pull_request:
+    paths:
+      - "windows/**"
+      - "education/racing-ai/windows_record.py"
+      - "training/equalize_dataset.py"
+      - ".github/workflows/windows-native.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: native-windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - name: Python syntax
+        shell: pwsh
+        run: py -3 -m py_compile windows/native_bridge.py windows/play_ui.py education/racing-ai/windows_record.py training/equalize_dataset.py
+      - name: Build WinUI3
+        shell: pwsh
+        run: dotnet build windows/native/GameAINet.Windows.csproj --configuration Release -p:Platform=x64

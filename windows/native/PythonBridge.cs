@@ -78,7 +78,7 @@ public sealed class PythonBridge : IDisposable
             throw;
         }
         finally { _inputLock.Release(); }
-        return await completion.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        return await completion.Task.WaitAsync(TimeSpan.FromSeconds(command is "speed_test" or "speed_sessions" or "equalize_plan" ? 120 : 30));
     }
 
     private async Task ReadOutputAsync()
