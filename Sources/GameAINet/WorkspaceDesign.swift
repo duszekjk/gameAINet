@@ -120,8 +120,11 @@ struct WorkspaceMosaic: Layout {
 
     private func plan(width: CGFloat, subviews: Subviews) -> (Int, CGFloat, CGFloat, [Placement]) {
         let aspect = width / max(viewport.height, 1)
-        let preferred = aspect > 1.65 ? 8 : aspect > 1.1 ? 6 : 4
-        let columns = max(1, min(preferred, Int((width + spacing) / (minimumUnit + spacing))))
+        // Four horizontal units per full plot. Increase plot columns
+        // with viewport aspect ratio, subject to readable minimum widths.
+        let preferredPlotColumns = max(1, Int((aspect + 0.35).rounded(.down)))
+        let availableUnits = max(1, Int((width + spacing) / (minimumUnit + spacing)))
+        let columns = min(preferredPlotColumns * 4, availableUnits)
         let unit = max(1, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
         var occupied = Set<Int>()
         var placements: [Placement] = []
