@@ -57,25 +57,36 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
 
     func refreshStatistics() { statistics = metrics.snapshot() }
 
+    private var targetRefreshGeneration = 0
+
     func refreshTargets() async {
+        guard !isRecording, !isWaiting else { return }
+        targetRefreshGeneration += 1
+        let generation = targetRefreshGeneration
+        let area = configuration.area
         do {
-            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            guard generation == targetRefreshGeneration, area == configuration.area, !isRecording, !isWaiting else { return }
             let displays = content.displays.map { CaptureTarget(kind: .display($0.displayID),
                 name: "Display \($0.displayID) — \($0.width)×\($0.height)") }
             let windows = content.windows.filter { $0.frame.width > 100 && $0.frame.height > 100 }
                 .sorted { $0.frame.width * $0.frame.height > $1.frame.width * $1.frame.height }
                 .map { CaptureTarget(kind: .window($0.windowID),
                     name: "\($0.owningApplication?.applicationName ?? "App") — \($0.title ?? "Window") [\(Int($0.frame.width))×\(Int($0.frame.height)) pt]") }
-            availableTargets = configuration.area == .window ? windows : displays
-            // Never silently switch to another window when the selected game disappears.
-            if !availableTargets.contains(where: { $0.id == selectedTargetID }) {
-                selectedTargetID = ""
+            var targets = area == .window ? windows : displays
+            // Retain the selected identity across temporary window disappearance.
+            let compatible = area == .window ? selectedTargetID.hasPrefix("window:") : selectedTargetID.hasPrefix("display:")
+            if compatible, !targets.contains(where: { $0.id == selectedTargetID }),
+               let previous = availableTargets.first(where: { $0.id == selectedTargetID }) {
+                targets.append(previous)
             }
+            if !compatible { selectedTargetID = "" }
+            availableTargets = targets
             selectedSourceDimensions = availableTargets.first(where: { $0.id == selectedTargetID })?.name ?? ""
             errorText = nil
         } catch {
-            errorText = "Screen Recording permission required: \(error.localizedDescription)"
-            availableTargets = []
+            guard generation == targetRefreshGeneration, !isRecording, !isWaiting else { return }
+            errorText = "Source refresh failed: \(error.localizedDescription)"
         }
     }
 
@@ -358,6 +369,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
         Task { @MainActor in
+            guard self.stream === stream, self.isRecording else { return }
             self.errorText = "Capture stopped: \(error.localizedDescription)"
             await self.stop()
         }
