@@ -30,6 +30,7 @@ public sealed class MainWindow : Window
     private readonly PlayPage _play;
     private readonly AnalysisPage _analysis;
     private string? _initializationError;
+    private bool _refreshingProjects;
 
     public GameProject? ActiveProject => _projects.Active;
     private readonly List<GameWindow> _windows = new();
@@ -61,8 +62,6 @@ public sealed class MainWindow : Window
 
         if (Environment.GetEnvironmentVariable("GAMEAINET_NO_REFRESH") == "1") return;
         RefreshProjects();
-        _training.ChangeApproach(Approach);
-        _play.ChangeApproach(Approach);
         if (_initializationError is not null)
             Report("Python bridge unavailable: " + _initializationError, InfoBarSeverity.Error);
         else
@@ -83,9 +82,12 @@ public sealed class MainWindow : Window
         _navigation.Children.Add(Ui.Text("WORKSPACE", 13, true));
         void AddPage(string caption, string tag) {
             var button = Ui.Button(caption, (_, _) => {
+                if (ActiveProject is null) { ShowWelcome(); return; }
                 _page.Content = tag switch {
                     "recording" => _recording, "training" => _training, "play" => _play, _ => _analysis
                 };
+                if (tag == "training") { _training.ChangeApproach(Approach); _training.RefreshProject(); }
+                if (tag == "play") { _play.ChangeApproach(Approach); _play.RefreshProject(); }
                 if (tag != "recording" && tag != "training" && tag != "play") _analysis.ChangeSection(tag);
             });
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -114,7 +116,7 @@ public sealed class MainWindow : Window
             Ui.Button("Remove from list", (_, _) => RemoveProject())
         );
         _projectChoice.SelectionChanged += (_, _) => {
-            if (_projectChoice.SelectedIndex >= 0 && _projectChoice.SelectedIndex < _projects.Projects.Count)
+            if (!_refreshingProjects && _projectChoice.SelectedIndex >= 0 && _projectChoice.SelectedIndex < _projects.Projects.Count)
             {
                 _projects.Select(_projects.Projects[_projectChoice.SelectedIndex]);
                 UpdateProject();
@@ -128,8 +130,8 @@ public sealed class MainWindow : Window
             Ui.Button("Refresh windows", async (_, _) => await RefreshWindowsAsync()));
         _approachChoice.MinWidth = 260;
         _approachChoice.SelectionChanged += (_, _) => {
-            _training.ChangeApproach(Approach);
-            _play.ChangeApproach(Approach);
+            if (_page.Content == _training) _training.ChangeApproach(Approach);
+            if (_page.Content == _play) _play.ChangeApproach(Approach);
         };
         toolbar.Children.Add(model);
         Grid.SetRow(toolbar, 0);
@@ -229,19 +231,33 @@ public sealed class MainWindow : Window
     private void RefreshProjects()
     {
         string? active = _projects.Active?.Root;
+        _refreshingProjects = true;
         _projectChoice.Items.Clear();
         foreach (var project in _projects.Projects) _projectChoice.Items.Add(project.Name);
         _projectChoice.SelectedIndex = _projects.Projects.FindIndex(p => p.Root == active);
+        _refreshingProjects = false;
         UpdateProject();
     }
 
     private void UpdateProject()
     {
-        _recording.RefreshProject();
-        _training.RefreshProject();
-        _play.RefreshProject();
-        _analysis.RefreshProject();
+        if (ActiveProject is null) { ShowWelcome(); }
+        else {
+            _page.Content = _recording;
+            try { _recording.RefreshProject(); } catch (Exception ex) { Report(ex.Message, InfoBarSeverity.Error); }
+        }
         Title = "GameAINet — " + (ActiveProject?.Name ?? "No project");
+    }
+
+    private void ShowWelcome()
+    {
+        var panel = Ui.Stack(16);
+        panel.Margin = new Thickness(32);
+        panel.Children.Add(Ui.Text("Welcome to GameAINet", 28, true));
+        panel.Children.Add(Ui.Text("Create or open a project before recording gameplay, training models or playing with AI."));
+        panel.Children.Add(Ui.Button("Create new project", async (_, _) => await NewProjectAsync()));
+        panel.Children.Add(Ui.Button("Open existing project", async (_, _) => await OpenProjectAsync()));
+        _page.Content = panel;
     }
 
     private async Task NewProjectAsync()
