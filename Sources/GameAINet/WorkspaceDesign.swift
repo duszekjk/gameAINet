@@ -88,3 +88,86 @@ struct WorkspaceMetric: View {
         }
     }
 }
+
+enum WorkspaceCellSize: Int {
+    case tiny = 1, small = 2, medium = 4, large = 8
+}
+
+private struct WorkspaceCellSizeKey: LayoutValueKey {
+    static let defaultValue: WorkspaceCellSize = .medium
+}
+
+extension View {
+    func workspaceCell(_ size: WorkspaceCellSize) -> some View {
+        layoutValue(key: WorkspaceCellSizeKey.self, value: size)
+    }
+}
+
+/// Packs mixed-size tiles into a responsive occupancy grid.
+/// The viewport determines column count; content can increase row height.
+struct WorkspaceMosaic: Layout {
+    var viewport: CGSize
+    var spacing: CGFloat = 12
+    var minimumUnit: CGFloat = 110
+
+    private struct Placement {
+        var index: Int
+        var column: Int
+        var row: Int
+        var width: Int
+        var height: Int
+    }
+
+    private func plan(width: CGFloat, subviews: Subviews) -> (Int, CGFloat, CGFloat, [Placement]) {
+        let aspect = width / max(viewport.height, 1)
+        let preferred = aspect > 1.65 ? 8 : aspect > 1.1 ? 6 : 4
+        let columns = max(1, min(preferred, Int((width + spacing) / (minimumUnit + spacing))))
+        let unit = max(1, (width - CGFloat(columns - 1) * spacing) / CGFloat(columns))
+        var occupied = Set<Int>()
+        var placements: [Placement] = []
+        var rowHeight: CGFloat = 66
+        for (index, view) in subviews.enumerated() {
+            let area = view[WorkspaceCellSizeKey.self].rawValue
+            let span = min(columns, area == 8 ? 4 : area == 4 ? 2 : area == 2 ? 2 : 1)
+            let rows = max(1, (area + span - 1) / span)
+            var row = 0
+            var column = 0
+            while true {
+                if column + span <= columns &&
+                    (row..<(row + rows)).allSatisfy({ y in
+                        (column..<(column + span)).allSatisfy { x in !occupied.contains(y * columns + x) }
+                    }) { break }
+                column += 1
+                if column >= columns { column = 0; row += 1 }
+            }
+            for y in row..<(row + rows) {
+                for x in column..<(column + span) { occupied.insert(y * columns + x) }
+            }
+            let tileWidth = CGFloat(span) * unit + CGFloat(span - 1) * spacing
+            let ideal = view.sizeThatFits(ProposedViewSize(width: tileWidth, height: nil))
+            if ideal.height.isFinite {
+                rowHeight = max(rowHeight, (ideal.height - CGFloat(rows - 1) * spacing) / CGFloat(rows))
+            }
+            placements.append(Placement(index: index, column: column, row: row, width: span, height: rows))
+        }
+        return (columns, unit, rowHeight, placements)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let width = max(1, proposal.width ?? viewport.width)
+        let (_, _, rowHeight, placements) = plan(width: width, subviews: subviews)
+        let rows = placements.map { $0.row + $0.height }.max() ?? 0
+        return CGSize(width: width, height: max(0, CGFloat(rows) * (rowHeight + spacing) - spacing))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (_, unit, rowHeight, placements) = plan(width: bounds.width, subviews: subviews)
+        for p in placements {
+            subviews[p.index].place(
+                at: CGPoint(x: bounds.minX + CGFloat(p.column) * (unit + spacing), y: bounds.minY + CGFloat(p.row) * (rowHeight + spacing)),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: CGFloat(p.width) * (unit + spacing) - spacing, height: CGFloat(p.height) * (rowHeight + spacing) - spacing)
+            )
+        }
+    }
+}
