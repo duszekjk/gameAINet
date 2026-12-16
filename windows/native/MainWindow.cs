@@ -17,7 +17,7 @@ public sealed class MainWindow : Window
 {
     private readonly PythonBridge? _bridge;
     private readonly ProjectManager _projects = new();
-    private readonly NavigationView _navigation = new();
+    private readonly StackPanel _navigation = new() { Spacing = 6, Width = 210, Padding = new Thickness(12) };
     private readonly ComboBox _projectChoice = new() { MinWidth = 210, MaxWidth = 380 };
     private readonly ComboBox _windowChoice = new() { MinWidth = 230, MaxWidth = 400 };
     private readonly ComboBox _approachChoice = Ui.Choice(new[] {
@@ -73,23 +73,25 @@ public sealed class MainWindow : Window
         _notice.Margin = new Thickness(12, 8, 12, 4);
         root.Children.Add(_notice);
 
-        _navigation.IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed;
-        _navigation.IsSettingsVisible = false;
-        _navigation.PaneDisplayMode = NavigationViewPaneDisplayMode.Left;
-        _navigation.OpenPaneLength = 210;
-        _navigation.CompactPaneLength = 50;
-        _navigation.Header = null;
-        _navigation.MenuItems.Add(new NavigationViewItemHeader { Content = "WORKSPACE" });
-        var recordingItem = Nav("Recording", Symbol.Video, "recording");
-        _navigation.MenuItems.Add(recordingItem);
-        _navigation.MenuItems.Add(Nav("Training", Symbol.Library, "training"));
-        _navigation.MenuItems.Add(Nav("Play", Symbol.Play, "play"));
-        _navigation.MenuItems.Add(new NavigationViewItemSeparator());
-        _navigation.MenuItems.Add(new NavigationViewItemHeader { Content = "ANALYSIS" });
-        _navigation.MenuItems.Add(Nav("Benchmark", Symbol.ShowResults, "benchmark"));
-        _navigation.MenuItems.Add(Nav("Experiments", Symbol.Document, "experiments"));
-        _navigation.MenuItems.Add(Nav("Architecture", Symbol.View, "architecture"));
-        _navigation.MenuItems.Add(Nav("AI Knowledge Base", Symbol.Help, "education"));
+        _navigation.Children.Add(Ui.Text("WORKSPACE", 13, true));
+        void AddPage(string caption, string tag) {
+            var button = Ui.Button(caption, (_, _) => {
+                _page.Content = tag switch {
+                    "recording" => _recording, "training" => _training, "play" => _play, _ => _analysis
+                };
+                if (tag != "recording" && tag != "training" && tag != "play") _analysis.ChangeSection(tag);
+            });
+            button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _navigation.Children.Add(button);
+        }
+        AddPage("Recording", "recording");
+        AddPage("Training", "training");
+        AddPage("Play", "play");
+        _navigation.Children.Add(Ui.Text("ANALYSIS", 13, true));
+        AddPage("Benchmark", "benchmark");
+        AddPage("Experiments", "experiments");
+        AddPage("Architecture", "architecture");
+        AddPage("AI Knowledge Base", "education");
 
         var mainPanel = new Grid();
         mainPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -130,25 +132,15 @@ public sealed class MainWindow : Window
         _page.VerticalContentAlignment = VerticalAlignment.Stretch;
         Grid.SetRow(_page, 1);
         mainPanel.Children.Add(_page);
-        _navigation.Content = mainPanel;
-        _navigation.SelectionChanged += (_, args) => {
-            string tag = (args.SelectedItem as FrameworkElement)?.Tag?.ToString() ?? (args.SelectedItemContainer as FrameworkElement)?.Tag?.ToString() ?? "recording";
-            _page.Content = tag switch {
-                "recording" => _recording,
-                "training" => _training,
-                "play" => _play,
-                _ => _analysis
-            };
-            _analysis.ChangeSection(tag);
-        };
         _page.Content = _recording;
-        _navigation.Loaded += (_, _) => {
-            if (_navigation.SelectedItem is not null) return;
-            try { _navigation.SelectedItem = recordingItem; }
-            catch (Exception ex) { Report("Initial navigation selection: " + ex.Message, InfoBarSeverity.Warning); }
-        };
-        Grid.SetRow(_navigation, 1);
-        root.Children.Add(_navigation);
+        var workspace = new Grid();
+        workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        workspace.Children.Add(_navigation);
+        Grid.SetColumn(mainPanel, 1);
+        workspace.Children.Add(mainPanel);
+        Grid.SetRow(workspace, 1);
+        root.Children.Add(workspace);
         Content = root;
     }
 
