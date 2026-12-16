@@ -140,11 +140,22 @@ struct WorkspacePanel<Content: View>: View {
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.title = title
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.styleMask.insert(.fullSizeContentView)
         window.contentView = NSHostingView(rootView:
-            VStack(spacing: 8) {
-                HStack { Spacer(); Button("Close") { window.close() }.keyboardShortcut(.cancelAction).buttonStyle(.glass) }
-                content().frame(maxWidth: .infinity, maxHeight: .infinity)
-            }.padding(16).background(Color.white).environment(\.colorScheme, .light))
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\.workspaceCellBounds, nil)
+                .background(Color.white)
+                .ignoresSafeArea()
+                .overlay(alignment: .topTrailing) {
+                    Button("Close") { [weak window] in window?.close() }
+                        .keyboardShortcut(.cancelAction)
+                        .buttonStyle(.glass)
+                        .padding(8)
+                }
+                .environment(\.colorScheme, .light))
         presentationWindow = window
         window.makeKeyAndOrderFront(nil)
         window.toggleFullScreen(nil)
