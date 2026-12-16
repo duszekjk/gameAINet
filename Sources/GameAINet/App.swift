@@ -20,7 +20,22 @@ struct GameAINetApp: App {
 
     var body: some Scene {
         WindowGroup("Game AI Recorder — " + (projects.project(id: projects.selectedProjectID)?.name ?? "No project")) {
-            VStack(spacing: 8) {
+            NavigationSplitView {
+                List(selection: $selectedTab) {
+                    Section("Workspace") {
+                        Label("Recording", systemImage: "record.circle").tag(0)
+                        Label("Training", systemImage: "chart.xyaxis.line").tag(1)
+                        Label("Play", systemImage: "gamecontroller").tag(2)
+                    }
+                    Section("Analysis") {
+                        Label("Benchmark", systemImage: "speedometer").tag(4)
+                        Label("Architecture", systemImage: "point.3.connected.trianglepath.dotted").tag(3)
+                    }
+                }
+                .listStyle(.sidebar)
+                .navigationSplitViewColumnWidth(min: 170, ideal: 205, max: 260)
+            } detail: {
+            VStack(spacing: 12) {
                 if selectedTab != 3 {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
@@ -31,7 +46,7 @@ struct GameAINetApp: App {
                                 Text("Choose a source").tag("")
                                 ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
                             }
-                            Button("Refresh sources") { Task { await recorder.refreshTargets() } }
+                            Button("Refresh sources", systemImage: "arrow.clockwise") { Task { await recorder.refreshTargets() } }.buttonStyle(.glass)
                         }
                         Picker("Training approach", selection: $modelMode) {
                             Text("Vision + controls (advanced)").tag("vision")
@@ -46,33 +61,29 @@ struct GameAINetApp: App {
                         }
                         Text("Use the same keyboard settings as the trained checkpoint during playback.").font(.caption).foregroundStyle(.secondary)
                     }
-                    .padding(.horizontal)
-                    .padding(.top, 8)
+                    .padding(14)
+                    .glassEffect(.regular, in: .rect(cornerRadius: 22))
                     .disabled(recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running)
                 }
             if projects.selectedProjectID.isEmpty {
                 VStack { Text("Create or open a project to begin."); Button("New Project…") { projects.promptNew() }; Button("Open Project…") { projects.openPanel() } }.frame(maxHeight: .infinity)
             } else {
-            TabView(selection: $selectedTab) {
-                RecorderView(recorder: recorder, projects: projects)
-                    .tabItem { Label("Recording", systemImage: "record.circle") }
-                    .tag(0)
-                TrainingView(trainer: trainer, projects: projects, mlp: mlp, selectedTab: $selectedTab)
-                    .tabItem { Label("Training", systemImage: "chart.xyaxis.line") }
-                    .tag(1)
-                PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder)
-                    .tabItem { Label("Play", systemImage: "gamecontroller") }
-                    .tag(2)
-                DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer)
-                    .tabItem { Label("Benchmark", systemImage: "speedometer") }
-                    .tag(4)
-                ArchitectureComparisonView()
-                    .tabItem { Label("Architecture", systemImage: "point.3.connected.trianglepath.dotted") }
-                    .tag(3)
+            Group {
+                switch selectedTab {
+                case 1: TrainingView(trainer: trainer, projects: projects, mlp: mlp, selectedTab: $selectedTab)
+                case 2: PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder)
+                case 4: DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer)
+                case 3: ArchitectureComparisonView()
+                default: RecorderView(recorder: recorder, projects: projects)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             }
+            .padding(12)
+            .tint(selectedTab == 0 ? .red : selectedTab == 2 ? .teal : selectedTab == 4 ? .purple : .blue)
             }
-            .frame(minWidth: 700, minHeight: 680)
+            .frame(minWidth: 950, minHeight: 680)
             .task { await recorder.refreshTargets() }
             .onChange(of: recorder.configuration.area) { _ in Task { await recorder.refreshTargets() } }
             .onChange(of: recorder.selectedTargetID) { id in player.selectedTargetID = id }
