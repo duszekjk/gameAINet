@@ -106,7 +106,10 @@ struct GameAINetApp: App {
             .environment(\.workspaceAccent, WorkspacePalette.color(for: selectedTab))
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
             }
-            .frame(minWidth: 640, minHeight: 480)
+            // Reserve the full-size 8 × 4 lattice, workspace padding, detail padding,
+            // maximum sidebar width and space for the split divider/header.
+            .frame(minWidth: 8 * 144 + 2 * 18 + 2 * 12 + 260 + 8,
+                   minHeight: 4 * 144 + 2 * 18 + 2 * 12 + 110)
             .sheet(isPresented: $showKeyboardSettings) {
                 VStack(alignment: .leading, spacing: 20) {
                     Label("Keyboard settings", systemImage: "keyboard").font(.title2.bold())
