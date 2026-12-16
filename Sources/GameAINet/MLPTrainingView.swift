@@ -266,8 +266,10 @@ final class MLPTrainingController: ObservableObject {
     }
 
     private func parseCodes(_ text: String) -> [Int]? {
-        let parsed = text.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-        guard parsed.count == 4, Set(parsed).count == 4,
+        let parts = text.split(separator: ",", omittingEmptySubsequences: false)
+        let parsed = parts.compactMap { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        guard parsed.count == parts.count, (4...5).contains(parsed.count),
+              Set(parsed).count == parsed.count,
               parsed.allSatisfy({ (0..<256).contains($0) }) else { return nil }
         return parsed
     }
