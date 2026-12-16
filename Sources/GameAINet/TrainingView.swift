@@ -69,15 +69,15 @@ struct TrainingView: View {
                 }
             }
         }
-        .onChange(of: trainer.running) { running in
+        .onChange(of: trainer.running) { _, running in
             if running { summaryMode = "vision" }
         }
-        .onChange(of: mlp.running) { running in
+        .onChange(of: mlp.running) { _, running in
             if running { summaryMode = modelMode }
             else if mlp.currentEpoch == 0 { summaryMode = nil }
         }
-        .onChange(of: modelMode) { _ in if !isTraining { summaryMode = nil } }
-        .onChange(of: selectedProjectID) { _ in if !isTraining { summaryMode = nil } }
+        .onChange(of: modelMode) {  if !isTraining { summaryMode = nil } }
+        .onChange(of: selectedProjectID) {  if !isTraining { summaryMode = nil } }
         .sheet(isPresented: $showGallery) { previewGallery }
         .sheet(isPresented: Binding(get: { selectedDetectionPreview != nil }, set: { if !$0 { selectedDetectionPreview = nil } })) {
             VStack {
@@ -101,11 +101,11 @@ struct TrainingView: View {
             applyActiveProject()
             trainer.restoreMetrics()
         }
-        .onChange(of: trainer.output) { path in
+        .onChange(of: trainer.output) { _, path in
             trainer.restoreMetrics()
 
         }
-        .onChange(of: selectedProjectID) { id in
+        .onChange(of: selectedProjectID) { _, id in
             applyActiveProject()
         }
     }
@@ -311,7 +311,7 @@ struct TrainingView: View {
                     HStack {
                         Text("Recurrent input clip (±)")
                         TextField("1.0", text: $stateClipText)
-                            .onChange(of: stateClipText) { text in
+                            .onChange(of: stateClipText) { _, text in
                                 if let value = Double(text.replacingOccurrences(of: ",", with: ".")), value.isFinite && value > 0 { trainer.stateClip = value }
                             }
                             .textFieldStyle(.roundedBorder)
@@ -372,7 +372,7 @@ struct TrainingView: View {
                     Slider(value: $trainer.validationCacheGiB, in: 0...trainer.totalCacheGiB, step: 1) {
                         Text("Validation RAM: \(Int(trainer.validationCacheGiB)) GiB")
                     }
-                    .onChange(of: trainer.totalCacheGiB) { total in
+                    .onChange(of: trainer.totalCacheGiB) { _, total in
                         if trainer.validationCacheGiB > total { trainer.validationCacheGiB = total }
                     }
                     Text("Training RAM: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB")
@@ -393,7 +393,7 @@ struct TrainingView: View {
                     HStack {
                         EducationLabel(title: "Learning rate", topic: "learning-rate")
                         TextField("Learning rate", text: $learningRateText)
-                            .onChange(of: learningRateText) { text in
+                            .onChange(of: learningRateText) { _, text in
                                 if let value = Double(text.replacingOccurrences(of: ",", with: ".")), value.isFinite && value > 0 { trainer.learningRate = value }
                             }
                             .textFieldStyle(.roundedBorder)
