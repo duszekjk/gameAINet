@@ -132,7 +132,14 @@ public sealed class MainWindow : Window
         _page.VerticalContentAlignment = VerticalAlignment.Stretch;
         Grid.SetRow(_page, 1);
         mainPanel.Children.Add(_page);
-        _page.Content = _recording;
+        var testPage = Environment.GetEnvironmentVariable("GAMEAINET_TEST_PAGE");
+        _page.Content = testPage switch {
+            "shell" => new TextBlock { Text = "Shell diagnostic", FontSize = 24 },
+            "training" => _training,
+            "play" => _play,
+            "analysis" => _analysis,
+            _ => _recording
+        };
         var workspace = new Grid();
         workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
