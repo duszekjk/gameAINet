@@ -25,6 +25,15 @@ public partial class App : Application
     {
         try {
             Log("OnLaunched entered");
+            if (Environment.GetEnvironmentVariable("GAMEAINET_UI_TEST") == "1")
+            {
+                _window = new Window { Title = "GameAINet WinUI diagnostic" };
+                _window.Content = new Microsoft.UI.Xaml.Controls.TextBlock { Text = "WinUI diagnostic window", FontSize = 24, Margin = new Thickness(24) };
+                Log("Minimal diagnostic window constructed");
+                _window.Activate();
+                Log("Minimal diagnostic window activated");
+                return;
+            }
             _window = new MainWindow();
             Log("MainWindow constructed");
             _window.Activate();
