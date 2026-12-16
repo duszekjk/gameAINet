@@ -400,6 +400,7 @@ struct WorkspaceHeading: View {
     let icon: String
     var status: String? = nil
     var running = false
+    var trailing: AnyView? = nil
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
@@ -408,6 +409,7 @@ struct WorkspaceHeading: View {
             }
             Spacer()
             if let status { WorkspaceStatusHint(status: status, running: running) }
+            if let trailing { trailing }
         }
         .padding(14)
         .glassEffect(in: .rect(cornerRadius: 18))
@@ -439,8 +441,9 @@ struct TrainingDirectoryRow: View {
     let title: String
     @Binding var path: String
     var body: some View {
-        HStack(spacing: 4) {
-            Text(title).font(.caption)
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
             Text(path.isEmpty ? "Not selected" : path).lineLimit(1).truncationMode(.middle).help(path)
             Spacer(minLength: 0)
             Button {
@@ -452,6 +455,7 @@ struct TrainingDirectoryRow: View {
                 if panel.runModal() == .OK, let url = panel.url { path = url.path }
             } label: { Image(systemName: "folder") }
             .buttonStyle(.glass).controlSize(.small).help("Choose \(title.lowercased()) directory")
+            }
         }
     }
 }

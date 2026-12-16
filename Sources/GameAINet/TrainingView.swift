@@ -10,6 +10,7 @@ struct TrainingView: View {
     private var selectedProjectID: String { projects.selectedProjectID }
     @State private var learningRateText = ""
     @State private var stateClipText = ""
+    @State private var keyboardCount = 0
     @State private var showGallery = false
     @State private var showEpochSignal = false
     @State private var galleryPhase = "train"
@@ -131,14 +132,14 @@ struct TrainingView: View {
                     TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
                 }.workspaceCell(.small)
                 if !trainer.dataset.isEmpty {
-                    WorkspacePanel(title: "Select keyboard keys to include", icon: "keyboard") {
-                        Text("Exclude accidental key presses. Excluded keys are ignored in training and validation without modifying recordings.").font(.caption).foregroundStyle(.secondary)
+                    WorkspacePanel(title: "Select keyboard keys to include", icon: "keyboard", infoTopic: "keyboard-classes", compact: true) {
+                        
                         if trainer.resumeTraining || trainer.initializationMode == "full" {
                             Text("The existing checkpoint fixes the keyboard vocabulary. Start a new run with random, ImageNet or shared-core initialization to change it.").font(.caption).foregroundStyle(.secondary)
                         }
-                        KeyboardSelectionView(directory: trainer.dataset, selection: $trainer.selectedAdvancedKeys, selectionDataset: $trainer.advancedSelectionDataset)
+                        KeyboardSelectionView(directory: trainer.dataset, selection: $trainer.selectedAdvancedKeys, selectionDataset: $trainer.advancedSelectionDataset, onCount: { keyboardCount = $0 })
                             .disabled(trainer.resumeTraining || trainer.initializationMode == "full")
-                    }.workspaceCell(.large)
+                    }.workspaceCell(keyboardCount <= 18 ? .medium : .large)
                     WorkspacePanel(title: "Dataset input distribution", icon: "chart.xyaxis.line") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                     }.workspaceCell(.large)
@@ -351,20 +352,18 @@ struct TrainingView: View {
                     Text("Backpropagates through consecutive recurrent states, then detaches at each window boundary. Longer windows use more memory.")
                         .font(.caption2).foregroundStyle(.secondary)
                     }.workspaceCell(.small)
-                WorkspacePanel(title: "Image cache", icon: "slider.horizontal.3") {
+                WorkspacePanel(title: "Image cache", icon: "slider.horizontal.3", compact: true) {
                     Slider(value: $trainer.totalCacheGiB, in: 0...TrainingController.maximumCacheGiB, step: 4) {
-                        Text("Total image RAM cache: \(Int(trainer.totalCacheGiB)) GiB")
+                        Text("Total: \(Int(trainer.totalCacheGiB)) GiB")
                     }
                     Slider(value: $trainer.validationCacheGiB, in: 0...trainer.totalCacheGiB, step: 1) {
-                        Text("Validation RAM: \(Int(trainer.validationCacheGiB)) GiB")
+                        Text("Validation: \(Int(trainer.validationCacheGiB)) GiB")
                     }
                     .onChange(of: trainer.totalCacheGiB) { _, total in
                         if trainer.validationCacheGiB > total { trainer.validationCacheGiB = total }
                     }
-                    Text("Training RAM: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB")
-                    Text("Maximum \(Int(TrainingController.maximumCacheGiB)) GiB (80% of installed RAM, rounded down to a multiple of 4 GiB). Default total: 40 GiB. Cache allocations do not include model or temporary tensor memory.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    }.workspaceCell(.medium)
+                    Text("Training: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB · max \(Int(TrainingController.maximumCacheGiB)) GiB").font(.caption2).foregroundStyle(.secondary)
+                    }.workspaceCell(.small)
                 WorkspacePanel(title: "Prefetch", icon: "slider.horizontal.3", compact: true) {
                     Stepper("Prefetch workers: \(trainer.prefetchWorkers)", value: $trainer.prefetchWorkers, in: 1...32)
                     Text("Parallel CPU workers for image loading and preparation. Start with 4 and compare profiler timings.")

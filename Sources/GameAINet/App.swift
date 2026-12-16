@@ -241,18 +241,9 @@ private struct ExperimentComparisonView: View {
     var body: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
-                WorkspaceHeading(title: "Experiments", subtitle: "Compare training results", icon: "chart.xyaxis.line")
+                WorkspaceHeading(title: "Experiments", subtitle: "Compare training results", icon: "chart.xyaxis.line", trailing: AnyView(Button("Refresh", systemImage: "arrow.clockwise") { reload() }.buttonStyle(.glass)))
             GlassEffectContainer(spacing: 12) {
             WorkspaceMosaic(viewport: viewport.size) {
-                WorkspacePanel(title: "Experiment comparison", icon: "slider.horizontal.3") {
-                    VStack(alignment: .leading) {
-                        Text("Experiment comparison").font(.largeTitle.bold())
-                        Text("Saved training histories · current project").foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Refresh", systemImage: "arrow.clockwise") { reload() }.buttonStyle(.glass)
-                Text("Loss objectives and validation splits may differ. Raw losses are descriptive, not a cross-model quality ranking.").font(.callout).foregroundStyle(.secondary)
-                }.workspaceCell(.medium)
                 Group {
                     ForEach(histories) { h in
                         VStack(alignment: .leading, spacing: 10) {
@@ -271,15 +262,9 @@ private struct ExperimentComparisonView: View {
                             .glassEffect(in: .rect(cornerRadius: 20)).workspaceCell(.medium)
                     }
                 }
-                WorkspacePanel(title: "Loss display", icon: "chart.xyaxis.line") {
-                Picker("Loss", selection: $validation) { Text("Training").tag(false); Text("Validation").tag(true) }.pickerStyle(.segmented)
-                HStack { Text("Architecture-specific loss histories").font(.title2.bold()); EducationInfoButton(topic: "loss") }
-                Text("Independent scales and objectives. Inspect convergence within each architecture, not relative model quality.").font(.caption).foregroundStyle(.secondary)
-                }.workspaceCell(.small)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                     ForEach(histories) { h in
                         VStack(alignment: .leading, spacing: 12) {
-                            Text(h.title).font(.headline)
+                            HStack { Text("Loss display · \(h.title)").font(.headline); EducationInfoButton(topic: "loss"); Spacer(); Picker("Loss", selection: $validation) { Text("Training").tag(false); Text("Validation").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize() }
                             if h.samples.isEmpty {
                                 ContentUnavailableView("No saved history", systemImage: "chart.xyaxis.line")
                             } else {
@@ -297,7 +282,7 @@ private struct ExperimentComparisonView: View {
                                 }
                                 .chartXAxisLabel("Epoch").chartYAxisLabel("Original loss")
                                 .chartXSelection(value: $selectedEpoch)
-                                .frame(height: 240)
+                                .frame(maxHeight: .infinity)
                                 if let selectedEpoch {
                                     LabeledContent("Epoch \(selectedEpoch)", value: number(h.samples.first { $0.epoch == selectedEpoch }.flatMap { validation ? $0.validation : $0.train }))
                                 }
@@ -305,15 +290,9 @@ private struct ExperimentComparisonView: View {
                         }.padding(16).frame(maxWidth: .infinity, minHeight: 300, alignment: .topLeading)
                             .glassEffect(in: .rect(cornerRadius: 24)).workspaceCell(.large)
                     }
-                }
-                WorkspacePanel(title: "Generalization gap", icon: "slider.horizontal.3") {
-                HStack { Text("Generalization gap").font(.title2.bold()); EducationInfoButton(topic: "gap") }
-                Text("Validation minus training loss, within each method. A growing gap can indicate overfitting, but different objectives and training-time augmentation affect interpretation.").font(.caption).foregroundStyle(.secondary)
-                }.workspaceCell(.small)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                     ForEach(histories) { h in
                         VStack(alignment: .leading, spacing: 10) {
-                            Text(h.title).font(.headline)
+                            HStack { Text("Generalization gap · \(h.title)").font(.headline); EducationInfoButton(topic: "gap") }
                             let paired = h.samples.filter { $0.train != nil && $0.validation != nil }
                             if paired.isEmpty {
                                 ContentUnavailableView("No paired measurements", systemImage: "chart.xyaxis.line")
@@ -328,7 +307,7 @@ private struct ExperimentComparisonView: View {
                                                 .foregroundStyle(h.id == "advanced" ? Color.blue : h.id == "simple" ? Color.purple : Color.teal).symbolSize(12)
                                         }
                                     }
-                                }.chartXAxisLabel("Epoch").chartYAxisLabel("Validation − training loss").frame(height: 220)
+                                }.chartXAxisLabel("Epoch").chartYAxisLabel("Validation − training loss").frame(maxHeight: .infinity)
                                 if let last = paired.last, let train = last.train, let val = last.validation {
                                     LabeledContent("Latest gap · epoch \(last.epoch)", value: number(val - train))
                                 }
@@ -336,23 +315,19 @@ private struct ExperimentComparisonView: View {
                         }.padding(16).frame(maxWidth: .infinity, minHeight: 280, alignment: .topLeading)
                             .glassEffect(in: .rect(cornerRadius: 24)).workspaceCell(.large)
                     }
-                }
                 WorkspacePanel(title: "Standardized evaluation", icon: "slider.horizontal.3") {
-                    Label("Standardized evaluation", systemImage: "checkmark.seal").font(.title2.bold())
                     Text("Common evaluation results are not available yet. No cross-model ranking is calculated from incompatible losses.").foregroundStyle(.secondary)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 10) {
                         ForEach(["Macro F1", "Micro F1", "Exact match accuracy", "Balanced accuracy", "Macro precision", "Macro recall", "Action frequency MAE"], id: \.self) { metric in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(metric).font(.subheadline.weight(.medium))
                                 Text("—").font(.title.monospacedDigit())
-                                Text("Not evaluated").font(.caption).foregroundStyle(.secondary)
-                            }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+                                
+                            }.padding(4).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                }.workspaceCell(.large)
-                WorkspacePanel(title: "Recorded validation key accuracy", icon: "chart.xyaxis.line") {
-                HStack { Text("Recorded validation key accuracy").font(.title2.bold()); EducationInfoButton(topic: "accuracy") }
+                }.workspaceCell(.medium)
+                WorkspacePanel(title: "Recorded validation key accuracy", icon: "chart.xyaxis.line", infoTopic: "accuracy") {
                 Text("Historical classifier measurements only · not a standardized evaluation").font(.caption).foregroundStyle(.secondary)
                 Chart {
                     ForEach(histories) { h in
@@ -363,7 +338,7 @@ private struct ExperimentComparisonView: View {
                             }
                         }
                     }
-                }.chartYScale(domain: 0...100).chartXAxisLabel("Epoch").chartYAxisLabel("Accuracy (%)").frame(height: 300)
+                }.chartYScale(domain: 0...100).chartXAxisLabel("Epoch").chartYAxisLabel("Accuracy (%)").frame(maxHeight: .infinity)
                 Text("Advanced Vision does not currently record this classifier metric. A shared evaluation dataset and evaluator are required for a fair three-way comparison.").font(.caption).foregroundStyle(.secondary)
                 }.workspaceCell(.large)
             }

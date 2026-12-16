@@ -369,6 +369,7 @@ struct MLPTrainingView: View {
     @ObservedObject var controller: MLPTrainingController
     @ObservedObject var trainer: TrainingController
     var simple = false
+    @State private var keyboardCount = 0
     @State private var selectedPreview: String? = nil
 
     var body: some View {
@@ -436,8 +437,8 @@ struct MLPTrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }.workspaceCell(.medium).disabled(controller.running)
                 WorkspacePanel(title: "Select keyboard inputs to include", icon: "keyboard", infoTopic: "keyboard-classes") {
-                    KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset)
-                }.workspaceCell(.large).disabled(controller.running)
+                    KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
+                }.workspaceCell(keyboardCount <= 18 ? .medium : .large).disabled(controller.running)
             } else {
             WorkspacePanel(title: "Detector and feature preprocessing", icon: "slider.horizontal.3", infoTopic: "detector") {
                 Picker("Detector", selection: $controller.detector) {
@@ -600,13 +601,13 @@ struct KeyboardSelectionView: View {
     let directory: String
     @Binding var selection: Set<Int>?
     @Binding var selectionDataset: String?
+    var onCount: (Int) -> Void = { _ in }
     @State private var counts: [Int: Int] = [:]
     @State private var loading = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                EducationInfoButton(topic: "keyboard-classes")
                 Spacer()
                 Button("Select all") { selection = Set(counts.keys) }
                 Button("Deselect all") { selection = [] }
@@ -622,13 +623,12 @@ struct KeyboardSelectionView: View {
                             if enabled { next.remove(key) } else { next.insert(key) }
                             selection = next
                         } label: {
-                            VStack(spacing: 6) {
-                                Text(InputFrequencyReader.keyName(key)).font(.title3.bold())
-                                Text("\((counts[key] ?? 0).formatted()) presses").font(.caption).monospacedDigit()
-                                Image(systemName: enabled ? "checkmark.circle.fill" : "circle").font(.caption)
+                            VStack(spacing: 2) {
+                                HStack(spacing: 3) { Text(InputFrequencyReader.keyName(key)).font(.caption.bold()); Image(systemName: enabled ? "checkmark.circle.fill" : "circle").font(.caption2) }
+                                Text("\((counts[key] ?? 0).formatted())").font(.caption2).monospacedDigit()
                             }
                             .foregroundStyle(enabled ? Color.white : Color.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 48)
+                            .frame(maxWidth: .infinity, minHeight: 28)
                             .padding(6)
                             .background(enabled ? accent : Color.clear, in: RoundedRectangle(cornerRadius: 9))
                             .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(enabled ? accent : Color.secondary.opacity(0.3), lineWidth: 1))
@@ -637,13 +637,14 @@ struct KeyboardSelectionView: View {
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.vertical, 8)
+                .padding(.vertical, 2)
                 Text("\(selection?.intersection(Set(counts.keys)).count ?? counts.count) of \(counts.count) keys selected. Only selected keys observed in training targets become output classes.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .task(id: directory) {
             counts = [:]
+            onCount(0)
             if selectionDataset != directory {
                 selection = nil
                 selectionDataset = directory
@@ -656,6 +657,7 @@ struct KeyboardSelectionView: View {
             }.value
             guard !Task.isCancelled else { return }
             counts = result
+            onCount(result.count)
             loading = false
         }
     }

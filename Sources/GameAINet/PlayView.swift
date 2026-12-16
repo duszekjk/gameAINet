@@ -82,10 +82,8 @@ struct PlayView: View {
                 ShortcutKeyHint(key: "F12", action: "Emergency stop")
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }.workspaceCell(.small)
-            WorkspacePanel(title: "Speedometer OCR (optional, YOLO + MLP)", icon: "slider.horizontal.3") {
+            WorkspacePanel(title: "Speedometer OCR (optional, YOLO + MLP)", icon: "slider.horizontal.3", compact: true) {
                     HStack { EducationInfoButton(topic: "ocr"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
-                Text("Select a configured recording session from the current game. Its speedometer region is used for live OCR.")
-                    .font(.caption).foregroundStyle(.secondary)
                 HStack {
                     Text(speedSessionPath.isEmpty ? "No speedometer configured" : URL(fileURLWithPath: speedSessionPath).lastPathComponent)
                         .lineLimit(1)
@@ -102,7 +100,7 @@ struct PlayView: View {
                     }
                     Button("Clear") { speedSessionPath = ""; UserDefaults.standard.set("", forKey: speedPreferenceKey) }.disabled(speedSessionPath.isEmpty)
                 }
-            }.workspaceCell(.medium)
+            }.workspaceCell(.small)
             WorkspacePanel(title: "Driving assistance (YOLO + MLP)", icon: "slider.horizontal.3") {
                 Button(expandedDriving ? "Show less" : "More settings", systemImage: expandedDriving ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedDriving.toggle() } }.buttonStyle(.borderless)
                 Toggle("Virtual speed limiter", isOn: $player.speedLimiterEnabled)
@@ -124,11 +122,12 @@ struct PlayView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 }
             }.workspaceCell(expandedDriving ? .medium : .small)
-            WorkspacePanel(title: "Project and model", icon: "brain.head.profile") {
+            WorkspacePanel(title: "Project and model", icon: "brain.head.profile", compact: true) {
                 HStack {
                     Text(player.checkpoint.isEmpty ? "No checkpoint selected" : player.checkpoint)
                         .lineLimit(1).truncationMode(.middle)
-                    Spacer()
+                }
+                HStack {
                     Button("Best") { chooseCheckpoint("best.pt") }
                     Button("Latest") { chooseCheckpoint("latest.pt") }
                     Button("Browse…") {
@@ -140,27 +139,22 @@ struct PlayView: View {
                         }
                     }
                 }
-                Text("Uses the trained checkpoint directly, including its vocabulary, mouse mode and recurrent state.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }.workspaceCell(.medium)
+            }.workspaceCell(.small)
             if modelMode == "simple" || modelMode == "mlp" {
-                WorkspacePanel(title: "Inference frame rate", icon: "slider.horizontal.3") {
-                    HStack { EducationInfoButton(topic: "fps"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+                WorkspacePanel(title: "Inference frame rate", icon: "slider.horizontal.3", infoTopic: "fps") {
                     Toggle("Unlimited inference FPS", isOn: $player.unlimitedInferenceFPS)
                     Text("Process the next available frame immediately after prediction. Recording and correction recording retain their configured FPS.")
                         .font(.caption).foregroundStyle(.secondary)
                 }.workspaceCell(.small)
             }
-            WorkspacePanel(title: "Keyboard prediction", icon: "keyboard") {
+            WorkspacePanel(title: "Keyboard prediction", icon: "keyboard", infoTopic: "threshold", compact: true) {
                 HStack {
-                    EducationLabel(title: "Minimum event confidence", topic: "threshold")
+                    Text("Confidence")
                     Slider(value: $player.keyConfidenceThreshold, in: 0.5...0.99, step: 0.01)
                     Text(player.keyConfidenceThreshold.formatted(.percent.precision(.fractionLength(0))))
                         .monospacedDigit().frame(width: 48)
                 }
-                Text("Multiple confident key transitions can occur in the same prediction tick. Applies on next play session.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }.workspaceCell(.medium)
+            }.workspaceCell(.small)
             WorkspacePanel(title: "Playback status", icon: "slider.horizontal.3") {
                 Text(player.status).textSelection(.enabled)
                 Text(lastStartRequest).font(.caption).foregroundStyle(.secondary)

@@ -39,18 +39,25 @@ struct DetectorBenchmarkView: View {
         WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
 
-            WorkspacePanel(title: "Benchmark and fine-tuning", icon: "slider.horizontal.3") {
+            WorkspacePanel(title: "Benchmark and fine-tuning", icon: "slider.horizontal.3", compact: true) {
                 Button("Benchmark 200 frames", systemImage: "speedometer") { start() }.buttonStyle(.glassProminent).disabled(process != nil || busy || dataset.isEmpty)
                 Stepper("Fine-tune frames: \(fineTuneCount)", value: $fineTuneCount, in: 200...2000, step: 200).disabled(process != nil)
+                HStack {
                 Button("Fine-tune detector") { start(fineTune: true) }.buttonStyle(.glass).disabled(process != nil || busy || dataset.isEmpty)
                 Button("Stop", systemImage: "stop.fill") { process?.terminate() }.buttonStyle(.glass).tint(.red).disabled(process == nil)
-            }.workspaceCell(.medium)
-            WorkspacePanel(title: "Preview navigation", icon: "photo") {
+                            }
+            }.workspaceCell(.small)
+            WorkspacePanel(title: "Preview navigation", icon: "photo", compact: true) {
+                HStack {
                 Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { _, value in if value { selected = max(0,latest) } }
+                Spacer()
+                }
+                }
+                HStack {
                 Button("Previous", systemImage: "chevron.left") { automatic = false; selected -= 1 }.buttonStyle(.glass).disabled(selected <= 0)
                 Button("Next", systemImage: "chevron.right") { automatic = false; selected += 1 }.buttonStyle(.glass).disabled(selected >= latest)
                 Text("\(latest < 0 ? 0 : selected+1) / \(total)")
-            }.workspaceCell(.medium)
+            }.workspaceCell(.small)
             WorkspacePanel(title: "Progress", icon: "clock") {
             Text(status).font(.callout).foregroundStyle(.secondary)
             if fineTuning {

@@ -43,16 +43,15 @@ struct EducationLibrary: View {
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspacePanel(title: "Search", icon: "slider.horizontal.3") {
-                            Text("Theory, mathematical foundations and practical experiments").foregroundStyle(.secondary)
                             TextField("Search concepts", text: $query).textFieldStyle(.roundedBorder)
-                        }.workspaceCell(.medium)
+                        }.workspaceCell(.small)
                         ForEach(EducationTopic.all.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) { topic in
                             Button { selected = topic } label: {
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(topic.title).font(.headline)
                                     Text(topic.ready ? "Example" : "Pending").font(.caption).foregroundStyle(.secondary)
                                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
-                            }.buttonStyle(.glass).workspaceCell(.small)
+                            }.buttonStyle(.glass).workspaceCell(.tiny)
                         }
                     }
                 }

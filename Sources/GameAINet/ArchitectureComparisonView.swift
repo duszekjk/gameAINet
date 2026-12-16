@@ -10,22 +10,9 @@ struct ArchitectureComparisonView: View {
     var body: some View {
         GeometryReader { viewport in
         WorkspaceSurface {
-                WorkspaceHeading(title: "Network architecture", subtitle: "Inspect model structure", icon: "point.3.connected.trianglepath.dotted")
+                WorkspaceHeading(title: "Network architecture", subtitle: status, icon: "point.3.connected.trianglepath.dotted", trailing: AnyView(HStack { if isGenerating { ProgressView().controlSize(.small) }; Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { generate() }.buttonStyle(.glass).disabled(isGenerating) }))
         GlassEffectContainer(spacing: 12) {
         WorkspaceMosaic(viewport: viewport.size) {
-            WorkspacePanel(title: "Architecture controls", icon: "brain.head.profile") {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Network architecture").font(.largeTitle.bold())
-                    Text("GameAINet (ResNet-50) / AlexNet").foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { generate() }
-                    .buttonStyle(.glassProminent)
-                    .disabled(isGenerating)
-                if isGenerating { ProgressView().controlSize(.small) }
-            Text(status).font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }.workspaceCell(.medium)
             if let documentURL {
                 ArchitectureWebView(url: documentURL)
                     .frame(maxWidth: .infinity, maxHeight: .infinity).workspaceCell(.large)
@@ -34,7 +21,7 @@ struct ArchitectureComparisonView: View {
                     Image(systemName: "point.3.connected.trianglepath.dotted").font(.largeTitle)
                     Text("Generate graphs from the current models").font(.headline)
                     Text("Requires torchview and Graphviz.").foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).workspaceCell(.large)
             }
         }
         }
