@@ -40,7 +40,7 @@ struct GameAINetApp: App {
                 .navigationSplitViewColumnWidth(min: 170, ideal: 205, max: 260)
             } detail: {
             VStack(spacing: 12) {
-                if selectedTab != 3 && selectedTab != 5 && selectedTab != 6 {
+                if selectedTab != 0 && selectedTab != 3 && selectedTab != 5 && selectedTab != 6 {
                     VStack(alignment: .leading, spacing: 5) {
                         HStack {
                             Picker("Area", selection: $recorder.configuration.area) {
