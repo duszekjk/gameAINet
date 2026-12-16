@@ -10,6 +10,10 @@ struct GameAINetApp: App {
     @StateObject private var player = PlayController()
     @StateObject private var projects = ProjectStore()
     @State private var selectedTab = 0
+    @State private var searchQuery = ""
+    @State private var searchMonitor: Any?
+    @FocusState private var searchFocused: Bool
+    private var searchEnabled: Bool { !recorder.isRecording && !recorder.isWaiting && !player.running && !player.starting && !player.stopping }
     @State private var workspaceScreenshot: NSImage?
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     @AppStorage("GameAINet.simple.simultaneous") private var simultaneous = true
@@ -94,7 +98,25 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             ) : nil)
             .background { WorkspaceBackground() }
             .environment(\.workspaceScreenshot, workspaceScreenshot)
-            .environment(\.workspaceSearchEnabled, !recorder.isRecording && !recorder.isWaiting && !player.running && !player.starting && !player.stopping)
+            .environment(\.workspaceSearchQuery, searchEnabled ? searchQuery : "")
+            .toolbar {
+                ToolbarItem(placement: .automatic) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Search current view", text: $searchQuery)
+                            .textFieldStyle(.plain)
+                            .focused($searchFocused)
+                            .frame(width: 180)
+                        if !searchQuery.isEmpty {
+                            Button { searchQuery = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
+                        }
+                    }.disabled(!searchEnabled)
+                }
+            }
+            .onChange(of: selectedTab) { searchQuery = ""; searchFocused = false }
+            .onChange(of: searchEnabled) { if !searchEnabled { searchQuery = ""; searchFocused = false } }
+            .onAppear { installSearchMonitor() }
+            .onDisappear { if let searchMonitor { NSEvent.removeMonitor(searchMonitor) }; searchMonitor = nil }
             .task(id: projects.selectedProjectID) {
                 let root = projects.project(id: projects.selectedProjectID)?.destinationPath
                 let latest = await Task.detached(priority: .utility) { Self.latestScreenshot(in: root) }.value
@@ -139,6 +161,21 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 Divider()
                 Button("Project Management…") { openManagement() }.disabled(busy)
             }
+        }
+    }
+
+    private func installSearchMonitor() {
+        guard searchMonitor == nil else { return }
+        searchMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard searchEnabled, event.window?.isKeyWindow == true, event.window?.attachedSheet == nil else { return event }
+            if event.keyCode == 53 && searchFocused {
+                searchQuery = ""; searchFocused = false; return nil
+            }
+            guard event.keyCode == 49, !event.isARepeat, !searchFocused,
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  !(event.window?.firstResponder is NSTextView) else { return event }
+            searchFocused = true
+            return nil
         }
     }
 

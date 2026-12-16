@@ -177,19 +177,18 @@ private struct WorkspaceSearchTitles: PreferenceKey {
         value.append(contentsOf: nextValue())
     }
 }
-private struct WorkspaceSearchEnabledKey: EnvironmentKey {
-    static let defaultValue = true
+private struct WorkspaceSearchQueryKey: EnvironmentKey {
+    static let defaultValue = ""
 }
 extension EnvironmentValues {
-    var workspaceSearchEnabled: Bool {
-        get { self[WorkspaceSearchEnabledKey.self] }
-        set { self[WorkspaceSearchEnabledKey.self] = newValue }
+    var workspaceSearchQuery: String {
+        get { self[WorkspaceSearchQueryKey.self] }
+        set { self[WorkspaceSearchQueryKey.self] = newValue }
     }
 }
 extension View {
     func workspaceSearchable(_ title: String) -> some View {
-        self.id("workspace-search:" + title)
-            .preference(key: WorkspaceSearchTitles.self, value: title.isEmpty ? [] : [title])
+        self.preference(key: WorkspaceSearchTitles.self, value: title.isEmpty ? [] : [title])
     }
 }
 
@@ -197,15 +196,6 @@ struct WorkspaceSurface<Content: View>: View {
     var accent: Color = .blue
     @ViewBuilder var content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.workspaceSearchEnabled) private var searchEnabled
-    @State private var titles: [String] = []
-    @State private var searching = false
-    @State private var query = ""
-    @State private var monitor: Any?
-    @FocusState private var searchFocused: Bool
-    private var results: [String] {
-        Array(Set(titles)).sorted().filter { query.isEmpty || $0.localizedCaseInsensitiveContains(query) }
-    }
     var body: some View {
         ScrollViewReader { reader in
             ScrollView {
@@ -213,73 +203,14 @@ struct WorkspaceSurface<Content: View>: View {
                     .padding(18)
                     .frame(maxWidth: .infinity)
             }
-            .onPreferenceChange(WorkspaceSearchTitles.self) { titles = $0 }
             .environment(\.workspaceScrollFocus, { id in
                 Task { @MainActor in
                     await Task.yield()
                     withAnimation(reduceMotion ? nil : .easeInOut(duration: 1)) { reader.scrollTo(id, anchor: .center) }
                 }
             })
-            .overlay(alignment: .top) {
-                if searching && searchEnabled {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack {
-                            Image(systemName: "magnifyingglass")
-                            TextField("Search current view", text: $query)
-                                .textFieldStyle(.plain).font(.title2)
-                                .focused($searchFocused)
-                                .onSubmit { if let first = results.first { select(first, reader: reader) } }
-                            Button { searching = false } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
-                        }
-                        Divider()
-                        ScrollView {
-                            VStack(alignment: .leading, spacing: 3) {
-                                ForEach(results, id: \.self) { title in
-                                    Button { select(title, reader: reader) } label: {
-                                        Text(title).frame(maxWidth: .infinity, alignment: .leading).padding(6)
-                                    }.buttonStyle(.plain)
-                                }
-                                if results.isEmpty { Text("No matching items").foregroundStyle(.secondary) }
-                            }
-                        }.frame(maxHeight: 280)
-                    }.padding(16).frame(width: 480)
-                        .glassEffect(in: .rect(cornerRadius: 22))
-                        .padding(.top, 24)
-                        .onAppear { searchFocused = true }
-                        .onExitCommand { searching = false }
-                }
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear { installMonitor() }
-        .onDisappear { removeMonitor() }
-        .onChange(of: searchEnabled) { _, enabled in
-            removeMonitor()
-            if enabled { installMonitor() } else { searching = false }
-        }
-    }
-    private func select(_ title: String, reader: ScrollViewProxy) {
-        searching = false
-        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.4)) {
-            reader.scrollTo("workspace-search:" + title, anchor: .center)
-        }
-    }
-    private func installMonitor() {
-        guard searchEnabled, monitor == nil else { return }
-        monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            guard event.window?.isKeyWindow == true, event.window?.attachedSheet == nil else { return event }
-            if event.keyCode == 53 && searching { searching = false; return nil }
-            guard event.keyCode == 49, !event.isARepeat, !searching,
-                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-                  !(event.window?.firstResponder is NSTextView) else { return event }
-            query = ""
-            searching = true
-            return nil
-        }
-    }
-    private func removeMonitor() {
-        if let monitor { NSEvent.removeMonitor(monitor) }
-        monitor = nil
     }
 }
 
@@ -327,10 +258,19 @@ private struct WorkspaceCellSizeKey: LayoutValueKey {
     static let defaultValue: WorkspaceCellSize = .medium
 }
 
+private struct WorkspaceCellHiddenKey: LayoutValueKey {
+    static let defaultValue = false
+}
 private struct WorkspaceScaledCell<Content: View>: View {
     let size: WorkspaceCellSize
     let content: Content
     @State private var scrollID = UUID()
+    @State private var searchTitles: [String] = []
+    @Environment(\.workspaceSearchQuery) private var query
+    private var filteredOut: Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !term.isEmpty && !searchTitles.contains { $0.localizedCaseInsensitiveContains(term) }
+    }
     @Environment(\.workspaceScrollFocus) private var focus
     var body: some View {
         GeometryReader { proxy in
@@ -343,6 +283,12 @@ private struct WorkspaceScaledCell<Content: View>: View {
                 .minimumScaleFactor(0.3)
         }
         .id(scrollID)
+        .onPreferenceChange(WorkspaceSearchTitles.self) { searchTitles = $0 }
+        .opacity(filteredOut ? 0 : 1)
+        .allowsHitTesting(!filteredOut)
+        .accessibilityHidden(filteredOut)
+        .layoutValue(key: WorkspaceCellHiddenKey.self, value: filteredOut)
+        .layoutValue(key: WorkspaceCellSizeKey.self, value: size)
         .onChange(of: size) { _, _ in focus(scrollID) }
     }
 }
@@ -350,7 +296,6 @@ private struct WorkspaceScaledCell<Content: View>: View {
 extension View {
     func workspaceCell(_ size: WorkspaceCellSize) -> some View {
         WorkspaceScaledCell(size: size, content: self)
-            .layoutValue(key: WorkspaceCellSizeKey.self, value: size)
     }
 }
 
@@ -387,6 +332,7 @@ private struct WorkspaceMosaicLayout: Layout {
         var occupied = Set<Int>()
         var result: [Placement] = []
         for (index, view) in subviews.enumerated() {
+            guard !view[WorkspaceCellHiddenKey.self] else { continue }
             let size = view[WorkspaceCellSizeKey.self]
             let span = size.columns
             let rows = size.rows
@@ -409,7 +355,8 @@ private struct WorkspaceMosaicLayout: Layout {
     }
 
     private func plan(width: CGFloat, subviews: Subviews) -> (CGFloat, [Placement]) {
-        let minimum = subviews.map { $0[WorkspaceCellSizeKey.self].columns }.max() ?? 1
+        let visible = subviews.filter { !$0[WorkspaceCellHiddenKey.self] }
+        let minimum = visible.map { $0[WorkspaceCellSizeKey.self].columns }.max() ?? 1
         let maximum = max(minimum, Int(min(64, max(1, width / (144 * 0.99)))))
         let aspect = width / max(1, viewport.height - 110)
         var best: (CGFloat, [Placement], CGFloat)?
@@ -419,7 +366,7 @@ private struct WorkspaceMosaicLayout: Layout {
             let rows = max(1, placements.map { $0.row + $0.height }.max() ?? 1)
             let gridAspect = CGFloat(columns) / CGFloat(rows)
             let scale = pitch / 144
-            let empty = CGFloat(columns * rows - subviews.reduce(0) { $0 + $1[WorkspaceCellSizeKey.self].area }) / CGFloat(columns * rows)
+            let empty = CGFloat(columns * rows - visible.reduce(0) { $0 + $1[WorkspaceCellSizeKey.self].area }) / CGFloat(columns * rows)
             let score = abs(log(gridAspect / max(0.1, aspect))) + empty * 0.5 + max(0, scale - 1) * 2 + max(0, 0.6 - scale) * 4
             if best == nil || score < best!.2 { best = (pitch, placements, score) }
         }
@@ -436,6 +383,9 @@ private struct WorkspaceMosaicLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let (pitch, placements) = plan(width: max(1, bounds.width), subviews: subviews)
         let gap = 12.0
+        for view in subviews where view[WorkspaceCellHiddenKey.self] {
+            view.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: 1, height: 1))
+        }
         for p in placements {
             let width = max(1, CGFloat(p.width) * pitch - gap)
             let height = max(1, CGFloat(p.height) * pitch - gap)
