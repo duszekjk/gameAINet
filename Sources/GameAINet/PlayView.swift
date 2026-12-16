@@ -124,6 +124,13 @@ struct PlayView: View {
                 Text("Uses the trained checkpoint directly, including its vocabulary, mouse mode and recurrent state.")
                     .font(.caption).foregroundStyle(.secondary)
             }
+            if modelMode == "simple" || modelMode == "mlp" {
+                Section("Inference frame rate") {
+                    Toggle("Unlimited inference FPS", isOn: $player.unlimitedInferenceFPS)
+                    Text("Process the next available frame immediately after prediction. Recording and correction recording retain their configured FPS.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             Section("Keyboard prediction") {
                 HStack {
                     Text("Minimum event confidence")
@@ -399,6 +406,7 @@ struct PlayView: View {
         player.speedSession = speedSessionPath.isEmpty ? nil : URL(fileURLWithPath: speedSessionPath)
         player.python = trainer.python
         if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
+        player.singleFramePlayback = modelMode == "simple" || modelMode == "mlp"
         player.captureConfiguration = recorder.configuration
         player.selectedTargetID = recorder.selectedTargetID
         await player.start()

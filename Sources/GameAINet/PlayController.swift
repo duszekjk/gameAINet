@@ -44,6 +44,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var correctionSessionURL: URL?
     var correctionDestination: URL?
     var speedSession: URL?
+    @Published var unlimitedInferenceFPS = UserDefaults.standard.object(forKey: "GameAINet.play.unlimitedInferenceFPS") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(unlimitedInferenceFPS, forKey: "GameAINet.play.unlimitedInferenceFPS") }
+    }
+    var singleFramePlayback = false
+    private var unlockedPlayback = false
+    private var lastPreRollCapture = 0.0
     @Published var speedLimiterEnabled = UserDefaults.standard.object(forKey: "GameAINet.play.speedLimiterEnabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(speedLimiterEnabled, forKey: "GameAINet.play.speedLimiterEnabled") }
     }
@@ -154,6 +160,9 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             status = "Select an existing .pt checkpoint."; return
         }
         let settings = captureConfiguration
+        unlockedPlayback = singleFramePlayback && unlimitedInferenceFPS
+        lastPreRollCapture = 0
+        lastCapture = 0
         let foreground = NSWorkspace.shared.frontmostApplication
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -191,7 +200,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let outputSize = settings.outputDimensions(for: size)
             config.width = max(1, Int(outputSize.width))
             config.height = max(1, Int(outputSize.height))
-            config.minimumFrameInterval = CMTime(seconds: 1.0 / max(0.1, settings.framesPerSecond), preferredTimescale: 60000)
+            config.minimumFrameInterval = unlockedPlayback ? .zero : CMTime(seconds: 1.0 / max(0.1, settings.framesPerSecond), preferredTimescale: 60000)
             config.pixelFormat = kCVPixelFormatType_32BGRA
             config.showsCursor = false
             config.capturesAudio = false
@@ -339,7 +348,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         }
         guard workerReady, !waitingForPrediction, process?.isRunning == true else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard now-lastCapture >= 1.0 / max(0.1, captureConfiguration.framesPerSecond) else { return }
+        guard unlockedPlayback || now-lastCapture >= 1.0 / max(0.1, captureConfiguration.framesPerSecond) else { return }
         lastCapture = now
         capturedFrames += 1
         waitingForPrediction = true
@@ -351,14 +360,14 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                   let data = NSBitmapImageRep(cgImage: cg).representation(using: .jpeg, properties: [.compressionFactor: 0.75]) else {
                 waitingForPrediction = false; return
             }
-            let preRollImage = NSBitmapImageRep(data: data)
-            if let source = preRollImage?.cgImage,
+            if now-lastPreRollCapture >= 1.0 / max(0.1, captureConfiguration.framesPerSecond),
                let contextImage = imageContext.createCGImage(
-                   CIImage(cgImage: source).transformed(by: CGAffineTransform(
-                       scaleX: 960.0 / CGFloat(source.width), y: 540.0 / CGFloat(source.height))),
+                   CIImage(cgImage: cg).transformed(by: CGAffineTransform(
+                       scaleX: 960.0 / CGFloat(cg.width), y: 540.0 / CGFloat(cg.height))),
                    from: CGRect(x: 0, y: 0, width: 960, height: 540)),
                let resized = NSBitmapImageRep(cgImage: contextImage).representation(using: .jpeg,
                    properties: [.compressionFactor: 0.75]) {
+                lastPreRollCapture = now
                 visualPreRoll.append((time: now, jpeg: resized))
             }
             visualPreRoll.removeAll { now - $0.time > visualPreRollSeconds }
@@ -442,6 +451,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 scheduledPendingCount = actions.count
                 let sequence = generation
                 let ordered = actions.sorted { $0.delay < $1.delay }
+                if unlockedPlayback && ordered.allSatisfy({ $0.delay <= 0 }) {
+                    for action in ordered { execute(action) }
+                    scheduledPendingCount = 0
+                    scheduled = nil
+                    continue
+                }
                 scheduled = Task { @MainActor [weak self] in
                     let origin = ProcessInfo.processInfo.systemUptime
                     for action in ordered {
