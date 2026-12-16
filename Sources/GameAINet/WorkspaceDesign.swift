@@ -75,7 +75,7 @@ private struct WorkspaceFitLayout: Layout {
     }
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         guard let view = subviews.first else { return }
-        view.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
+        view.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: nil))
     }
 }
 
@@ -83,13 +83,22 @@ private struct WorkspaceFittedContent<Content: View>: View {
     let bounds: CGSize
     let content: Content
     @State private var measured: CGSize = .zero
+
     var body: some View {
-        let scale = min(1, bounds.width / max(1, measured.width), bounds.height / max(1, measured.height))
+        let scale = measured.height > 0
+            ? min(1, bounds.width / max(1, measured.width), bounds.height / measured.height)
+            : 1
         WorkspaceFitLayout {
             content
                 .frame(width: bounds.width, alignment: .topLeading)
                 .fixedSize(horizontal: false, vertical: true)
-                .onGeometryChange(for: CGSize.self) { $0.size } action: { measured = $0 }
+                .background {
+                    GeometryReader { geometry in
+                        Color.clear
+                            .onAppear { measured = geometry.size }
+                            .onChange(of: geometry.size) { _, size in measured = size }
+                    }
+                }
                 .scaleEffect(scale, anchor: .topLeading)
         }
         .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
@@ -210,7 +219,7 @@ private struct WorkspaceScaledCell<Content: View>: View {
     var body: some View {
         GeometryReader { proxy in
             let referenceWidth = CGFloat(size.columns) * 144 - 12
-            let referenceHeight = referenceWidth * CGFloat(size.rows) / CGFloat(size.columns)
+            let referenceHeight = CGFloat(size.rows) * 144 - 12
             let scale = min(proxy.size.width / referenceWidth, proxy.size.height / referenceHeight)
             content
                 .environment(\.workspaceCellBounds, CGSize(width: referenceWidth, height: referenceHeight))
@@ -295,13 +304,13 @@ struct WorkspaceMosaic: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         let (pitch, placements) = plan(width: max(1, bounds.width), subviews: subviews)
-        let gap = min(spacing, pitch * spacing / 144)
+        let gap = pitch * spacing / 144
         for p in placements {
             let width = CGFloat(p.width) * pitch - gap
-            let height = width * CGFloat(p.height) / CGFloat(p.width)
+            let height = CGFloat(p.height) * pitch - gap
             subviews[p.index].place(
                 at: CGPoint(x: bounds.minX + CGFloat(p.column)*pitch + gap/2,
-                            y: bounds.minY + CGFloat(p.row)*pitch + (CGFloat(p.height)*pitch-height)/2),
+                            y: bounds.minY + CGFloat(p.row)*pitch + gap/2),
                 anchor: .topLeading,
                 proposal: ProposedViewSize(width: width, height: height))
         }
