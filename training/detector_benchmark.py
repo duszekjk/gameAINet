@@ -1,5 +1,6 @@
 """Compare YOLOPv2 and YOLO26 Cityscapes semantic models."""
 import argparse, csv, json, random, time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import numpy as np
 from PIL import Image
@@ -67,12 +68,36 @@ SEM_COLORS = {1:(180,90,180),3:(140,140,140),4:(190,140,90),5:(255,180,0),
               17:(0,210,210),18:(0,180,180)}
 
 class SemanticVariant:
-    def __init__(self, model, size):
+    def __init__(self, model, detector, pool, size):
         self.model = model
+        self.detector = detector
+        self.pool = pool
         self.size = size
-        self.names = CITY_NAMES
+        self.names = detector.names
+
+    def objects(self, frame, conf, device):
+        result = self.detector.predict(np.ascontiguousarray(frame[:,:,::-1]), imgsz=512,
+                                       rect=False, conf=conf, device=device, verbose=False)[0]
+        return [(int(k),float(s),*map(float,xy)) for xy,k,s in zip(
+            result.boxes.xyxy.cpu().numpy(),result.boxes.cls.cpu().numpy(),result.boxes.conf.cpu().numpy())]
 
     def detect(self, frame, conf, device):
+        future = self.pool.submit(self.objects,frame,conf,device)
+        try:
+            self.segment(frame,device)
+        finally:
+            boxes = future.result()
+        self.raw_road = self.labels == 0
+        self.last_mask = self.raw_road | (self.labels == 13)
+        # Recover car-labelled road outside independently detected vehicles.
+        for k,_,x1,y1,x2,y2 in boxes:
+            if k in (1,2,3,5,6,7):
+                h,w = self.labels.shape
+                region = np.s_[max(0,int(y1)):min(h,int(np.ceil(y2))),max(0,int(x1)):min(w,int(np.ceil(x2)))]
+                self.last_mask[region] = self.raw_road[region]
+        return boxes,road_boundaries(self.last_mask,boxes)
+
+    def segment(self, frame, device):
         import cv2
         h,w = frame.shape[:2]
         # Ultralytics expects BGR arrays; explicit square input avoids auto padding.
@@ -91,24 +116,11 @@ class SemanticVariant:
         if actual != CITY_NAMES:
             raise RuntimeError(f"Unexpected Cityscapes vocabulary: {actual}")
         self.labels = cv2.resize(labels.astype(np.uint8),(w,h),interpolation=cv2.INTER_NEAREST)
-        self.last_mask = self.labels == 0
-        boxes = []
-        for k in SEM_CLASSES:
-            count,_,stats,_ = cv2.connectedComponentsWithStats((labels==k).astype(np.uint8),8)
-            for x,y,bw,bh,area in stats[1:]:
-                if area < 3: continue
-                boxes.append((k,1.,x*w/self.size,y*h/self.size,
-                              (x+bw)*w/self.size,(y+bh)*h/self.size))
-        # road_boundaries uses COCO vehicle IDs for ego rejection.
-        ego_ids = {13:2,14:7,15:5,17:3}
-        ego = [(ego_ids[k],s,x1,y1,x2,y2) for k,s,x1,y1,x2,y2 in boxes if k in ego_ids]
-        return boxes,road_boundaries(self.last_mask,ego)
-
     def preview(self, frame, boxes, road, path):
         from PIL import ImageDraw, ImageFont
         overlay = frame.copy()
         for k,color in {0:(0,255,0),**SEM_COLORS}.items():
-            mask = self.labels == k
+            mask = (self.labels == k) & ~self.last_mask if k != 0 else self.last_mask
             overlay[mask] = (overlay[mask]*.65+np.array(color)*.35).astype(np.uint8)
         # Reuse road geometry drawing without fake confidence labels or 15-box cap.
         vector = np.concatenate((encode_boxes([],frame.shape[1],frame.shape[0],len(self.names)),road))
@@ -118,10 +130,10 @@ class SemanticVariant:
         draw = ImageDraw.Draw(image)
         font = ImageFont.load_default()
         sx,sy = image.width/frame.shape[1],image.height/frame.shape[0]
-        for k,_,x1,y1,x2,y2 in boxes:
+        for k,score,x1,y1,x2,y2 in boxes:
             x1,y1,x2,y2 = x1*sx,y1*sy,x2*sx,y2*sy
-            draw.rectangle((x1,y1,x2,y2),outline=SEM_COLORS[k],width=1)
-            draw.text((x1,max(0,y1-10)),self.names[k],fill="white",font=font,stroke_width=1,stroke_fill="black")
+            draw.rectangle((x1,y1,x2,y2),outline='#00ff80',width=1)
+            draw.text((x1,max(0,y1-10)),f'{self.names[k]} {score:.0%}',fill="white",font=font,stroke_width=1,stroke_fill="black")
         image.save(path,quality=90)
 
 def main():
@@ -163,9 +175,18 @@ def main():
             models[name]=model;timings[name]=[]
         except Exception as e:
             failures[name]=str(e);announce("info",message=name+": "+str(e))
+    pool = ThreadPoolExecutor(max_workers=1)
+    detector = None
+    detector_error = None
+    try:
+        from ultralytics import YOLO
+        detector = YOLO("yolo26n.pt",task="detect")
+    except Exception as e:
+        detector_error = str(e)
     for variant in ("n","s","m"):
         names = [f"sem{variant}{size}" for size in (640,512,256)]
         try:
+            if detector is None: raise RuntimeError(detector_error)
             from ultralytics import YOLO
             announce("info",message=f"Loading YOLO26{variant}-sem")
             semantic_model = YOLO(f"yolo26{variant}-sem.pt",task="semantic")
@@ -173,9 +194,9 @@ def main():
             for name in names: failures[name]=str(e)
             continue
         for size,name in zip((640,512,256),names):
-            resolutions[name]=f"{size} × {size} · full frame"
+            resolutions[name]=f"{size} × {size} · YOLO26n boxes at 512"
             try:
-                model=SemanticVariant(semantic_model,size)
+                model=SemanticVariant(semantic_model,detector,pool,size)
                 model.detect(first,args.confidence,device);sync()
                 models[name]=model;timings[name]=[]
             except Exception as e:
@@ -190,6 +211,13 @@ def main():
                 elapsed=(time.perf_counter()-start)*1000;timings[name].append(elapsed)
                 if isinstance(model,SemanticVariant):
                     model.preview(frame,boxes,road,folder/(name+".jpg"))
+                    # Save unmerged road as a second view for direct comparison.
+                    merged = model.last_mask
+                    try:
+                        model.last_mask = model.raw_road
+                        model.preview(frame,boxes,road_boundaries(model.raw_road,boxes),folder/(name+"_raw.jpg"))
+                    finally:
+                        model.last_mask = merged
                     continue
                 overlay=frame.copy(); mask=model.last_mask.astype(bool)
                 overlay[mask]=(overlay[mask]*.65+np.array([0,255,0])*.35).astype("uint8")
@@ -201,5 +229,6 @@ def main():
         report={"index":i,"total":len(files),"resolutions":resolutions,"stats":stats,"errors":failures,"folder":str(folder)}
         (out/"report.json").write_text(json.dumps(report,indent=2))
         announce("frame",**report)
+    pool.shutdown(wait=True)
     announce("done",message="Benchmark complete")
 if __name__=="__main__": main()
