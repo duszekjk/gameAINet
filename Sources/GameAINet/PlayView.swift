@@ -291,6 +291,7 @@ struct PlayView: View {
                         metric("Actual FPS (5 s)", String(format: "%.1f", player.actualInferenceFPS))
                     }
                 }
+                liveKeyboardPanel
                 if modelMode == "mlp" {
                     HStack(spacing: 24) {
                         DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
@@ -320,6 +321,43 @@ struct PlayView: View {
             .frame(maxWidth: .infinity)
             }
         }
+    }
+
+    private var liveKeyboardPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Executed controls", systemImage: "keyboard").font(.headline)
+                Spacer()
+                Text("\(player.activeKeys.count) keys held").font(.caption).foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 8)], alignment: .leading, spacing: 8) {
+                ForEach(Array(Set([13, 0, 1, 2, 126, 123, 125, 124, 49] + Array(player.activeKeys))).sorted(), id: \.self) { code in
+                    let held = player.activeKeys.contains(code)
+                    VStack(spacing: 4) {
+                        Text(keyLabel(code)).font(.system(.title3, design: .rounded).weight(.semibold))
+                        Text(held ? "HELD" : "UP").font(.caption2.weight(.medium))
+                        if held, let confidence = player.heldKeyConfidence[code] {
+                            Text(confidenceLabel(confidence)).font(.caption2.monospacedDigit())
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .foregroundStyle(held ? Color.white : Color.secondary)
+                    .background(held ? Color.teal : Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.18)))
+                    .accessibilityLabel(keyLabel(code) + (held ? " held" : " released"))
+                }
+            }
+            HStack {
+                ForEach(Array(Set([0, 1, 2] + Array(player.activeButtons))).sorted(), id: \.self) { button in
+                    Label("Mouse \(button)", systemImage: "computermouse")
+                        .font(.caption.weight(.medium))
+                        .padding(8)
+                        .background(player.activeButtons.contains(button) ? Color.teal.opacity(0.3) : Color.secondary.opacity(0.10), in: Capsule())
+                }
+            }
+        }
+        .padding(16)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
     }
 
     private func latencyLabel(_ ms: Double) -> String {
