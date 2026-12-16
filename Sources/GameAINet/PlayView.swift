@@ -441,8 +441,9 @@ struct PlayView: View {
             player.checkpoint = ""
             return
         }
-        let filename = modelMode == "simple" ? "simple/" + name : (modelMode == "mlp" ? "mlp/" + name : name)
+        let filename = modelMode == "simple" ? "simple/" + name : (modelMode == "mlp" ? "mlp/" + name : "advanced/" + name)
         let candidate = URL(fileURLWithPath: folder).appendingPathComponent(filename).path
-        player.checkpoint = candidate
+        let legacy = URL(fileURLWithPath: folder).appendingPathComponent(name).path
+        player.checkpoint = modelMode == "vision" && !FileManager.default.fileExists(atPath: candidate) && FileManager.default.fileExists(atPath: legacy) ? legacy : candidate
     }
 }

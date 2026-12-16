@@ -20,7 +20,7 @@ struct TrainingView: View {
     private var summaryCheckpoint: String {
         let folder = URL(fileURLWithPath: trainer.output)
         let mode = summaryMode ?? modelMode
-        return (mode == "vision" ? folder : folder.appendingPathComponent(mode)).appendingPathComponent("best.pt").path
+        return folder.appendingPathComponent(mode == "vision" ? "advanced" : mode).appendingPathComponent("best.pt").path
     }
 
     var body: some View {

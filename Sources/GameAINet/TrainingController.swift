@@ -303,9 +303,14 @@ final class TrainingController: ObservableObject {
         }
     }
 
+    // Keep the shared output root unchanged for Simple and MLP training.
+    var advancedOutput: URL {
+        URL(fileURLWithPath: output).appendingPathComponent("advanced", isDirectory: true)
+    }
+
     func restoreMetrics() {
         guard !output.isEmpty else { points = []; return }
-        let url = URL(fileURLWithPath: output).appendingPathComponent("metrics.csv")
+        let url = advancedOutput.appendingPathComponent("metrics.csv")
         guard let content = try? String(contentsOf: url, encoding: .utf8) else {
             points = []
             return
@@ -396,7 +401,7 @@ final class TrainingController: ObservableObject {
             status = "Choose an existing checkpoint file for transfer initialization."
             return
         }
-        if resumeTraining && !FileManager.default.fileExists(atPath: URL(fileURLWithPath: output).appendingPathComponent("latest.pt").path) {
+        if resumeTraining && !FileManager.default.fileExists(atPath: advancedOutput.appendingPathComponent("latest.pt").path) {
             status = "Cannot resume: latest.pt is missing from the output directory."
             return
         }
@@ -432,7 +437,7 @@ final class TrainingController: ObservableObject {
             return
         }
         process.arguments = [interpreter, "-u", script.path,
-                             "--dataset", dataset, "--output", output,
+                             "--dataset", dataset, "--output", advancedOutput.path,
                              "--backbone", backbone, "--mouse", mouseMode,
                              "--fusion-width", String(fusionWidth), "--action-width", String(actionWidth),
                              "--summary-width", String(summaryWidth),
@@ -565,7 +570,7 @@ final class TrainingController: ObservableObject {
                         trainMouse: json["train_mouse_loss"] as? Double,
                         trainMSE: json["train_unweighted_mse"] as? Double,
                         validationMSE: json["val_unweighted_mse"] as? Double)
-                    if autoResumePending && point.epoch > 0 && FileManager.default.fileExists(atPath: URL(fileURLWithPath: output).appendingPathComponent("latest.pt").path) {
+                    if autoResumePending && point.epoch > 0 && FileManager.default.fileExists(atPath: advancedOutput.appendingPathComponent("latest.pt").path) {
                         resumeTraining = true
                         autoResumePending = false
                     }
