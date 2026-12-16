@@ -39,7 +39,7 @@ def load_region(session: Path):
     return {"box": [x, y, w, h], "unit": unit, "color": color, "tolerance": tolerance}
 
 
-OCR_VERSION = "ppocr-onnx-color-v1"
+OCR_VERSION = "ppocr-onnx-color-v2"
 
 
 def prepare_crop(image, region):
@@ -86,9 +86,9 @@ def read_speed(image, region):
         return None
     text, confidence = result[0]
     text = str(text).strip()
-    if float(confidence) < 0.75 or not re.fullmatch(r"[0-9]{1,3}", text):
+    if float(confidence) < 0.75 or not re.fullmatch(r"[0-9]{1,3}(?:[.,][0-9]{1,2})?", text):
         return None
-    value = int(text) * (1.609344 if region["unit"] == "mph" else 1.0)
+    value = float(text.replace(",", ".")) * (1.609344 if region["unit"] == "mph" else 1.0)
     return float(value) if value <= 400 else None
 
 
