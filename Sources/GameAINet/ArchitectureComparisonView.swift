@@ -10,10 +10,13 @@ struct ArchitectureComparisonView: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                Text("GameAINet (ResNet-50) / AlexNet")
-                    .font(.headline)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Network architecture").font(.largeTitle.bold())
+                    Text("GameAINet (ResNet-50) / AlexNet").foregroundStyle(.secondary)
+                }
                 Spacer()
-                Button("Generate / Refresh") { generate() }
+                Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { generate() }
+                    .buttonStyle(.glassProminent)
                     .disabled(isGenerating)
                 if isGenerating { ProgressView().controlSize(.small) }
             }
@@ -31,7 +34,7 @@ struct ArchitectureComparisonView: View {
             }
         }
         .padding()
-        .frame(minWidth: 750, minHeight: 680)
+        .frame(minWidth: 600, minHeight: 500)
     }
 
     private func generate() {
@@ -102,9 +105,9 @@ struct ArchitectureComparisonView: View {
     <style>
     body{margin:0;background:#f3f5f8;font:14px -apple-system,system-ui;color:#17233a}
     .layout{display:grid;grid-template-rows:1fr 1fr;height:100vh;gap:8px;padding:8px;box-sizing:border-box}
-    .pane{position:relative;background:white;border:1px solid #ccd4df;border-radius:8px;overflow:hidden}
-    .toolbar{position:absolute;top:8px;left:8px;z-index:10;background:#ffffffec;padding:6px;border-radius:7px;box-shadow:0 1px 5px #0002}
-    button{margin-left:5px;cursor:pointer}
+    .pane{position:relative;background:white;border:1px solid #ccd4df;border-radius:18px;overflow:hidden}
+    .toolbar{position:absolute;top:8px;left:8px;z-index:10;background:#ffffffb8;backdrop-filter:blur(20px);padding:10px;border-radius:22px;box-shadow:0 1px 5px #0002}
+    button{margin-left:5px;cursor:pointer;border:1px solid #8884;border-radius:20px;padding:5px 12px;background:#fff9;color:#17233a;font:inherit}
     .viewport{width:100%;height:100%;overflow:auto}
     .canvas{transform-origin:top left;display:inline-block;padding:40px}
     .canvas img{display:block;max-width:none;width:auto;height:auto}
