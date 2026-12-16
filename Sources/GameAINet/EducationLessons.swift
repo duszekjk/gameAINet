@@ -465,6 +465,12 @@ struct EducationReferenceLesson: View {
                 Link(lesson.reference, destination: address)
                     .accessibilityHint("Opens the reference in a web browser")
             }
+            if lesson.url == "https://www.deeplearningbook.org/" {
+                Link("Buy Deep Learning (2016) — MIT Press", destination: URL(string: "https://mitpress.mit.edu/9780262035613/deep-learning/")!)
+            }
+            if topic.id == "driving-assistance" {
+                Link("Buy Reinforcement Learning: An Introduction (2018) — MIT Press", destination: URL(string: "https://mitpress.mit.edu/9780262039246/reinforcement-learning/")!)
+            }
             if !lesson.related.isEmpty {
                 Text("Related topics").font(.title2.bold())
                 EducationRelatedTopics(ids: lesson.related)
