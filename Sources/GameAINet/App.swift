@@ -282,6 +282,49 @@ private struct ExperimentComparisonView: View {
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
                     }
                 }
+                Text("Generalization gap").font(.title2.bold())
+                Text("Validation minus training loss, within each method. A growing gap can indicate overfitting, but different objectives and training-time augmentation affect interpretation.").font(.caption).foregroundStyle(.secondary)
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
+                    ForEach(histories) { h in
+                        VStack(alignment: .leading, spacing: 10) {
+                            Text(h.title).font(.headline)
+                            let paired = h.samples.filter { $0.train != nil && $0.validation != nil }
+                            if paired.isEmpty {
+                                ContentUnavailableView("No paired measurements", systemImage: "chart.xyaxis.line")
+                            } else {
+                                Chart {
+                                    RuleMark(y: .value("Zero", 0)).foregroundStyle(.secondary)
+                                    ForEach(paired) { p in
+                                        if let train = p.train, let val = p.validation {
+                                            LineMark(x: .value("Epoch", p.epoch), y: .value("Gap", val - train))
+                                                .foregroundStyle(h.id == "advanced" ? Color.blue : h.id == "simple" ? Color.purple : Color.teal)
+                                            PointMark(x: .value("Epoch", p.epoch), y: .value("Gap", val - train))
+                                                .foregroundStyle(h.id == "advanced" ? Color.blue : h.id == "simple" ? Color.purple : Color.teal).symbolSize(12)
+                                        }
+                                    }
+                                }.chartXAxisLabel("Epoch").chartYAxisLabel("Validation − training loss").frame(height: 220)
+                                if let last = paired.last, let train = last.train, let val = last.validation {
+                                    LabeledContent("Latest gap · epoch \(last.epoch)", value: number(val - train))
+                                }
+                            }
+                        }.padding(16).frame(maxWidth: .infinity, minHeight: 280, alignment: .topLeading)
+                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
+                    }
+                }
+                VStack(alignment: .leading, spacing: 12) {
+                    Label("Standardized evaluation", systemImage: "checkmark.seal").font(.title2.bold())
+                    Text("Common evaluation results are not available yet. No cross-model ranking is calculated from incompatible losses.").foregroundStyle(.secondary)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 10) {
+                        ForEach(["Macro F1", "Micro F1", "Exact match accuracy", "Balanced accuracy", "Macro precision", "Macro recall", "Action frequency MAE"], id: \.self) { metric in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(metric).font(.subheadline.weight(.medium))
+                                Text("—").font(.title.monospacedDigit())
+                                Text("Not evaluated").font(.caption).foregroundStyle(.secondary)
+                            }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
+                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+                        }
+                    }
+                }.padding(16).background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 24))
                 Text("Recorded validation key accuracy").font(.title2.bold())
                 Text("Historical classifier measurements only · not a standardized evaluation").font(.caption).foregroundStyle(.secondary)
                 Chart {
