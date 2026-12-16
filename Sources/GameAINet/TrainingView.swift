@@ -112,6 +112,10 @@ struct TrainingView: View {
 
     private var configurationForm: some View {
         Form {
+            Section {
+                Label("Advanced Vision", systemImage: "brain.head.profile").font(.title2.bold()).foregroundStyle(Color.blue)
+                Text("Visual encoder · recurrent control prediction · future-frame learning").font(.callout).foregroundStyle(.secondary)
+            }
             if trainer.running {
                 Section("Training status") {
                     HStack {
@@ -150,11 +154,12 @@ struct TrainingView: View {
                     }
                 }
                 if !trainer.dataset.isEmpty {
-                    Section("Dataset input distribution") {
+                    DisclosureGroup("Dataset input distribution") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                     }
                 }
-                Section("Network") {
+                DisclosureGroup("Network architecture and initialization") {
+                    HStack { EducationInfoButton(topic: "encoder"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Picker("Image encoder", selection: $trainer.backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
                         Text("MobileNetV3 Large").tag("mobilenet_large")
@@ -194,7 +199,7 @@ struct TrainingView: View {
                     Text("Larger encoders can extract richer visual features but increase training time and memory use. Changing encoder architecture requires starting a new model rather than resuming an incompatible checkpoint.")
                         .font(.caption).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Dense network widths").font(.headline)
+                        HStack { Text("Dense network widths").font(.headline); EducationInfoButton(topic: "fusion") }
                         Picker("Fusion layers", selection: $trainer.fusionWidth) {
                             ForEach([1024,2048,3072,4096], id: \.self) { Text("\($0) units").tag($0) }
                         }
@@ -242,7 +247,8 @@ struct TrainingView: View {
                     Text("Six multi-scale frames · shared image encoder · 8192 recurrent features · 30 keyboard/button events + 30 mouse movements")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Structured input dropout") {
+                DisclosureGroup("Structured input dropout") {
+                    HStack { EducationInfoButton(topic: "dropout"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Picker("Current frame", selection: $trainer.currentFrameDropout) {
                         Text("Off").tag(0.0)
                         Text("0.1%").tag(0.001)
@@ -258,7 +264,8 @@ struct TrainingView: View {
                     Text("Training only. Keyboard and mouse history are masked together; previous predictions remain available. Current-frame dropout masks its encoded features without altering the image cache.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Image augmentation") {
+                DisclosureGroup("Image augmentation") {
+                    HStack { EducationInfoButton(topic: "augmentation"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
                     if trainer.colorAugmentation {
                         HStack {
@@ -285,7 +292,7 @@ struct TrainingView: View {
                     Text("One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Target model quality") {
+                DisclosureGroup("Target model quality") {
                     Picker("Metric", selection: $trainer.qualityMetric) {
                         Text("Unweighted MSE").tag("mse")
                         Text("Weighted loss").tag("weighted")
@@ -299,7 +306,8 @@ struct TrainingView: View {
                     Text("The same target is evaluated separately for validation and training. Validation is the primary quality indicator. Both forecasts use the latest 20 completed epochs (minimum 5).")
                         .font(.caption).foregroundStyle(.secondary)
                 }
-                Section("Optimization") {
+                DisclosureGroup("Optimization and training parameters") {
+                    HStack { EducationInfoButton(topic: "batch-size"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     HStack {
                         Text("Recurrent input clip (±)")
                         TextField("1.0", text: $stateClipText)
@@ -383,7 +391,7 @@ struct TrainingView: View {
                     Text("The 8192-value memory persists across the recording; gradients do not propagate between frames. This controls optimizer update frequency.")
                         .font(.caption).foregroundStyle(.secondary)
                     HStack {
-                        Text("Learning rate")
+                        EducationLabel(title: "Learning rate", topic: "learning-rate")
                         TextField("Learning rate", text: $learningRateText)
                             .onChange(of: learningRateText) { text in
                                 if let value = Double(text.replacingOccurrences(of: ",", with: ".")), value.isFinite && value > 0 { trainer.learningRate = value }
@@ -395,32 +403,38 @@ struct TrainingView: View {
                         TextField("python3", text: $trainer.python)
                             .textFieldStyle(.roundedBorder)
                     }
-                    Button("Start training") { trainer.start() }
+                }
+                Section {
+                    Button("Start training", systemImage: "play.fill") { trainer.start() }
+                        .buttonStyle(.glassProminent)
+                        .controlSize(.large)
                         .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty)
                 }
             }
             if !trainer.galleryPreviews.isEmpty {
-                Section("Preview gallery") {
+                DisclosureGroup("Preview gallery") {
                     Button("Open full-screen gallery (\(trainer.galleryPreviews.count) samples)") {
                         showGallery = true
                     }
                 }
             }
             if let trainInput = trainer.trainingPreviewInput, let trainPredicted = trainer.trainingPreviewPredicted, let trainDifference = trainer.trainingPreviewDifference {
-                Section("Training future-frame preview") {
+                DisclosureGroup("Training future-frame preview") {
+                    HStack { EducationInfoButton(topic: "future"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Text("Training sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
                     futurePreview(input: trainInput, predicted: trainPredicted, difference: trainDifference)
                 }
             }
             if let input = trainer.previewInput, let predicted = trainer.previewPredicted, let difference = trainer.previewDifference {
-                Section("Validation future-frame preview") {
+                DisclosureGroup("Validation future-frame preview") {
                     Text("Validation sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
                     futurePreview(input: input, predicted: predicted, difference: difference)
                 }
             }
-            Section("Inference latency (batch 1)") {
+            DisclosureGroup("Inference latency (batch 1)") {
+                    HStack { EducationInfoButton(topic: "latency"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 if let median = trainer.inferenceMedianMs, let p95 = trainer.inferenceP95Ms {
                     Text("Median: \(median.formatted(.number.precision(.fractionLength(1)))) ms · P95: \(p95.formatted(.number.precision(.fractionLength(1)))) ms")
                         .monospacedDigit()
@@ -430,80 +444,20 @@ struct TrainingView: View {
                     Text("Measured after the first epoch.").foregroundStyle(.secondary)
                 }
             }
-            Section("Training objective (weighted loss)") {
-                if trainer.points.isEmpty {
-                    Text("Loss curves will appear after the first epoch.")
-                        .foregroundStyle(.secondary)
-                } else {
-                    Chart {
-                        ForEach(trainer.points) { p in
-                            LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.train))
-                                .foregroundStyle(by: .value("Series","Train"))
-                            LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.validation))
-                                .foregroundStyle(by: .value("Series","Validation"))
-                        }
-                    }
-                    .chartXAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-                    .chartYAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-                    .frame(height: 380)
-                    Text("Keyboard and mouse loss · training vs validation")
-                        .font(.subheadline)
-                    Chart {
-                        ForEach(trainer.points) { p in
-                            if let value = p.trainKeyboard {
-                                LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",value))
-                                    .foregroundStyle(by: .value("Series","Keyboard · Train"))
-                            }
-                            LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.keyboard))
-                                .foregroundStyle(by: .value("Series","Keyboard · Validation"))
-                            if let value = p.trainMouse {
-                                LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",value))
-                                    .foregroundStyle(by: .value("Series","Mouse · Train"))
-                            }
-                            LineMark(x: .value("Epoch",p.epoch),y: .value("Loss",p.mouse))
-                                .foregroundStyle(by: .value("Series","Mouse · Validation"))
-                        }
-                    }
-                    .chartXAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-                    .chartYAxis { AxisMarks(values: .automatic(desiredCount: 20)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-                    .frame(height: 300)
-                    if mlp.running {
-                if let p = mlp.points.last {
-                    HStack {
-                        metricValue("Training loss", p.train)
-                        metricValue("Validation loss", p.validation)
-                        metricValue("Validation key accuracy (%)", p.accuracy.map { $0 * 100 })
-                    }
-                } else { Text("Exact losses available after the first completed epoch").foregroundStyle(.secondary) }
-            } else if let p = trainer.points.last {
-                        Text("Epoch \(p.epoch) · train \(p.train.formatted(.number.precision(.fractionLength(4)))) · validation \(p.validation.formatted(.number.precision(.fractionLength(4))))")
-                            .font(.caption).monospacedDigit()
-                    }
+            DisclosureGroup("Training objective (weighted loss)") {
+                    HStack { EducationInfoButton(topic: "loss"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+                trainingLossCard.frame(height: 340)
+                if !dashboard.classification {
+                    actionLossCard.frame(height: 320)
+                    mouseLossCard.frame(height: 320)
                 }
             }
-            Section("Unweighted MSE (diagnostic)") {
-                Text("Measured on the same model outputs without action-frequency weights. This is not the optimization objective.")
-                    .font(.caption).foregroundStyle(.secondary)
-                if trainer.points.contains(where: { $0.trainMSE != nil }) {
-                    Chart {
-                        ForEach(trainer.points) { point in
-                            if let value = point.trainMSE {
-                                LineMark(x: .value("Epoch", point.epoch), y: .value("MSE", value))
-                                    .foregroundStyle(by: .value("Series", "Train"))
-                            }
-                            if let value = point.validationMSE {
-                                LineMark(x: .value("Epoch", point.epoch), y: .value("MSE", value))
-                                    .foregroundStyle(by: .value("Series", "Validation"))
-                            }
-                        }
-                    }
-                    .frame(height: 300)
-                } else {
-                    Text("Available after the first epoch of a new training run.")
-                        .foregroundStyle(.secondary)
-                }
+            DisclosureGroup("Unweighted MSE (diagnostic)") {
+                    HStack { EducationInfoButton(topic: "mse"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+                Text("Measured without action-frequency weights. This is not the optimization objective.").font(.caption).foregroundStyle(.secondary)
+                mseCard.frame(height: 320)
             }
-            Section("Process output") {
+            DisclosureGroup("Process output") {
                 HStack {
                     Text(trainer.status).foregroundStyle(.secondary)
                     Spacer()
@@ -550,7 +504,7 @@ struct TrainingView: View {
                 HStack {
                     Label("Preprocessing dataset", systemImage: "photo.on.rectangle.angled").font(.title2.bold())
                     Spacer()
-                    Button("Stop preprocessing") { mlp.stop() }.buttonStyle(.borderedProminent).tint(.red)
+                    Button("Stop preprocessing") { mlp.stop() }.buttonStyle(.glassProminent).tint(.red)
                 }
                 Text(mlp.status).foregroundStyle(.secondary)
                 progressCard("Preprocessing progress", progress: mlp.phaseProgress,
@@ -607,14 +561,14 @@ struct TrainingView: View {
                 }
             }.frame(height: 490)
             if let previewExportError { Text(previewExportError).foregroundStyle(.red) }
-        }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var trainingDashboard: some View {
         let data = dashboard
         return GeometryReader { area in
             let compact = area.size.height < 680
-            let height: CGFloat = compact ? 190 : 260
+            let height: CGFloat = compact ? 300 : 360
             ScrollView(.vertical) {
                 VStack(spacing: compact ? 8 : 12) {
                     HStack {
@@ -623,11 +577,11 @@ struct TrainingView: View {
                         Spacer()
                         if isTraining {
                             Button("Stop training") { if mlp.running { mlp.stop() } else { trainer.stop() } }
-                                .buttonStyle(.borderedProminent).tint(.red)
+                                .buttonStyle(.glassProminent).tint(.red)
                         } else {
                             Button("Back to training settings") { summaryMode = nil }
                             Button("Test model in Play") { selectedTab = 2 }
-                                .buttonStyle(.borderedProminent)
+                                .buttonStyle(.glassProminent)
                                 .disabled(data.points.isEmpty || !FileManager.default.fileExists(atPath: summaryCheckpoint))
                         }
                     }
@@ -652,6 +606,7 @@ struct TrainingView: View {
                         if data.classification { classifierAccuracyCard.frame(minHeight: height) }
                         if !data.classification {
                             actionLossCard.frame(minHeight: height)
+                            mouseLossCard.frame(minHeight: height)
                             mseCard.frame(minHeight: height)
                             previewCard.frame(minHeight: height)
                         }
@@ -664,7 +619,7 @@ struct TrainingView: View {
                     if !data.detectionPreviews.isEmpty { detectionGallery(data.detectionPreviews) }
                     if !trainer.dataset.isEmpty {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
-                            .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                            .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
                     }
                     if !data.distributions.isEmpty {
                         chartCard("Keyboard held-state distribution · recorded vs predicted") {
@@ -698,12 +653,12 @@ struct TrainingView: View {
 
     private func chartCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(title).font(.headline)
+            Text(title).font(.title3.weight(.semibold))
             content().frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(12)
+        .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
     }
 
     private var latestMetricsCard: some View {
@@ -736,82 +691,28 @@ struct TrainingView: View {
     }
 
     private var trainingLossCard: some View {
-        chartCard(dashboard.classification ? "Classification loss · training / validation" : "Weighted objective · training / validation") {
-            if dashboard.points.isEmpty {
-                Text("Loss curves available after epoch 1").foregroundStyle(.secondary)
-            } else {
-                Chart {
-                    ForEach(dashboard.points) { p in
-                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.train)).foregroundStyle(by: .value("Series", "Train"))
-                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.validation)).foregroundStyle(by: .value("Series", "Validation"))
-                    }
-                }
-                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-                .chartYAxis { AxisMarks(values: .automatic(desiredCount: 8)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-            }
+        chartCard(dashboard.classification ? "Classification loss" : "Weighted objective") {
+            EpochMetricChart(points: dashboard.points, training: { $0.train }, validation: { $0.validation }, unit: "Loss")
         }
     }
-
     private var classifierAccuracyCard: some View {
         chartCard("Keyboard accuracy · validation") {
-            if dashboard.points.isEmpty { Text("Accuracy available after epoch 1").foregroundStyle(.secondary) }
-            else {
-                Chart { ForEach(dashboard.points) { p in
-                    if let accuracy = p.accuracy {
-                        LineMark(x: .value("Epoch", p.epoch), y: .value("Accuracy (%)", accuracy * 100))
-                    }
-                } }.chartYScale(domain: 0...100)
-            }
+            EpochMetricChart(points: dashboard.points, training: { _ in nil }, validation: { $0.accuracy.map { $0 * 100 } }, unit: "Accuracy (%)", percentage: true)
         }
     }
-
     private var actionLossCard: some View {
-        chartCard("Keyboard and mouse · training / validation") {
-            if trainer.points.isEmpty {
-                Text("Action loss curves available after epoch 1").foregroundStyle(.secondary)
-            } else {
-                Chart {
-                    ForEach(trainer.points) { p in
-                        if let value = p.trainKeyboard {
-                            LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", value))
-                                .foregroundStyle(by: .value("Series", "Keyboard train"))
-                        }
-                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.keyboard))
-                            .foregroundStyle(by: .value("Series", "Keyboard validation"))
-                        if let value = p.trainMouse {
-                            LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", value))
-                                .foregroundStyle(by: .value("Series", "Mouse train"))
-                        }
-                        LineMark(x: .value("Epoch", p.epoch), y: .value("Loss", p.mouse))
-                            .foregroundStyle(by: .value("Series", "Mouse validation"))
-                    }
-                }
-                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-                .chartYAxis { AxisMarks(values: .automatic(desiredCount: 8)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-            }
+        chartCard("Keyboard loss") {
+            EpochMetricChart(points: dashboard.points, training: { $0.trainKeyboard }, validation: { $0.keyboard }, unit: "Loss")
         }
     }
-
+    private var mouseLossCard: some View {
+        chartCard("Mouse loss") {
+            EpochMetricChart(points: dashboard.points, training: { $0.trainMouse }, validation: { $0.mouse }, unit: "Loss")
+        }
+    }
     private var mseCard: some View {
         chartCard("Unweighted MSE · diagnostic") {
-            if trainer.points.contains(where: { $0.trainMSE != nil }) {
-                Chart {
-                    ForEach(trainer.points) { p in
-                        if let value = p.trainMSE {
-                            LineMark(x: .value("Epoch", p.epoch), y: .value("MSE", value))
-                                .foregroundStyle(by: .value("Series", "Train"))
-                        }
-                        if let value = p.validationMSE {
-                            LineMark(x: .value("Epoch", p.epoch), y: .value("MSE", value))
-                                .foregroundStyle(by: .value("Series", "Validation"))
-                        }
-                    }
-                }
-                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 10)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-                .chartYAxis { AxisMarks(values: .automatic(desiredCount: 8)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-            } else {
-                Text("Available after epoch 1").foregroundStyle(.secondary)
-            }
+            EpochMetricChart(points: dashboard.points, training: { $0.trainMSE }, validation: { $0.validationMSE }, unit: "MSE")
         }
     }
 
@@ -865,7 +766,7 @@ struct TrainingView: View {
         .font(.callout)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func qualityForecastRow(_ title: String, forecast: QualityForecast) -> some View {
@@ -912,7 +813,7 @@ struct TrainingView: View {
             }
         }
         .padding(12)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private static func epochSignalSlug(_ name: String) -> String {
@@ -1012,20 +913,39 @@ struct TrainingView: View {
 private struct KeyboardDistributionChart: View {
     let keys: [Int]
     let series: [String: [Double]]
+    @State private var selectedKey: String?
     var body: some View {
-        Chart {
-            ForEach(series.keys.sorted(), id: \.self) { name in
-                ForEach(keys.indices, id: \.self) { index in
-                    if let values = series[name], index < values.count {
-                        BarMark(x: .value("Key", InputFrequencyReader.keyName(keys[index])),
-                                y: .value("Frames (%)", values[index]))
-                            .foregroundStyle(by: .value("Series", name.replacingOccurrences(of: "_", with: " ")))
-                            .position(by: .value("Series", name))
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Share of frames with each key held. Multiple keys may be held simultaneously.").font(.caption).foregroundStyle(.secondary)
+            ScrollView(.horizontal) {
+                Chart {
+                    ForEach(series.keys.sorted(), id: \.self) { name in
+                        ForEach(keys.indices, id: \.self) { index in
+                            if let values = series[name], index < values.count, values[index].isFinite {
+                                BarMark(x: .value("Key", InputFrequencyReader.keyName(keys[index])),
+                                        y: .value("Frames (%)", values[index]))
+                                    .foregroundStyle(by: .value("Series", name.replacingOccurrences(of: "_", with: " ")))
+                                    .position(by: .value("Series", name))
+                                    .cornerRadius(3)
+                            }
+                        }
+                    }
+                }
+                .chartYScale(domain: 0...100)
+                .chartYAxisLabel("Frames with key held (%)")
+                .chartLegend(position: .bottom, alignment: .leading)
+                .chartXSelection(value: $selectedKey)
+                .frame(minWidth: max(360, CGFloat(keys.count) * 70), minHeight: 240)
+            }
+            if let selectedKey, let index = keys.firstIndex(where: { InputFrequencyReader.keyName($0) == selectedKey }) {
+                Text(selectedKey).font(.headline)
+                ForEach(series.keys.sorted(), id: \.self) { name in
+                    if let values = series[name], values.indices.contains(index), values[index].isFinite {
+                        LabeledContent(name.replacingOccurrences(of: "_", with: " "), value: String(format: "%.2f%%", values[index]))
                     }
                 }
             }
         }
-        .chartYScale(domain: 0...100)
     }
 }
 
@@ -1058,4 +978,98 @@ private struct DashboardMetrics {
     let logs: [String]
     let detectionPreviews: [String]
     let classification: Bool
+}
+
+private struct EpochMetricChart: View {
+    let points: [DashboardEpoch]
+    let training: (DashboardEpoch) -> Double?
+    let validation: (DashboardEpoch) -> Double?
+    let unit: String
+    var percentage = false
+    @State private var selectedEpoch: Int?
+    @State private var logarithmic = false
+    private struct Sample: Identifiable {
+        let epoch: Int
+        let value: Double
+        let series: String
+        let segment: Int
+        var id: String { "\(series)-\(epoch)" }
+    }
+    private var samples: [Sample] {
+        var result: [Sample] = []
+        for (name, getter) in [("Training", training), ("Validation", validation)] {
+            var segment = 0
+            var previous: Int?
+            for point in points.sorted(by: { $0.epoch < $1.epoch }) {
+                guard let value = getter(point), value.isFinite else { segment += 1; previous = nil; continue }
+                if let previous, point.epoch != previous + 1 { segment += 1 }
+                result.append(Sample(epoch: point.epoch, value: value, series: name, segment: segment))
+                previous = point.epoch
+            }
+        }
+        return result
+    }
+    private func number(_ value: Double) -> String { String(format: "%.6g", value) }
+    var body: some View {
+        let data = samples
+        let canLog = !percentage && !data.isEmpty && data.allSatisfy { $0.value > 0 }
+        let useLog = logarithmic && canLog
+        let epoch = selectedEpoch.flatMap { target in data.min(by: { abs($0.epoch - target) < abs($1.epoch - target) })?.epoch } ?? data.map(\.epoch).max()
+        let current = data.filter { $0.epoch == epoch }
+        let best = data.filter { $0.series == "Validation" }.min { percentage ? $0.value > $1.value : $0.value < $1.value }
+        let values = data.map { useLog ? log10($0.value) : $0.value }
+        let low = values.min() ?? 0
+        let high = values.max() ?? 1
+        let margin = max((high - low) * 0.08, abs(high) * 0.02, 0.000001)
+        let domain = percentage ? 0.0...100.0 : (low - margin)...(high + margin)
+        VStack(alignment: .leading, spacing: 10) {
+            if data.isEmpty {
+                ContentUnavailableView("No measurements yet", systemImage: "chart.xyaxis.line")
+            } else {
+                HStack {
+                    Text("Epoch \(epoch ?? 0)").font(.caption.weight(.semibold))
+                    ForEach(current) { sample in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(sample.series).font(.caption2).foregroundStyle(.secondary)
+                            Text(number(sample.value)).font(.system(.title3, design: .rounded).monospacedDigit())
+                                .foregroundStyle(sample.series == "Training" ? Color.blue : Color.orange)
+                        }
+                    }
+                    Spacer()
+                    if canLog { Toggle("Log", isOn: $logarithmic).toggleStyle(.switch).controlSize(.small) }
+                }
+                Chart {
+                    ForEach(data) { sample in
+                        LineMark(x: .value("Epoch", sample.epoch), y: .value(unit, useLog ? log10(sample.value) : sample.value), series: .value("Segment", "\(sample.series)-\(sample.segment)"))
+                            .foregroundStyle(by: .value("Series", sample.series))
+                            .lineStyle(StrokeStyle(lineWidth: 2.2, dash: sample.series == "Validation" ? [5, 3] : []))
+                            .interpolationMethod(.linear)
+                        if data.count <= 80 || sample.epoch == epoch {
+                            PointMark(x: .value("Epoch", sample.epoch), y: .value(unit, useLog ? log10(sample.value) : sample.value))
+                                .foregroundStyle(by: .value("Series", sample.series))
+                                .symbolSize(sample.epoch == epoch ? 55 : 16)
+                        }
+                    }
+                    if let epoch { RuleMark(x: .value("Selected epoch", epoch)).foregroundStyle(.secondary.opacity(0.5)) }
+                }
+                .chartForegroundStyleScale(["Training": Color.blue, "Validation": Color.orange])
+                .chartLegend(position: .bottom, alignment: .leading)
+                .chartYScale(domain: domain)
+                .chartXAxisLabel("Epoch")
+                .chartYAxisLabel(useLog ? "\(unit) · logarithmic" : unit)
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 6)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                .chartYAxis {
+                    AxisMarks(values: .automatic(desiredCount: 5)) { value in
+                        AxisGridLine(); AxisTick()
+                        AxisValueLabel {
+                            if let v = value.as(Double.self) { Text(number(useLog ? pow(10, v) : v)) }
+                        }
+                    }
+                }
+                .chartXSelection(value: $selectedEpoch)
+                .frame(minHeight: 180)
+                if let best { Text("Best validation: \(number(best.value)) · epoch \(best.epoch)").font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+    }
 }

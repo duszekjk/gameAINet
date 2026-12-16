@@ -32,18 +32,29 @@ struct DetectorBenchmarkView: View {
     @State private var resolutions: [String: String] = [:]
     @State private var errors: [String: String] = [:]
     var body: some View {
-        VStack {
+        VStack(spacing: 16) {
             HStack {
-                Button("Benchmark 200 frames") { start() }.disabled(process != nil || busy || dataset.isEmpty)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Detector benchmark").font(.largeTitle.bold())
+                    Text("Compare inference and fine-tune your detector").foregroundStyle(.secondary)
+                }
+                Spacer()
+            }
+            GlassEffectContainer(spacing: 12) {
+            HStack {
+                Button("Benchmark 200 frames", systemImage: "speedometer") { start() }.buttonStyle(.glassProminent).disabled(process != nil || busy || dataset.isEmpty)
                 Stepper("Fine-tune frames: \(fineTuneCount)", value: $fineTuneCount, in: 200...2000, step: 200).disabled(process != nil)
-                Button("Fine-tune detector") { start(fineTune: true) }.disabled(process != nil || busy || dataset.isEmpty)
-                Button("Stop") { process?.terminate() }.disabled(process == nil)
+                Button("Fine-tune detector") { start(fineTune: true) }.buttonStyle(.glass).disabled(process != nil || busy || dataset.isEmpty)
+                Button("Stop", systemImage: "stop.fill") { process?.terminate() }.buttonStyle(.glass).tint(.red).disabled(process == nil)
+            }
+            }
+            HStack {
                 Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { value in if value { selected = max(0,latest) } }
-                Button("Previous") { automatic = false; selected -= 1 }.disabled(selected <= 0)
-                Button("Next") { automatic = false; selected += 1 }.disabled(selected >= latest)
+                Button("Previous", systemImage: "chevron.left") { automatic = false; selected -= 1 }.buttonStyle(.glass).disabled(selected <= 0)
+                Button("Next", systemImage: "chevron.right") { automatic = false; selected += 1 }.buttonStyle(.glass).disabled(selected >= latest)
                 Text("\(latest < 0 ? 0 : selected+1) / \(total)")
             }
-            Text(status).font(.caption)
+            Text(status).font(.callout).foregroundStyle(.secondary)
             if fineTuning {
                 ProgressView(value: Double(trainingTotal > 0 ? trainingEpoch : annotationCount), total: Double(max(1,trainingTotal > 0 ? trainingTotal : fineTuneCount)))
             } else {
@@ -89,7 +100,7 @@ struct DetectorBenchmarkView: View {
                 Spacer()
             } else {
                 GeometryReader { geometry in
-                    let cellWidth = max(80, (geometry.size.width - 12) / 2)
+                    let cellWidth = max(80, (geometry.size.width - 44) / 2)
                     ScrollView(.vertical) {
                         HStack(alignment: .top, spacing: 12) {
                             preview("sems256", title: "YOLO26s-sem · Original · 256 × 256", width: cellWidth)
@@ -113,9 +124,13 @@ struct DetectorBenchmarkView: View {
 
     private func preview(_ name: String, title: String, width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(title).font(.caption.bold())
+            Text(title).font(.headline)
             if let stat = stats[name], let ms = stat["mean_ms"], let fps = stat["fps"], let p95 = stat["p95_ms"] {
-                Text(String(format: "%.1f ms · %.1f FPS", ms, fps)).font(.caption2)
+                HStack {
+                    VStack(alignment: .leading) { Text("Latency").font(.caption); Text(String(format: "%.1f ms", ms)).font(.title2.monospacedDigit()) }
+                    Spacer()
+                    VStack(alignment: .trailing) { Text("Throughput").font(.caption); Text(String(format: "%.1f FPS", fps)).font(.title2.monospacedDigit()) }
+                }
                     .help(String(format: "Mean %.1f ms · p95 %.1f ms · %.1f FPS", ms, p95, fps))
             }
             if let error = errors[name] {
@@ -126,7 +141,8 @@ struct DetectorBenchmarkView: View {
             } else {
                 Text("No result").frame(maxWidth: .infinity, minHeight: 100)
             }
-        }.frame(width: width, alignment: .leading)
+        }.frame(width: width, alignment: .leading).padding(8)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func start(fineTune: Bool = false) {

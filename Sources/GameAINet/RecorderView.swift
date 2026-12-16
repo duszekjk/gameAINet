@@ -70,7 +70,7 @@ struct RecorderView: View {
                             .font(.headline)
                         Spacer()
                         if recorder.isWaiting {
-                            Button("Cancel waiting") { recorder.cancelWaiting() }
+                            Button("Cancel waiting") { recorder.cancelWaiting() }.buttonStyle(.glass)
                         } else {
                             Button("Stop recording") { Task { await recorder.stop() } }
                         }
@@ -78,7 +78,7 @@ struct RecorderView: View {
                     recordingDashboard
                 }
             } else {
-            Section("Crop settings") {
+            DisclosureGroup("Crop settings") {
                 if recorder.configuration.area == .center {
                     Picker("Crop aspect ratio", selection: Binding(
                         get: { recorder.configuration.centerAspectRatio ?? .widescreen },
@@ -160,13 +160,13 @@ struct RecorderView: View {
                 }
             }
 
-            Section("Game audio") {
+            DisclosureGroup("Game audio") {
                 Toggle("Record low-quality game audio", isOn: $recorder.configuration.captureGameAudio)
                 Text("System/game audio only, no microphone. Saved as 16 kHz mono AAC at 24 kbps for detecting sound events.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            Section("Timestamped events") {
+            DisclosureGroup("Timestamped events") {
                 Toggle("Keyboard key down/up", isOn: $recorder.configuration.captureKeyboard)
                 Toggle("Mouse button down/up and dragging", isOn: $recorder.configuration.captureMouseButtons)
                 Toggle("Mouse movement", isOn: $recorder.configuration.captureMouseMovement)
@@ -175,7 +175,7 @@ struct RecorderView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
 
-            Section("Global recording shortcut") {
+            DisclosureGroup("Global recording shortcut") {
                 HStack {
                     Text("Toggle recording")
                     Spacer()
@@ -214,6 +214,8 @@ struct RecorderView: View {
                                 if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
                             }
                         }
+                        .buttonStyle(.glassProminent)
+                        .tint(.red)
                         .keyboardShortcut("r", modifiers: [.command])
                         .disabled(recorder.availableTargets.isEmpty)
                     }
@@ -232,7 +234,7 @@ struct RecorderView: View {
                     Text(error).foregroundStyle(.red).textSelection(.enabled)
                 }
             }
-            Section("Speedometer OCR (optional, YOLO + MLP)") {
+            DisclosureGroup("Speedometer OCR (optional, YOLO + MLP)") {
                 Text("After recording, select a rectangle around the speed digits for each session. The wizard uses a middle frame and carries the box forward.")
                     .font(.caption).foregroundStyle(.secondary)
                 Button("Configure speedometers for all sessions…") { showSpeedometers = true }
@@ -243,7 +245,7 @@ struct RecorderView: View {
                 recordingDashboard
             }
             if !recorder.isRecording, let session = recorder.lastSessionURL {
-                Section("Recorded input distribution") {
+                DisclosureGroup("Recorded input distribution") {
                     InputFrequencyChart(directory: session)
                 }
             }
@@ -269,7 +271,7 @@ struct RecorderView: View {
                         Button("Cancel waiting") { recorder.cancelWaiting() }
                     } else {
                         Button("Stop recording · §") { Task { await recorder.stop() } }
-                            .buttonStyle(.borderedProminent).tint(.red)
+                            .buttonStyle(.glassProminent).tint(.red)
                     }
                 }
                 Text("Detected source: " + (recorder.selectedSourceDimensions.isEmpty ? "Unknown" : recorder.selectedSourceDimensions))
@@ -311,11 +313,11 @@ struct RecorderView: View {
     private func liveMetric(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.title3.bold()).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(value).font(.system(.largeTitle, design: .rounded).weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func liveChart(title: String, values: [Int]) -> some View {
@@ -327,14 +329,16 @@ struct RecorderView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Chart(Array(values.enumerated()), id: \.offset) { entry in
-                    BarMark(x: .value("Minute", entry.offset), y: .value("Count", entry.element))
+                    BarMark(x: .value("Minute", entry.offset + 1), y: .value("Count", entry.element))
+                        .foregroundStyle(Color.red.gradient)
+                        .cornerRadius(4)
                 }
                 .frame(maxHeight: .infinity)
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func restoreActiveProject() {
@@ -397,14 +401,15 @@ struct RecorderView: View {
             if !stats.frameHistory.isEmpty {
                 Text("Frames per minute").font(.caption)
                 Chart(Array(stats.frameHistory.enumerated()), id: \.offset) { entry in
-                    BarMark(x: .value("Minute", entry.offset), y: .value("Frames", entry.element))
+                    BarMark(x: .value("Minute", entry.offset + 1), y: .value("Frames", entry.element)).foregroundStyle(Color.red.gradient).cornerRadius(3)
                 }
-                .frame(height: 110)
+                .chartXAxisLabel("Recording minute")
+                .frame(height: 190)
             }
             if !stats.inputHistory.isEmpty {
                 Text("Input events per minute").font(.caption)
                 Chart(Array(stats.inputHistory.enumerated()), id: \.offset) { entry in
-                    BarMark(x: .value("Minute", entry.offset), y: .value("Events", entry.element))
+                    BarMark(x: .value("Minute", entry.offset + 1), y: .value("Events", entry.element)).foregroundStyle(Color.blue.gradient).cornerRadius(3)
                 }
                 .frame(height: 110)
             }

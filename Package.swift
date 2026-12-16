@@ -1,14 +1,15 @@
-// swift-tools-version: 5.9
+// swift-tools-version: 6.2
 import PackageDescription
 
 let package = Package(
     name: "GameAINet",
-    platforms: [.macOS(.v13)],
+    platforms: [.macOS(.v26)],
     products: [.executable(name: "GameAINet", targets: ["GameAINet"])],
     targets: [
         .executableTarget(
             name: "GameAINet",
             path: "Sources/GameAINet"
         )
-    ]
+    ],
+    swiftLanguageModes: [.v5]
 )

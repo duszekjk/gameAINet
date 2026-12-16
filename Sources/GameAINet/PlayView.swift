@@ -17,6 +17,7 @@ struct PlayView: View {
     @State private var lastStartRequest = "No start request yet"
     @State private var requestingStart = false
     @State private var showAllScheduledActions = false
+    @Namespace private var controlGlass
     @State private var speedSessionPath = ""
     private var speedPreferenceKey: String { "GameAINet.play.speedSession." + projectID }
 
@@ -70,7 +71,8 @@ struct PlayView: View {
 
     private var configurationForm: some View {
         Form {
-            Section("Speedometer OCR (optional, YOLO + MLP)") {
+            DisclosureGroup("Speedometer OCR (optional, YOLO + MLP)") {
+                    HStack { EducationInfoButton(topic: "ocr"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                 Text("Select a configured recording session from the current game. Its speedometer region is used for live OCR.")
                     .font(.caption).foregroundStyle(.secondary)
                 HStack {
@@ -92,8 +94,16 @@ struct PlayView: View {
             }
             Section("Driving assistance (YOLO + MLP)") {
                 Toggle("Virtual speed limiter", isOn: $player.speedLimiterEnabled)
-                Stepper(value: $player.speedLimit, in: 5...400, step: 5) {
+                HStack(spacing: 24) {
+                    DrivingSpeedDial(speed: player.speedLimit, limit: player.speedLimit, isLimit: true)
+                        .frame(width: 210, height: 210)
+                    VStack(alignment: .leading, spacing: 12) {
+                    Text("Maximum speed").font(.headline)
+                    Slider(value: $player.speedLimit, in: 5...400, step: 5)
+                    Stepper(value: $player.speedLimit, in: 5...400, step: 5) {
                     Text("Maximum speed: \(player.speedLimit, specifier: "%.0f") km/h")
+                }
+                    }
                 }.disabled(!player.speedLimiterEnabled)
                 Toggle("Automatic standstill recovery", isOn: $player.recoveryEnabled)
                 Stepper(value: $player.recoveryWait, in: 1...300, step: 1) {
@@ -125,15 +135,16 @@ struct PlayView: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if modelMode == "simple" || modelMode == "mlp" {
-                Section("Inference frame rate") {
+                DisclosureGroup("Inference frame rate") {
+                    HStack { EducationInfoButton(topic: "fps"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
                     Toggle("Unlimited inference FPS", isOn: $player.unlimitedInferenceFPS)
                     Text("Process the next available frame immediately after prediction. Recording and correction recording retain their configured FPS.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Section("Keyboard prediction") {
+            DisclosureGroup("Keyboard prediction") {
                 HStack {
-                    Text("Minimum event confidence")
+                    EducationLabel(title: "Minimum event confidence", topic: "threshold")
                     Slider(value: $player.keyConfidenceThreshold, in: 0.5...0.99, step: 0.01)
                     Text(player.keyConfidenceThreshold.formatted(.percent.precision(.fractionLength(0))))
                         .monospacedDigit().frame(width: 48)
@@ -146,7 +157,7 @@ struct PlayView: View {
                 Text(lastStartRequest).font(.caption).foregroundStyle(.secondary)
                 if player.starting || player.stopping { ProgressView() }
             }
-            Section("Live AI diagnostics") {
+            DisclosureGroup("Live AI diagnostics") {
                 LabeledContent("Capture frames", value: String(player.capturedFrames))
                 LabeledContent("Predictions", value: String(player.predictions))
                 LabeledContent("Last prediction", value: player.predictionAge)
@@ -205,6 +216,9 @@ struct PlayView: View {
                         }
                     }
                     .chartForegroundStyleScale(["X": Color.blue, "Y": Color.orange])
+                    .chartXAxisLabel("Executed action index")
+                    .chartYAxisLabel("Normalized displacement")
+                    .chartLegend(position: .bottom, alignment: .leading)
                     .frame(height: 180)
                 }
                 Text("The chart shows movements actually posted to macOS, not merely predicted. If predictions rise but actions sent stays unchanged, inspect the planned actions, delays and game-focus status.")
@@ -215,11 +229,11 @@ struct PlayView: View {
                 HStack(spacing: 12) {
                     if player.running {
                         Button("Stop AI control") { Task { await player.stop() } }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.glassProminent)
                             .tint(.red)
                     } else {
                         Button("Start AI control") { Task { await startControl() } }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.glassProminent)
                     }
                     Text("Start: F1 · Emergency stop: F12 (Fn if needed)")
                         .font(.callout)
@@ -238,6 +252,7 @@ struct PlayView: View {
         GeometryReader { area in
             let wide = area.size.width >= 760
             let compact = area.size.height < 600
+            ScrollView {
             VStack(spacing: compact ? 6 : 12) {
                 HStack {
                     Label(player.humanTakeover ? "Human correction recording" : "AI playing",
@@ -245,12 +260,19 @@ struct PlayView: View {
                         .font(.title2.bold())
                     Text(player.status).lineLimit(1).foregroundStyle(.secondary)
                     Spacer()
-                    if player.humanTakeover {
-                        Button("Resume AI · F1") { player.resumeAfterTakeover() }
-                            .buttonStyle(.borderedProminent)
+                    GlassEffectContainer(spacing: 12) {
+                        HStack {
+                            if player.humanTakeover {
+                                Button("Resume AI · F1", systemImage: "play.fill") { player.resumeAfterTakeover() }
+                                    .buttonStyle(.glassProminent)
+                                    .glassEffectID("resume", in: controlGlass)
+                            }
+                            Button("Stop · F12", systemImage: "stop.fill") { Task { await player.stop() } }
+                                .buttonStyle(.glassProminent).tint(.red)
+                                .glassEffectID("stop", in: controlGlass)
+                        }
                     }
-                    Button("Stop · F12") { Task { await player.stop() } }
-                        .buttonStyle(.borderedProminent).tint(.red)
+                    .animation(.smooth, value: player.humanTakeover)
                 }
                 HStack(spacing: 8) {
                     metric("Frames", String(player.capturedFrames))
@@ -271,20 +293,26 @@ struct PlayView: View {
                         metric("Actual FPS (5 s)", String(format: "%.1f", player.actualInferenceFPS))
                     }
                 }
+                liveKeyboardPanel
                 if modelMode == "mlp" {
-                    HStack {
-                        Text(player.speedKmh.map { String(format: "%.1f km/h", $0) } ?? "Speed unknown")
-                            .font(.title2.monospacedDigit().bold())
-                        Text(player.speedStatus).foregroundStyle(.secondary)
+                    HStack(spacing: 24) {
+                        DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
+                            .frame(width: wide ? 300 : 220, height: wide ? 300 : 220)
+                        VStack(alignment: .leading, spacing: 8) {
+                            Label("Driving telemetry", systemImage: "speedometer").font(.headline)
+                            Text(player.speedStatus).foregroundStyle(.secondary)
+                            Text(player.speedLimiterEnabled ? "Limit: \(player.speedLimit, specifier: "%.0f") km/h" : "Limiter off")
+                                .font(.title3.monospacedDigit())
+                        }
                         Spacer()
-                        Text(player.speedLimiterEnabled ? "Limit: \(player.speedLimit, specifier: "%.0f") km/h" : "Limiter off")
                     }
-                    .padding(8)
+                    .padding(20)
+                    .background(.quaternary, in: RoundedRectangle(cornerRadius: 28))
                 }
                 if wide {
                     HStack(alignment: .top, spacing: 12) {
-                        diagnostics.frame(maxWidth: .infinity, maxHeight: .infinity)
-                        scheduledActions.frame(maxWidth: .infinity, maxHeight: .infinity)
+                        diagnostics.frame(maxWidth: .infinity, minHeight: 340)
+                        scheduledActions.frame(maxWidth: .infinity, minHeight: 340)
                     }
                 } else {
                     diagnostics.frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -292,8 +320,46 @@ struct PlayView: View {
                 }
             }
             .padding(compact ? 7 : 14)
-            .frame(width: area.size.width, height: area.size.height)
+            .frame(maxWidth: .infinity)
+            }
         }
+    }
+
+    private var liveKeyboardPanel: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Executed controls", systemImage: "keyboard").font(.headline)
+                Spacer()
+                Text("\(player.activeKeys.count) keys held").font(.caption).foregroundStyle(.secondary)
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 8)], alignment: .leading, spacing: 8) {
+                ForEach(Array(Set([13, 0, 1, 2, 126, 123, 125, 124, 49] + Array(player.activeKeys))).sorted(), id: \.self) { code in
+                    let held = player.activeKeys.contains(code)
+                    VStack(spacing: 4) {
+                        Text(keyLabel(code)).font(.system(.title3, design: .rounded).weight(.semibold))
+                        Text(held ? "HELD" : "UP").font(.caption2.weight(.medium))
+                        if held, let confidence = player.heldKeyConfidence[code] {
+                            Text(confidenceLabel(confidence)).font(.caption2.monospacedDigit())
+                        }
+                    }
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .foregroundStyle(held ? Color.white : Color.secondary)
+                    .background(held ? Color.teal : Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.18)))
+                    .accessibilityLabel(keyLabel(code) + (held ? " held" : " released"))
+                }
+            }
+            HStack {
+                ForEach(Array(Set([0, 1, 2] + Array(player.activeButtons))).sorted(), id: \.self) { button in
+                    Label("Mouse \(button)", systemImage: "computermouse")
+                        .font(.caption.weight(.medium))
+                        .padding(8)
+                        .background(player.activeButtons.contains(button) ? Color.teal.opacity(0.3) : Color.secondary.opacity(0.10), in: Capsule())
+                }
+            }
+        }
+        .padding(16)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
     }
 
     private func latencyLabel(_ ms: Double) -> String {
@@ -303,11 +369,11 @@ struct PlayView: View {
     private func metric(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.headline).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(value).font(.system(.title2, design: .rounded).weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 10))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
@@ -335,6 +401,7 @@ struct PlayView: View {
             Spacer(minLength: 0)
             Text("Executed mouse movement · normalized dx/dy").font(.caption)
             Chart {
+                RuleMark(y: .value("Zero", 0)).foregroundStyle(.secondary.opacity(0.5))
                 ForEach(player.mouseSamples) { sample in
                     LineMark(x: .value("Action", sample.id), y: .value("Delta", sample.dx))
                         .foregroundStyle(by: .value("Axis", "X"))
@@ -346,7 +413,7 @@ struct PlayView: View {
             .frame(maxHeight: .infinity)
         }
         .padding(14)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var scheduledActions: some View {
@@ -382,7 +449,7 @@ struct PlayView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func restoreSpeedSession() {
@@ -469,5 +536,61 @@ struct PlayView: View {
         let candidate = URL(fileURLWithPath: folder).appendingPathComponent(filename).path
         let legacy = URL(fileURLWithPath: folder).appendingPathComponent(name).path
         player.checkpoint = modelMode == "vision" && !FileManager.default.fileExists(atPath: candidate) && FileManager.default.fileExists(atPath: legacy) ? legacy : candidate
+    }
+}
+
+private struct DrivingSpeedDial: View {
+    let speed: Double?
+    let limit: Double?
+    var isLimit = false
+    private var maximum: Double {
+        max(160, ceil(max(speed.flatMap { $0.isFinite ? $0 : nil } ?? 0, limit.flatMap { $0.isFinite ? $0 : nil } ?? 0) / 40) * 40)
+    }
+    private func angle(_ value: Double) -> Double {
+        -135 + 270 * min(1, max(0, value / maximum))
+    }
+    var body: some View {
+        GeometryReader { geo in
+            let d = min(geo.size.width, geo.size.height)
+            ZStack {
+                Circle().fill(.quaternary)
+                Circle().trim(from: 0, to: 0.75)
+                    .stroke(.secondary.opacity(0.25), style: StrokeStyle(lineWidth: 7, lineCap: .round))
+                    .rotationEffect(.degrees(135)).padding(8)
+                ForEach(0...40, id: \.self) { i in
+                    Capsule().fill(Color.secondary)
+                        .frame(width: i % 5 == 0 ? 2 : 1, height: i % 5 == 0 ? 10 : 5)
+                        .offset(y: -d * 0.40)
+                        .rotationEffect(.degrees(-135 + Double(i) * 6.75))
+                }
+                ForEach(0...4, id: \.self) { i in
+                    let a = angle(maximum * Double(i) / 4) * .pi / 180
+                    Text("\(Int(maximum * Double(i) / 4))").font(.caption2.monospacedDigit())
+                        .offset(x: sin(a) * d * 0.32, y: -cos(a) * d * 0.32)
+                }
+                if let limit, limit.isFinite {
+                    Capsule().fill(.red).frame(width: 5, height: 16)
+                        .offset(y: -d * 0.43).rotationEffect(.degrees(angle(limit)))
+                }
+                if let speed, speed.isFinite {
+                    Capsule().fill(limit.map { speed > $0 } == true ? Color.red : Color.teal)
+                        .frame(width: 4, height: d * 0.36)
+                        .offset(y: -d * 0.18)
+                        .rotationEffect(.degrees(angle(speed)))
+                        .animation(.smooth(duration: 0.25), value: speed)
+                }
+                Circle().fill(Color.secondary).frame(width: 9, height: 9)
+                VStack(spacing: 1) {
+                    Text(speed.map { String(format: "%.0f", $0) } ?? "—")
+                        .font(.system(size: 28, weight: .semibold, design: .rounded)).monospacedDigit()
+                        .contentTransition(.numericText())
+                    Text(isLimit ? "LIMIT · km/h" : "km/h").font(.caption).foregroundStyle(.secondary)
+                }.offset(y: d * 0.27)
+            }
+            .frame(width: d, height: d)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .accessibilityLabel(isLimit ? "Maximum speed" : "Current speed")
+        .accessibilityValue(speed.map { String(format: "%.1f kilometers per hour", $0) } ?? "Unknown")
     }
 }
