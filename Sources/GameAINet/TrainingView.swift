@@ -607,7 +607,7 @@ struct TrainingView: View {
                 }
             }.frame(height: 490)
             if let previewExportError { Text(previewExportError).foregroundStyle(.red) }
-        }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var trainingDashboard: some View {
@@ -664,7 +664,7 @@ struct TrainingView: View {
                     if !data.detectionPreviews.isEmpty { detectionGallery(data.detectionPreviews) }
                     if !trainer.dataset.isEmpty {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
-                            .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                            .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
                     }
                     if !data.distributions.isEmpty {
                         chartCard("Keyboard held-state distribution · recorded vs predicted") {
@@ -703,7 +703,7 @@ struct TrainingView: View {
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private var latestMetricsCard: some View {
@@ -865,7 +865,7 @@ struct TrainingView: View {
         .font(.callout)
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func qualityForecastRow(_ title: String, forecast: QualityForecast) -> some View {
@@ -912,7 +912,7 @@ struct TrainingView: View {
             }
         }
         .padding(12)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private static func epochSignalSlug(_ name: String) -> String {
