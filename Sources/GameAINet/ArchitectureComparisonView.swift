@@ -33,7 +33,7 @@ struct ArchitectureComparisonView: View {
                 }.workspaceCell(.large)
             } else if let documentURL {
                 ForEach(["mlp", "simple", "advanced", "alexnet"], id: \.self) { name in
-                    WorkspacePanel(title: ["mlp": "MLP · full COCO input example", "simple": "Simple Vision", "advanced": "Advanced Vision", "alexnet": "AlexNet · torchvision"][name] ?? name, icon: "point.3.connected.trianglepath.dotted", kind: .chart) {
+                    WorkspacePanel(title: ["mlp": "MLP", "simple": "Simple Vision", "advanced": "Advanced Vision", "alexnet": "AlexNet · torchvision"][name] ?? name, icon: "point.3.connected.trianglepath.dotted", kind: .chart) {
                         ArchitectureWebView(url: documentURL.appendingPathComponent(name + ".html"))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }.workspaceCell(.large)
@@ -56,7 +56,7 @@ struct ArchitectureComparisonView: View {
         isGenerating = true
         generationError = nil
         status = "Tracing four network architectures…"
-        let configuration = ["--backbone", trainer.backbone, "--simple-backbone", mlp.simpleBackbone, "--hidden", mlp.hidden, "--dropout", String(mlp.dropout), "--fusion", String(trainer.fusionWidth), "--action", String(trainer.actionWidth), "--summary", String(trainer.summaryWidth), "--vocab-size", String(max(2, trainer.selectedAdvancedKeys?.count ?? 8)), "--simple-keys", String(max(1, mlp.selectedSimpleKeys?.count ?? 5)), "--mlp-keys", mlp.keys]
+        let configuration = ["--checkpoints", trainer.output]
         Task.detached(priority: .userInitiated) {
             do {
                 let root = try Self.repositoryRoot()
@@ -94,7 +94,7 @@ struct ArchitectureComparisonView: View {
                 }
                 await MainActor.run {
                     documentURL = output
-                    status = "Traced from executable models. Scroll to pan; use + / − or ⌘+wheel to zoom."
+                    status = "Latest saved project checkpoints. Scroll to pan; use + / − or ⌘+wheel to zoom."
                     isGenerating = false
                 }
             } catch {
