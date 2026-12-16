@@ -166,13 +166,15 @@ struct InputFrequencyChart: View {
                 }
                 }
                 Text("Down / Up counts (movement and scroll use the first column)").font(.caption).foregroundStyle(.secondary)
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 4) {
                 ForEach(counts) { item in
-                    HStack {
+                    HStack(spacing: 4) {
                         Text(item.label)
                         Spacer()
                         Text("\(item.presses) / \(item.releases)")
                             .monospacedDigit().foregroundStyle(.secondary)
-                    }.font(.caption)
+                    }.font(.caption2)
+                }
                 }
             }
         }

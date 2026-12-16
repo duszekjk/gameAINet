@@ -11,15 +11,15 @@ struct TrainingRunModePicker: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 2) {
             Picker("Training mode", selection: $resume) {
-                Text("Start new training").tag(false)
-                Text("Resume previous training").tag(true)
-            }.pickerStyle(.segmented)
+                Text("New training").tag(false)
+                Text("Resume").tag(true)
+            }.pickerStyle(.segmented).labelsHidden().controlSize(.small).fixedSize(horizontal: false, vertical: true)
             Label(checkpointExists ? "Saved checkpoint available" : "No saved checkpoint (latest.pt)", systemImage: checkpointExists ? "checkmark.circle" : "info.circle")
-                .font(.caption).foregroundStyle(.secondary)
+                .font(.caption2).foregroundStyle(.secondary)
             if resume && !checkpointExists {
-                Text("Resume is unavailable. Select Start new training.").foregroundStyle(.orange)
+                Text("Resume unavailable.").font(.caption2).foregroundStyle(.orange)
             }
         }
         .onAppear { if !checkpointExists { resume = false } }

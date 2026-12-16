@@ -90,16 +90,21 @@ struct WorkspacePanel<Content: View>: View {
     let title: String
     let icon: String
     var kind: WorkspacePanelKind = .settings
+    var infoTopic: String? = nil
+    var compact: Bool = false
     @ViewBuilder var content: () -> Content
 
     private var panelContent: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: compact ? 3 : 10) {
             if !title.isEmpty {
+            HStack(spacing: 5) {
             Label(title, systemImage: icon)
                 .font(.headline)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
                 .foregroundStyle(.secondary)
+                if let infoTopic { EducationInfoButton(topic: infoTopic) }
+            }
             }
             content()
         }
@@ -393,6 +398,8 @@ struct WorkspaceHeading: View {
     let title: String
     let subtitle: String
     let icon: String
+    var status: String? = nil
+    var running = false
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 6) {
@@ -400,8 +407,51 @@ struct WorkspaceHeading: View {
                 Text(subtitle).foregroundStyle(.secondary)
             }
             Spacer()
+            if let status { WorkspaceStatusHint(status: status, running: running) }
         }
         .padding(14)
         .glassEffect(in: .rect(cornerRadius: 18))
+    }
+}
+
+struct WorkspaceStatusHint: View {
+    @Environment(\.workspaceAccent) private var accent
+    let status: String
+    let running: Bool
+    private var okay: Bool { status == "Ready" || status.lowercased().contains("finished") || status.lowercased().contains("completed") }
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: running ? "waveform.path" : okay ? "checkmark" : "exclamationmark.triangle")
+                .font(.system(size: 24, weight: .semibold))
+                .frame(minWidth: 64, minHeight: 48)
+                .foregroundStyle(.white)
+                .background(running || okay ? accent : Color.orange, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.25)))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(status).font(.headline).lineLimit(2)
+                Text("Training status").font(.caption).foregroundStyle(.secondary)
+            }
+        }.accessibilityElement(children: .combine)
+    }
+}
+
+struct TrainingDirectoryRow: View {
+    let title: String
+    @Binding var path: String
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(title).font(.caption)
+            Text(path.isEmpty ? "Not selected" : path).lineLimit(1).truncationMode(.middle).help(path)
+            Spacer(minLength: 0)
+            Button {
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = true
+                panel.canChooseFiles = false
+                panel.canCreateDirectories = true
+                if !path.isEmpty { panel.directoryURL = URL(fileURLWithPath: path) }
+                if panel.runModal() == .OK, let url = panel.url { path = url.path }
+            } label: { Image(systemName: "folder") }
+            .buttonStyle(.glass).controlSize(.small).help("Choose \(title.lowercased()) directory")
+        }
     }
 }
