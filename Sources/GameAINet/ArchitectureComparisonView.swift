@@ -5,7 +5,7 @@ import Foundation
 
 struct ArchitectureComparisonView: View {
     let trainer: TrainingController
-    let mlp: MLPController
+    let mlp: MLPTrainingController
     @State private var status = "Select Generate to trace the installed PyTorch models."
     @State private var documentURL: URL?
     @State private var isGenerating = false
@@ -33,7 +33,7 @@ struct ArchitectureComparisonView: View {
                 }.workspaceCell(.large)
             } else if let documentURL {
                 ForEach(["mlp", "simple", "advanced", "alexnet"], id: \.self) { name in
-                    WorkspacePanel(title: ["mlp": "MLP", "simple": "Simple Vision", "advanced": "Advanced Vision", "alexnet": "AlexNet · torchvision"][name] ?? name, icon: "point.3.connected.trianglepath.dotted", kind: .chart) {
+                    WorkspacePanel(title: ["mlp": "MLP · full COCO input example", "simple": "Simple Vision", "advanced": "Advanced Vision", "alexnet": "AlexNet · torchvision"][name] ?? name, icon: "point.3.connected.trianglepath.dotted", kind: .chart) {
                         ArchitectureWebView(url: documentURL.appendingPathComponent(name + ".html"))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }.workspaceCell(.large)
