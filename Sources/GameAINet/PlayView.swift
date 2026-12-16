@@ -101,7 +101,7 @@ struct PlayView: View {
                     Button("Clear") { speedSessionPath = ""; UserDefaults.standard.set("", forKey: speedPreferenceKey) }.disabled(speedSessionPath.isEmpty)
                 }
             }.workspaceCell(.small)
-            WorkspacePanel(title: "Driving assistance (YOLO + MLP)", icon: "slider.horizontal.3") {
+            WorkspacePanel(title: "Driving assistance (YOLO + MLP)", icon: "slider.horizontal.3", settingsColumns: true) {
                 Button(expandedDriving ? "Show less" : "More settings", systemImage: expandedDriving ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedDriving.toggle() } }.buttonStyle(.borderless)
                 Toggle("Virtual speed limiter", isOn: $player.speedLimiterEnabled)
                 if expandedDriving {

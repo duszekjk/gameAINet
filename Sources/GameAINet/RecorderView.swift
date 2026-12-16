@@ -82,7 +82,7 @@ struct RecorderView: View {
                 if let error = recorder.errorText { Text(error).foregroundStyle(.red).textSelection(.enabled) }
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: viewport.size) {
-                    WorkspacePanel(title: "Capture source", icon: "macwindow") {
+                    WorkspacePanel(title: "Capture source", icon: "macwindow", settingsColumns: true) {
                         if recorder.configuration.area == .center {
                             Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedCapture.toggle() } }.buttonStyle(.borderless)
                         }
@@ -133,7 +133,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }
                         }
                     }.glassEffectID("capture", in: glassNamespace).workspaceCell(expandedCapture && recorder.configuration.area == .center ? .medium : .small)
-                    WorkspacePanel(title: "Screenshots", icon: "camera") {
+                    WorkspacePanel(title: "Screenshots", icon: "camera", settingsColumns: true) {
                         Button(expandedScreenshots ? "Show less" : "More settings", systemImage: expandedScreenshots ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedScreenshots.toggle() } }.buttonStyle(.borderless)
                         WorkspaceSettingsColumns(expanded: expandedScreenshots) {
                         Picker("Resolution", selection: $recorder.configuration.outputSize) {
@@ -182,7 +182,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }
                         }
                     }.glassEffectID("screenshots", in: glassNamespace).workspaceCell(expandedScreenshots ? .medium : .small)
-                    WorkspacePanel(title: "Recorded controls", icon: "keyboard") {
+                    WorkspacePanel(title: "Recorded controls", icon: "keyboard", settingsColumns: true) {
                         WorkspaceSettingsColumns(expanded: true) {
                         Toggle("Keyboard key down/up", isOn: $recorder.configuration.captureKeyboard)
                 Toggle("Mouse button down/up and dragging", isOn: $recorder.configuration.captureMouseButtons)

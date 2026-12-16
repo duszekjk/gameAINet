@@ -144,7 +144,7 @@ struct TrainingView: View {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                     }.workspaceCell(.large)
                 }
-                WorkspacePanel(title: "Model architecture and initial weights", icon: "brain.head.profile", infoTopic: "encoder") {
+                WorkspacePanel(title: "Model architecture and initial weights", icon: "brain.head.profile", infoTopic: "encoder", settingsColumns: true) {
                     Picker("Image encoder", selection: $trainer.backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
                         Text("MobileNetV3 Large").tag("mobilenet_large")
@@ -248,7 +248,7 @@ struct TrainingView: View {
                     Text("Training only. Keyboard and mouse history are masked together; previous predictions remain available. Current-frame dropout masks its encoded features without altering the image cache.")
                         .font(.caption2).foregroundStyle(.secondary)
                 }.workspaceCell(.small)
-                WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
+                WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true, settingsColumns: true) {
                     Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
                     if trainer.colorAugmentation {
                         HStack {
@@ -302,7 +302,7 @@ struct TrainingView: View {
                     Text("Limits the 8192 state values only when reused as input; the state output remains unrestricted.")
                         .font(.caption2).foregroundStyle(.secondary)
                     }.workspaceCell(.small)
-                WorkspacePanel(title: "Loss function", icon: "slider.horizontal.3", infoTopic: "loss") {
+                WorkspacePanel(title: "Loss function", icon: "slider.horizontal.3", infoTopic: "loss", settingsColumns: true) {
                     Text("A loss function measures prediction error; optimization minimizes this value.").font(.caption).foregroundStyle(.secondary)
                     Picker("Loss function", selection: $trainer.lossMode) {
                         Text("Frequency-weighted MSE (one-hot)").tag("mse")
@@ -327,7 +327,7 @@ struct TrainingView: View {
                     Text("The shared action GRU predicts keyboard and mouse jointly. Default loss weights: keyboard 100×, mouse 500×. Requires fresh training; previous separate-decoder checkpoints cannot be resumed.")
                         .font(.caption).foregroundStyle(.secondary)
                     }.workspaceCell(.medium)
-                WorkspacePanel(title: "Epochs and batches", icon: "slider.horizontal.3", infoTopic: "batch-size") {
+                WorkspacePanel(title: "Epochs and batches", icon: "slider.horizontal.3", infoTopic: "batch-size", settingsColumns: true) {
                     Text("An epoch is one pass through the training dataset; a batch groups samples for processing.").font(.caption).foregroundStyle(.secondary)
                     Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: $trainer.epochs) {
                         ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in Text(n.formatted()).tag(n) }

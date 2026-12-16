@@ -58,10 +58,24 @@ struct WorkspaceGrid<Content: View>: View {
     }
 }
 
+private struct WorkspaceCellSpanKey: EnvironmentKey {
+    static let defaultValue: WorkspaceCellSize = .small
+}
+private struct WorkspaceScrollFocusKey: EnvironmentKey {
+    static let defaultValue: (UUID) -> Void = { _ in }
+}
 private struct WorkspaceCellBoundsKey: EnvironmentKey {
     static let defaultValue: CGSize? = nil
 }
 private extension EnvironmentValues {
+    var workspaceCellSpan: WorkspaceCellSize {
+        get { self[WorkspaceCellSpanKey.self] }
+        set { self[WorkspaceCellSpanKey.self] = newValue }
+    }
+    var workspaceScrollFocus: (UUID) -> Void {
+        get { self[WorkspaceScrollFocusKey.self] }
+        set { self[WorkspaceScrollFocusKey.self] = newValue }
+    }
     var workspaceCellBounds: CGSize? {
         get { self[WorkspaceCellBoundsKey.self] }
         set { self[WorkspaceCellBoundsKey.self] = newValue }
@@ -87,11 +101,13 @@ private struct WorkspaceFittedContent<Content: View>: View {
 
 struct WorkspacePanel<Content: View>: View {
     @Environment(\.workspaceCellBounds) private var cellBounds
+    @Environment(\.workspaceCellSpan) private var cellSpan
     let title: String
     let icon: String
     var kind: WorkspacePanelKind = .settings
     var infoTopic: String? = nil
     var compact: Bool = false
+    var settingsColumns: Bool = false
     @ViewBuilder var content: () -> Content
 
     private var panelContent: some View {
@@ -106,7 +122,9 @@ struct WorkspacePanel<Content: View>: View {
                 if let infoTopic { EducationInfoButton(topic: infoTopic) }
             }
             }
-            content()
+            if settingsColumns {
+                WorkspaceSettingsFlow(columns: cellSpan == .large ? 3 : cellSpan == .medium ? 2 : 1, spacing: compact ? 4 : 10) { content() }
+            } else { content() }
         }
     }
 
@@ -151,11 +169,20 @@ struct WorkspaceBackground: View {
 struct WorkspaceSurface<Content: View>: View {
     var accent: Color = .blue
     @ViewBuilder var content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) { content() }
-                .padding(18)
-                .frame(maxWidth: .infinity)
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) { content() }
+                    .padding(18)
+                    .frame(maxWidth: .infinity)
+            }
+            .environment(\.workspaceScrollFocus, { id in
+                Task { @MainActor in
+                    await Task.yield()
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 1)) { reader.scrollTo(id, anchor: .center) }
+                }
+            })
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -207,15 +234,20 @@ private struct WorkspaceCellSizeKey: LayoutValueKey {
 private struct WorkspaceScaledCell<Content: View>: View {
     let size: WorkspaceCellSize
     let content: Content
+    @State private var scrollID = UUID()
+    @Environment(\.workspaceScrollFocus) private var focus
     var body: some View {
         GeometryReader { proxy in
             let referenceWidth = max(1, proxy.size.width)
             let referenceHeight = max(1, proxy.size.height)
             content
                 .environment(\.workspaceCellBounds, CGSize(width: referenceWidth, height: referenceHeight))
+                .environment(\.workspaceCellSpan, size)
                 .frame(width: referenceWidth, height: referenceHeight)
                 .minimumScaleFactor(0.3)
         }
+        .id(scrollID)
+        .onChange(of: size) { _, _ in focus(scrollID) }
     }
 }
 
@@ -472,6 +504,43 @@ struct TrainingDirectoryRow: View {
             } label: { Image(systemName: "folder") }
             .buttonStyle(.glass).controlSize(.small).help("Choose \(title.lowercased()) directory")
             }
+        }
+    }
+}
+
+private struct WorkspaceSettingsFlow: Layout {
+    let columns: Int
+    let spacing: CGFloat
+
+    private func arrangement(width: CGFloat, subviews: Subviews) -> (CGFloat, [CGPoint], CGFloat) {
+        let count = max(1, columns)
+        let columnWidth = max(1, (width - CGFloat(count - 1) * spacing) / CGFloat(count))
+        let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height }
+        let target = (heights.reduce(0, +) + CGFloat(max(0, heights.count - count)) * spacing) / CGFloat(count)
+        var column = 0
+        var y: CGFloat = 0
+        var total: CGFloat = 0
+        var points: [CGPoint] = []
+        for (index, height) in heights.enumerated() {
+            if column < count - 1 && y > 0 && (y + height > target && abs(y - target) < abs(y + height - target) || heights.count - index == count - column - 1) {
+                column += 1
+                y = 0
+            }
+            points.append(CGPoint(x: CGFloat(column) * (columnWidth + spacing), y: y))
+            total = max(total, y + height)
+            y += height + spacing
+        }
+        return (columnWidth, points, total)
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let proposed = proposal.width ?? 280
+        let width = proposed.isFinite ? max(1, proposed) : 280
+        return CGSize(width: width, height: arrangement(width: width, subviews: subviews).2)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (width, points, _) = arrangement(width: bounds.width, subviews: subviews)
+        for (index, view) in subviews.enumerated() {
+            view.place(at: CGPoint(x: bounds.minX + points[index].x, y: bounds.minY + points[index].y), anchor: .topLeading, proposal: ProposedViewSize(width: width, height: nil))
         }
     }
 }

@@ -380,7 +380,7 @@ struct MLPTrainingView: View {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
             WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right", action: openEpochSignal).workspaceCell(.tiny)
-            WorkspacePanel(title: "Start new training or resume", icon: "slider.horizontal.3", infoTopic: "checkpoint") {
+            WorkspacePanel(title: "Start new training or resume", icon: "slider.horizontal.3", infoTopic: "checkpoint", settingsColumns: true) {
                 TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: simple ? "simple" : "mlp")
                 if !trainer.resumeTraining {
                     Toggle("Initialize from compatible checkpoint", isOn: Binding(
@@ -412,7 +412,7 @@ struct MLPTrainingView: View {
                 .pickerStyle(.menu)
             }.workspaceCell(.small).disabled(controller.running)
             if simple {
-                WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizontal.3", infoTopic: "simple") {
+                WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizontal.3", infoTopic: "simple", settingsColumns: true) {
                     Picker("Encoder", selection: $controller.simpleBackbone) {
                         ForEach(["mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"], id: \.self) { name in
                             Text(name).tag(name)
@@ -429,7 +429,7 @@ struct MLPTrainingView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }.workspaceCell(.large)
                 .disabled(controller.running)
-                WorkspacePanel(title: "Dataset balancing", icon: "slider.horizontal.3", infoTopic: "balancing") {
+                WorkspacePanel(title: "Dataset balancing", icon: "slider.horizontal.3", infoTopic: "balancing", settingsColumns: true) {
                     Toggle("Balance training frames", isOn: $controller.simpleBalance)
                     Stepper("Average of top \(controller.simpleBalanceTop) keys", value: $controller.simpleBalanceTop, in: 1...20)
                         .disabled(!controller.simpleBalance)
@@ -440,7 +440,7 @@ struct MLPTrainingView: View {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
                 }.workspaceCell(keyboardCount <= 18 ? .medium : .large).disabled(controller.running)
             } else {
-            WorkspacePanel(title: "Detector and feature preprocessing", icon: "slider.horizontal.3", infoTopic: "detector") {
+            WorkspacePanel(title: "Detector and feature preprocessing", icon: "slider.horizontal.3", infoTopic: "detector", settingsColumns: true) {
                 Picker("Detector", selection: $controller.detector) {
                     Text("Driving: Fine-tuned YOLO26s-sem 256 + YOLO26n 512").tag("yolo26roadft")
                     Text("Driving: Original YOLO26s-sem 256 + YOLO26n 512").tag("yolo26road")
@@ -475,7 +475,7 @@ struct MLPTrainingView: View {
                 Text("YOLOPv2 converts the road mask to compact boundary samples and lane markings to approximate boxes. Other driving detectors identify traffic objects, not lane geometry. YOLOPv2 uses a dedicated TorchScript adapter and may fall back to CPU on macOS.")
                     .font(.caption).foregroundStyle(.secondary)
             }.workspaceCell(.medium)
-            WorkspacePanel(title: "Dense MLP architecture and optimization", icon: "brain.head.profile", infoTopic: "mlp") {
+            WorkspacePanel(title: "Dense MLP architecture and optimization", icon: "brain.head.profile", infoTopic: "mlp", settingsColumns: true) {
                 TextField("Hidden units (comma-separated)", text: $controller.hidden)
                     .textFieldStyle(.roundedBorder)
                 Picker("Dropout", selection: $controller.dropout) {
@@ -494,7 +494,7 @@ struct MLPTrainingView: View {
                         .textFieldStyle(.roundedBorder)
                 }
             }.workspaceCell(.large)
-            WorkspacePanel(title: "Select driving keys (MLP outputs)", icon: "slider.horizontal.3") {
+            WorkspacePanel(title: "Select driving keys (MLP outputs)", icon: "slider.horizontal.3", settingsColumns: true) {
                 HStack {
                     Button("Arrow keys") { controller.keys = "126,125,123,124,49" }
                     Button("WASD") { controller.keys = "13,1,0,2,49" }
@@ -514,7 +514,7 @@ struct MLPTrainingView: View {
             WorkspaceAction(title: "Start training", icon: "play.fill") {
                 controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
             }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running).workspaceCell(.tiny)
-            WorkspacePanel(title: "Preprocessing and training", icon: "slider.horizontal.3") {
+            WorkspacePanel(title: "Preprocessing and training", icon: "slider.horizontal.3", settingsColumns: true) {
                 HStack {
                     Button("Preprocess dataset") {
                         controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
