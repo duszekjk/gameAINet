@@ -1,6 +1,8 @@
 name: Windows native UI
 
 on:
+  push:
+    branches: [feature/native-windows-winui]
   pull_request:
     paths:
       - "windows/**"
@@ -34,6 +36,7 @@ jobs:
         run: |
           $exe = Join-Path $env:RUNNER_TEMP "GameAINet/GameAINet.Windows.exe"
           $env:GAMEAINET_NO_BACKEND = "1"
+          $env:GAMEAINET_NO_REFRESH = "1"
           foreach ($page in @("recording", "training", "play", "analysis")) {
             $env:GAMEAINET_TEST_PAGE = $page
             $process = Start-Process -FilePath $exe -PassThru
@@ -53,5 +56,5 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: windows-startup-log
-          path: ${{ env.LOCALAPPDATA }}/GameAINet-startup.log
+          path: ~/AppData/Local/GameAINet-startup.log
           if-no-files-found: ignore
