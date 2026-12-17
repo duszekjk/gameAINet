@@ -17,7 +17,7 @@ public sealed class MainWindow : Window
 {
     private readonly PythonBridge? _bridge;
     private readonly ProjectManager _projects = new();
-    private readonly StackPanel _navigation = new() { Spacing = 6, Width = 164, Padding = new Thickness(8) };
+    private readonly StackPanel _navigation = new() { Spacing = 6, Width = 146, Padding = new Thickness(8) };
     private readonly ComboBox _projectChoice = new() { MinWidth = 210, MaxWidth = 380 };
     private readonly ComboBox _windowChoice = new() { MinWidth = 230, MaxWidth = 400 };
     private readonly ComboBox _approachChoice = Ui.Choice(new[] {
@@ -27,24 +27,21 @@ public sealed class MainWindow : Window
     private readonly ContentControl _page = new();
     private readonly Dictionary<string, Button> _navButtons = new();
     private readonly Image _workspaceBackground = new() { Stretch = Stretch.UniformToFill, Opacity = .22, IsHitTestVisible = false };
-    private readonly DispatcherTimer _backgroundTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private string? _backgroundFile;
-    private bool _backgroundBusy;
+    private int _backgroundVersion;
 
     private async Task RefreshBackgroundAsync()
     {
-        if (_backgroundBusy) return;
-        _backgroundBusy = true;
+        int version = ++_backgroundVersion;
         try {
             var root = ActiveProject?.Recordings;
             if (root is null || !Directory.Exists(root)) { _workspaceBackground.Source = null; _backgroundFile = null; return; }
             var file = await Task.Run(() => Directory.EnumerateDirectories(root, "session_*").OrderByDescending(x => x)
                 .SelectMany(x => Directory.Exists(System.IO.Path.Combine(x, "frames")) ? Directory.EnumerateFiles(System.IO.Path.Combine(x, "frames")).Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".png", StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f).Take(1) : Enumerable.Empty<string>()).FirstOrDefault());
-            if (root != ActiveProject?.Recordings || file == _backgroundFile) return;
+            if (version != _backgroundVersion || root != ActiveProject?.Recordings || file == _backgroundFile) return;
             _workspaceBackground.Source = file is null ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 1280, UriSource = new Uri(System.IO.Path.GetFullPath(file)) };
             _backgroundFile = file;
         } catch (Exception ex) { App.Log("Workspace background: " + ex.Message); }
-        finally { _backgroundBusy = false; }
     }
 
     private void SelectNavigation(string tag)
@@ -108,9 +105,7 @@ public sealed class MainWindow : Window
 
         BuildShell();
         AppWindow.Resize(new SizeInt32(1240, 850));
-        _backgroundTimer.Tick += async (_, _) => await RefreshBackgroundAsync();
-        _backgroundTimer.Start();
-        Closed += (_, _) => { _backgroundTimer.Stop(); _bridge?.Dispose(); };
+        Closed += (_, _) => { _bridge?.Dispose(); };
 
         if (Environment.GetEnvironmentVariable("GAMEAINET_NO_REFRESH") == "1") return;
         RefreshProjects();
@@ -121,7 +116,7 @@ public sealed class MainWindow : Window
 
     private void BuildShell()
     {
-        var root = new Grid();
+        var root = new Grid { Background = new SolidColorBrush(Colors.White), RequestedTheme = ElementTheme.Light };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _noticePanel.Margin = new Thickness(12, 8, 12, 4);
@@ -131,7 +126,7 @@ public sealed class MainWindow : Window
         root.Children.Add(_noticePanel);
 
         _navigation.Children.Add(Ui.Text("WORKSPACE", 13, true));
-        void AddPage(string caption, string tag) {
+        void AddPage(string caption, string tag, string glyph) {
             var button = Ui.Button(caption, (_, _) => {
                 if (ActiveProject is null) { ShowWelcome(); return; }
                 App.Log("Navigate: " + tag);
@@ -147,18 +142,20 @@ public sealed class MainWindow : Window
                 App.Log("Navigation completed: " + tag);
                 } catch (Exception ex) { App.Log(ex.ToString()); Report(ex.Message, InfoBarSeverity.Error); }
             });
+            button.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, Children = { new FontIcon { Glyph = glyph, FontSize = 16 }, Ui.Text(caption, 13) } };
+            button.HorizontalContentAlignment = HorizontalAlignment.Left;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             _navButtons[tag] = button;
             _navigation.Children.Add(button);
         }
-        AddPage("Recording", "recording");
-        AddPage("Training", "training");
-        AddPage("Play", "play");
+        AddPage("Recording", "recording", "\uE7C8");
+        AddPage("Training", "training", "\uE9D9");
+        AddPage("Play", "play", "\uE768");
         _navigation.Children.Add(Ui.Text("ANALYSIS", 13, true));
-        AddPage("Benchmark", "benchmark");
-        AddPage("Experiments", "experiments");
-        AddPage("Architecture", "architecture");
-        AddPage("AI Knowledge Base", "education");
+        AddPage("Benchmark", "benchmark", "\uE9D2");
+        AddPage("Experiments", "experiments", "\uE9F5");
+        AddPage("Architecture", "architecture", "\uE8A9");
+        AddPage("AI Knowledge Base", "education", "\uE82D");
 
         var mainPanel = new Grid();
         mainPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -180,7 +177,7 @@ public sealed class MainWindow : Window
                 UpdateProject();
             }
         };
-        toolbar.Children.Add(projects);
+
 
         var model = Ui.Row(
             Ui.Field("Training approach", _approachChoice),
@@ -190,11 +187,17 @@ public sealed class MainWindow : Window
         _approachChoice.SelectionChanged += (_, _) => {
             if (_restoringApproach) return;
             if (ActiveProject is { } p) { try { File.WriteAllText(System.IO.Path.Combine(p.Root, "windows-approach.txt"), Approach); } catch (Exception ex) { App.Log(ex.Message); } }
-            if (ReferenceEquals(_page.Content, _training)) _training.ChangeApproach(Approach);
-            if (ReferenceEquals(_page.Content, _play)) _play.ChangeApproach(Approach);
+            if (_selectedPage == "training") _training.ChangeApproach(Approach);
+            if (_selectedPage == "play") _play.ChangeApproach(Approach);
         };
         _windowChoice.SelectionChanged += (_, _) => SaveWindowPreference();
-        toolbar.Children.Add(model);
+        var settings = Ui.Stack(12);
+        settings.Children.Add(Ui.Section("Project", projects));
+        settings.Children.Add(Ui.Section("Capture and model", model));
+        var settingsView = new ScrollViewer { Content = settings };
+        var settingsButton = Ui.Button("Workspace settings", (_, _) => { _page.Content = settingsView; SelectNavigation("settings"); });
+        _navigation.Children.Add(settingsButton);
+        toolbar.Children.Add(Ui.Row(Ui.Text("GameAINet", 17, true), Ui.Button("Settings", (_, _) => { _page.Content = settingsView; SelectNavigation("settings"); })));
         Grid.SetRow(toolbar, 0);
         mainPanel.Children.Add(toolbar);
 
@@ -317,6 +320,7 @@ public sealed class MainWindow : Window
 
     private void UpdateProject()
     {
+        _ = RefreshBackgroundAsync();
         LoadWindowPreference();
         _restoringApproach = true;
         try {
