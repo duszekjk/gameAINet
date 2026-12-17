@@ -28,6 +28,31 @@ if user32 is not None:
     user32.IsWindow.restype = wt.BOOL
     user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
     user32.GetWindowRect.restype = wt.BOOL
+# INPUT must include the complete union for correct x64/ARM64 ABI size.
+class _MouseInput(ctypes.Structure):
+    _fields_ = [("dx", wt.LONG), ("dy", wt.LONG), ("mouseData", wt.DWORD),
+                ("dwFlags", wt.DWORD), ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+class _KeyboardInput(ctypes.Structure):
+    _fields_ = [("wVk", wt.WORD), ("wScan", wt.WORD), ("dwFlags", wt.DWORD),
+                ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+class _HardwareInput(ctypes.Structure):
+    _fields_ = [("uMsg", wt.DWORD), ("wParamL", wt.WORD), ("wParamH", wt.WORD)]
+
+class _InputUnion(ctypes.Union):
+    _fields_ = [("mi", _MouseInput), ("ki", _KeyboardInput), ("hi", _HardwareInput)]
+
+class _Input(ctypes.Structure):
+    _fields_ = [("type", wt.DWORD), ("value", _InputUnion)]
+
+if user32 is not None:
+    _input_api = ctypes.WinDLL("user32", use_last_error=True)
+    _input_api.SendInput.argtypes = [wt.UINT, ctypes.POINTER(_Input), ctypes.c_int]
+    _input_api.SendInput.restype = wt.UINT
+    _input_api.MapVirtualKeyW.argtypes = [wt.UINT, wt.UINT]
+    _input_api.MapVirtualKeyW.restype = wt.UINT
+
 KEYEVENTF_KEYUP = 0x0002
 MOUSE_FLAGS = {0: (0x0002, 0x0004), 1: (0x0008, 0x0010), 2: (0x0020, 0x0040)}
 BUTTON_CODES = {"left": 0, "right": 1, "middle": 2}
@@ -214,7 +239,21 @@ class PlayEngine:
     def _send_key(self, code, down):
         if not 0 <= code <= 255:
             return
-        user32.keybd_event(code, 0, 0 if down else KEYEVENTF_KEYUP, 0)
+        scan = _input_api.MapVirtualKeyW(code, 4)
+        flags = 0 if down else KEYEVENTF_KEYUP
+        if scan:
+            flags |= 0x0008
+            if scan & 0xFF00 == 0xE000:
+                flags |= 0x0001
+        event = _Input()
+        event.type = 1
+        event.value.ki = _KeyboardInput(0 if scan else code, scan & 0xFF, flags, 0, 0)
+        ctypes.set_last_error(0)
+        accepted = _input_api.SendInput(1, ctypes.byref(event), ctypes.sizeof(event))
+        if accepted != 1:
+            self._emit(error=f"SendInput rejected VK {code}, scan {scan:#x}, error {ctypes.get_last_error()}")
+            return False
+        return True
 
     def _send_button(self, code, down):
         if code not in MOUSE_FLAGS:
@@ -241,7 +280,8 @@ class PlayEngine:
             if (code in held) == down:
                 return False
             if kind == "key":
-                self._send_key(code, down)
+                if not self._send_key(code, down):
+                    return False
             else:
                 self._send_button(code, down)
             if down:
@@ -433,7 +473,7 @@ class PlayEngine:
                         empty_since = completed
                     elif completed - empty_since >= 5.0:
                         if self._execute({"kind": "key", "code": 87, "down": True}, rect):
-                            self._emit(status="Diagnostic: pressing W for one second",
+                            self._emit(status="Diagnostic: SendInput accepted W down for one second",
                                        last_action="Diagnostic W down", applied_actions=self.actions_applied,
                                        held_keys=sorted(self.keys))
                             try:
