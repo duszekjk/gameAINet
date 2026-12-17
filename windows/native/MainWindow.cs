@@ -61,6 +61,8 @@ public sealed class MainWindow : Window
     private string? _initializationError;
     private bool _refreshingProjects;
     private bool _restoringApproach;
+    private int _windowRefreshVersion;
+    private string _selectedPage = "recording";
     private bool _refreshingWindows;
     private string? _preferredWindowTitle;
     private string? WindowPreferencePath => ActiveProject is { } p ? Path.Combine(p.Root, "windows-capture-target.json") : null;
@@ -140,6 +142,7 @@ public sealed class MainWindow : Window
                 };
                 if (tag == "play") { _play.RefreshProject(); _play.ChangeApproach(Approach); }
                 if (tag != "recording" && tag != "training" && tag != "play") _analysis.ChangeSection(tag);
+                _selectedPage = tag;
                 SelectNavigation(tag);
                 App.Log("Navigation completed: " + tag);
                 } catch (Exception ex) { App.Log(ex.ToString()); Report(ex.Message, InfoBarSeverity.Error); }
@@ -269,9 +272,11 @@ public sealed class MainWindow : Window
 
     private async Task RefreshWindowsAsync()
     {
+        int version = ++_windowRefreshVersion;
         try
         {
             var response = await SendAsync("list_windows");
+            if (version != _windowRefreshVersion) return;
             long? selected = SelectedWindow?.Hwnd;
             _refreshingWindows = true;
             _windowChoice.Items.Clear();
@@ -320,9 +325,14 @@ public sealed class MainWindow : Window
         if (_bridge is not null) _ = RefreshWindowsAsync();
         if (ActiveProject is null) { ShowWelcome(); }
         else {
-            _page.Content = _recording;
-            SelectNavigation("recording");
-            try { _recording.RefreshProject(); } catch (Exception ex) { Report(ex.Message, InfoBarSeverity.Error); }
+            try {
+                _recording.RefreshProject();
+                if (_selectedPage == "training") { _training.RefreshProject(); _training.ChangeApproach(Approach); _page.Content = _training; }
+                else if (_selectedPage == "play") { _play.RefreshProject(); _play.ChangeApproach(Approach); _page.Content = _play; }
+                else if (_selectedPage == "recording") _page.Content = _recording;
+                else { _analysis.ChangeSection(_selectedPage); _page.Content = _analysis; }
+                SelectNavigation(_selectedPage);
+            } catch (Exception ex) { App.Log(ex.ToString()); Report(ex.Message, InfoBarSeverity.Error); }
         }
         Title = "GameAINet — " + (ActiveProject?.Name ?? "No project");
     }
@@ -340,16 +350,19 @@ public sealed class MainWindow : Window
 
     private async Task NewProjectAsync()
     {
-        string? parent = await PickFolderAsync();
-        if (parent is null) return;
+        var parentBox = Ui.Entry(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
         var nameBox = Ui.Entry("", "Project name");
+        var form = Ui.Stack(10);
+        form.Children.Add(Ui.Field("Project name", nameBox));
+        form.Children.Add(Ui.Field("Parent folder (created if missing)", parentBox));
+        form.Children.Add(Ui.Button("Browse parent folder…", async (_,_) => { var folder = await PickFolderAsync(); if (folder is not null) parentBox.Text = folder; }));
         var dialog = new ContentDialog {
-            Title = "New GameAINet project", Content = nameBox,
+            Title = "New GameAINet project", Content = form,
             PrimaryButtonText = "Create", CloseButtonText = "Cancel",
             XamlRoot = (Content as FrameworkElement)?.XamlRoot
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        try { _projects.Create(parent, nameBox.Text); RefreshProjects(); }
+        try { string parent = System.IO.Path.GetFullPath(parentBox.Text.Trim()); Directory.CreateDirectory(parent); _projects.Create(parent, nameBox.Text); RefreshProjects(); }
         catch (Exception ex) { Report(ex.Message, InfoBarSeverity.Error); }
     }
 
