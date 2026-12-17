@@ -92,7 +92,7 @@ public sealed class PlayPage : UserControl
     public PlayPage(MainWindow shell)
     {
         _shell = shell;
-        var body = Ui.Stack(10);
+        var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
         body.Children.Add(Ui.Text("Play", 28, true));
         body.Children.Add(Ui.Text("Load a trained checkpoint, focus the selected game window, and let the model act. Human input starts a correction recording."));
