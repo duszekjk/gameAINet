@@ -138,44 +138,47 @@ class NativeBridge:
         except Exception as exc:
             self.emit(topic, stage="error", status=str(exc))
 
-    def _relay_record_file(self, process, path):
+    def _relay_worker_file(self, process, path, topic):
         try:
             with path.open("r", encoding="utf-8", errors="replace") as stream:
                 while True:
                     line = stream.readline()
                     if line:
-                        self.emit("recording", line=line.rstrip("\r\n"))
+                        line = line.rstrip("\r\n")
+                        try:
+                            parsed = json.loads(line)
+                            if isinstance(parsed, dict) and "kind" in parsed:
+                                self.emit(topic, kind=parsed["kind"], data=parsed, line=line)
+                                continue
+                        except ValueError:
+                            pass
+                        self.emit(topic, line=line)
                     elif process.poll() is not None:
                         break
                     else:
                         time.sleep(.1)
             status = process.wait()
-            if self.recording is process and self.record_stop_file is not None:
+            if topic == "recording" and self.recording is process and self.record_stop_file is not None:
                 self.record_stop_file.unlink(missing_ok=True)
                 self.record_stop_file = None
-            self.emit("recording", stage="exited", exit_code=status,
+            self.emit(topic, stage="exited", exit_code=status,
                       status="Finished" if status == 0 else "Process exited: " + str(status))
         except Exception as exc:
-            self.emit("recording", stage="error", status=str(exc))
+            self.emit(topic, stage="error", status=str(exc))
 
     def _launch(self, command, topic, record=False):
         self.emit(topic, line="Launching: " + subprocess.list2cmdline(command))
+        log_path = Path(tempfile.gettempdir()) / ("gameainet-" + topic + "-" + uuid4().hex + ".log")
+        self.emit(topic, line="Worker output file: " + str(log_path))
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8")
+        with log_path.open("wb") as output:
+            proc = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL,
+                                    stdout=output, stderr=subprocess.STDOUT, env=env,
+                                    creationflags=CREATE_FLAGS, close_fds=True)
         if record:
-            # Avoid nested anonymous stdout pipes and inherited console handles on Windows.
-            log_path = Path(tempfile.gettempdir()) / ("gameainet-recorder-" + uuid4().hex + ".log")
-            self.emit(topic, line="Recorder output file: " + str(log_path))
-            with log_path.open("wb") as output:
-                proc = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL,
-                                        stdout=output, stderr=subprocess.STDOUT,
-                                        creationflags=CREATE_FLAGS, close_fds=True)
             self.recording = proc
-            threading.Thread(target=self._relay_record_file, args=(proc, log_path), daemon=True).start()
-            return proc
-        proc = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT, text=True, encoding="utf-8",
-                                errors="replace", bufsize=1,
-                                creationflags=CREATE_FLAGS | (NEW_GROUP if record else 0))
-        threading.Thread(target=self._relay, args=(proc, topic), daemon=True).start()
+        self.emit(topic, stage="launching", status="Worker launched; waiting for output", pid=proc.pid)
+        threading.Thread(target=self._relay_worker_file, args=(proc, log_path, topic), daemon=True).start()
         return proc
 
     def _start_recording(self, args):
