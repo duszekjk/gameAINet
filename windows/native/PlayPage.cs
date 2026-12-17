@@ -164,11 +164,13 @@ public sealed class PlayPage : UserControl
             Ui.Field("Recovery pulse, seconds", _recoveryPulse)));
         _drivingPanel = Ui.Section("Driving assistance · YOLO + MLP", speed);
         body.Children.Add(_drivingPanel);
+        _setupPanels.AddRange(body.Children.OfType<FrameworkElement>().Where(x => x.Tag is not int tag || tag != -1));
         body.Children.Add(_startButton);
         body.Children.Add(_resumeButton);
         body.Children.Add(_stopButton);
         body.Children.Add(Ui.Sized(Ui.Section("Playback status", toolbar), 2));
 
+        int liveStart = body.Children.Count;
         AddMetrics(body,
             ("Captured frames", _frames),
             ("Predictions", _predictions),
@@ -193,10 +195,12 @@ public sealed class PlayPage : UserControl
 
         _mouseChart.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(DrawMouse);
         body.Children.Add(Ui.Section("Executed mouse movements · normalized dx / dy", _mouseChart));
+        _livePanels.AddRange(body.Children.Skip(liveStart).OfType<FrameworkElement>());
         Content = new ScrollViewer {
             Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         ChangeApproach("advanced");
+        SetState("idle");
         foreach (var field in new[] { _checkpoint,_correction,_speedSession,_speedLimit,_recoveryWait,_recoveryPulse }) field.TextChanged += (_,_) => SaveSettings();
         foreach (var check in new[] { _unlimited,_limiter,_recovery }) { check.Checked += (_,_) => SaveSettings(); check.Unchecked += (_,_) => SaveSettings(); }
         _confidence.ValueChanged += (_,_) => SaveSettings();
@@ -446,12 +450,18 @@ public sealed class PlayPage : UserControl
             _actualFps.Text = Ui.Number(actual).ToString("F1", CultureInfo.InvariantCulture);
     }
 
+    private readonly List<FrameworkElement> _setupPanels = new();
+    private readonly List<FrameworkElement> _livePanels = new();
     private void SetState(string stage)
     {
         _active = stage is not ("idle" or "stopped" or "error" or "exited" or "finished");
-        if (_startButton is not null) _startButton.IsEnabled = !_active;
-        if (_stopButton is not null) _stopButton.IsEnabled = _active;
-        if (_resumeButton is not null) _resumeButton.IsEnabled = _active;
+        foreach (var panel in _setupPanels) panel.Visibility = _active ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var panel in _livePanels) panel.Visibility = _active ? Visibility.Visible : Visibility.Collapsed;
+        if (_drivingPanel is not null) _drivingPanel.Visibility = !_active && _current == "mlp" ? Visibility.Visible : Visibility.Collapsed;
+        if (_ocrPanel is not null) _ocrPanel.Visibility = !_active && _current == "mlp" ? Visibility.Visible : Visibility.Collapsed;
+        if (_startButton is not null) { _startButton.IsEnabled = !_active; _startButton.Visibility = _active ? Visibility.Collapsed : Visibility.Visible; }
+        if (_stopButton is not null) { _stopButton.IsEnabled = _active; _stopButton.Visibility = _active ? Visibility.Visible : Visibility.Collapsed; }
+        if (_resumeButton is not null) { _resumeButton.IsEnabled = _active; _resumeButton.Visibility = _active ? Visibility.Visible : Visibility.Collapsed; }
     }
     private static string KeyName(int key) => key switch { 32 => "Space", 37 => "←", 38 => "↑", 39 => "→", 40 => "↓", 16 => "Shift", 17 => "Ctrl", 27 => "Esc", >= 65 and <= 90 => ((char)key).ToString(), >= 48 and <= 57 => ((char)key).ToString(), _ => "VK " + key };
     private void AddKeyTile(int key)

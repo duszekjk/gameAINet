@@ -26,10 +26,14 @@ public sealed class RecordingPage : UserControl
     private Button? _start;
     private Button? _stop;
     private bool _recording;
+    private readonly List<FrameworkElement> _setupPanels = new();
+    private readonly List<FrameworkElement> _livePanels = new();
     private void SetRecording(bool active) {
         _recording = active;
-        if (_start is not null) _start.IsEnabled = !active;
-        if (_stop is not null) _stop.IsEnabled = active;
+        foreach (var panel in _setupPanels) panel.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var panel in _livePanels) panel.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        if (_start is not null) { _start.IsEnabled = !active; _start.Visibility = active ? Visibility.Collapsed : Visibility.Visible; }
+        if (_stop is not null) { _stop.IsEnabled = active; _stop.Visibility = active ? Visibility.Visible : Visibility.Collapsed; }
     }
     private static void DrawHistory(Canvas canvas, double[] values) {
         canvas.Children.Clear();
@@ -59,8 +63,14 @@ public sealed class RecordingPage : UserControl
         var values = rows.ToArray();
         int max = Math.Max(1, values.Select(x => x.count).DefaultIfEmpty(0).Max());
         foreach (var row in values.Take(30)) {
-            _distribution.Children.Add(Ui.Text(row.label));
-            _distribution.Children.Add(Ui.Text(row.count + " frames"));
+            var line = new Grid { ColumnSpacing = 6 };
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            var label = Ui.Text(row.label, 10); line.Children.Add(label);
+            var bar = new Grid { Height = 14 }; bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001,(double)row.count/max), GridUnitType.Star) }); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001,1-(double)row.count/max), GridUnitType.Star) });
+            bar.Children.Add(new Border { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.DodgerBlue), CornerRadius = new CornerRadius(3) }); Grid.SetColumn(bar,1); line.Children.Add(bar);
+            var count = Ui.Text(row.count.ToString("N0"),10); Grid.SetColumn(count,2); line.Children.Add(count); _distribution.Children.Add(line);
         }
         if (values.Length > 30) _distribution.Children.Add(Ui.Text("Showing 30 longest sessions of " + values.Length));
     }
@@ -214,11 +224,13 @@ public sealed class RecordingPage : UserControl
         body.Children.Add(Ui.Section("Recording folder", _destination));
         body.Children.Add(Ui.Action("Speedometers", "\uEC4A", (_, _) => OpenSpeedometers()));
         body.Children.Add(Ui.Action("Equalize dataset", "\uE8CB", async (_, _) => await EqualizeAsync()));
+        _setupPanels.AddRange(body.Children.OfType<FrameworkElement>().Where(x => x.Tag is not int tag || tag != -1));
         body.Children.Add(_start);
         body.Children.Add(_stop);
         body.Children.Add(Ui.Sized(Ui.Section("Recording status", toolbar), 2));
         body.Children.Add(Ui.Section("Latest session", _lastSession,
             Ui.Text("Recordings are saved directly to the selected project's recordings folder.")));
+        int liveStart = body.Children.Count;
         body.Children.Add(Ui.Section("Live recording preview", _liveInfo, _livePreview));
         body.Children.Add(Ui.Metric("Elapsed", _elapsed));
         body.Children.Add(Ui.Metric("Size", _bytes));
@@ -229,6 +241,7 @@ public sealed class RecordingPage : UserControl
         body.Children.Add(Ui.Metric("Actual FPS", _actualFps));
         body.Children.Add(Ui.Section("Frames per minute", _frameHistory));
         body.Children.Add(Ui.Section("Input events per minute", _eventHistory));
+        _livePanels.AddRange(body.Children.Skip(liveStart).OfType<FrameworkElement>());
         _sessions.SelectionChanged += (_,_) => PreviewSession();
         body.Children.Add(Ui.Section("Recorded dataset", _datasetSummary,
             Ui.Button("Refresh sessions", async (_,_) => await ScanSessionsAsync()),
@@ -239,6 +252,7 @@ public sealed class RecordingPage : UserControl
             Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
         UpdateArea();
+        SetRecording(false);
         foreach (var combo in new[] { _area,_display,_fps,_resolution,_format,_mode,_ratio }) combo.SelectionChanged += (_,_) => SaveSettings();
         foreach (var slider in new[] { _quality,_confidence,_centerFraction }) slider.ValueChanged += (_,_) => SaveSettings();
         foreach (var check in new[] { _keyboard,_movement,_buttons,_scroll }) { check.Checked += (_,_) => SaveSettings(); check.Unchecked += (_,_) => SaveSettings(); }

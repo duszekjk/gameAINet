@@ -32,7 +32,7 @@ internal sealed class WorkspaceMosaic : Panel
         int bottom = 0;
         foreach (var child in Children) {
             if (child.Visibility == Visibility.Collapsed) continue;
-            if (_filter.Length > 0 && !Matches(child,_filter)) { if (!measure) child.Arrange(new global::Windows.Foundation.Rect(-10000,-10000,0,0)); continue; }
+            if (_filter.Length > 0 && child is FrameworkElement searchable && searchable.Tag is not -1 && !Matches(child,_filter)) { if (!measure) child.Arrange(new global::Windows.Foundation.Rect(-10000,-10000,0,0)); continue; }
             int size = child is FrameworkElement f && f.Tag is int n ? n : 8;
             int preferred = size switch { -2 or -1 or 8 => columns, 0 => 1, 1 => 2, 2 => 4, _ => 8 };
             int span = Math.Min(preferred, columns);

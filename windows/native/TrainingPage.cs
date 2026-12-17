@@ -202,6 +202,7 @@ public sealed class TrainingPage : UserControl
     public TrainingPage(MainWindow shell)
     {
         _shell = shell;
+        _runMode.SelectionChanged += (_,_) => { foreach (var item in _keyButtons) item.button.IsEnabled = _current != "mlp" && _runMode.SelectedIndex != 1; UpdateActions(); };
         _distribution.SizeChanged += (_,_) => DispatcherQueue.TryEnqueue(DrawDistribution);
         var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
@@ -293,6 +294,7 @@ public sealed class TrainingPage : UserControl
         _dataset.Text = project?.Recordings ?? "Create or open a project first";
         _output.Text = project?.Output(_current) ?? "No project";
         if (!_running && project is not null) LoadHistory(project.Output(_current));
+        UpdateActions();
         _ = LoadKeyTilesAsync();
     }
 
@@ -327,7 +329,7 @@ public sealed class TrainingPage : UserControl
             foreach (var key in rows) {
                 string code = Ui.Value(key["code"]); int vk = Ui.Integer(key["code"]);
                 string name = vk switch { 32 => "Space", 37 => "Left", 38 => "Up", 39 => "Right", 40 => "Down", >= 48 and <= 57 or >= 65 and <= 90 => ((char)vk).ToString(), _ => "VK " + code };
-                var tile = new ToggleButton { Content = Ui.Stack(1), Width = 66, IsChecked = existing.Count == 0 || existing.Contains("") || existing.Contains(code), IsEnabled = _current != "mlp" };
+                var tile = new ToggleButton { Content = Ui.Stack(1), Width = 66, IsChecked = existing.Count == 0 || existing.Contains("") || existing.Contains(code), IsEnabled = _current != "mlp" && _runMode.SelectedIndex != 1 };
                 var content = (StackPanel)tile.Content; content.Children.Add(Ui.Text(name, 12, true)); content.Children.Add(Ui.Text(Ui.Value(key["count"]), 10));
                 tile.Click += (_,_) => ApplyKeyTiles(); _keyButtons.Add((code,tile)); _keyTiles.Children.Add(tile);
                 _distributionValues.Add((name, Ui.Number(key["count"])));
