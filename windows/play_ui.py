@@ -328,10 +328,7 @@ class PlayEngine:
             self._listen()
             with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
                 path = Path(tmp.name)
-            response = self.worker.stdout.readline()
-            if not response:
-                raise RuntimeError("Inference worker exited before ready.")
-            first = json.loads(response)
+            first = self._read_worker_message("ready")
             if first.get("kind") != "ready":
                 raise RuntimeError(str(first))
             self._emit(status="Model ready. Focus the selected game window.", stage="ready")
@@ -394,10 +391,7 @@ class PlayEngine:
                     self._emit(status="Sending first frame to inference worker.", stage="inference")
                 self.worker.stdin.write(json.dumps(request)+"\n")
                 self.worker.stdin.flush()
-                response = self.worker.stdout.readline()
-                if not response:
-                    raise RuntimeError("Inference worker stopped responding.")
-                result = json.loads(response)
+                result = self._read_worker_message("prediction")
                 if result.get("kind") == "error":
                     raise RuntimeError(result.get("message","Inference error"))
                 if result.get("kind") == "prediction":
@@ -452,6 +446,25 @@ class PlayEngine:
             if path:
                 path.unlink(missing_ok=True)
             self._emit(stopped=True, stage="stopped")
+
+    def _read_worker_message(self, expected):
+        while not self.stop_event.is_set():
+            line = self.worker.stdout.readline()
+            if not line:
+                raise RuntimeError(f"Inference worker closed stdout while waiting for {expected}; exit code: {self.worker.poll()}")
+            try:
+                message = json.loads(line)
+            except ValueError:
+                if line.strip():
+                    self._emit(error="Inference stdout: " + line.rstrip())
+                continue
+            if not isinstance(message, dict):
+                self._emit(error="Unexpected inference message: " + line.rstrip())
+                continue
+            if message.get("kind") in (expected, "error"):
+                return message
+            self._emit(error="Inference diagnostic: " + line.rstrip())
+        raise RuntimeError("Inference stopped")
 
     def _stderr(self, proc):
         for line in proc.stderr:
