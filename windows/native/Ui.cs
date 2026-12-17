@@ -77,12 +77,14 @@ internal static class Ui
             stack.Children.Add(header); stack.Children.Add(inner);
             header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; chevron.Text = expanded ? "▸" : "▾"; card.Tag = expanded ? 0 : 2; card.InvalidateMeasure(); };
         }
+        if (card.Tag is int span && span != 8) { card.Child = null; card.Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }; }
         return card;
     }
 
     public static UIElement Sized(UIElement element, int size)
     {
         if (element is FrameworkElement f) f.Tag = size;
+        if (element is Border b && b.Child is StackPanel stack && size != 8) { b.Child = null; b.Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }; }
         return element;
     }
 

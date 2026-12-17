@@ -9,14 +9,14 @@ namespace GameAINet.Native;
 internal sealed class WorkspaceMosaic : Panel
 {
     private const double Gap = 10;
-    private const double Unit = 112;
+    private const double Unit = 144;
     private readonly List<(UIElement child, global::Windows.Foundation.Rect rect)> _layout = new();
     private double _measuredWidth;
     private readonly Dictionary<UIElement, global::Windows.Foundation.Rect> _previous = new();
     private double Build(double width, bool measure)
     {
         width = Math.Max(1, width);
-        int columns = Math.Clamp((int)((width + Gap) / (Unit + Gap)), 1, 8);
+        int columns = Math.Clamp((int)((width + Gap) / Unit), 8, 24);
         double cell = (width - Gap * (columns - 1)) / columns;
         var occupied = new HashSet<(int x,int y)>();
         _layout.Clear();
@@ -30,7 +30,8 @@ internal sealed class WorkspaceMosaic : Panel
             double w = cell * span + Gap * (span - 1);
             if (measure) child.Measure(new global::Windows.Foundation.Size(w, double.PositiveInfinity));
             int minimum = size switch { 2 => 2, 4 => 4, _ => 1 };
-            int rows = Math.Max(minimum, (int)Math.Ceiling((child.DesiredSize.Height + Gap) / (cell + Gap)));
+            int rows = size == 8 ? Math.Max(1, (int)Math.Ceiling((child.DesiredSize.Height + Gap) / (cell + Gap))) : minimum;
+            if (measure && size != 8) child.Measure(new global::Windows.Foundation.Size(w, rows*(cell+Gap)-Gap));
             int x = 0, y = 0;
             bool found = false;
             for (y = 0; y <= bottom && !found; y++) {

@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using Microsoft.UI;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
@@ -133,6 +134,11 @@ public sealed class TrainingPage : UserControl
     private readonly ComboBox _runMode = Ui.Choice(new[] {
         "Start new training", "Resume from latest checkpoint" });
     private readonly WorkspaceMosaic _config = new();
+    private readonly WorkspaceFlow _keyTiles = new() { Gap = 4 };
+    private readonly TextBlock _keySummary = Ui.Text("Load recorded keys", 12);
+    private readonly Canvas _distribution = new() { Height = 210 };
+    private int _keyLoadVersion;
+    private readonly List<(string code, ToggleButton button)> _keyButtons = new();
     private readonly StackPanel _flagArea = Ui.Stack(4);
     private readonly WorkspaceFlow _preview = new() { Gap = 12 };
     private readonly TextBlock _cache = Ui.Text("Preprocessing cache: not inspected");
@@ -239,7 +245,10 @@ public sealed class TrainingPage : UserControl
                 Ui.Text("Windows VK codes and macOS CGKeyCodes are different. Do not copy keycode lists between platforms.")
             }
         }));
-        body.Children.Add(Ui.Section("Dataset keyboard vocabulary", Ui.Button("Inspect recorded keys…", async (_,_) => await SelectKeysAsync())));
+        body.Children.Add(Ui.Sized(Ui.Section("Select keyboard keys to include",
+            Ui.Row(Ui.Button("Select all", (_,_) => SetAllKeys(true)), Ui.Button("Deselect all", (_,_) => SetAllKeys(false)), Ui.Button("Refresh", async (_,_) => await LoadKeyTilesAsync())),
+            _keyTiles, _keySummary), 2));
+        body.Children.Add(Ui.Sized(Ui.Section("Dataset input distribution", Ui.Text("Recorded key-down events · excludes frame frequency estimates", 12), _distribution), 4));
         if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CONFIG") != "1") body.Children.Add(_config);
         body.Children.Add(Ui.Section("Additional options", _flagArea));
 
@@ -272,6 +281,50 @@ public sealed class TrainingPage : UserControl
         _dataset.Text = project?.Recordings ?? "Create or open a project first";
         _output.Text = project?.Output(_current) ?? "No project";
         if (!_running && project is not null) LoadHistory(project.Output(_current));
+        _ = LoadKeyTilesAsync();
+    }
+
+    private void SetAllKeys(bool selected)
+    {
+        foreach (var item in _keyButtons) item.button.IsChecked = selected;
+        ApplyKeyTiles();
+    }
+
+    private void ApplyKeyTiles()
+    {
+        if (_current == "mlp") return;
+        var selected = _keyButtons.Where(x => x.button.IsChecked == true).Select(x => x.code).ToArray();
+        _keySummary.Text = selected.Length + " of " + _keyButtons.Count + " keys selected";
+        if (selected.Length > 0) SetKeys(string.Join(",", selected));
+    }
+
+    private async Task LoadKeyTilesAsync()
+    {
+        int version = ++_keyLoadVersion;
+        if (_shell.ActiveProject is not { } project) return;
+        try {
+            var result = await _shell.SendAsync("dataset_keys", new { dataset = project.Recordings });
+            if (version != _keyLoadVersion || result["keys"] is not JsonArray keys) return;
+            _keyTiles.Children.Clear(); _keyButtons.Clear(); _distribution.Children.Clear();
+            var existing = _editors.TryGetValue("keys", out var editor) && editor is TextBox entry ? entry.Text.Split(',').Select(x => x.Trim()).ToHashSet() : new HashSet<string>();
+            var rows = keys.OfType<JsonObject>().ToArray();
+            double max = Math.Max(1, rows.Select(x => Ui.Number(x["count"])).DefaultIfEmpty(1).Max());
+            double width = Math.Max(300, _distribution.ActualWidth);
+            double pitch = width / Math.Max(1, rows.Length);
+            int i = 0;
+            foreach (var key in rows) {
+                string code = Ui.Value(key["code"]); int vk = Ui.Integer(key["code"]);
+                string name = vk switch { 32 => "Space", 37 => "Left", 38 => "Up", 39 => "Right", 40 => "Down", >= 48 and <= 57 or >= 65 and <= 90 => ((char)vk).ToString(), _ => "VK " + code };
+                var tile = new ToggleButton { Content = Ui.Stack(1), Width = 66, IsChecked = existing.Count == 0 || existing.Contains("") || existing.Contains(code), IsEnabled = _current != "mlp" };
+                var content = (StackPanel)tile.Content; content.Children.Add(Ui.Text(name, 12, true)); content.Children.Add(Ui.Text(Ui.Value(key["count"]), 10));
+                tile.Click += (_,_) => ApplyKeyTiles(); _keyButtons.Add((code,tile)); _keyTiles.Children.Add(tile);
+                double height = 165 * Ui.Number(key["count"]) / max;
+                var bar = new Rectangle { Width = Math.Max(1,pitch-5), Height = height, Fill = new SolidColorBrush(Colors.DodgerBlue) };
+                Canvas.SetLeft(bar,i*pitch); Canvas.SetTop(bar,170-height); _distribution.Children.Add(bar);
+                var label = Ui.Text(name,10); Canvas.SetLeft(label,i*pitch); Canvas.SetTop(label,175); _distribution.Children.Add(label); i++;
+            }
+            _keySummary.Text = _keyButtons.Count(x => x.button.IsChecked == true) + " of " + _keyButtons.Count + " keys selected";
+        } catch (Exception ex) { _keySummary.Text = ex.Message; }
     }
 
     private async Task SelectKeysAsync()
@@ -333,14 +386,21 @@ public sealed class TrainingPage : UserControl
         var groups = new Dictionary<string, StackPanel>();
         string Group(string name) => name switch {
             "detector" or "weights" or "confidence" or "workers" or "detect-batch" => "Detection and preprocessing",
-            "epochs" or "batch" or "lr" or "sequence" or "dropout" => "Optimization",
+            "epochs" or "batch" or "video-streams" => "Epochs and batches",
+            "lr" => "Optimizer and Python",
+            "sequence" or "profile-steps" => "Profiling and gradients",
+            "dropout" => "Dropout",
             "keys" or "mouse" or "balance-top" => "Input controls",
             "backbone" or "init-mode" or "init-checkpoint" or "fusion-width" or "action-width" or "summary-width" or "hidden" => "Architecture",
             "current-frame-dropout" or "control-history-dropout" => "Structured input dropout",
             "brightness" or "contrast" or "saturation" or "sharpness" or "hue" => "Image augmentation",
-            "training-cache-gib" or "validation-cache-gib" or "prefetch-steps" or "prefetch-workers" or "profile-steps" => "Memory and performance",
-            "loss" or "action-loss-scale" or "mouse-loss-scale" or "state-clip" or "future-diversity-weight" or "future-diversity-threshold" or "future-diversity-pixels" => "Loss functions",
-            "video-streams" or "tbptt-frames" or "video-fps" or "video-aspect-width" or "video-aspect-height" => "Video training",
+            "training-cache-gib" or "validation-cache-gib" => "Image cache",
+            "prefetch-steps" or "prefetch-workers" => "Prefetch",
+            "loss" or "action-loss-scale" or "mouse-loss-scale" => "Loss function",
+            "state-clip" => "Recurrent state",
+            "future-diversity-weight" or "future-diversity-threshold" or "future-diversity-pixels" => "Future frame prediction",
+            "tbptt-frames" => "Recurrent backpropagation",
+            "video-fps" or "video-aspect-width" or "video-aspect-height" => "Video training",
             _ => "Experiment tracking"
         };
         foreach (var setting in Settings[approach])
@@ -361,7 +421,7 @@ public sealed class TrainingPage : UserControl
             if (!groups.TryGetValue(group, out var panel)) {
                 panel = Ui.Stack(3);
                 groups[group] = panel;
-                _config.Children.Add(Ui.Sized(Ui.Section(group, panel), group == "Structured input dropout" ? 1 : 2));
+                _config.Children.Add(Ui.Sized(Ui.Section(group, panel), group is "Architecture" or "Image augmentation" or "Detection and preprocessing" ? 2 : 1));
             }
             var cell = Ui.InlineField(setting.Label, input);
             panel.Children.Add(cell);
