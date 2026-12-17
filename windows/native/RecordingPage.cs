@@ -13,6 +13,37 @@ public sealed class RecordingPage : UserControl
     private readonly TextBlock _status = Ui.Text("Ready to record", 15, true);
     private readonly TextBlock _frames = Ui.Text("Frames: —");
     private readonly TextBlock _events = Ui.Text("Events: —");
+    private readonly TextBlock _elapsed = Ui.Text("0 s", 24, true);
+    private readonly TextBlock _bytes = Ui.Text("0 MB", 24, true);
+    private readonly TextBlock _keys = Ui.Text("0", 24, true);
+    private readonly TextBlock _moves = Ui.Text("0", 24, true);
+    private readonly TextBlock _clicks = Ui.Text("0", 24, true);
+    private readonly TextBlock _scrolls = Ui.Text("0", 24, true);
+    private readonly TextBlock _actualFps = Ui.Text("0", 24, true);
+    private readonly Canvas _frameHistory = new() { Height = 140 };
+    private readonly Canvas _eventHistory = new() { Height = 140 };
+    private readonly List<(double time, double frames, double events)> _history = new();
+    private Button? _start;
+    private Button? _stop;
+    private bool _recording;
+    private void SetRecording(bool active) {
+        _recording = active;
+        if (_start is not null) _start.IsEnabled = !active;
+        if (_stop is not null) _stop.IsEnabled = active;
+    }
+    private static void DrawHistory(Canvas canvas, double[] values) {
+        canvas.Children.Clear();
+        if (values.Length < 2 || canvas.ActualWidth <= 0) return;
+        var line = new Microsoft.UI.Xaml.Shapes.Polyline { Stroke = new Microsoft.UI.Xaml.Media.SolidColorBrush(global::Windows.UI.Color.FromArgb(255,45,140,220)), StrokeThickness = 2 };
+        double max = Math.Max(1, values.Max());
+        for (int i=0;i<values.Length;i++) line.Points.Add(new global::Windows.Foundation.Point(i * canvas.ActualWidth / (values.Length-1), canvas.Height - 8 - (canvas.Height-16)*values[i]/max));
+        canvas.Children.Add(line);
+    }
+    private void UpdateCharts() {
+        var rates = _history.Zip(_history.Skip(1), (a,b) => (frames: 60*(b.frames-a.frames)/Math.Max(.001,b.time-a.time), events: 60*(b.events-a.events)/Math.Max(.001,b.time-a.time))).ToArray();
+        DrawHistory(_frameHistory, rates.Select(x=>x.frames).ToArray());
+        DrawHistory(_eventHistory, rates.Select(x=>x.events).ToArray());
+    }
     private readonly TextBlock _lastSession = Ui.Text("");
     private readonly TextBlock _datasetSummary = Ui.Text("No dataset");
     private readonly ListView _sessions = new() { MaxHeight = 260 };
@@ -141,14 +172,24 @@ public sealed class RecordingPage : UserControl
         body.Children.Add(Ui.Text("Record synchronized gameplay screenshots and timestamped keyboard/mouse actions. Global shortcut: F8."));
 
         var toolbar = Ui.Stack(8);
-        toolbar.Children.Add(Ui.Row(
-            Ui.Button("Start recording · F8", async (_, _) => await StartAsync()),
-            Ui.Button("Stop recording", async (_, _) => await StopAsync()),
-            _status
-        ));
+        _start = Ui.Button("Start recording · F8", async (_, _) => await StartAsync());
+        _stop = Ui.Button("Stop recording", async (_, _) => await StopAsync());
+        toolbar.Children.Add(Ui.Row(_start, _stop, _status));
+        SetRecording(false);
         toolbar.Children.Add(Ui.Row(_frames, _events));
         body.Children.Add(Ui.Card(toolbar));
         body.Children.Add(Ui.Section("Live recording preview", _liveInfo, _livePreview));
+        body.Children.Add(Ui.Section("Elapsed", _elapsed));
+        body.Children.Add(Ui.Section("Size", _bytes));
+        body.Children.Add(Ui.Section("Keys", _keys));
+        body.Children.Add(Ui.Section("Mouse moves", _moves));
+        body.Children.Add(Ui.Section("Clicks", _clicks));
+        body.Children.Add(Ui.Section("Scroll events", _scrolls));
+        body.Children.Add(Ui.Section("Actual FPS", _actualFps));
+        body.Children.Add(Ui.Section("Frames per minute", _frameHistory));
+        body.Children.Add(Ui.Section("Input events per minute", _eventHistory));
+        _frameHistory.SizeChanged += (_,_) => DispatcherQueue.TryEnqueue(UpdateCharts);
+        _eventHistory.SizeChanged += (_,_) => DispatcherQueue.TryEnqueue(UpdateCharts);
         _previewTimer.Tick += async (_,_) => await RefreshLivePreviewAsync();
         Unloaded += (_,_) => _previewTimer.Stop();
         Loaded += (_,_) => { if (_liveRoot is not null) _previewTimer.Start(); };
@@ -335,6 +376,7 @@ public sealed class RecordingPage : UserControl
 
     private async Task StartAsync()
     {
+        if (_recording) return;
         if (_shell.ActiveProject is not { } project)
         {
             _shell.Report("Create or open a project first", InfoBarSeverity.Warning);
@@ -348,6 +390,8 @@ public sealed class RecordingPage : UserControl
         var dims = Ui.Chosen(_resolution).Split('×');
         try
         {
+            SetRecording(true);
+            _history.Clear(); _log.Text = ""; UpdateCharts();
             await _shell.SendAsync("record_start", new {
                 output = project.Recordings,
                 area = _area.SelectedIndex switch { 0 => "window", 2 => "center", _ => "display" },
@@ -372,7 +416,7 @@ public sealed class RecordingPage : UserControl
             _lastPreviewFile = null;
 
         }
-        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+        catch (Exception ex) { SetRecording(false); _shell.Report(ex.Message, InfoBarSeverity.Error); }
     }
 
     private async Task StopAsync()
@@ -388,7 +432,19 @@ public sealed class RecordingPage : UserControl
         if (stage == "request_start") { _ = StartAsync(); return; }
         if (stage == "starting") { _frames.Text = "Frames: 0"; _events.Text = "Events: 0"; }
         if (stage == "recording") { _liveRoot = _shell.ActiveProject?.Recordings; _lastPreviewFile = null; _previewTimer.Start(); }
-        if (stage == "exited" || stage == "error") { _previewTimer.Stop(); _liveRoot = null; if (stage == "error" || Ui.Integer(eventObject["exit_code"]) != 0) _shell.Report(_status.Text + "\n" + _log.Text, InfoBarSeverity.Error); }
+        if (stage == "exited" || stage == "error") { SetRecording(false); _previewTimer.Stop(); _liveRoot = null; if (stage == "error" || Ui.Integer(eventObject["exit_code"]) != 0) _shell.Report(_status.Text + "\n" + _log.Text, InfoBarSeverity.Error); }
+        if (Ui.Value(eventObject["kind"], "") == "recording_stats" && eventObject["data"] is JsonObject stats) {
+            double elapsed = Ui.Number(stats["elapsed"]), frames = Ui.Number(stats["frames"]), events = Ui.Number(stats["events"]);
+            _frames.Text = $"Frames: {frames:0}"; _events.Text = $"Events: {events:0}";
+            _elapsed.Text = $"{elapsed:F0} s"; _bytes.Text = $"{Ui.Number(stats["bytes"])/1048576:F1} MiB";
+            var counts = stats["counts"] as JsonObject;
+            _keys.Text = (Ui.Number(counts?["key_down"]) + Ui.Number(counts?["key_up"])).ToString("F0");
+            _moves.Text = Ui.Number(counts?["mouse_move"]).ToString("F0");
+            _clicks.Text = Ui.Number(counts?["mouse_down"]).ToString("F0");
+            _scrolls.Text = Ui.Number(counts?["scroll"]).ToString("F0");
+            _actualFps.Text = (frames/Math.Max(.001,elapsed)).ToString("F1");
+            _history.Add((elapsed,frames,events)); if (_history.Count > 120) _history.RemoveAt(0); UpdateCharts();
+        }
         if (eventObject["line"] is not { } raw) return;
         string line = raw.ToString();
         _log.Text = (_log.Text + line + Environment.NewLine);
