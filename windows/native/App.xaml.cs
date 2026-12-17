@@ -7,9 +7,10 @@ public partial class App : Application
 {
     private Window? _window;
     private static readonly string LogPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameAINet-startup.log");
-    private static void Log(string message)
+    private static readonly object LogLock = new();
+    internal static void Log(string message)
     {
-        try { File.AppendAllText(LogPath, DateTimeOffset.Now.ToString("O") + " " + message + Environment.NewLine); } catch { }
+        try { lock (LogLock) File.AppendAllText(LogPath, DateTimeOffset.Now.ToString("O") + " " + message + Environment.NewLine); } catch { }
     }
 
     public App()
