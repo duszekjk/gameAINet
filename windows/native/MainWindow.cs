@@ -17,7 +17,7 @@ public sealed class MainWindow : Window
 {
     private readonly PythonBridge? _bridge;
     private readonly ProjectManager _projects = new();
-    private readonly StackPanel _navigation = new() { Spacing = 6, Width = 210, Padding = new Thickness(12) };
+    private readonly StackPanel _navigation = new() { Spacing = 6, Width = 164, Padding = new Thickness(8) };
     private readonly ComboBox _projectChoice = new() { MinWidth = 210, MaxWidth = 380 };
     private readonly ComboBox _windowChoice = new() { MinWidth = 230, MaxWidth = 400 };
     private readonly ComboBox _approachChoice = Ui.Choice(new[] {
@@ -60,6 +60,7 @@ public sealed class MainWindow : Window
     private readonly AnalysisPage _analysis;
     private string? _initializationError;
     private bool _refreshingProjects;
+    private bool _restoringApproach;
     private bool _refreshingWindows;
     private string? _preferredWindowTitle;
     private string? WindowPreferencePath => ActiveProject is { } p ? Path.Combine(p.Root, "windows-capture-target.json") : null;
@@ -137,7 +138,7 @@ public sealed class MainWindow : Window
                 _page.Content = tag switch {
                     "recording" => _recording, "training" => _training, "play" => _play, _ => _analysis
                 };
-                if (tag == "play") { _play.ChangeApproach(Approach); _play.RefreshProject(); }
+                if (tag == "play") { _play.RefreshProject(); _play.ChangeApproach(Approach); }
                 if (tag != "recording" && tag != "training" && tag != "play") _analysis.ChangeSection(tag);
                 SelectNavigation(tag);
                 App.Log("Navigation completed: " + tag);
@@ -184,6 +185,8 @@ public sealed class MainWindow : Window
             Ui.Button("Refresh windows", async (_, _) => await RefreshWindowsAsync()));
         _approachChoice.MinWidth = 260;
         _approachChoice.SelectionChanged += (_, _) => {
+            if (_restoringApproach) return;
+            if (ActiveProject is { } p) { try { File.WriteAllText(System.IO.Path.Combine(p.Root, "windows-approach.txt"), Approach); } catch (Exception ex) { App.Log(ex.Message); } }
             if (_page.Content == _training) _training.ChangeApproach(Approach);
             if (_page.Content == _play) _play.ChangeApproach(Approach);
         };
@@ -306,6 +309,12 @@ public sealed class MainWindow : Window
     private void UpdateProject()
     {
         LoadWindowPreference();
+        _restoringApproach = true;
+        try {
+            string? path = ActiveProject is { } p ? System.IO.Path.Combine(p.Root, "windows-approach.txt") : null;
+            string mode = path is not null && File.Exists(path) ? File.ReadAllText(path).Trim() : "advanced";
+            _approachChoice.SelectedIndex = mode switch { "simple" => 1, "mlp" => 2, _ => 0 };
+        } catch (Exception ex) { App.Log(ex.Message); } finally { _restoringApproach = false; }
         _refreshingWindows = true;
         try { _windowChoice.SelectedIndex = -1; } finally { _refreshingWindows = false; }
         if (_bridge is not null) _ = RefreshWindowsAsync();
