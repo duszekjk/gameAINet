@@ -125,7 +125,8 @@ public sealed class PythonBridge : IDisposable
         try
         {
             while (await _process.StandardError.ReadLineAsync() is { } line)
-            { App.Log("Python stderr: " + line); EventReceived?.Invoke(new JsonObject { ["topic"] = "bridge", ["status"] = line }); }
+            { App.Log("Python stderr: " + line); // Stderr includes library diagnostics; request failures are reported through structured responses.
+            }
         }
         catch (Exception) { }
     }

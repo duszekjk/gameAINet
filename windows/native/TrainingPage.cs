@@ -143,7 +143,7 @@ public sealed class TrainingPage : UserControl
     private FrameworkElement? _statusPanel;
     private readonly WorkspaceFlow _keyTiles = new() { Gap = 4 };
     private readonly TextBlock _keySummary = Ui.Text("Load recorded keys", 12);
-    private readonly Canvas _distribution = new() { Height = 210 };
+    private readonly Canvas _distribution = new() { HorizontalAlignment=HorizontalAlignment.Stretch, VerticalAlignment=VerticalAlignment.Stretch };
     private int _keyLoadVersion;
     private bool _changingKeyTiles;
     private readonly List<(string name, double count)> _distributionValues = new();
@@ -155,7 +155,7 @@ public sealed class TrainingPage : UserControl
     private readonly TextBlock _workerInfo = Ui.Text("");
     private readonly TextBox _logs = new() {
         IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
-        MinHeight = 160, MaxHeight = 260,
+        MinHeight = 0, VerticalAlignment=VerticalAlignment.Stretch,
         FontFamily = new FontFamily("Consolas")
     };
     private readonly Canvas _chart = new() { MinHeight = 120, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
@@ -263,7 +263,7 @@ public sealed class TrainingPage : UserControl
             Ui.Row(Ui.Button("Select all", (_,_) => SetAllKeys(true)), Ui.Button("Deselect all", (_,_) => SetAllKeys(false)), Ui.Button("Refresh", async (_,_) => await LoadKeyTilesAsync())),
             _keyTiles, _keySummary), 2));
         _configInsertion = body.Children.Count;
-        body.Children.Add(Ui.Sized(Ui.Section("Dataset input distribution", Ui.Text("Recorded key-down events · excludes frame frequency estimates", 12), _distribution), 8));
+        body.Children.Add(Ui.FillPanel("Dataset input distribution", _distribution, 4, Ui.Text("Recorded key-down events · excludes frame frequency estimates", 12)));
         body.Children.Add(Ui.Section("Additional options", _flagArea));
 
         foreach (var panel in body.Children.OfType<FrameworkElement>()) if (panel.Tag is not int tag || tag != -1) { if (panel != _statusPanel && panel != _stopButton) _configurationPanels.Add(panel); }
@@ -274,15 +274,15 @@ public sealed class TrainingPage : UserControl
         chartHost.Children.Add(_latest);
         _chart.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => { if (_points.Count > 0) DrawChart(); });
         Grid.SetRow(_chart,1); chartHost.Children.Add(_chart);
-        if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CHART") != "1") body.Children.Add(Ui.Section("Training and validation loss", chartHost));
+        if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CHART") != "1") body.Children.Add(Ui.FillPanel("Training and validation loss", chartHost,4));
         body.Children.Add(Ui.Sized(Ui.Section("Prediction preview", _preview), 4));
         body.Children.Add(Ui.Section("YOLO detection examples", Ui.Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge."), _detectionPreviews));
-        body.Children.Add(Ui.Section("Python process output",
+        body.Children.Add(Ui.FillPanel("Python process output", _logs, 4,
             Ui.Button("Copy all logs", (_, _) => {
                 var transfer = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
                 transfer.SetText(_logs.Text);
                 global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(transfer);
-            }), _logs));
+            })));
 
         foreach (var panel in body.Children.Skip(dashboardStart).OfType<FrameworkElement>()) _dashboardPanels.Add(panel);
         Content = new ScrollViewer {
@@ -346,22 +346,7 @@ public sealed class TrainingPage : UserControl
         } catch (Exception ex) { _keySummary.Text = ex.Message; }
     }
 
-    private void DrawDistribution()
-    {
-        _distribution.Children.Clear();
-        double width = _distribution.ActualWidth;
-        if (width < 10 || _distributionValues.Count == 0) return;
-        double max = Math.Max(1, _distributionValues.Max(x => x.count));
-        double pitch = width / _distributionValues.Count;
-        for (int i = 0; i < _distributionValues.Count; i++) {
-            var item = _distributionValues[i];
-            double height = 165 * item.count / max;
-            var bar = new Rectangle { Width = Math.Max(1,pitch-5), Height = height, Fill = new SolidColorBrush(Colors.DodgerBlue) };
-            ToolTipService.SetToolTip(bar, item.name + ": " + item.count.ToString("N0"));
-            Canvas.SetLeft(bar,i*pitch); Canvas.SetTop(bar,170-height); _distribution.Children.Add(bar);
-            if (pitch >= 22) { var label = Ui.Text(item.name,10); Canvas.SetLeft(label,i*pitch); Canvas.SetTop(label,175); _distribution.Children.Add(label); }
-        }
-    }
+    private void DrawDistribution() => WorkspaceCharts.Bars(_distribution,_distributionValues.Select(x=>(x.name,(double)x.count)).ToList(),"Key","Key-down events");
 
     private async Task SelectKeysAsync()
     {
@@ -702,34 +687,5 @@ public sealed class TrainingPage : UserControl
         }
     }
 
-    private void DrawChart()
-    {
-        _chart.Children.Clear();
-        double width = _chart.ActualWidth;
-        double height = _chart.ActualHeight;
-        if(width<50 || height<50)return;
-        var lineBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(110, 125, 125, 125));
-        var axis = new Line { X1 = 34, X2 = 34, Y1 = 12, Y2 = height - 23,
-                              Stroke = lineBrush, StrokeThickness = 1 };
-        _chart.Children.Add(axis);
-        _chart.Children.Add(new Line { X1 = 34, X2 = width - 12, Y1 = height - 23,
-                                       Y2 = height - 23, Stroke = lineBrush, StrokeThickness = 1 });
-        if (_points.Count == 0) return;
-        double max = Math.Max(1e-6, _points.Max(p => Math.Max(p.train, p.val)) * 1.1);
-        int start = _points[0].epoch;
-        int end = _points[^1].epoch;
-        foreach (var (trainValues, color) in new[] {
-            (true, global::Windows.UI.Color.FromArgb(255, 75, 135, 230)),
-            (false, global::Windows.UI.Color.FromArgb(255, 240, 150, 65)) })
-        {
-            var poly = new Polyline { Stroke = new SolidColorBrush(color), StrokeThickness = 2 };
-            foreach (var p in _points)
-            {
-                double x = 34 + (width - 48) * (p.epoch - start) / Math.Max(1, end - start);
-                double y = height - 23 - (height - 35) * (trainValues ? p.train : p.val) / max;
-                poly.Points.Add(new Point(x, y));
-            }
-            _chart.Children.Add(poly);
-        }
-    }
+    private void DrawChart() => WorkspaceCharts.Loss(_chart,_points);
 }

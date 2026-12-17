@@ -15,7 +15,8 @@ namespace GameAINet.Native;
 public sealed class AnalysisPage : UserControl
 {
     private readonly MainWindow _shell;
-    private readonly WorkspaceMosaic _content = new();
+    private WorkspaceMosaic _content = new();
+    private readonly Dictionary<string,WorkspaceMosaic> _sections = new();
     private string _section = "benchmark";
     private readonly TextBlock _benchmarkStatus = Ui.Text("Ready to benchmark pretrained detectors");
     private readonly TextBox _benchmarkCount = Ui.Entry("200");
@@ -52,7 +53,10 @@ public sealed class AnalysisPage : UserControl
         if (section is not ("benchmark" or "experiments" or "architecture" or "education"))
             return;
         _section = section;
-        _content.Children.Clear();
+        if (_sections.TryGetValue(section,out var existing)) { _content=existing; ((ScrollViewer)Content).Content=_content; RefreshProject(); return; }
+        _content=new WorkspaceMosaic { Margin=new Thickness(18) };
+        _sections[section]=_content;
+        ((ScrollViewer)Content).Content=_content;
         switch (section)
         {
             case "benchmark":
@@ -68,8 +72,8 @@ public sealed class AnalysisPage : UserControl
                 SetAnalysisState(_analysisRunning);
                 controls.Children.Add(_benchmarkStatus);
                 _content.Children.Add(Ui.Sized(Ui.Section("Benchmark configuration",controls),1));
-                _content.Children.Add(Ui.Section("Detector comparison", _benchmarkOutput));
-                _content.Children.Add(Ui.Section("Worker diagnostics", _analysisLog));
+                _content.Children.Add(Ui.FillPanel("Detector comparison", new ScrollViewer { Content=_benchmarkOutput },4));
+                _content.Children.Add(Ui.FillPanel("Worker diagnostics", new ScrollViewer { Content=_analysisLog },2));
                 ShowBenchmarkReport();
                 break;
             case "experiments":
@@ -79,7 +83,7 @@ public sealed class AnalysisPage : UserControl
             case "architecture":
                 _content.Children.Add(Ui.Heading("Network architecture", "Trace the installed PyTorch architecture and baseline; the graphs are derived from executed operations.", "\uE943"));
                 _content.Children.Add(Ui.Sized(Ui.Section("Architecture generation", Ui.Button("Generate / refresh", async (_, _) => await ArchitectureAsync()), _architectureStatus),1));
-                _content.Children.Add(Ui.Section("Graph output", _architectureOutput));
+                _content.Children.Add(Ui.FillPanel("Graph output", new ScrollViewer { Content=_architectureOutput },4));
                 ShowArchitecture();
                 break;
             case "education":
@@ -231,7 +235,7 @@ public sealed class AnalysisPage : UserControl
             if (mode == "advanced" && !File.Exists(csv))
                 csv = Path.Combine(project.Checkpoints, "metrics.csv");
             var metrics = ReadMetrics(csv);
-            var card = Ui.Stack(10);
+            var card = Ui.Stack(4);
             card.Children.Add(Ui.Text(mode switch {
                 "simple" => "Simple vision classifier",
                 "mlp" => "YOLO boxes → MLP",
@@ -248,7 +252,8 @@ public sealed class AnalysisPage : UserControl
                     "  ·  Best validation " + best.ToString("G5")));
                 var chart = new Canvas { MinHeight = 120, VerticalAlignment = VerticalAlignment.Stretch };
                 chart.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => Plot(chart, metrics));
-                card.Children.Add(chart);
+                _content.Children.Add(Ui.FillPanel(mode,chart,4,card));
+                continue;
             }
             _content.Children.Add(Ui.Sized(Ui.Card(card),2));
         }
@@ -285,31 +290,7 @@ public sealed class AnalysisPage : UserControl
         return result;
     }
 
-    private static void Plot(Canvas canvas, List<(int epoch, double train, double val)> points)
-    {
-        canvas.Children.Clear();
-        if (points.Count == 0) return;
-        double width = canvas.ActualWidth;
-        double h = canvas.ActualHeight;
-        if(width<30 || h<30)return;
-        double max = Math.Max(1e-8, points.Max(p => Math.Max(p.train, p.val)) * 1.1);
-        int start = points[0].epoch;
-        int end = points[^1].epoch;
-        foreach (bool training in new[] { true, false })
-        {
-            var poly = new Polyline {
-                StrokeThickness = 2,
-                Stroke = new SolidColorBrush(training
-                    ? global::Windows.UI.Color.FromArgb(255, 75, 135, 230)
-                    : global::Windows.UI.Color.FromArgb(255, 240, 150, 65))
-            };
-            foreach (var p in points)
-                poly.Points.Add(new Point(
-                    15 + (width - 30) * (p.epoch - start) / Math.Max(1, end - start),
-                    h - 15 - (h - 30) * (training ? p.train : p.val) / max));
-            canvas.Children.Add(poly);
-        }
-    }
+    private static void Plot(Canvas canvas, List<(int epoch, double train, double val)> points) => WorkspaceCharts.Loss(canvas,points);
 
     private void ShowArchitecture()
     {

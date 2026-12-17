@@ -173,11 +173,11 @@ public sealed class MainWindow : Window
                 App.Log("Navigate: " + tag);
                 try {
                 if (tag == "training") { _training.RefreshProject(); _training.ChangeApproach(Approach); }
+                if (tag != "recording" && tag != "training" && tag != "play") _analysis.ChangeSection(tag);
                 _page.Content = tag switch {
                     "recording" => _recording, "training" => _training, "play" => _play, _ => _analysis
                 };
                 if (tag == "play") { _play.RefreshProject(); _play.ChangeApproach(Approach); }
-                if (tag != "recording" && tag != "training" && tag != "play") _analysis.ChangeSection(tag);
                 _selectedPage = tag;
                 search.Text = "";
                 SelectNavigation(tag);

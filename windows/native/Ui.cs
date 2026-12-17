@@ -144,6 +144,19 @@ internal static class Ui
         return card;
     }
 
+    public static UIElement FillPanel(string heading, UIElement content, int size, params UIElement[] top)
+    {
+        var grid=new Grid { RowSpacing=4 };
+        grid.RowDefinitions.Add(new RowDefinition { Height=GridLength.Auto });
+        var header=Stack(3); header.Children.Add(Text(heading,12,true));
+        foreach(var item in top) header.Children.Add(item);
+        grid.Children.Add(header);
+        grid.RowDefinitions.Add(new RowDefinition { Height=new GridLength(1,GridUnitType.Star) });
+        var host=new Border { Child=content, VerticalAlignment=VerticalAlignment.Stretch, HorizontalAlignment=HorizontalAlignment.Stretch };
+        Grid.SetRow(host,1);grid.Children.Add(host);
+        var card=Card(grid);card.Tag=size;return card;
+    }
+
     public static UIElement Sized(UIElement element, int size)
     {
         if (element is FrameworkElement f) f.Tag = size;
