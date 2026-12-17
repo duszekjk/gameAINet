@@ -12,7 +12,7 @@ internal static class KnowledgeSegmentation
 {
     internal static void Add(StackPanel panel)
     {
-        var root = new DirectoryInfo(AppContext.BaseDirectory);
+        DirectoryInfo? root = new DirectoryInfo(AppContext.BaseDirectory);
         while(root != null && !File.Exists(Path.Combine(root.FullName,"training","detector_benchmark.py"))) root=root.Parent;
         var project=(App.KnowledgePickerWindow as MainWindow)?.ActiveProject;
         string repository=root?.FullName ?? "";
@@ -28,17 +28,23 @@ internal static class KnowledgeSegmentation
         var images=new Grid{ColumnSpacing=8};images.ColumnDefinitions.Add(new ColumnDefinition());images.ColumnDefinitions.Add(new ColumnDefinition());
         var l=Ui.Stack(3);l.Children.Add(Ui.Text("Original + overlay",13,true));l.Children.Add(left);var r=Ui.Stack(3);r.Children.Add(Ui.Text("Class mask",13,true));r.Children.Add(right);images.Children.Add(l);Grid.SetColumn(r,1);images.Children.Add(r);
         var legend=new StackPanel{Spacing=2};var resultPanel=Ui.Stack(6);resultPanel.Visibility=Visibility.Collapsed;
-        var prev=Ui.Button("Previous",async (_,_)=>await Run(index-1));var next=Ui.Button("Next",async (_,_)=>await Run(index+1));var run=Ui.Button("Run inference",async (_,_)=>await Run(index));
-        var choose=Ui.Button("Choose frames…",async (_,_)=>{
+        var prev=new Button{Content="Previous"};var next=new Button{Content="Next"};var run=new Button{Content="Run inference"};
+        var choose=new Button{Content="Choose frames…"};
+        var config=new Expander{Header="Model and Python configuration"};
+        var checkpointLabel=Ui.Text("");
+        prev.Click+=async (_,_)=>await Run(index-1);
+        next.Click+=async (_,_)=>await Run(index+1);
+        run.Click+=async (_,_)=>await Run(index);
+        choose.Click+=async (_,_)=>{
             try{var picker=new global::Windows.Storage.Pickers.FileOpenPicker();foreach(var ext in new[]{".jpg",".jpeg",".png"})picker.FileTypeFilter.Add(ext);
                 var window=App.KnowledgePickerWindow;if(window==null)return;WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(window));
                 var files=await picker.PickMultipleFilesAsync();if(files.Count==0)return;frames.Clear();frames.AddRange(files.Select(f=>f.Path));index=0;await Run(0);
             }catch(Exception ex){status.Text=ex.Message;}
-        });
+        };
         var browse=Ui.Button("Choose…",async (_,_)=>{try{var picker=new global::Windows.Storage.Pickers.FolderPicker();picker.FileTypeFilter.Add("*");var window=App.KnowledgePickerWindow;if(window==null)return;WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(window));var folder=await picker.PickSingleFolderAsync();if(folder!=null)checkpoint.Text=folder.Path;}catch(Exception ex){status.Text=ex.Message;}});
         panel.Children.Add(Ui.Text("Interactive semantic segmentation · YOLO26s fine-tuned",17,true));
-        panel.Children.Add(Ui.Row(choose,prev,next,run));var config=new Expander{Header="Model and Python configuration"};var fields=Ui.Stack(4);fields.Children.Add(Ui.Field("Python executable",python));fields.Children.Add(Ui.Field("Fine-tuning directory",checkpoint));fields.Children.Add(browse);config.Content=fields;panel.Children.Add(config);panel.Children.Add(status);
-        resultPanel.Children.Add(images);resultPanel.Children.Add(Ui.Field("Overlay opacity",opacity));resultPanel.Children.Add(detail);resultPanel.Children.Add(pixel);resultPanel.Children.Add(Ui.Button("Show all classes",(_,_)=>{isolated=-1;Draw();}));resultPanel.Children.Add(legend);resultPanel.Children.Add(Ui.Text("Checkpoint:"));var checkpointLabel=Ui.Text("");resultPanel.Children.Add(checkpointLabel);resultPanel.Children.Add(Ui.Text("Every pixel has a semantic class. Separate cars share the same class ID. Click either image to inspect the corresponding native mask pixel."));panel.Children.Add(resultPanel);
+        panel.Children.Add(Ui.Row(choose,prev,next,run));var fields=Ui.Stack(4);fields.Children.Add(Ui.Field("Python executable",python));fields.Children.Add(Ui.Field("Fine-tuning directory",checkpoint));fields.Children.Add(browse);config.Content=fields;panel.Children.Add(config);panel.Children.Add(status);
+        resultPanel.Children.Add(images);resultPanel.Children.Add(Ui.Field("Overlay opacity",opacity));resultPanel.Children.Add(detail);resultPanel.Children.Add(pixel);resultPanel.Children.Add(Ui.Button("Show all classes",(_,_)=>{isolated=-1;Draw();}));resultPanel.Children.Add(legend);resultPanel.Children.Add(Ui.Text("Checkpoint:"));resultPanel.Children.Add(checkpointLabel);resultPanel.Children.Add(Ui.Text("Every pixel has a semantic class. Separate cars share the same class ID. Click either image to inspect the corresponding native mask pixel."));panel.Children.Add(resultPanel);
         void Buttons(){choose.IsEnabled=!busy;prev.IsEnabled=!busy&&index>0;next.IsEnabled=!busy&&index+1<frames.Count;run.IsEnabled=!busy&&frames.Count>0;config.IsEnabled=!busy;}
         void Draw(){
             if(labels.Length==0)return;var full=new byte[labels.Length*4];var transparent=new byte[full.Length];
