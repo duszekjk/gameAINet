@@ -127,13 +127,19 @@ public sealed class MainWindow : Window
 
     internal UIElement CreateWindowSelector()
     {
-        var choice = new ComboBox { PlaceholderText = "Choose a source", MaxWidth = 190 };
+        var choice = Ui.Choice(Array.Empty<string>(), -1);
+        choice.PlaceholderText = "Choose a source";
         bool syncing = false;
         void Sync() { syncing = true; choice.Items.Clear(); foreach (var item in _windowChoice.Items) choice.Items.Add(item.ToString()); choice.SelectedIndex = _windowChoice.SelectedIndex; syncing = false; }
         choice.Loaded += (_,_) => Sync();
         _windowChoice.SelectionChanged += (_,_) => Sync();
         choice.SelectionChanged += (_,_) => { if (!syncing && choice.SelectedIndex >= 0) _windowChoice.SelectedIndex = choice.SelectedIndex; };
-        return Ui.Row(choice, Ui.Button("↻", async (_,_) => { await RefreshWindowsAsync(); Sync(); }));
+        var row = new Grid { ColumnSpacing = 3 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var refresh = Ui.Button("↻", async (_,_) => { await RefreshWindowsAsync(); Sync(); });
+        refresh.Padding = new Thickness(4,0,4,0); refresh.MinHeight = 24; refresh.Height = 24;
+        row.Children.Add(choice); Grid.SetColumn(refresh,1); row.Children.Add(refresh); return row;
     }
 
     internal UIElement CreateCapturePanel()

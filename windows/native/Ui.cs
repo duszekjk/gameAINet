@@ -15,6 +15,32 @@ internal static class Ui
             TextWrapping = TextWrapping.Wrap
         };
 
+    public static TextBlock PathText(string text = "")
+    {
+        var label = Text(text, 12);
+        label.TextWrapping = TextWrapping.NoWrap;
+        label.TextTrimming = TextTrimming.CharacterEllipsis;
+        bool updating = false;
+        void Fit()
+        {
+            if (updating || label.ActualWidth <= 0) return;
+            updating = true;
+            try {
+                var probe = new TextBlock { Text = label.Text, FontFamily = label.FontFamily, TextWrapping = TextWrapping.NoWrap };
+                for (int size=12;size>=8;size--) {
+                    probe.FontSize = size;
+                    probe.Measure(new global::Windows.Foundation.Size(double.PositiveInfinity,double.PositiveInfinity));
+                    label.FontSize = size;
+                    if (probe.DesiredSize.Width <= label.ActualWidth) break;
+                }
+                ToolTipService.SetToolTip(label,label.Text);
+            } finally { updating = false; }
+        }
+        label.SizeChanged += (_,_) => Fit();
+        label.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_,_) => Fit());
+        return label;
+    }
+
     public static StackPanel Stack(double spacing = 12)
         => new() { Orientation = Orientation.Vertical, Spacing = spacing };
 
@@ -55,9 +81,9 @@ internal static class Ui
     public static UIElement Section(string heading, params UIElement[] elements)
     {
         var stack = Stack(4);
-        var headingRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        headingRow.Children.Add(new FontIcon { Glyph = SectionGlyph(heading), FontSize = 17, Foreground = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 35, 112, 205)) });
-        var headingText = Text(heading, 14, true); headingText.Opacity = .76; headingRow.Children.Add(headingText);
+        var headingRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
+        headingRow.Children.Add(new FontIcon { Glyph = SectionGlyph(heading), FontSize = 14, Foreground = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 35, 112, 205)) });
+        var headingText = Text(heading, 13, true); headingText.Opacity = .76; headingRow.Children.Add(headingText);
         stack.Children.Add(headingRow);
         foreach (var element in elements) stack.Children.Add(element);
         var card = Card(stack);
@@ -74,8 +100,8 @@ internal static class Ui
             var chevron = Text("▾", 13);
             headingRow.Children.Add(chevron);
             stack.Children.RemoveAt(0);
-            var header = new Button { Content = headingRow, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
-            var inner = Stack(6);
+            var header = new Button { Content = headingRow, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(0), MinHeight = 20 };
+            var inner = Stack(3);
             while (stack.Children.Count > 0) { var child = stack.Children[0]; stack.Children.RemoveAt(0); inner.Children.Add(child); }
             stack.Children.Add(header); stack.Children.Add(inner);
             header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; chevron.Text = expanded ? "▸" : "▾"; card.Tag = expanded ? 0 : 2; card.InvalidateMeasure(); if (card.Parent is WorkspaceMosaic mosaic) mosaic.InvalidateMeasure(); };
@@ -163,15 +189,15 @@ internal static class Ui
     public static UIElement InlineField(string label, UIElement editor)
     {
         var grid = new Grid { ColumnSpacing = 6 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var title = Text(label, 12); title.VerticalAlignment = VerticalAlignment.Center;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         grid.Children.Add(title);
         if (editor is FrameworkElement field) Grid.SetColumn(field, 1);
         else { var host = new Border { Child = editor }; Grid.SetColumn(host, 1); grid.Children.Add(host); return grid; }
         grid.Children.Add(editor);
-        if (editor is FrameworkElement element) element.MaxWidth = 160;
+        if (editor is FrameworkElement element) { element.HorizontalAlignment = HorizontalAlignment.Stretch; element.MinWidth = 0; }
         return grid;
     }
 
@@ -185,7 +211,7 @@ internal static class Ui
 
     public static ComboBox Choice(string[] choices, int selected = 0)
     {
-        var combo = new ComboBox { MinWidth = 64, CornerRadius = new CornerRadius(6), Padding = new Thickness(7,3,7,3), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var combo = new ComboBox { MinWidth = 0, MinHeight = 24, Height = 24, FontSize = 12, CornerRadius = new CornerRadius(6), Padding = new Thickness(5,0,5,0), HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var text in choices) combo.Items.Add(text);
         combo.SelectedIndex = selected;
         return combo;
@@ -194,7 +220,7 @@ internal static class Ui
     public static string Chosen(ComboBox combo) => combo.SelectedItem?.ToString() ?? "";
 
     public static TextBox Entry(string value = "", string placeholder = "")
-        => new() { Text = value, PlaceholderText = placeholder, MinWidth = 64, CornerRadius = new CornerRadius(6), Padding = new Thickness(6,3,6,3) };
+        => new() { Text = value, PlaceholderText = placeholder, MinWidth = 0, MinHeight = 24, Height = 24, FontSize = 12, CornerRadius = new CornerRadius(6), Padding = new Thickness(5,1,5,1) };
 
     public static Button Button(string label, RoutedEventHandler action)
     {

@@ -9,7 +9,7 @@ namespace GameAINet.Native;
 public sealed class RecordingPage : UserControl
 {
     private readonly MainWindow _shell;
-    private readonly TextBlock _destination = Ui.Text("No project selected");
+    private readonly TextBlock _destination = Ui.PathText("No project selected");
     private readonly TextBlock _status = Ui.Text("Ready to record", 15, true);
     private readonly TextBlock _frames = Ui.Text("Frames: —");
     private readonly TextBlock _events = Ui.Text("Events: —");
@@ -48,7 +48,7 @@ public sealed class RecordingPage : UserControl
         DrawHistory(_frameHistory, rates.Select(x=>x.frames).ToArray());
         DrawHistory(_eventHistory, rates.Select(x=>x.events).ToArray());
     }
-    private readonly TextBlock _lastSession = Ui.Text("");
+    private readonly TextBlock _lastSession = Ui.PathText("");
     private readonly TextBlock _datasetSummary = Ui.Text("No dataset");
     private readonly ListView _sessions = new() { MaxHeight = 260 };
     private readonly Image _sessionPreview = new() { Height = 220, Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform };

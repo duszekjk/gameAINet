@@ -115,8 +115,8 @@ public sealed class TrainingPage : UserControl
     };
 
     private readonly MainWindow _shell;
-    private readonly TextBlock _dataset = Ui.Text("No project");
-    private readonly TextBlock _output = Ui.Text("No project");
+    private readonly TextBlock _dataset = Ui.PathText("No project");
+    private readonly TextBlock _output = Ui.PathText("No project");
     private readonly TextBlock _status = Ui.Text("Ready", 15, true);
     private readonly TextBlock _phase = Ui.Text("Ready to start");
     private readonly TextBlock _approachTitle = Ui.Text("Advanced vision", 22, true);
