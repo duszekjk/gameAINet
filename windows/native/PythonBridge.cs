@@ -40,6 +40,7 @@ public sealed class PythonBridge : IDisposable
         _process.StartInfo.ArgumentList.Add("-u");
         _process.StartInfo.ArgumentList.Add(Path.Combine(RepositoryRoot, "windows", "native_bridge.py"));
         _process.Exited += (_, _) => FailPending("Python bridge exited unexpectedly");
+        App.Log("Starting Python bridge: " + python);
         _process.Start();
         _ = Task.Run(ReadOutputAsync);
         _ = Task.Run(ReadErrorsAsync);
@@ -65,6 +66,7 @@ public sealed class PythonBridge : IDisposable
         long id = Interlocked.Increment(ref _nextId);
         var completion = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (!_pending.TryAdd(id, completion)) throw new InvalidOperationException("Request ID collision");
+        App.Log("Python request: " + command + " #" + id);
         var payload = JsonSerializer.Serialize(new { id, command, args = arguments ?? new { } });
         await _inputLock.WaitAsync();
         try
@@ -89,6 +91,7 @@ public sealed class PythonBridge : IDisposable
             {
                 try
                 {
+                    App.Log("Python stdout: " + line);
                     if (JsonNode.Parse(line) is not JsonObject node) continue;
                     if (node["type"]?.ToString() == "response")
                     {
@@ -122,13 +125,14 @@ public sealed class PythonBridge : IDisposable
         try
         {
             while (await _process.StandardError.ReadLineAsync() is { } line)
-                EventReceived?.Invoke(new JsonObject { ["topic"] = "bridge", ["status"] = line });
+            { App.Log("Python stderr: " + line); EventReceived?.Invoke(new JsonObject { ["topic"] = "bridge", ["status"] = line }); }
         }
         catch (Exception) { }
     }
 
     private void FailPending(string reason)
     {
+        App.Log("Python bridge: " + reason);
         foreach (var pair in _pending)
             if (_pending.TryRemove(pair.Key, out var pending))
                 pending.TrySetException(new IOException(reason));
