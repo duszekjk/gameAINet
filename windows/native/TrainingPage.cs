@@ -287,9 +287,9 @@ public sealed class TrainingPage : UserControl
         body.Children.Add(datasetPanel);
 
         var preset = Ui.Row(
-            Ui.Button("Arrow keys", (_, _) => SetKeys("38,40,37,39,32")),
-            Ui.Button("WASD", (_, _) => SetKeys("87,83,65,68,32")),
-            Ui.Button("IJKL", (_, _) => SetKeys("73,75,74,76,32"))
+            Preset("Arrow keys", "38,40,37,39,32"),
+            Preset("WASD", "87,83,65,68,32"),
+            Preset("IJKL", "73,75,74,76,32")
         );
         _keyPresets = preset;
         _presetsPanel = Ui.Card(new StackPanel {
@@ -337,6 +337,19 @@ public sealed class TrainingPage : UserControl
         App.Log("Training page shell constructed");
     }
     private readonly UIElement _keyPresets;
+    private readonly Dictionary<string, ToggleButton> _presetButtons = new();
+    private ToggleButton Preset(string label, string keys)
+    {
+        var button = new ToggleButton { Content = label };
+        _presetButtons[keys] = button;
+        button.Click += (_, _) => { SetKeys(keys); UpdatePresetSelection(); };
+        return button;
+    }
+    private void UpdatePresetSelection()
+    {
+        string? keys = _editors.TryGetValue("keys", out var editor) && editor is TextBox box ? box.Text.Replace(" ", "") : null;
+        foreach (var pair in _presetButtons) pair.Value.IsChecked = pair.Key == keys;
+    }
 
     public void RefreshProject()
     {
@@ -490,7 +503,7 @@ public sealed class TrainingPage : UserControl
             else input = Ui.Entry(value);
             _editors[setting.Name] = input;
             if (input is ComboBox choice) choice.SelectionChanged += (_,_) => Persist();
-            if (input is TextBox entry) entry.TextChanged += (_,_) => Persist();
+            if (input is TextBox entry) entry.TextChanged += (_,_) => { Persist(); if (setting.Name == "keys") UpdatePresetSelection(); };
             string group = Group(setting.Name);
             if (!groups.TryGetValue(group, out var panel)) {
                 panel = Ui.Stack(3);
@@ -522,6 +535,7 @@ public sealed class TrainingPage : UserControl
             AugmentationVisuals.Training(augmentation,()=>_dataset.Text,()=>new[]{Read("brightness"),Read("contrast"),Read("saturation"),Read("sharpness"),Read("hue")},_editors.Where(x=>new[]{"brightness","contrast","saturation","sharpness","hue"}.Contains(x.Key)).Select(x=>x.Value).OfType<TextBox>().ToArray());
         }
         _formBuilt = true;
+        UpdatePresetSelection();
         _ = LoadKeyTilesAsync();
         UpdateActions();
         App.Log("Training form built: " + approach);

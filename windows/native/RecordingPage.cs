@@ -119,6 +119,7 @@ public sealed class RecordingPage : UserControl
             if (root != _liveRoot) return;
             _livePreview.Source = bitmap;
             _lastPreviewFile = file;
+            _ = _shell.RefreshBackgroundAsync();
             _liveInfo.Text = Path.GetFileName(file);
         } catch (Exception ex) { _liveInfo.Text = "Preview: " + ex.Message; }
         finally { _previewBusy = false; }
@@ -500,7 +501,7 @@ public sealed class RecordingPage : UserControl
         if (stage == "request_start") { _ = StartAsync(); return; }
         if (stage == "starting") { _frames.Text = "Frames: 0"; _events.Text = "Events: 0"; }
         if (stage == "recording") { _liveRoot = _shell.ActiveProject?.Recordings; _lastPreviewFile = null; _previewTimer.Start(); }
-        if (stage == "exited" || stage == "error") { SetRecording(false); _previewTimer.Stop(); _liveRoot = null; if (stage == "error" || Ui.Integer(eventObject["exit_code"]) != 0) _shell.Report(_status.Text + "\n" + _log.Text, InfoBarSeverity.Error); }
+        if (stage == "exited" || stage == "error") { _ = _shell.RefreshBackgroundAsync(); SetRecording(false); _previewTimer.Stop(); _liveRoot = null; if (stage == "error" || Ui.Integer(eventObject["exit_code"]) != 0) _shell.Report(_status.Text + "\n" + _log.Text, InfoBarSeverity.Error); }
         if (Ui.Value(eventObject["kind"], "") == "recording_stats" && eventObject["data"] is JsonObject stats) {
             double elapsed = Ui.Number(stats["elapsed"]), frames = Ui.Number(stats["frames"]), events = Ui.Number(stats["events"]);
             _frames.Text = $"Frames: {frames:0}"; _events.Text = $"Events: {events:0}";

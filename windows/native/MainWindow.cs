@@ -30,18 +30,41 @@ public sealed class MainWindow : Window
     private string? _backgroundFile;
     private int _backgroundVersion;
 
-    private async Task RefreshBackgroundAsync()
+    private string? _backgroundRoot;
+    private bool _backgroundLoading;
+    internal async Task RefreshBackgroundAsync()
     {
-        int version = ++_backgroundVersion;
+        var root = ActiveProject?.Recordings;
+        if (_backgroundRoot != root) {
+            _backgroundRoot = root;
+            ++_backgroundVersion;
+            _backgroundFile = null;
+            _workspaceBackground.Source = null;
+            _backgroundLoading = false;
+        }
+        if (_backgroundFile is not null || _backgroundLoading || root is null || !Directory.Exists(root)) return;
+        int version = _backgroundVersion;
+        _backgroundLoading = true;
         try {
-            var root = ActiveProject?.Recordings;
-            if (root is null || !Directory.Exists(root)) { _workspaceBackground.Source = null; _backgroundFile = null; return; }
-            var file = await Task.Run(() => Directory.EnumerateDirectories(root, "session_*").OrderByDescending(x => x)
-                .SelectMany(x => Directory.Exists(System.IO.Path.Combine(x, "frames")) ? Directory.EnumerateFiles(System.IO.Path.Combine(x, "frames")).Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".png", StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f).Take(1) : Enumerable.Empty<string>()).FirstOrDefault());
-            if (version != _backgroundVersion || root != ActiveProject?.Recordings || file == _backgroundFile) return;
-            _workspaceBackground.Source = file is null ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { UriSource = new Uri(System.IO.Path.GetFullPath(file)) };
+            var file = await Task.Run(() => Directory.EnumerateFiles(root, "frames.csv", SearchOption.AllDirectories)
+                .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
+                .SelectMany(csv => {
+                    var session = System.IO.Path.GetDirectoryName(csv)!;
+                    var frames = System.IO.Path.Combine(session, "frames");
+                    return Directory.EnumerateFiles(Directory.Exists(frames) ? frames : session)
+                        .Where(f => new[] { ".jpg", ".jpeg", ".png" }.Contains(System.IO.Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
+                        .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).Take(1);
+                }).FirstOrDefault());
+            if (file is null || version != _backgroundVersion) return;
+            var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 1280 };
+            var storageFile = await global::Windows.Storage.StorageFile.GetFileFromPathAsync(file);
+            using var stream = await storageFile.OpenAsync(global::Windows.Storage.FileAccessMode.Read);
+            await bitmap.SetSourceAsync(stream);
+            if (version != _backgroundVersion) return;
+            _workspaceBackground.Source = bitmap;
             _backgroundFile = file;
         } catch (Exception ex) { App.Log("Workspace background: " + ex.Message); }
+        finally { if (version == _backgroundVersion) _backgroundLoading = false; }
     }
 
     private void SelectNavigation(string tag)
