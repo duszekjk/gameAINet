@@ -437,11 +437,11 @@ public sealed class RecordingPage : UserControl
             double elapsed = Ui.Number(stats["elapsed"]), frames = Ui.Number(stats["frames"]), events = Ui.Number(stats["events"]);
             _frames.Text = $"Frames: {frames:0}"; _events.Text = $"Events: {events:0}";
             _elapsed.Text = $"{elapsed:F0} s"; _bytes.Text = $"{Ui.Number(stats["bytes"])/1048576:F1} MiB";
-            var counts = stats["counts"] as JsonObject;
-            _keys.Text = (Ui.Number(counts?["key_down"]) + Ui.Number(counts?["key_up"])).ToString("F0");
-            _moves.Text = Ui.Number(counts?["mouse_move"]).ToString("F0");
-            _clicks.Text = Ui.Number(counts?["mouse_down"]).ToString("F0");
-            _scrolls.Text = Ui.Number(counts?["scroll"]).ToString("F0");
+            var eventCounts = stats["counts"] as JsonObject;
+            _keys.Text = (Ui.Number(eventCounts?["key_down"]) + Ui.Number(eventCounts?["key_up"])).ToString("F0");
+            _moves.Text = Ui.Number(eventCounts?["mouse_move"]).ToString("F0");
+            _clicks.Text = Ui.Number(eventCounts?["mouse_down"]).ToString("F0");
+            _scrolls.Text = Ui.Number(eventCounts?["scroll"]).ToString("F0");
             _actualFps.Text = (frames/Math.Max(.001,elapsed)).ToString("F1");
             _history.Add((elapsed,frames,events)); if (_history.Count > 120) _history.RemoveAt(0); UpdateCharts();
         }
