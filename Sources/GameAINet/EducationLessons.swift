@@ -877,15 +877,21 @@ private struct EducationAugmentationExperiment: View {
         for path in ordered where !path.isEmpty {
             let folder = URL(fileURLWithPath: path).appendingPathComponent("recordings")
             guard let files = FileManager.default.enumerator(at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles]) else { continue }
-            var found: [URL] = []
+            var sessions: [URL: [URL]] = [:]
             for case let url as URL in files {
-                if ["jpg","jpeg","png","heic"].contains(url.pathExtension.lowercased()), (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true {
-                    found.append(url)
-                    if found.count >= 100 { break }
-                }
+                let parent = url.deletingLastPathComponent()
+                guard parent.lastPathComponent == "frames",
+                      ["jpg","jpeg","png","heic","webp"].contains(url.pathExtension.lowercased()),
+                      (try? url.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true else { continue }
+                sessions[parent, default: []].append(url)
+            }
+            let found = sessions.keys.shuffled().prefix(100).compactMap { key -> URL? in
+                let ordered = sessions[key]!.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+                let trim = ordered.count / 5
+                return ordered[trim..<(ordered.count-trim)].randomElement()
             }
             if !found.isEmpty {
-                frames = found.sorted { $0.path < $1.path }
+                frames = found
                 select(0)
                 return
             }

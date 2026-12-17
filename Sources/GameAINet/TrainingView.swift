@@ -1080,15 +1080,17 @@ private struct AugmentationPreviewGrid: View {
 
     nonisolated private static func randomFrame(in path: String) -> URL? {
         guard !path.isEmpty, let files = FileManager.default.enumerator(at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return nil }
-        var chosen: URL?
-        var count = 0
+        var sessions: [URL: [URL]] = [:]
         while let url = files.nextObject() as? URL {
-            guard url.deletingLastPathComponent().lastPathComponent == "frames",
+            let parent = url.deletingLastPathComponent()
+            guard parent.lastPathComponent == "frames",
                   ["png", "jpg", "jpeg", "webp"].contains(url.pathExtension.lowercased()) else { continue }
-            count += 1
-            if Int.random(in: 1...count) == 1 { chosen = url }
+            sessions[parent, default: []].append(url)
         }
-        return chosen
+        guard let session = sessions.values.randomElement() else { return nil }
+        let ordered = session.sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedAscending }
+        let trim = ordered.count / 5
+        return ordered[trim..<(ordered.count-trim)].randomElement()
     }
 
     private func refresh() {

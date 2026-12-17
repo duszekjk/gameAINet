@@ -20,6 +20,16 @@ internal static class AugmentationVisuals
     }
     private static WriteableBitmap Bitmap(Frame f){var b=new WriteableBitmap(f.W,f.H);using(var stream=b.PixelBuffer.AsStream())stream.Write(f.Pixels,0,f.Pixels.Length);b.Invalidate();return b;}
     private static IEnumerable<string> Frames(string root)=>Directory.Exists(root)?Directory.EnumerateFiles(root,"*",SearchOption.AllDirectories).Where(p=>new[]{".jpg",".jpeg",".png",".webp"}.Contains(Path.GetExtension(p),StringComparer.OrdinalIgnoreCase)):Enumerable.Empty<string>();
+    private static string[] SessionSamples(string root,int limit)
+    {
+        return Frames(root).Where(p=>string.Equals(Path.GetFileName(Path.GetDirectoryName(p)),"frames",StringComparison.OrdinalIgnoreCase))
+            .GroupBy(p=>Path.GetDirectoryName(p),StringComparer.OrdinalIgnoreCase)
+            .OrderBy(_=>Random.Shared.Next()).Take(limit).Select(group=>{
+                var ordered=group.OrderBy(p=>Path.GetFileName(p),StringComparer.OrdinalIgnoreCase).ToArray();
+                int trim=ordered.Length/5;
+                return ordered[Random.Shared.Next(trim,ordered.Length-trim)];
+            }).ToArray();
+    }
     private static byte Byte(double x)=>(byte)Math.Clamp(x,0,255);
     // p: brightness offset, contrast, saturation, hue degrees, rotation, x, y, zoom, blur, noise, erase, perspective, flip, gray, sharpness.
     private static Frame Transform(Frame f,double[] p,bool training=false)
@@ -68,7 +78,7 @@ internal static class AugmentationVisuals
         Add(c2,4,"Rotation (degrees)",-30,30,1);Add(c2,5,"Horizontal shift",-.25,.25,.01);Add(c2,6,"Vertical shift",-.25,.25,.01);Add(c2,7,"Zoom",.5,2,.01);Add(c2,10,"Erasing (side fraction)",0,.6,.01);Add(c2,11,"Perspective",-.25,.25,.01);c2.Children.Add(flip);
         void Toggle(){if(updating)return;p[12]=flip.IsChecked==true?1:0;p[13]=gray.IsChecked==true?1:0;Draw();}flip.Checked+=(_,_)=>Toggle();flip.Unchecked+=(_,_)=>Toggle();gray.Checked+=(_,_)=>Toggle();gray.Unchecked+=(_,_)=>Toggle();
         panel.Children.Add(controls);panel.Children.Add(Ui.Text("Illustrative transformations, not the training pipeline. Geometric transformations may require corresponding action-label or bounding-box changes. Horizontal flipping requires swapping left and right controls. Erasing uses a fixed central patch; noise uses a fixed pseudorandom pattern.",12));
-        bool loaded=false;grid.Loaded+=async (_,_)=>{if(loaded)return;loaded=true;try{var folder=(App.KnowledgePickerWindow as MainWindow)?.ActiveProject?.Recordings??"";var found=await Task.Run(()=>Frames(folder).Take(100).OrderBy(x=>x).ToArray());if(paths.Count==0){paths.AddRange(found);if(paths.Count>0)await Select(0);else status.Text="No recorded frames found. Choose a local image.";}}catch(Exception ex){status.Text=ex.Message;}};grid.Unloaded+=(_,_)=>{timer.Stop();version++;};
+        bool loaded=false;grid.Loaded+=async (_,_)=>{if(loaded)return;loaded=true;try{var folder=(App.KnowledgePickerWindow as MainWindow)?.ActiveProject?.Recordings??"";var found=await Task.Run(()=>SessionSamples(folder,100));if(paths.Count==0){paths.AddRange(found);if(paths.Count>0)await Select(0);else status.Text="No recorded frames found. Choose a local image.";}}catch(Exception ex){status.Text=ex.Message;}};grid.Unloaded+=(_,_)=>{timer.Stop();version++;};
     }
     internal static void Training(StackPanel panel,Func<string> dataset,Func<double[]> parameters,TextBox[] editors)
     {
@@ -78,7 +88,7 @@ internal static class AugmentationVisuals
         var status=Ui.Text("Loading augmentation previews…",10);panel.Children.Add(grid);panel.Children.Add(status);
         Frame? source=null;string loadedPath="";int generation=0;bool loading=false;
         void Draw(){if(source==null)return;var a=parameters();minus.Text=$"−{a[4]*360:F0}°";plus.Text=$"+{a[4]*360:F0}°";for(int i=0;i<4;i++){double sign=i<2?-1:1;var p=Defaults();p[0]=sign*a[0];p[1]=1+sign*a[1];p[2]=1+sign*a[2];p[3]=(i%2==0?-1:1)*a[4]*360;p[14]=i>=2?a[3]:0;images[i].Source=Bitmap(Transform(source,p,true));}}
-        async Task Refresh(){string path=dataset();if(loading||path==loadedPath)return;loading=true;int v=++generation;try{source=null;foreach(var image in images)image.Source=null;var file=await Task.Run(()=>{string? chosen=null;int n=0;foreach(var f in Frames(path)){if(Path.GetFileName(Path.GetDirectoryName(f))!="frames")continue;if(Random.Shared.Next(++n)==0)chosen=f;}return chosen;});if(v!=generation)return;loadedPath=path;if(file==null){status.Text="No recorded frame available.";return;}source=await Load(file,128);status.Text=Path.GetFileName(file);Draw();}catch(Exception ex){status.Text=ex.Message;}finally{loading=false;}}
+        async Task Refresh(){string path=dataset();if(loading||path==loadedPath)return;loading=true;int v=++generation;try{source=null;foreach(var image in images)image.Source=null;var file=await Task.Run(()=>SessionSamples(path,1).FirstOrDefault());if(v!=generation)return;loadedPath=path;if(file==null){status.Text="No recorded frame available.";return;}source=await Load(file,128);status.Text=Path.GetFileName(file);Draw();}catch(Exception ex){status.Text=ex.Message;}finally{loading=false;}}
         var timer=new DispatcherTimer{Interval=TimeSpan.FromSeconds(1)};timer.Tick+=async (_,_)=>await Refresh();grid.Loaded+=async (_,_)=>{timer.Start();await Refresh();};grid.Unloaded+=(_,_)=>timer.Stop();foreach(var editor in editors)editor.TextChanged+=(_,_)=>Draw();
     }
 }
