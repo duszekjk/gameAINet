@@ -122,6 +122,8 @@ class Session:
         self.last_mouse_event = self.start
         self.frames_count = 0
         self.events_count = 0
+        self.event_counts = {}
+        self.image_bytes = 0
         self.closed = False
         self.mode = mode
         self.yolo_weights = yolo_weights
@@ -181,6 +183,7 @@ class Session:
             self.event_writer.writerow({"t": relative(time.monotonic() if timestamp is None else timestamp, self.start),
                                         "type": kind, **fields})
             self.events_count += 1
+            self.event_counts[kind] = self.event_counts.get(kind, 0) + 1
 
     def on_press(self, key):
         code = keycode(key)
@@ -407,6 +410,7 @@ def record(args):
                 next_frame = max(next_frame + 1.0 / args.fps, time.monotonic())
                 if session.frames_count == 1 or session.frames_count % max(1, round(args.fps)) == 0:
                     print(f"Frames: {session.frames_count} | Events: {session.events_count}", flush=True)
+                    print(json.dumps({"kind": "recording_stats", "frames": session.frames_count, "events": session.events_count, "elapsed": time.monotonic() - session.start, "bytes": session.image_bytes, "counts": dict(session.event_counts)}), flush=True)
         except KeyboardInterrupt:
             print("Stopping...")
         finally:
