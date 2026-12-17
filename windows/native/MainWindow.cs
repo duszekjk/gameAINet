@@ -25,6 +25,35 @@ public sealed class MainWindow : Window
     private readonly TextBlock _notice = Ui.Text("");
     private readonly StackPanel _noticePanel = Ui.Stack(4);
     private readonly ContentControl _page = new();
+    private readonly Dictionary<string, Button> _navButtons = new();
+    private readonly Image _workspaceBackground = new() { Stretch = Stretch.UniformToFill, Opacity = .22, IsHitTestVisible = false };
+    private readonly DispatcherTimer _backgroundTimer = new() { Interval = TimeSpan.FromSeconds(3) };
+    private string? _backgroundFile;
+    private bool _backgroundBusy;
+
+    private async Task RefreshBackgroundAsync()
+    {
+        if (_backgroundBusy) return;
+        _backgroundBusy = true;
+        try {
+            var root = ActiveProject?.Recordings;
+            if (root is null || !Directory.Exists(root)) { _workspaceBackground.Source = null; _backgroundFile = null; return; }
+            var file = await Task.Run(() => Directory.EnumerateDirectories(root, "session_*").OrderByDescending(x => x)
+                .SelectMany(x => Directory.Exists(System.IO.Path.Combine(x, "frames")) ? Directory.EnumerateFiles(System.IO.Path.Combine(x, "frames")).Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".png", StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f).Take(1) : Enumerable.Empty<string>()).FirstOrDefault());
+            if (root != ActiveProject?.Recordings || file == _backgroundFile) return;
+            _workspaceBackground.Source = file is null ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 1280, UriSource = new Uri(System.IO.Path.GetFullPath(file)) };
+            _backgroundFile = file;
+        } catch (Exception ex) { App.Log("Workspace background: " + ex.Message); }
+        finally { _backgroundBusy = false; }
+    }
+
+    private void SelectNavigation(string tag)
+    {
+        foreach (var pair in _navButtons) {
+            pair.Value.FontWeight = pair.Key == tag ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+            pair.Value.Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(pair.Key == tag ? (byte)65 : (byte)0, 50, 130, 230));
+        }
+    }
     private readonly RecordingPage _recording;
     private readonly TrainingPage _training;
     private readonly PlayPage _play;
@@ -76,7 +105,9 @@ public sealed class MainWindow : Window
 
         BuildShell();
         AppWindow.Resize(new SizeInt32(1240, 850));
-        Closed += (_, _) => _bridge?.Dispose();
+        _backgroundTimer.Tick += async (_, _) => await RefreshBackgroundAsync();
+        _backgroundTimer.Start();
+        Closed += (_, _) => { _backgroundTimer.Stop(); _bridge?.Dispose(); };
 
         if (Environment.GetEnvironmentVariable("GAMEAINET_NO_REFRESH") == "1") return;
         RefreshProjects();
@@ -108,10 +139,12 @@ public sealed class MainWindow : Window
                 };
                 if (tag == "play") { _play.ChangeApproach(Approach); _play.RefreshProject(); }
                 if (tag != "recording" && tag != "training" && tag != "play") _analysis.ChangeSection(tag);
+                SelectNavigation(tag);
                 App.Log("Navigation completed: " + tag);
                 } catch (Exception ex) { App.Log(ex.ToString()); Report(ex.Message, InfoBarSeverity.Error); }
             });
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
+            _navButtons[tag] = button;
             _navigation.Children.Add(button);
         }
         AddPage("Recording", "recording");
@@ -178,6 +211,8 @@ public sealed class MainWindow : Window
         Grid.SetColumn(mainPanel, 1);
         workspace.Children.Add(mainPanel);
         Grid.SetRow(workspace, 1);
+        Grid.SetRow(_workspaceBackground, 1);
+        root.Children.Insert(0, _workspaceBackground);
         root.Children.Add(workspace);
         Content = root;
     }
@@ -277,6 +312,7 @@ public sealed class MainWindow : Window
         if (ActiveProject is null) { ShowWelcome(); }
         else {
             _page.Content = _recording;
+            SelectNavigation("recording");
             try { _recording.RefreshProject(); } catch (Exception ex) { Report(ex.Message, InfoBarSeverity.Error); }
         }
         Title = "GameAINet — " + (ActiveProject?.Name ?? "No project");
