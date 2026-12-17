@@ -310,7 +310,7 @@ public sealed class PlayPage : UserControl
         if (eventObject["stage"] is { } stage) { _stage.Text = "Play stage: " + stage; SetState(stage.ToString()); }
         if (eventObject["status"] is { } diagnostic) _diagnostics.Text = diagnostic.ToString();
         if (eventObject["captured_frames"] is { } frames) _frames.Text = frames.ToString();
-        if (eventObject["predictions"] is { } predictions) { _predictions.Text = predictions.ToString(); long count = (long)Ui.Number(predictions); if (count > _predictionCount) _lastPredictionAt = DateTimeOffset.UtcNow; _predictionCount = count; }
+        if (eventObject["predictions"] is { } predictions) { _predictions.Text = predictions.ToString(); long predictionCount = (long)Ui.Number(predictions); if (predictionCount > _predictionCount) _lastPredictionAt = DateTimeOffset.UtcNow; _predictionCount = predictionCount; }
         if (eventObject["applied_actions"] is { } count) _actions.Text = count.ToString();
         if (eventObject["speed_kmh"] is { } speed) _speed.Text = Ui.Number(speed).ToString("F0") + " km/h";
         if (eventObject["last_action"] is { } last) _lastAction.Text = last.ToString();
