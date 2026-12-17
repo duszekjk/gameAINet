@@ -59,17 +59,21 @@ internal static class Ui
         foreach (var element in elements) stack.Children.Add(element);
         var card = Card(stack);
         card.Tag = heading switch {
+            "Elapsed" or "Size" or "Keys" or "Mouse moves" or "Clicks" or "Scroll events" or "Actual FPS" => 0,
             "Capture source" or "Screenshots" or "Timestamped events" or "Optional detection during recording" or "Latest session" or "Speedometer OCR and dataset tools" or "Dataset and checkpoints" or "Additional options" or "Dataset keyboard vocabulary" or "Project and model" or "Inference and keyboard prediction" or "Human corrections" or "Driving assistance · YOLO + MLP" or "Keyboard and mouse actions" or "Scheduled actions" => 1,
             "Live recording preview" or "Training and validation loss" or "Prediction preview" or "Session length distribution (frames)" => 2,
-            _ => 4
+            "Frames per minute" or "Input events per minute" or "Executed mouse movements · normalized dx / dy" => 4,
+            _ => 8
         };
         if (heading is "Capture source" or "Screenshots" or "Timestamped events" or "Optional detection during recording" or "Additional options" or "Human corrections" or "Driving assistance · YOLO + MLP") {
-            var header = new Button { Content = heading + "  ▾", Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+            var chevron = Text("▾", 13);
+            headingRow.Children.Add(chevron);
+            var header = new Button { Content = headingRow, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
             stack.Children.RemoveAt(0);
             var inner = Stack(6);
             while (stack.Children.Count > 0) { var child = stack.Children[0]; stack.Children.RemoveAt(0); inner.Children.Add(child); }
             stack.Children.Add(header); stack.Children.Add(inner);
-            header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; header.Content = heading + (expanded ? "  ▸" : "  ▾"); };
+            header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; chevron.Text = expanded ? "▸" : "▾"; };
         }
         return card;
     }
