@@ -110,6 +110,7 @@ class SemanticVariant:
         actual = tuple(str(names[i]).lower() for i in range(len(names)))
         if actual != CITY_NAMES:
             raise RuntimeError(f"Unexpected Cityscapes vocabulary: {actual}")
+        self.native_labels = labels.astype(np.uint8)
         self.labels = cv2.resize(labels.astype(np.uint8),(w,h),interpolation=cv2.INTER_NEAREST)
     def preview(self, frame, boxes, road, path):
         from PIL import ImageDraw, ImageFont
@@ -230,9 +231,42 @@ def main():
             except Exception as e:
                 failures[name]=str(e);del models[name];announce("info",message=name+": "+str(e))
         stats={n:{"mean_ms":float(np.mean(t)),"p95_ms":float(np.percentile(t,95)),"fps":1000/float(np.mean(t)),"count":len(t)} for n,t in timings.items() if t}
-        report={"index":i+1,"total":len(files),"resolutions":resolutions,"stats":stats,"errors":failures,"folder":str(folder)}
+        report={"index":i,"completed":i+1,"total":len(files),"resolutions":resolutions,"stats":stats,"errors":failures,"folder":str(folder)}
         (out/"report.json").write_text(json.dumps(report,indent=2))
         announce("frame",**report)
     pool.shutdown(wait=True)
     announce("done",message="Benchmark complete")
-if __name__=="__main__": main()
+def education_segment():
+    import cv2, torch
+    from ultralytics import YOLO
+    p=argparse.ArgumentParser()
+    p.add_argument("--education-frame", required=True, type=Path)
+    p.add_argument("--output", required=True, type=Path)
+    p.add_argument("--fine-tuned-root", required=True, type=Path)
+    args=p.parse_args()
+    checkpoints=sorted(args.fine_tuned_root.glob("*/student/weights/best.pt"),reverse=True)
+    if not checkpoints: raise RuntimeError("No fine-tuned checkpoint found; fine-tune in Benchmark first.")
+    model=YOLO(str(checkpoints[0]),task="semantic")
+    device=choose_device()
+    with Image.open(args.education_frame) as im:
+        frame=np.array(im.convert("RGB"))
+    variant=SemanticVariant.__new__(SemanticVariant)
+    variant.model=model; variant.size=256
+    start=time.perf_counter()
+    variant.segment(frame,device)
+    if device=="mps": torch.mps.synchronize()
+    elif device=="cuda": torch.cuda.synchronize()
+    elapsed=(time.perf_counter()-start)*1000
+    # Preserve native mask directly instead of round-tripping through source resolution.
+    labels=variant.native_labels
+    colors=[(128,64,128),(244,35,232),(70,70,70),(102,102,156),(190,153,153),(153,153,153),(250,170,30),(220,220,0),(107,142,35),(152,251,152),(70,130,180),(220,20,60),(255,0,0),(0,0,142),(0,0,70),(0,60,100),(0,80,100),(0,0,230),(119,11,32)]
+    args.output.mkdir(parents=True,exist_ok=True)
+    Image.fromarray(frame).save(args.output/"original.png")
+    Image.fromarray(np.asarray(colors,dtype=np.uint8)[labels]).save(args.output/"mask.png")
+    (args.output/"result.json").write_text(json.dumps(dict(width=256,height=256,labels=labels.flatten().tolist(),names=CITY_NAMES,colors=colors,ms=elapsed,checkpoint=str(checkpoints[0]))))
+
+if __name__=="__main__":
+    import sys
+    if "--education-frame" in sys.argv: education_segment()
+    else: main()
+

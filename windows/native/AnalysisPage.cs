@@ -168,7 +168,7 @@ public sealed class AnalysisPage : UserControl
         if(message["data"] is JsonObject d) {
             string kind=Ui.Value(message["kind"],"");
             if(kind=="benchmark_ready") { _benchmarkProgress.Text=$"0 / {Ui.Value(d["total"])}"; _benchmarkStatus.Text=Ui.Value(d["message"]); }
-            if(kind=="frame") _benchmarkProgress.Text=$"{Ui.Value(d["index"])} / {Ui.Value(d["total"])}";
+            if(kind=="frame") _benchmarkProgress.Text=$"{Ui.Value(d["completed"] ?? d["index"])} / {Ui.Value(d["total"])}";
             if(kind is "info" or "error") _benchmarkStatus.Text=Ui.Value(d["message"]);
         }
         if(_section=="architecture" && Ui.Value(message["kind"],"")=="architecture_ready") ShowArchitecture();
@@ -194,7 +194,7 @@ public sealed class AnalysisPage : UserControl
             var report = Directory.EnumerateFiles(path, "report.json", SearchOption.AllDirectories)
                 .Select(name => new FileInfo(name)).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
             if(report is null || JsonNode.Parse(File.ReadAllText(report.FullName)) is not JsonObject data) return;
-            string sample = $"Sample {Ui.Value(data["index"])} / {Ui.Value(data["total"])}";
+            string sample = $"Sample {Ui.Value(data["completed"] ?? data["index"])} / {Ui.Value(data["total"])}";
             if (data["stats"] is JsonObject stats)
                 foreach (var model in stats.OrderBy(x => Ui.Number(x.Value?["mean_ms"], double.MaxValue)))
                 {

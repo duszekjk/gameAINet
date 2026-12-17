@@ -1,51 +1,67 @@
 import SwiftUI
 import WebKit
+import AppKit
 import Foundation
 
 struct ArchitectureComparisonView: View {
+    let trainer: TrainingController
+    let mlp: MLPTrainingController
     @State private var status = "Select Generate to trace the installed PyTorch models."
     @State private var documentURL: URL?
     @State private var isGenerating = false
+    @State private var generationError: String?
 
     var body: some View {
-        VStack(spacing: 8) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Network architecture").font(.largeTitle.bold())
-                    Text("GameAINet (ResNet-50) / AlexNet").foregroundStyle(.secondary)
+        GeometryReader { viewport in
+        WorkspaceSurface {
+                WorkspaceHeading(title: "Network architecture", subtitle: status, icon: "point.3.connected.trianglepath.dotted", trailing: AnyView(HStack { if isGenerating { ProgressView().controlSize(.small) }; Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { generate() }.buttonStyle(.glass).disabled(isGenerating) }))
+        GlassEffectContainer(spacing: 12) {
+        WorkspaceMosaic(viewport: viewport.size) {
+            if let generationError {
+                WorkspacePanel(title: "Generation error", icon: "exclamationmark.triangle", kind: .chart) {
+                    HStack {
+                        Spacer()
+                        Button("Copy error", systemImage: "doc.on.doc") {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(generationError, forType: .string)
+                        }.buttonStyle(.glass)
+                    }
+                    ScrollView {
+                        Text(generationError).font(.system(.body, design: .monospaced))
+                            .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
+                    }.frame(maxHeight: .infinity)
+                }.workspaceCell(.large)
+            } else if let documentURL {
+                ForEach(["mlp", "simple", "advanced", "alexnet"].filter { FileManager.default.fileExists(atPath: documentURL.appendingPathComponent($0 + ".svg").path) }, id: \.self) { name in
+                    WorkspacePanel(title: ["mlp": "MLP", "simple": "Simple Vision", "advanced": "Advanced Vision", "alexnet": "AlexNet · torchvision"][name] ?? name, icon: "point.3.connected.trianglepath.dotted", kind: .chart) {
+                        ArchitectureWebView(url: documentURL.appendingPathComponent(name + ".html"))
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }.workspaceCell(.large)
                 }
-                Spacer()
-                Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { generate() }
-                    .buttonStyle(.glassProminent)
-                    .disabled(isGenerating)
-                if isGenerating { ProgressView().controlSize(.small) }
-            }
-            Text(status).font(.caption).foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            if let documentURL {
-                ArchitectureWebView(url: documentURL)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "point.3.connected.trianglepath.dotted").font(.largeTitle)
                     Text("Generate graphs from the current models").font(.headline)
                     Text("Requires torchview and Graphviz.").foregroundStyle(.secondary)
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }.frame(maxWidth: .infinity, maxHeight: .infinity).workspaceCell(.large)
             }
         }
-        .padding()
-        .frame(minWidth: 600, minHeight: 500)
+        }
+        }
+        }
     }
 
     private func generate() {
         guard !isGenerating else { return }
         isGenerating = true
-        status = "Tracing GameAINet and AlexNet…"
+        generationError = nil
+        status = "Tracing four network architectures…"
+        let configuration = ["--checkpoints", trainer.output]
         Task.detached(priority: .userInitiated) {
             do {
                 let root = try Self.repositoryRoot()
                 let output = FileManager.default.temporaryDirectory
-                    .appendingPathComponent("GameAINetArchitecture", isDirectory: true)
+                    .appendingPathComponent("GameAINetArchitecture-" + UUID().uuidString, isDirectory: true)
                 try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
                 let python = root.appendingPathComponent(".venv/bin/python")
                 let executable = FileManager.default.isExecutableFile(atPath: python.path)
@@ -54,31 +70,37 @@ struct ArchitectureComparisonView: View {
                 process.executableURL = URL(fileURLWithPath: executable)
                 process.arguments = executable == "/usr/bin/env"
                     ? ["python3", root.appendingPathComponent("training/architecture_graph.py").path,
-                       "--output", output.path]
+                       "--output", output.path] + configuration
                     : [root.appendingPathComponent("training/architecture_graph.py").path,
-                       "--output", output.path]
+                       "--output", output.path] + configuration
                 process.currentDirectoryURL = root
+                var environment = ProcessInfo.processInfo.environment
+                environment["PATH"] = ["/opt/homebrew/bin", "/usr/local/bin", environment["PATH"] ?? "/usr/bin:/bin:/usr/sbin:/sbin"].joined(separator: ":")
+                process.environment = environment
                 let log = Pipe()
                 process.standardOutput = log
                 process.standardError = log
                 try process.run()
-                process.waitUntilExit()
                 let outputData = log.fileHandleForReading.readDataToEndOfFile()
+                process.waitUntilExit()
                 let message = String(decoding: outputData, as: UTF8.self)
                 guard process.terminationStatus == 0 else {
                     throw NSError(domain: "Architecture", code: Int(process.terminationStatus),
                                   userInfo: [NSLocalizedDescriptionKey: message])
                 }
-                let htmlURL = output.appendingPathComponent("comparison.html")
-                try Self.comparisonHTML.write(to: htmlURL, atomically: true, encoding: .utf8)
+                for name in ["mlp", "simple", "advanced", "alexnet"] where FileManager.default.fileExists(atPath: output.appendingPathComponent(name + ".svg").path) {
+                    let html = Self.comparisonHTML.replacingOccurrences(of: "GRAPH.svg", with: name + ".svg")
+                    try html.write(to: output.appendingPathComponent(name + ".html"), atomically: true, encoding: .utf8)
+                }
                 await MainActor.run {
-                    documentURL = htmlURL
-                    status = "Traced from executable models. Scroll to pan; use + / − or ⌘+wheel to zoom."
+                    documentURL = output
+                    status = "Latest saved project checkpoints. Fit to view by default; scroll to zoom and drag to pan."
                     isGenerating = false
                 }
             } catch {
                 await MainActor.run {
-                    status = "Generation failed: \(error.localizedDescription). Install: pip install torchview graphviz; brew install graphviz"
+                    generationError = error.localizedDescription
+                    status = "Generation failed. See the error panel for details."
                     isGenerating = false
                 }
             }
@@ -103,26 +125,47 @@ struct ArchitectureComparisonView: View {
     nonisolated private static let comparisonHTML = #"""
     <!doctype html><html><head><meta charset="utf-8">
     <style>
-    body{margin:0;background:#f3f5f8;font:14px -apple-system,system-ui;color:#17233a}
-    .layout{display:grid;grid-template-rows:1fr 1fr;height:100vh;gap:8px;padding:8px;box-sizing:border-box}
-    .pane{position:relative;background:white;border:1px solid #ccd4df;border-radius:18px;overflow:hidden}
-    .toolbar{position:absolute;top:8px;left:8px;z-index:10;background:#ffffffb8;backdrop-filter:blur(20px);padding:10px;border-radius:22px;box-shadow:0 1px 5px #0002}
-    button{margin-left:5px;cursor:pointer;border:1px solid #8884;border-radius:20px;padding:5px 12px;background:#fff9;color:#17233a;font:inherit}
-    .viewport{width:100%;height:100%;overflow:auto}
-    .canvas{transform-origin:top left;display:inline-block;padding:40px}
-    .canvas img{display:block;max-width:none;width:auto;height:auto}
+    body{margin:0;background:#000;font:14px -apple-system,system-ui;color:#17233a}
+    .layout{display:grid;grid-template-rows:1fr;height:100vh;gap:0;padding:2px;box-sizing:border-box}
+    .pane{position:relative;background:white;border:1px solid #000;border-radius:10px;overflow:hidden}
+    .toolbar{position:absolute;top:8px;left:8px;z-index:10;background:#ffffffb8;backdrop-filter:blur(20px);padding:3px;border-radius:14px;box-shadow:0 1px 5px #0002}
+    button{margin-left:5px;cursor:pointer;border:1px solid #8884;border-radius:20px;padding:3px 9px;background:#fff9;color:#17233a;font:inherit}
+    .viewport{position:absolute;inset:0;overflow:auto}
+    .canvas{transform-origin:top left;display:block;width:max-content;padding:0;margin:auto}
+    .canvas img{display:block;max-width:none;width:auto;height:auto;pointer-events:none;user-select:none;-webkit-user-drag:none}.viewport{cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}.viewport:active{cursor:grabbing}
     </style></head><body><div class="layout">
-    <section class="pane"><div class="toolbar"><b>GameAINet · ResNet-50</b><button onclick="zoom(0,1.25)">+</button><button onclick="zoom(0,.8)">−</button><button onclick="reset(0)">100%</button></div><div class="viewport" id="v0"><div class="canvas" id="c0"><img src="gameainet.svg"></div></div></section>
-    <section class="pane"><div class="toolbar"><b>AlexNet · torchvision</b><button onclick="zoom(1,1.25)">+</button><button onclick="zoom(1,.8)">−</button><button onclick="reset(1)">100%</button></div><div class="viewport" id="v1"><div class="canvas" id="c1"><img src="alexnet.svg"></div></div></section>
+    <section class="pane"><div class="toolbar"><button onclick="zoom(0,1.25)">+</button><button onclick="zoom(0,.8)">−</button><button onclick="fit()">Fit</button></div><div class="viewport" id="v0"><div class="canvas" id="c0"><img src="GRAPH.svg"></div></div></section>
     </div><script>
-    const scales=[1,1];
-    function zoom(i,m){scales[i]=Math.max(.15,Math.min(8,scales[i]*m));document.getElementById('c'+i).style.zoom=scales[i];}
-    function reset(i){scales[i]=1;document.getElementById('c'+i).style.zoom=1;}
+    const scales=[1];
+    const viewport=document.getElementById('v0');
+    const canvas=document.getElementById('c0');
+    const img=canvas.querySelector('img');
+    let fitting=true;
+    function apply(scale){
+      scales[0]=scale;
+      img.style.width=(img.naturalWidth*scale)+'px';
+      img.style.height=(img.naturalHeight*scale)+'px';
+      canvas.style.marginTop=Math.max(0,(viewport.clientHeight-img.naturalHeight*scale)/2)+'px';
+    }
+    function fit(){
+      fitting=true;
+      if(!img.naturalWidth || !img.naturalHeight)return;
+      apply(Math.min((Math.max(1,viewport.clientWidth-24))/img.naturalWidth,
+                     (Math.max(1,viewport.clientHeight-24))/img.naturalHeight,1));
+      viewport.scrollLeft=0;viewport.scrollTop=0;
+    }
+    function zoom(i,m){fitting=false;apply(Math.max(.0001,Math.min(8,scales[0]*m)));}
+    img.addEventListener('load',fit);
+    if(img.complete)fit();
+    new ResizeObserver(()=>{if(fitting)fit()}).observe(viewport);
     document.querySelectorAll('.viewport').forEach((el,i)=>{
-      el.addEventListener('wheel',e=>{if(e.metaKey||e.ctrlKey){e.preventDefault();zoom(i,e.deltaY<0?1.12:1/1.12)}},{passive:false});
+      el.addEventListener('wheel',e=>{e.preventDefault();const before=scales[0], rect=el.getBoundingClientRect(), x=e.clientX-rect.left,y=e.clientY-rect.top;const left=el.scrollLeft,top=el.scrollTop;zoom(i,Math.exp(-e.deltaY*.005));const ratio=scales[0]/before;el.scrollLeft=(left+x)*ratio-x;el.scrollTop=(top+y)*ratio-y;},{passive:false});
       let drag=false,x=0,y=0,left=0,top=0;
-      el.addEventListener('pointerdown',e=>{if(e.button!==0)return;drag=true;x=e.clientX;y=e.clientY;left=el.scrollLeft;top=el.scrollTop;el.setPointerCapture(e.pointerId)});
-      el.addEventListener('pointermove',e=>{if(drag){el.scrollLeft=left-(e.clientX-x);el.scrollTop=top-(e.clientY-y)}});
+      el.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();window.getSelection()?.removeAllRanges();drag=true;x=e.clientX;y=e.clientY;left=el.scrollLeft;top=el.scrollTop;el.setPointerCapture(e.pointerId)});
+      el.addEventListener('pointermove',e=>{if(drag){e.preventDefault();el.scrollLeft=left-(e.clientX-x);el.scrollTop=top-(e.clientY-y)}});
+      el.addEventListener('selectstart',e=>e.preventDefault());
+      el.addEventListener('dragstart',e=>e.preventDefault());
+      el.addEventListener('lostpointercapture',()=>drag=false);
       el.addEventListener('pointerup',()=>drag=false);
       el.addEventListener('pointercancel',()=>drag=false);
     });

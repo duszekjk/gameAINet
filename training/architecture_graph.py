@@ -4,7 +4,6 @@ import argparse
 from pathlib import Path
 import traceback
 import os, shutil, json
-from pathlib import Path
 import torch
 from torchvision.models import alexnet
 from torchview import draw_graph
@@ -23,7 +22,7 @@ def main():
                 if (candidate/'dot.exe').is_file():
                     os.environ['PATH']=str(candidate)+os.pathsep+os.environ.get('PATH',''); break
     if not shutil.which('dot'):
-        raise RuntimeError('Graphviz executable dot not found. On Windows run: winget install --id Graphviz.Graphviz -e')
+        raise RuntimeError('Graphviz executable dot not found. Install Graphviz (macOS: brew install graphviz; Windows: winget install --id Graphviz.Graphviz -e)')
 
     def render(name, model, **inputs):
         graph = draw_graph(model.eval(), device="meta", depth=4,
