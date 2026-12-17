@@ -34,9 +34,12 @@ internal static class Ui
     }
 
     // Transparent fallback is intentional: Acrylic may become opaque in virtual machines.
-    private static Brush Glass(bool dark) => new SolidColorBrush(
-        dark ? global::Windows.UI.Color.FromArgb(155, 20, 25, 34)
-             : global::Windows.UI.Color.FromArgb(175, 255, 255, 255));
+    private static Brush Glass(bool dark) => new AcrylicBrush {
+        TintColor = dark ? Colors.Black : Colors.White,
+        TintOpacity = 0.18,
+        TintLuminosityOpacity = 0.65,
+        FallbackColor = dark ? global::Windows.UI.Color.FromArgb(190, 25, 30, 38) : global::Windows.UI.Color.FromArgb(190, 255, 255, 255)
+    };
 
     private static string SectionGlyph(string heading)
     {
@@ -54,7 +57,7 @@ internal static class Ui
         var stack = Stack(4);
         var headingRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         headingRow.Children.Add(new FontIcon { Glyph = SectionGlyph(heading), FontSize = 17, Foreground = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 35, 112, 205)) });
-        headingRow.Children.Add(Text(heading, 14, true));
+        var headingText = Text(heading, 14, true); headingText.Opacity = .76; headingRow.Children.Add(headingText);
         stack.Children.Add(headingRow);
         foreach (var element in elements) stack.Children.Add(element);
         var card = Card(stack);
@@ -131,6 +134,14 @@ internal static class Ui
         var panel = new WorkspaceFlow { Gap = 8 };
         foreach (var element in elements) panel.Children.Add(element);
         return panel;
+    }
+
+    public static UIElement Heading(string title, string subtitle, string glyph)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 28, VerticalAlignment = VerticalAlignment.Center });
+        var labels = Stack(2); labels.Children.Add(Text(title, 26, true)); labels.Children.Add(Text(subtitle, 13)); row.Children.Add(labels);
+        var card = Card(row); card.Tag = -1; return card;
     }
 
     public static UIElement InlineField(string label, UIElement editor)

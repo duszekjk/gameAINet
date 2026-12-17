@@ -198,7 +198,7 @@ public sealed class TrainingPage : UserControl
         _shell = shell;
         var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
-        body.Children.Add(Ui.Section("Training studio", Ui.Text("Configure and train gameplay models", 12), _approachTitle));
+        body.Children.Add(Ui.Heading("Training studio", "Configure and train gameplay models", "\uE9D9"));
         body.Children.Add(_shell.CreateTrainingApproachPanel(_runMode));
         body.Children.Add(_shell.CreateCapturePanel());
         

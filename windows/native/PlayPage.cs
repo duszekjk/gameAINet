@@ -104,7 +104,8 @@ public sealed class PlayPage : UserControl
         _shell = shell;
         var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
-        body.Children.Add(Ui.Text("Play", 28, true));
+        body.Children.Add(Ui.Heading("Play studio", "Run trained models and monitor gameplay", "\uE7FC"));
+        body.Children.Add(_shell.CreateCapturePanel());
 
         var toolbar = Ui.Stack(10);
         _startButton = Ui.Action("Play · F8", "\uE768", async (_, _) => await StartAsync());
@@ -129,13 +130,15 @@ public sealed class PlayPage : UserControl
         model.Children.Add(Ui.Button("Edit output mapping", async (_, _) => { if (File.Exists(_checkpoint.Text)) await ImportCheckpointAsync(_checkpoint.Text); }));
         body.Children.Add(Ui.Section("Project and model", model));
 
-        var inference = Ui.Stack();
+        var inference = Ui.Stack(3);
         inference.Children.Add(_unlimited);
         inference.Children.Add(Ui.Text("Unlimited mode captures the next frame as soon as inference completes. It is intended for simple vision and YOLO + MLP. Correction recording stays at 5 FPS."));
-        inference.Children.Add(Ui.Row(Ui.Field("Keyboard event confidence", _confidence), _confidenceValue));
+        var prediction = Ui.Stack(3);
+        prediction.Children.Add(Ui.InlineField("Confidence", _confidence)); prediction.Children.Add(_confidenceValue);
         _confidence.ValueChanged += (_, _) =>
             _confidenceValue.Text = Math.Round(_confidence.Value * 100) + "%";
-        body.Children.Add(Ui.Section("Inference and keyboard prediction", inference));
+        body.Children.Add(Ui.Sized(Ui.Section("Inference frame rate", inference), 1));
+        body.Children.Add(Ui.Sized(Ui.Section("Keyboard prediction", prediction), 1));
 
         var correction = Ui.Stack();
         correction.Children.Add(Ui.Field("Human correction dataset destination", _correction));
@@ -146,12 +149,14 @@ public sealed class PlayPage : UserControl
         correction.Children.Add(Ui.Text("Physical input pauses AI control and appends a new session with recent screenshot context. F8 toggles AI and human correction. Stop ends playback and releases inputs."));
         body.Children.Add(Ui.Section("Human corrections", correction));
 
-        var speed = Ui.Stack();
-        speed.Children.Add(Ui.Row(Ui.Field("Speedometer session (with speed_region.json)", _speedSession),
+        var speed = Ui.Stack(3);
+        var ocr = Ui.Stack(3);
+        ocr.Children.Add(Ui.Row(Ui.Field("Speedometer session (with speed_region.json)", _speedSession),
             Ui.Button("Browse session…", async (_, _) => {
                 var folder = await _shell.PickFolderAsync();
                 if (folder is not null) _speedSession.Text = folder;
             })));
+        body.Children.Add(Ui.Sized(Ui.Section("Speedometer OCR (optional, YOLO + MLP)", ocr), 1));
         speed.Children.Add(Ui.Row(_limiter, Ui.Field("Speed limit, km/h", _speedLimit)));
         speed.Children.Add(Ui.Row(_recovery,
             Ui.Field("Standstill wait, seconds", _recoveryWait),

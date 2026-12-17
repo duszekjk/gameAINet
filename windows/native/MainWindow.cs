@@ -123,7 +123,7 @@ public sealed class MainWindow : Window
         return Ui.Sized(Ui.Section("Training approach", Ui.InlineField("Approach", choice), runMode), 1);
     }
 
-    internal UIElement CreateCapturePanel()
+    internal UIElement CreateWindowSelector()
     {
         var choice = new ComboBox { PlaceholderText = "Choose a source", MaxWidth = 190 };
         bool syncing = false;
@@ -131,7 +131,12 @@ public sealed class MainWindow : Window
         choice.Loaded += (_,_) => Sync();
         _windowChoice.SelectionChanged += (_,_) => Sync();
         choice.SelectionChanged += (_,_) => { if (!syncing && choice.SelectedIndex >= 0) _windowChoice.SelectedIndex = choice.SelectedIndex; };
-        return Ui.Sized(Ui.Section("Capture source", Ui.InlineField("Area", Ui.Text("Selected window", 12)), Ui.InlineField("Window", choice), Ui.Button("Refresh", async (_,_) => { await RefreshWindowsAsync(); Sync(); })), 1);
+        return Ui.Row(choice, Ui.Button("↻", async (_,_) => { await RefreshWindowsAsync(); Sync(); }));
+    }
+
+    internal UIElement CreateCapturePanel()
+    {
+        return Ui.Sized(Ui.Section("Capture source", Ui.InlineField("Area", Ui.Text("Selected window", 12)), Ui.InlineField("Window", CreateWindowSelector())), 1);
     }
 
     private void BuildShell()
@@ -166,7 +171,7 @@ public sealed class MainWindow : Window
                 App.Log("Navigation completed: " + tag);
                 } catch (Exception ex) { App.Log(ex.ToString()); Report(ex.Message, InfoBarSeverity.Error); }
             });
-            button.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, Children = { new FontIcon { Glyph = glyph, FontSize = 16 }, Ui.Text(caption, 13) } };
+            button.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, Children = { new FontIcon { Glyph = glyph, FontSize = 16, Foreground = new SolidColorBrush(tag switch { "recording" => Colors.DeepPink, "training" => Colors.DodgerBlue, "play" => Colors.DarkCyan, "benchmark" => Colors.MediumPurple, "experiments" => Colors.Indigo, _ => Colors.Teal }) }, Ui.Text(caption, 13) } };
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             _navButtons[tag] = button;

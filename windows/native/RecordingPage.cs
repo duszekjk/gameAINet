@@ -168,7 +168,7 @@ public sealed class RecordingPage : UserControl
         _shell = shell;
         var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
-        body.Children.Add(Ui.Text("Recording studio", 28, true));
+        body.Children.Add(Ui.Heading("Recording studio", "Capture gameplay and input events", "\uE7C8"));
 
         var toolbar = Ui.Stack(8);
         _start = Ui.Action("Record · F8", "\uE7C8", async (_, _) => await StartAsync());
@@ -183,10 +183,11 @@ public sealed class RecordingPage : UserControl
         Unloaded += (_,_) => _previewTimer.Stop();
         Loaded += (_,_) => { if (_liveRoot is not null) _previewTimer.Start(); };
 
-        var capture = Ui.Stack();
+        var capture = Ui.Stack(3);
         
-        capture.Children.Add(Ui.Row(Ui.Field("Capture area", _area), Ui.Field("Display source", _display)));
-        capture.Children.Add(Ui.Text("Window selection: Workspace settings.", 12));
+        capture.Children.Add(Ui.InlineField("Area", _area));
+        capture.Children.Add(Ui.InlineField("Window", _shell.CreateWindowSelector()));
+        capture.Children.Add(Ui.InlineField("Display", _display));
         _area.SelectionChanged += (_, _) => UpdateArea();
         capture.Children.Add(Ui.Button("Refresh displays", async (_, _) => await RefreshDisplaysAsync()));
         var crop = Ui.Stack(8);
@@ -199,9 +200,9 @@ public sealed class RecordingPage : UserControl
         _crop = crop;
         body.Children.Add(Ui.Section("Capture source", capture));
 
-        var screenshots = Ui.Stack();
-        screenshots.Children.Add(Ui.Row(Ui.Field("Resolution", _resolution), Ui.Field("Frames per second", _fps)));
-        screenshots.Children.Add(Ui.Row(Ui.Field("Encoding", _format), Ui.Field("JPEG quality", _quality)));
+        var screenshots = Ui.Stack(3);
+        screenshots.Children.Add(Ui.InlineField("Resolution", _resolution)); screenshots.Children.Add(Ui.InlineField("FPS", _fps));
+        screenshots.Children.Add(Ui.InlineField("Encoding", _format)); screenshots.Children.Add(Ui.InlineField("JPEG quality", _quality));
         body.Children.Add(Ui.Section("Screenshots", screenshots));
 
         body.Children.Add(Ui.Sized(Ui.Section("Recorded controls", new StackPanel { Spacing = 6, Children = { _keyboard, _movement, _buttons, _scroll, _audio, Ui.Text("Windows virtual-key codes differ from macOS keycodes. Retrain or remap before cross-platform playback.") } }), 2));
@@ -384,7 +385,7 @@ public sealed class RecordingPage : UserControl
         }
         if (_area.SelectedIndex == 0 && _shell.SelectedWindow is null)
         {
-            _shell.Report("Select a game window in the workspace toolbar", InfoBarSeverity.Warning);
+            _shell.Report("Select a game window in Capture source", InfoBarSeverity.Warning);
             return;
         }
         var dims = Ui.Chosen(_resolution).Split('×');
