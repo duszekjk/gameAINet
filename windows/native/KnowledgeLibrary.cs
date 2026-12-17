@@ -7,7 +7,7 @@ using Microsoft.UI.Xaml.Shapes;
 using Windows.Foundation;
 namespace GameAINet.Native;
 
-internal sealed class KnowledgeLibrary : StackPanel
+internal sealed class KnowledgeLibrary : UserControl
 {
     private readonly JsonObject[] _topics;
     private readonly WorkspaceMosaic _tiles = new();
@@ -15,11 +15,11 @@ internal sealed class KnowledgeLibrary : StackPanel
     private readonly TextBox _search = Ui.Entry("", "Search topics");
     public KnowledgeLibrary()
     {
-        Tag = -2; Spacing = 8;
+        Tag = -2; var layout = Ui.Stack(8); Content = layout;
         var path = System.IO.Path.Combine(AppContext.BaseDirectory,"knowledge-topics.json");
         _topics = File.Exists(path) ? (JsonNode.Parse(File.ReadAllText(path)) as JsonArray)?.OfType<JsonObject>().ToArray() ?? Array.Empty<JsonObject>() : Array.Empty<JsonObject>();
-        Children.Add(Ui.Row(Ui.Field("Content type",_category),_search));
-        Children.Add(_tiles);
+        layout.Children.Add(Ui.Row(Ui.Field("Content type",_category),_search));
+        layout.Children.Add(_tiles);
         _category.SelectionChanged += (_,_) => Refresh();
         _search.TextChanged += (_,_) => Refresh();
         Refresh();
@@ -31,8 +31,8 @@ internal sealed class KnowledgeLibrary : StackPanel
             string title=Ui.Value(topic["title"]), category=Ui.Value(topic["category"]);
             if (_category.SelectedIndex>0 && Ui.Chosen(_category)!=category) continue;
             if (!(title+" "+category).Contains(_search.Text,StringComparison.OrdinalIgnoreCase)) continue;
-            var button=Ui.Action(title,"\uE82D",async (_,_)=>await ShowTopic(topic));
-            var content=(StackPanel)button.Content; content.Children.Add(Ui.Text(category,10));
+            var button=Ui.Action(title,category switch { "App help"=>"\uE897", "Model guide"=>"\uE950", "Engineering"=>"\uE713", "Evaluation"=>"\uE9D2", _=>"\uE82D" },async (_,_)=>await ShowTopic(topic));
+            var content=(StackPanel)button.Content; content.Spacing=3; content.Children.Add(Ui.Text(category,10));
             _tiles.Children.Add(button);
         }
         if(_topics.Length==0) _tiles.Children.Add(Ui.Text("Knowledge content unavailable."));

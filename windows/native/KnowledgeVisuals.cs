@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Shapes;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Foundation;
 using System.Runtime.InteropServices.WindowsRuntime;
+using Path = System.IO.Path;
 namespace GameAINet.Native;
 
 internal static class KnowledgeVisuals
@@ -84,9 +85,11 @@ internal static class KnowledgeVisuals
                 WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(window));
                 var file=await picker.PickSingleFileAsync();if(file is null)return;using var stream=await file.OpenAsync(global::Windows.Storage.FileAccessMode.Read);
                 var decoder=await global::Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
-                var transform=new global::Windows.Graphics.Imaging.BitmapTransform{ScaledWidth=(uint)W,ScaledHeight=(uint)H};
+                double scale=Math.Min(1,1600.0/Math.Max(decoder.PixelWidth,decoder.PixelHeight));
+                uint targetW=(uint)Math.Max(1,Math.Round(decoder.PixelWidth*scale)),targetH=(uint)Math.Max(1,Math.Round(decoder.PixelHeight*scale));
+                var transform=new global::Windows.Graphics.Imaging.BitmapTransform{ScaledWidth=targetW,ScaledHeight=targetH};
                 var data=await decoder.GetPixelDataAsync(global::Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,global::Windows.Graphics.Imaging.BitmapAlphaMode.Ignore,transform,global::Windows.Graphics.Imaging.ExifOrientationMode.IgnoreExifOrientation,global::Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage);
-                pixels=data.DetachPixelData();sw=W;sh=H;Draw();
+                pixels=data.DetachPixelData();sw=(int)targetW;sh=(int)targetH;Draw();
             }catch(Exception ex){status.Text=ex.Message;}
         }));
         Draw();

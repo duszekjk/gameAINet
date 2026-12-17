@@ -399,6 +399,7 @@ public sealed class MainWindow : Window
         panel.Children.Add(Ui.Text("Create or open a project before recording gameplay, training models or playing with AI."));
         panel.Children.Add(Ui.Button("Create new project", async (_, _) => await NewProjectAsync()));
         panel.Children.Add(Ui.Button("Open existing project", async (_, _) => await OpenProjectAsync()));
+        panel.Children.Add(Ui.Button("AI Knowledge Base", (_,_) => { _analysis.ChangeSection("education"); _page.Content = _analysis; _selectedPage = "education"; SelectNavigation("education"); }));
         _page.Content = panel;
     }
 

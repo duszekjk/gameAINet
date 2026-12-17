@@ -6,18 +6,18 @@
     "definition": "Driving keys map predicted action channels to physical keyboard keycodes rather than printable characters. Several keys can be held simultaneously.",
     "equation": "action = (accelerate, brake, left, right[, handbrake])",
     "symbols": "Each component is a binary held-key state; keycode identifiers are platform dependent.",
-    "example": "Arrow key preset on macOS: accelerate 126, brake 125, left 123 and right 124. A left turn while accelerating activates two channels.",
+    "example": "Windows virtual-key examples: Up 38, Down 40, Left 37, Right 39; WASD: W 87, S 83, A 65, D 68. A left turn while accelerating activates two channels.",
     "tradeoffs": "Wrong bindings can make an otherwise correct model appear to fail. Check the game’s controls before playback.",
     "app": "GameAINet offers arrow, WASD, IJKL or custom codes. It drives keyboard inputs, not a physical joystick.",
-    "reference": "Apple Developer, Events and Input Monitoring",
-    "url": "https://developer.apple.com/documentation/appkit/nsevent",
+    "reference": "Microsoft Learn, Virtual-Key Codes",
+    "url": "https://learn.microsoft.com/en-us/windows/win32/inputdev/virtual-key-codes",
     "related": [
       "keyboard-classes",
       "threshold"
     ],
     "notes": [
-      "Arrow keys: ↑ 126, ↓ 125, ← 123, → 124. WASD: W 13, S 1, A 0, D 2. IJKL: I 34, K 40, J 38, L 37.",
-      "Choose a preset or enter four or five custom keycodes in accelerate, brake, left, right, handbrake order. Space (49) is automatically added to four-key configurations. Simultaneous keys are supported. Physical gamepads and joysticks are not supported by this keyboard-only MLP."
+      "Windows uses virtual-key codes; macOS physical keycodes are not interchangeable. Imported checkpoints require the appropriate output-channel mapping.",
+      "Space is Windows virtual-key code 32. Verify the selected game bindings before playback."
     ]
   },
   {
@@ -51,15 +51,15 @@
     "example": "Cropping a 1920×1080 frame to 4:3 while retaining its full height leaves 1440×1080 pixels before resizing.",
     "tradeoffs": "If the minimap or road edges are cropped away, the model never receives that information.",
     "app": "The recorder centers the crop and preserves the chosen aspect ratio; final saved resolution is configured separately.",
-    "reference": "Apple Developer, ScreenCaptureKit",
-    "url": "https://developer.apple.com/documentation/screencapturekit",
+    "reference": "Microsoft Learn, Screen capture",
+    "url": "https://learn.microsoft.com/en-us/windows/uwp/audio-video-camera/screen-capture",
     "related": [
       "resolution",
       "fps",
       "preprocessing"
     ],
     "notes": [
-      "Crop is centered and preserves the selected aspect ratio. Output resolution is configured separately."
+      "The Windows recorder currently uses the Python capture backend; exclusive fullscreen or protected content may not be capturable."
     ]
   },
   {
@@ -72,14 +72,14 @@
     "example": "At a screenshot between a left-key press and release, the left-key target is 1 even if no transition occurred on that frame.",
     "tradeoffs": "Dropped events, focus changes or misaligned clocks contaminate target labels.",
     "app": "The app stores physical keycodes and records events independently of the screenshot sampling rate.",
-    "reference": "Apple Developer, NSEvent",
-    "url": "https://developer.apple.com/documentation/appkit/nsevent",
+    "reference": "Microsoft Learn, Keyboard Input Overview",
+    "url": "https://learn.microsoft.com/en-us/windows/win32/inputdev/about-keyboard-input",
     "related": [
       "keyboard-classes",
       "fps"
     ],
     "notes": [
-      "Events are recorded independently of screenshot frequency. Physical keycodes are stored, not typed characters."
+      "Windows stores virtual-key identifiers. Keyboard mappings must be translated when importing models trained with macOS keycodes."
     ]
   },
   {
