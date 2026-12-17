@@ -9,7 +9,7 @@ namespace GameAINet.Native;
 internal sealed class WorkspaceMosaic : Panel
 {
     private const double Gap = 10;
-    private const double Unit = 150;
+    private const double Unit = 112;
     private readonly List<(UIElement child, global::Windows.Foundation.Rect rect)> _layout = new();
     private double _measuredWidth;
     private double Build(double width, bool measure)
@@ -17,24 +17,35 @@ internal sealed class WorkspaceMosaic : Panel
         width = Math.Max(1, width);
         int columns = Math.Clamp((int)((width + Gap) / (Unit + Gap)), 1, 8);
         double cell = (width - Gap * (columns - 1)) / columns;
-        var heights = new double[columns];
+        var occupied = new HashSet<(int x,int y)>();
         _layout.Clear();
+        int bottom = 0;
         foreach (var child in Children) {
             if (child.Visibility == Visibility.Collapsed) continue;
-            int span = child is FrameworkElement f && f.Tag is int n ? Math.Clamp(n * 2, 1, columns) : columns;
+            int size = child is FrameworkElement f && f.Tag is int n ? n : 8;
+            int preferred = size switch { 0 => 1, 1 => 2, 2 => 4, _ => 8 };
+            int span = Math.Min(preferred, columns);
             double w = cell * span + Gap * (span - 1);
             if (measure) child.Measure(new global::Windows.Foundation.Size(w, double.PositiveInfinity));
-            double h = child.DesiredSize.Height;
-            int best = 0; double top = double.PositiveInfinity;
-            for (int c = 0; c <= columns - span; c++) {
-                double y = 0;
-                for (int j = c; j < c + span; j++) y = Math.Max(y, heights[j]);
-                if (y < top) { top = y; best = c; }
+            int minimum = size switch { 2 => 2, 4 => 4, _ => 1 };
+            int rows = Math.Max(minimum, (int)Math.Ceiling((child.DesiredSize.Height + Gap) / (cell + Gap)));
+            int x = 0, y = 0;
+            bool found = false;
+            for (y = 0; y <= bottom && !found; y++) {
+                for (x = 0; x <= columns-span; x++) {
+                    bool free = true;
+                    for (int j=0;j<rows && free;j++)
+                        for (int i=0;i<span;i++)
+                            if (occupied.Contains((x+i,y+j))) { free=false; break; }
+                    if (free) { found=true; break; }
+                }
             }
-            _layout.Add((child, new global::Windows.Foundation.Rect(best * (cell + Gap), top, w, h)));
-            for (int j = best; j < best + span; j++) heights[j] = top + h + Gap;
+            y--;
+            for (int j=0;j<rows;j++) for(int i=0;i<span;i++) occupied.Add((x+i,y+j));
+            bottom = Math.Max(bottom,y+rows);
+            _layout.Add((child,new global::Windows.Foundation.Rect(x*(cell+Gap),y*(cell+Gap),w,rows*(cell+Gap)-Gap)));
         }
-        return Math.Max(0, heights.Max() - Gap);
+        return Math.Max(0,bottom*(cell+Gap)-Gap);
     }
     protected override global::Windows.Foundation.Size MeasureOverride(global::Windows.Foundation.Size available)
     {
