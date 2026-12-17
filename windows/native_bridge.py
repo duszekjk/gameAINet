@@ -341,7 +341,7 @@ class NativeBridge:
                 command.extend(["--fine-tuned-weights", str(bundled)])
         elif kind == "architecture":
             command = [sys.executable, "-u", str(ROOT / "training" / "architecture_graph.py"),
-                       "--output", str(output)]
+                       "--output", str(output), "--checkpoints", str(args.get("checkpoints",""))]
         else:
             raise ValueError("Unknown analysis type")
         self.analysis = self._launch(command, "analysis")

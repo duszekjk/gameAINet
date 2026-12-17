@@ -29,7 +29,9 @@ public sealed class AnalysisPage : UserControl
     private bool _analysisRunning;
     private Button? _benchmarkStart, _benchmarkStop;
     private readonly TextBlock _architectureStatus = Ui.Text("Generate model graphs with torchview + Graphviz");
-    private readonly StackPanel _architectureOutput = Ui.Stack(10);
+    private readonly TextBlock _architectureLog = Ui.Text("");
+    private Button? _architectureGenerate;
+    private string ArchitectureFolder => Path.Combine(_shell.ActiveProject?.Checkpoints ?? Path.Combine(Path.GetTempPath(),"GameAINetArchitecture"),"architecture");
 
     public AnalysisPage(MainWindow shell)
     {
@@ -84,8 +86,8 @@ public sealed class AnalysisPage : UserControl
                 break;
             case "architecture":
                 _content.Children.Add(Ui.Heading("Network architecture", "Trace the installed PyTorch architecture and baseline; the graphs are derived from executed operations.", "\uE943"));
-                _content.Children.Add(Ui.Sized(Ui.Section("Architecture generation", Ui.Button("Generate / refresh", async (_, _) => await ArchitectureAsync()), _architectureStatus),1));
-                _content.Children.Add(Ui.FillPanel("Graph output", new ScrollViewer { Content=_architectureOutput },4));
+                _architectureGenerate=Ui.Button("Generate / refresh", async (_, _) => await ArchitectureAsync());
+                _content.Children.Add(Ui.Sized(Ui.Card(Ui.Row(_architectureGenerate,_architectureStatus)),8));
                 ShowArchitecture();
                 break;
             case "education":
@@ -99,6 +101,7 @@ public sealed class AnalysisPage : UserControl
         _analysisRunning = running;
         if (_benchmarkStart is not null) _benchmarkStart.IsEnabled = !running;
         if (_benchmarkStop is not null) _benchmarkStop.IsEnabled = running;
+        if (_architectureGenerate is not null) _architectureGenerate.IsEnabled = !running;
     }
     private async Task BenchmarkAsync()
     {
@@ -135,11 +138,13 @@ public sealed class AnalysisPage : UserControl
     {
         try
         {
-            await _shell.SendAsync("analysis_start", new {
-                kind = "architecture",
-                output = Path.Combine(Path.GetTempPath(), "GameAINetArchitecture")
-            });
+            if(_analysisRunning)return;
+            SetAnalysisState(true); _architectureLog.Text="";
             _architectureStatus.Text = "Generating architecture diagrams...";
+            await _shell.SendAsync("analysis_start", new {
+                kind = "architecture", output = ArchitectureFolder,
+                checkpoints = _shell.ActiveProject?.Checkpoints ?? ""
+            });
         }
         catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
     }
@@ -157,6 +162,7 @@ public sealed class AnalysisPage : UserControl
             _benchmarkStatus.Text = status.ToString();
             _architectureStatus.Text = status.ToString();
         }
+        if (message["line"] is { } architectureLine) { _architectureLog.Text += architectureLine.ToString()+Environment.NewLine; if(_architectureLog.Text.Length>12000)_architectureLog.Text=_architectureLog.Text[^12000..]; }
         if (message["line"] is { } line) { _analysisLog.Text += line.ToString() + Environment.NewLine; if (_analysisLog.Text.Length > 8000) _analysisLog.Text = _analysisLog.Text[^8000..]; }
         string stage = Ui.Value(message["stage"], "");
         if (stage is "exited" or "error") SetAnalysisState(false);
@@ -166,6 +172,7 @@ public sealed class AnalysisPage : UserControl
             if(kind=="frame") _benchmarkProgress.Text=$"{Ui.Value(d["index"])} / {Ui.Value(d["total"])}";
             if(kind is "info" or "error") _benchmarkStatus.Text=Ui.Value(d["message"]);
         }
+        if(_section=="architecture" && Ui.Value(message["kind"],"")=="architecture_ready") ShowArchitecture();
         if ((Ui.Value(message["kind"], "") == "frame" && (DateTimeOffset.UtcNow - _lastReport).TotalSeconds > 1) || stage == "exited")
         {
             _lastReport = DateTimeOffset.UtcNow;
@@ -303,22 +310,18 @@ public sealed class AnalysisPage : UserControl
 
     private void ShowArchitecture()
     {
-        _architectureOutput.Children.Clear();
-        string path = Path.Combine(Path.GetTempPath(), "GameAINetArchitecture");
-        foreach (string model in new[] { "gameainet", "alexnet" })
+        while(_content.Children.Count>2) _content.Children.RemoveAt(2);
+        foreach (string model in new[] { "advanced", "simple", "mlp", "alexnet" })
         {
-            string svg = Path.Combine(path, model + ".svg");
-            if (!File.Exists(svg)) continue;
-            try
-            {
-                var web = new WebView2 { Height = 650, MinWidth = 450, Source = new Uri(svg) };
-                _architectureOutput.Children.Add(Ui.Text(model, 18, true));
-                _architectureOutput.Children.Add(web);
-            }
-            catch (Exception ex) { _architectureOutput.Children.Add(Ui.Text(ex.Message)); }
+            string svg=Path.Combine(ArchitectureFolder,model+".svg");
+            if(!File.Exists(svg))continue;
+            try {
+                var web=new WebView2 { Source=new Uri(Path.GetFullPath(svg)), HorizontalAlignment=HorizontalAlignment.Stretch, VerticalAlignment=VerticalAlignment.Stretch };
+                _content.Children.Add(Ui.FillPanel(model switch { "advanced"=>"Advanced Vision", "simple"=>"Simple Vision", "mlp"=>"YOLO + MLP", _=>"AlexNet" },web,4));
+            } catch(Exception ex) { _architectureStatus.Text=ex.Message; }
         }
-        if (_architectureOutput.Children.Count == 0)
-            _architectureOutput.Children.Add(Ui.Text("Generate architecture diagrams to display the actual network."));
+        if(!string.IsNullOrWhiteSpace(_architectureLog.Text))
+            _content.Children.Add(Ui.FillPanel("Architecture diagnostics",new ScrollViewer { Content=new TextBlock { Text=_architectureLog.Text, TextWrapping=TextWrapping.Wrap } },2));
     }
 
     private void ShowEducation()

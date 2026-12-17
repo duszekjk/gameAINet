@@ -42,6 +42,11 @@ if ($Compute -ne 'cpu') {
     & .\.venv\Scripts\python.exe -c "import torch; assert torch.cuda.is_available(), 'CUDA unavailable: update NVIDIA driver or rerun with -Compute cpu'; print(torch.cuda.get_device_name(0)); print(torch.ones(1, device='cuda').item())"
     Check-Exit
 }
+if (!(Get-Command dot -ErrorAction SilentlyContinue) -and !(Test-Path "$env:ProgramFiles\Graphviz\bin\dot.exe")) {
+    Write-Host 'Installing Graphviz for architecture diagrams'
+    winget install --id Graphviz.Graphviz -e --accept-package-agreements --accept-source-agreements
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'Graphviz installation failed; architecture diagrams require Graphviz.' }
+}
 $out = Join-Path $root 'windows\native\installed'
 & $dotnetExe publish windows/native/GameAINet.Windows.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -o $out
 Check-Exit
