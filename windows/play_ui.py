@@ -143,7 +143,7 @@ class PlayEngine:
         self.prediction_times = deque(maxlen=100)
 
     def start(self, hwnd, checkpoint, threshold, correction_root=None, speed_session=None, unlimited=False,
-              speed_limit=0.0, recovery_wait=0.0, recovery_pulse=.5):
+              speed_limit=0.0, recovery_wait=0.0, recovery_pulse=.5, key_mapping=None):
         windows()
         if self.thread and self.thread.is_alive():
             raise RuntimeError("Already running.")
@@ -151,6 +151,7 @@ class PlayEngine:
             raise ValueError("Select an existing .pt checkpoint.")
         if speed_session and not (Path(speed_session) / "speed_region.json").is_file():
             raise ValueError("Selected speed session has no speed_region.json. Configure the speedometer first.")
+        self.key_mapping = {int(k): int(v) for k,v in (key_mapping or {}).items()}
         self.hwnd = int(hwnd)
         rect_for(self.hwnd)
         self.correction_root = Path(correction_root) if correction_root else None
@@ -430,7 +431,7 @@ class PlayEngine:
                 x = (point.x-rect[0])/max(1,rect[2]-rect[0])
                 y = (point.y-rect[1])/max(1,rect[3]-rect[1])
                 request = {"speed_session":str(self.speed_session) if self.speed_session else "",
-                    "image":str(path),"held_keys":sorted(self.keys),
+                    "image":str(path),"held_keys":sorted({next((src for src,dst in self.key_mapping.items() if dst == k), k) for k in self.keys}),
                     "held_buttons":sorted(self.buttons),"cursor":[x,y],
                     "history":[{"code":code,"down":down,"age":now-t}
                                for code,down,t in list(self.history)[-20:]],
@@ -455,6 +456,10 @@ class PlayEngine:
                     actual_fps = (len(recent)-1) / max(.001, recent[-1]-recent[0]) if len(recent) > 1 else 0
                     count += 1
                     actions = result.get("actions", [])
+                    for action in actions:
+                        if action.get("kind") == "key":
+                            action["code"] = self.key_mapping.get(int(action["code"]), int(action["code"]))
+                    actions = [a for a in actions if a.get("kind") != "key" or int(a["code"]) >= 0]
                     keys = [a for a in actions if a.get("kind") in ("key", "button")]
                     self._emit(predictions=count, captured_frames=self.captured_frames,
                                latest_latency_ms=latency, mean_latency_ms=statistics.mean(self.latencies),
@@ -491,7 +496,7 @@ class PlayEngine:
                                 self._emit(last_action="Diagnostic W up", applied_actions=self.actions_applied,
                                            held_keys=sorted(self.keys))
                         empty_since = completed
-                    for action in sorted(result.get("actions",[]),key=lambda a:a.get("delay",0)):
+                    for action in sorted(actions,key=lambda a:a.get("delay",0)):
                         if self.takeover_event.is_set() or self.stop_event.is_set():
                             break
                         delay = max(0.,min(.2,float(action.get("delay",0))))
