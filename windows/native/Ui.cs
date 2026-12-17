@@ -35,8 +35,8 @@ internal static class Ui
 
     // Transparent fallback is intentional: Acrylic may become opaque in virtual machines.
     private static Brush Glass(bool dark) => new SolidColorBrush(
-        dark ? global::Windows.UI.Color.FromArgb(95, 20, 25, 34)
-             : global::Windows.UI.Color.FromArgb(120, 255, 255, 255));
+        dark ? global::Windows.UI.Color.FromArgb(155, 20, 25, 34)
+             : global::Windows.UI.Color.FromArgb(175, 255, 255, 255));
 
     private static string SectionGlyph(string heading)
     {
@@ -100,8 +100,8 @@ internal static class Ui
 
     public static UIElement Field(string label, UIElement editor)
     {
-        var panel = Stack(3);
-        panel.Children.Add(Text(label, 13));
+        var panel = Stack(4);
+        panel.Children.Add(Text(label, 12));
         panel.Children.Add(editor);
         return panel;
     }
@@ -121,7 +121,7 @@ internal static class Ui
 
     public static Button Button(string label, RoutedEventHandler action)
     {
-        var result = new Button { Content = label, Padding = new Thickness(12, 7, 12, 7), CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(12,255,255,255)) };
+        var result = new Button { Content = label, Padding = new Thickness(10, 6, 10, 6), CornerRadius = new CornerRadius(9), Background = new SolidColorBrush(Colors.Transparent) };
         if (label.StartsWith("Start", StringComparison.OrdinalIgnoreCase) || label.StartsWith("Preprocess", StringComparison.OrdinalIgnoreCase)) {
             result.Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 30, 112, 205));
             result.Foreground = new SolidColorBrush(Colors.White);

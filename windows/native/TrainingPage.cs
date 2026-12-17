@@ -194,7 +194,7 @@ public sealed class TrainingPage : UserControl
         body.Margin = new Thickness(18);
         body.Children.Add(Ui.Text("Training", 28, true));
         body.Children.Add(_approachTitle);
-        body.Children.Add(Ui.Text("Three model architectures, shared Python training scripts and separate checkpoints."));
+        
         var compute = Ui.Text("Compute device not checked");
         body.Children.Add(Ui.Row(Ui.Button("Check compute device", async (_, _) => {
             try {
@@ -358,7 +358,12 @@ public sealed class TrainingPage : UserControl
                 panel = new WorkspaceMosaic();
                 groups[group] = panel;
                 var section = Ui.Stack(6);
-                var toggle = Ui.Button(group + "  ▾", (_, _) => panel.Visibility = panel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible);
+                bool expanded = group is "Detection and preprocessing" or "Optimization" or "Input controls" or "Architecture";
+                panel.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+                var toggle = Ui.Button(group + (expanded ? "  ▾" : "  ▸"), (_, _) => { });
+                toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
+                toggle.HorizontalContentAlignment = HorizontalAlignment.Left;
+                toggle.Click += (_,_) => { expanded = !expanded; panel.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed; toggle.Content = group + (expanded ? "  ▾" : "  ▸"); };
                 section.Children.Add(toggle); section.Children.Add(panel);
                 _config.Children.Add(section);
             }

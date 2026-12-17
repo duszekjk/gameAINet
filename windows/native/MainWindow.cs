@@ -17,7 +17,7 @@ public sealed class MainWindow : Window
 {
     private readonly PythonBridge? _bridge;
     private readonly ProjectManager _projects = new();
-    private readonly StackPanel _navigation = new() { Spacing = 6, Width = 146, Padding = new Thickness(8) };
+    private readonly StackPanel _navigation = new() { Spacing = 4, Width = 174, Padding = new Thickness(10) };
     private readonly ComboBox _projectChoice = new() { MinWidth = 210, MaxWidth = 380 };
     private readonly ComboBox _windowChoice = new() { MinWidth = 230, MaxWidth = 400 };
     private readonly ComboBox _approachChoice = Ui.Choice(new[] {
@@ -117,6 +117,9 @@ public sealed class MainWindow : Window
     private void BuildShell()
     {
         var root = new Grid { Background = new SolidColorBrush(Colors.White) };
+        void ApplyBackgroundTheme() => root.Background = new SolidColorBrush(root.ActualTheme == ElementTheme.Dark ? Colors.Black : Colors.White);
+        root.Loaded += (_,_) => ApplyBackgroundTheme();
+        root.ActualThemeChanged += (_,_) => ApplyBackgroundTheme();
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _noticePanel.Margin = new Thickness(12, 8, 12, 4);
@@ -125,7 +128,8 @@ public sealed class MainWindow : Window
         _noticePanel.Children.Add(Ui.Button("Dismiss", (_, _) => _noticePanel.Visibility = Visibility.Collapsed));
         root.Children.Add(_noticePanel);
 
-        _navigation.Children.Add(Ui.Text("WORKSPACE", 13, true));
+        _navigation.Children.Add(Ui.Text("GameAINet", 20, true));
+        _navigation.Children.Add(Ui.Text("Workspace", 12, true));
         void AddPage(string caption, string tag, string glyph) {
             var button = Ui.Button(caption, (_, _) => {
                 if (ActiveProject is null) { ShowWelcome(); return; }
@@ -151,7 +155,7 @@ public sealed class MainWindow : Window
         AddPage("Recording", "recording", "\uE7C8");
         AddPage("Training", "training", "\uE9D9");
         AddPage("Play", "play", "\uE768");
-        _navigation.Children.Add(Ui.Text("ANALYSIS", 13, true));
+        _navigation.Children.Add(Ui.Text("Analysis", 12, true));
         AddPage("Benchmark", "benchmark", "\uE9D2");
         AddPage("Experiments", "experiments", "\uE9F5");
         AddPage("Architecture", "architecture", "\uE8A9");
@@ -191,13 +195,14 @@ public sealed class MainWindow : Window
             if (_selectedPage == "play") _play.ChangeApproach(Approach);
         };
         _windowChoice.SelectionChanged += (_, _) => SaveWindowPreference();
-        var settings = Ui.Stack(12);
+        var settings = new WorkspaceMosaic { Margin = new Thickness(18) };
         settings.Children.Add(Ui.Section("Project", projects));
         settings.Children.Add(Ui.Section("Capture and model", model));
         var settingsView = new ScrollViewer { Content = settings };
-        var settingsButton = Ui.Button("Workspace settings", (_, _) => { _page.Content = settingsView; SelectNavigation("settings"); });
+        var settingsButton = Ui.Button("Workspace settings", (_, _) => { _selectedPage = "settings"; _page.Content = settingsView; SelectNavigation("settings"); });
+        _navButtons["settings"] = settingsButton;
         _navigation.Children.Add(settingsButton);
-        toolbar.Children.Add(Ui.Row(Ui.Text("GameAINet", 17, true), Ui.Button("Settings", (_, _) => { _page.Content = settingsView; SelectNavigation("settings"); })));
+        toolbar.Visibility = Visibility.Collapsed;
         Grid.SetRow(toolbar, 0);
         mainPanel.Children.Add(toolbar);
 
@@ -216,7 +221,9 @@ public sealed class MainWindow : Window
         var workspace = new Grid();
         workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         workspace.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        workspace.Children.Add(_navigation);
+        var sidebar = Ui.Card(_navigation);
+        sidebar.Margin = new Thickness(10,10,0,10);
+        workspace.Children.Add(sidebar);
         Grid.SetColumn(mainPanel, 1);
         workspace.Children.Add(mainPanel);
         Grid.SetRow(workspace, 1);
@@ -338,7 +345,7 @@ public sealed class MainWindow : Window
                 if (_selectedPage == "training") { _training.RefreshProject(); _training.ChangeApproach(Approach); _page.Content = _training; }
                 else if (_selectedPage == "play") { _play.RefreshProject(); _play.ChangeApproach(Approach); _page.Content = _play; }
                 else if (_selectedPage == "recording") _page.Content = _recording;
-                else { _analysis.ChangeSection(_selectedPage); _page.Content = _analysis; }
+                else if (_selectedPage != "settings") { _analysis.ChangeSection(_selectedPage); _page.Content = _analysis; }
                 SelectNavigation(_selectedPage);
             } catch (Exception ex) { App.Log(ex.ToString()); Report(ex.Message, InfoBarSeverity.Error); }
         }

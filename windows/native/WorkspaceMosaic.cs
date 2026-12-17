@@ -25,9 +25,10 @@ internal sealed class WorkspaceMosaic : Panel
             int size = child is FrameworkElement f && f.Tag is int n ? n : 8;
             int preferred = size switch { 0 => 1, 1 => 2, 2 => 4, _ => 8 };
             int span = Math.Min(preferred, columns);
+            if (size == 1 && columns >= 4) span = Math.Max(span, 3);
             double w = cell * span + Gap * (span - 1);
             if (measure) child.Measure(new global::Windows.Foundation.Size(w, double.PositiveInfinity));
-            int minimum = size switch { 2 => 2, 4 => 4, _ => 1 };
+            int minimum = size switch { 2 => 2, 4 => 3, _ => 1 };
             int rows = Math.Max(minimum, (int)Math.Ceiling((child.DesiredSize.Height + Gap) / (cell + Gap)));
             int x = 0, y = 0;
             bool found = false;
