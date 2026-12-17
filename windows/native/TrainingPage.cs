@@ -133,11 +133,13 @@ public sealed class TrainingPage : UserControl
     private readonly TextBlock _progress = Ui.Text("0%");
     private readonly ComboBox _runMode = Ui.Choice(new[] {
         "Start new training", "Resume from latest checkpoint" });
-    private readonly WorkspaceMosaic _config = new();
+    private readonly WorkspaceMosaic _config = new() { Tag = -2 };
     private readonly WorkspaceFlow _keyTiles = new() { Gap = 4 };
     private readonly TextBlock _keySummary = Ui.Text("Load recorded keys", 12);
     private readonly Canvas _distribution = new() { Height = 210 };
     private int _keyLoadVersion;
+    private bool _changingKeyTiles;
+    private readonly List<(string name, double count)> _distributionValues = new();
     private readonly List<(string code, ToggleButton button)> _keyButtons = new();
     private readonly StackPanel _flagArea = Ui.Stack(4);
     private readonly WorkspaceFlow _preview = new() { Gap = 12 };
@@ -196,6 +198,7 @@ public sealed class TrainingPage : UserControl
     public TrainingPage(MainWindow shell)
     {
         _shell = shell;
+        _distribution.SizeChanged += (_,_) => DispatcherQueue.TryEnqueue(DrawDistribution);
         var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
         body.Children.Add(Ui.Heading("Training studio", "Configure and train gameplay models", "\uE9D9"));
@@ -286,16 +289,20 @@ public sealed class TrainingPage : UserControl
 
     private void SetAllKeys(bool selected)
     {
-        foreach (var item in _keyButtons) item.button.IsChecked = selected;
+        _changingKeyTiles = true;
+        foreach (var item in _keyButtons) if (item.button.IsEnabled) item.button.IsChecked = selected;
+        _changingKeyTiles = false;
         ApplyKeyTiles();
     }
 
     private void ApplyKeyTiles()
     {
-        if (_current == "mlp") return;
+        if (_changingKeyTiles || _current == "mlp") return;
         var selected = _keyButtons.Where(x => x.button.IsChecked == true).Select(x => x.code).ToArray();
         _keySummary.Text = selected.Length + " of " + _keyButtons.Count + " keys selected";
         if (selected.Length > 0) SetKeys(string.Join(",", selected));
+        else _keySummary.Text += " · select at least one key before training";
+        UpdateActions();
     }
 
     private async Task LoadKeyTilesAsync()
@@ -305,26 +312,37 @@ public sealed class TrainingPage : UserControl
         try {
             var result = await _shell.SendAsync("dataset_keys", new { dataset = project.Recordings });
             if (version != _keyLoadVersion || result["keys"] is not JsonArray keys) return;
-            _keyTiles.Children.Clear(); _keyButtons.Clear(); _distribution.Children.Clear();
+            _keyTiles.Children.Clear(); _keyButtons.Clear(); _distributionValues.Clear();
             var existing = _editors.TryGetValue("keys", out var editor) && editor is TextBox entry ? entry.Text.Split(',').Select(x => x.Trim()).ToHashSet() : new HashSet<string>();
             var rows = keys.OfType<JsonObject>().ToArray();
-            double max = Math.Max(1, rows.Select(x => Ui.Number(x["count"])).DefaultIfEmpty(1).Max());
-            double width = Math.Max(300, _distribution.ActualWidth);
-            double pitch = width / Math.Max(1, rows.Length);
-            int i = 0;
             foreach (var key in rows) {
                 string code = Ui.Value(key["code"]); int vk = Ui.Integer(key["code"]);
                 string name = vk switch { 32 => "Space", 37 => "Left", 38 => "Up", 39 => "Right", 40 => "Down", >= 48 and <= 57 or >= 65 and <= 90 => ((char)vk).ToString(), _ => "VK " + code };
                 var tile = new ToggleButton { Content = Ui.Stack(1), Width = 66, IsChecked = existing.Count == 0 || existing.Contains("") || existing.Contains(code), IsEnabled = _current != "mlp" };
                 var content = (StackPanel)tile.Content; content.Children.Add(Ui.Text(name, 12, true)); content.Children.Add(Ui.Text(Ui.Value(key["count"]), 10));
                 tile.Click += (_,_) => ApplyKeyTiles(); _keyButtons.Add((code,tile)); _keyTiles.Children.Add(tile);
-                double height = 165 * Ui.Number(key["count"]) / max;
-                var bar = new Rectangle { Width = Math.Max(1,pitch-5), Height = height, Fill = new SolidColorBrush(Colors.DodgerBlue) };
-                Canvas.SetLeft(bar,i*pitch); Canvas.SetTop(bar,170-height); _distribution.Children.Add(bar);
-                var label = Ui.Text(name,10); Canvas.SetLeft(label,i*pitch); Canvas.SetTop(label,175); _distribution.Children.Add(label); i++;
+                _distributionValues.Add((name, Ui.Number(key["count"])));
             }
+            DrawDistribution();
             _keySummary.Text = _keyButtons.Count(x => x.button.IsChecked == true) + " of " + _keyButtons.Count + " keys selected";
         } catch (Exception ex) { _keySummary.Text = ex.Message; }
+    }
+
+    private void DrawDistribution()
+    {
+        _distribution.Children.Clear();
+        double width = _distribution.ActualWidth;
+        if (width < 10 || _distributionValues.Count == 0) return;
+        double max = Math.Max(1, _distributionValues.Max(x => x.count));
+        double pitch = width / _distributionValues.Count;
+        for (int i = 0; i < _distributionValues.Count; i++) {
+            var item = _distributionValues[i];
+            double height = 165 * item.count / max;
+            var bar = new Rectangle { Width = Math.Max(1,pitch-5), Height = height, Fill = new SolidColorBrush(Colors.DodgerBlue) };
+            ToolTipService.SetToolTip(bar, item.name + ": " + item.count.ToString("N0"));
+            Canvas.SetLeft(bar,i*pitch); Canvas.SetTop(bar,170-height); _distribution.Children.Add(bar);
+            if (pitch >= 22) { var label = Ui.Text(item.name,10); Canvas.SetLeft(label,i*pitch); Canvas.SetTop(label,175); _distribution.Children.Add(label); }
+        }
     }
 
     private async Task SelectKeysAsync()
@@ -545,9 +563,9 @@ public sealed class TrainingPage : UserControl
     private void UpdateActions()
     {
         if (_startButton is not null) _startButton.IsEnabled = !_running;
-        if (_prepareButton is not null) _prepareButton.IsEnabled = !_running && _current != "advanced";
+        if (_prepareButton is not null) { _prepareButton.IsEnabled = !_running && _current == "mlp"; _prepareButton.Visibility = _current == "mlp" && !_running ? Visibility.Visible : Visibility.Collapsed; }
         if (_rebuildButton is not null) _rebuildButton.IsEnabled = !_running && _current == "mlp";
-        if (_stopButton is not null) _stopButton.IsEnabled = _running;
+        if (_stopButton is not null) { _stopButton.IsEnabled = _running; _stopButton.Visibility = _running ? Visibility.Visible : Visibility.Collapsed; }
     }
 
     private async Task StopAsync()

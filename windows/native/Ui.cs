@@ -165,7 +165,7 @@ internal static class Ui
 
     public static ComboBox Choice(string[] choices, int selected = 0)
     {
-        var combo = new ComboBox { MinWidth = 100, CornerRadius = new CornerRadius(8), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var combo = new ComboBox { MinWidth = 64, CornerRadius = new CornerRadius(6), Padding = new Thickness(7,3,7,3), HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var text in choices) combo.Items.Add(text);
         combo.SelectedIndex = selected;
         return combo;
@@ -174,7 +174,7 @@ internal static class Ui
     public static string Chosen(ComboBox combo) => combo.SelectedItem?.ToString() ?? "";
 
     public static TextBox Entry(string value = "", string placeholder = "")
-        => new() { Text = value, PlaceholderText = placeholder, MinWidth = 80, CornerRadius = new CornerRadius(8) };
+        => new() { Text = value, PlaceholderText = placeholder, MinWidth = 64, CornerRadius = new CornerRadius(6), Padding = new Thickness(6,3,6,3) };
 
     public static Button Button(string label, RoutedEventHandler action)
     {

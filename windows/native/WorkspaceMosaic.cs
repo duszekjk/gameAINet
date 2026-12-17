@@ -16,7 +16,8 @@ internal sealed class WorkspaceMosaic : Panel
     private double Build(double width, bool measure)
     {
         width = Math.Max(1, width);
-        int columns = Math.Clamp((int)((width + Gap) / Unit), 8, 24);
+        int columns = Math.Clamp((int)((width + Gap) / Unit), 1, 24);
+        if (width >= 720) columns = Math.Max(8, columns);
         double cell = (width - Gap * (columns - 1)) / columns;
         var occupied = new HashSet<(int x,int y)>();
         _layout.Clear();
@@ -24,14 +25,21 @@ internal sealed class WorkspaceMosaic : Panel
         foreach (var child in Children) {
             if (child.Visibility == Visibility.Collapsed) continue;
             int size = child is FrameworkElement f && f.Tag is int n ? n : 8;
-            int preferred = size switch { -1 => columns, 0 => 1, 1 => 2, 2 => 4, _ => 8 };
+            int preferred = size switch { -2 or -1 or 8 => columns, 0 => 1, 1 => 2, 2 => 4, _ => 8 };
             int span = Math.Min(preferred, columns);
             if (size == 1 && columns >= 4 && child is not Border) span = Math.Max(span, 2);
             double w = cell * span + Gap * (span - 1);
             if (measure) child.Measure(new global::Windows.Foundation.Size(w, double.PositiveInfinity));
             int minimum = size switch { 2 => 2, 4 => 4, _ => 1 };
-            int rows = size is 8 or -1 ? Math.Max(1, (int)Math.Ceiling((child.DesiredSize.Height + Gap) / (cell + Gap))) : minimum;
-            if (measure && size is not (8 or -1)) child.Measure(new global::Windows.Foundation.Size(w, rows*(cell+Gap)-Gap));
+            int rows = size is 8 or -1 or -2 ? Math.Max(1, (int)Math.Ceiling((child.DesiredSize.Height + Gap) / (cell + Gap))) : minimum;
+            if (measure && size is not (8 or -1 or -2)) child.Measure(new global::Windows.Foundation.Size(w, rows*(cell+Gap)-Gap));
+            if (size is -1 or -2) {
+                double height = size == -1 ? Math.Max(76, child.DesiredSize.Height) : child.DesiredSize.Height;
+                int reserved = Math.Max(1, (int)Math.Ceiling((height + Gap)/(cell+Gap)));
+                _layout.Add((child,new global::Windows.Foundation.Rect(0,bottom*(cell+Gap),width,height)));
+                for(int j=0;j<reserved;j++) for(int i=0;i<columns;i++) occupied.Add((i,bottom+j));
+                bottom += reserved; continue;
+            }
             int x = 0, y = 0;
             bool found = false;
             for (y = 0; y <= bottom && !found; y++) {

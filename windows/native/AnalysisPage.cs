@@ -56,8 +56,7 @@ public sealed class AnalysisPage : UserControl
         switch (section)
         {
             case "benchmark":
-                _content.Children.Add(Ui.Text("Benchmark", 28, true));
-                _content.Children.Add(Ui.Text("Evaluate frozen driving detectors on sampled recording frames."));
+                _content.Children.Add(Ui.Heading("Benchmark", "Evaluate frozen driving detectors on sampled recording frames.", "\uE9D9"));
                 var controls = Ui.Stack();
                 controls.Children.Add(Ui.Row(
                     Ui.Field("Sampled frames", _benchmarkCount),
@@ -74,13 +73,11 @@ public sealed class AnalysisPage : UserControl
                 ShowBenchmarkReport();
                 break;
             case "experiments":
-                _content.Children.Add(Ui.Text("Experiments", 28, true));
-                _content.Children.Add(Ui.Text("Compare separately stored training/validation histories. Different objectives are not directly comparable."));
+                _content.Children.Add(Ui.Heading("Experiments", "Compare separately stored training/validation histories. Different objectives are not directly comparable.", "\uE9D2"));
                 ShowExperiments();
                 break;
             case "architecture":
-                _content.Children.Add(Ui.Text("Network architecture", 28, true));
-                _content.Children.Add(Ui.Text("Trace the installed PyTorch architecture and baseline; the graphs are derived from executed operations."));
+                _content.Children.Add(Ui.Heading("Network architecture", "Trace the installed PyTorch architecture and baseline; the graphs are derived from executed operations.", "\uE943"));
                 _content.Children.Add(Ui.Row(
                     Ui.Button("Generate / refresh", async (_, _) => await ArchitectureAsync()),
                     _architectureStatus));
@@ -88,8 +85,7 @@ public sealed class AnalysisPage : UserControl
                 ShowArchitecture();
                 break;
             case "education":
-                _content.Children.Add(Ui.Text("AI Knowledge Base", 28, true));
-                _content.Children.Add(Ui.Text("Concepts and educational notes from the shared repository."));
+                _content.Children.Add(Ui.Heading("AI Knowledge Base", "Concepts and educational notes from the shared repository.", "\uE82D"));
                 ShowEducation();
                 break;
         }
