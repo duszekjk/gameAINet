@@ -237,6 +237,10 @@ public sealed class MainWindow : Window
     {
         switch (Ui.Value(message["topic"]))
         {
+            case "shortcut":
+                if (_selectedPage == "play") _play.Receive(new JsonObject { ["stage"] = "request_start" });
+                else if (_selectedPage == "recording") _recording.Receive(new JsonObject { ["stage"] = "request_start" });
+                break;
             case "recording": _recording.Receive(message); break;
             case "training": _training.Receive(message); break;
             case "play": _play.Receive(message); break;
