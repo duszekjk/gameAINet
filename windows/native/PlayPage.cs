@@ -124,9 +124,10 @@ public sealed class PlayPage : UserControl
             Ui.Button("Latest", (_, _) => ChooseCheckpoint("latest.pt")),
             Ui.Button("Browse…", async (_, _) => {
                 var file = await _shell.PickCheckpointAsync();
-                if (file is not null) _checkpoint.Text = file;
+                if (file is not null) await ImportCheckpointAsync(file);
             })));
         model.Children.Add(_checkpoint);
+        model.Children.Add(Ui.Button("Edit output mapping", async (_, _) => { if (File.Exists(_checkpoint.Text)) await ImportCheckpointAsync(_checkpoint.Text); }));
         model.Children.Add(Ui.Text("The worker reads model architecture and vocabulary directly from the checkpoint."));
         body.Children.Add(Ui.Section("Project and model", model));
 
@@ -237,6 +238,100 @@ public sealed class PlayPage : UserControl
         LoadSettings();
     }
 
+    private string? MappingPath(string checkpoint)
+    {
+        if (_shell.ActiveProject is not { } p) return null;
+        var hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(Path.GetFullPath(checkpoint))));
+        return Path.Combine(p.Root, "windows-keymap-" + hash + ".json");
+    }
+
+    private Dictionary<int,int>? ReadMapping()
+    {
+        var path = MappingPath(_checkpoint.Text);
+        return path is not null && File.Exists(path) ? System.Text.Json.JsonSerializer.Deserialize<Dictionary<int,int>>(File.ReadAllText(path)) : null;
+    }
+
+    private static readonly Dictionary<int,int> MacKeys = new() {
+        [0]=65,[1]=83,[2]=68,[3]=70,[4]=72,[5]=71,[6]=90,[7]=88,[8]=67,[9]=86,[11]=66,[12]=81,[13]=87,[14]=69,[15]=82,[16]=89,[17]=84,[18]=49,[19]=50,[20]=51,[21]=52,[22]=54,[23]=53,[25]=57,[26]=55,[28]=56,[29]=48,[31]=79,[32]=85,[34]=73,[35]=80,[37]=76,[38]=74,[40]=75,[45]=78,[46]=77,[49]=32,[36]=13,[53]=27,[123]=37,[124]=39,[125]=40,[126]=38
+    };
+    private static string KeyName(int k) => k switch {
+        -1 => "Unassigned", 32 => "Space", 37 => "Left", 38 => "Up", 39 => "Right", 40 => "Down", 13 => "Enter", 27 => "Escape",
+        >=65 and <=90 => ((char)k).ToString(), >=48 and <=57 => ((char)k).ToString(), _ => "VK " + k
+    };
+
+    private async Task ImportCheckpointAsync(string file)
+    {
+        try {
+            var info = await _shell.SendAsync("checkpoint_keys", new { checkpoint = file });
+            var mode = Ui.Value(info["mode"]);
+            if (mode != _current) { _shell.Report("Select the matching training approach first: " + mode); return; }
+            var keys = (info["keys"] as JsonArray)?.Select(k => Ui.Integer(k)).ToArray() ?? Array.Empty<int>();
+            if (keys.Length == 0) { _shell.Report("Checkpoint has no keyboard outputs"); return; }
+            var projectKeys = Array.Empty<int>();
+            if (_shell.ActiveProject is { } p) {
+                var settings = Path.Combine(p.Root, "windows-training-settings.json");
+                var values = File.Exists(settings) ? JsonNode.Parse(File.ReadAllText(settings)) : null;
+                var raw = Ui.Value(values?["values"]?[mode]?["keys"], mode == "mlp" ? "38,40,37,39,32" : "");
+                projectKeys = raw.Split(',').Select(k => int.TryParse(k.Trim(), out int n) ? n : -1).Where(k => k >= 0).ToArray();
+            }
+            var platform = Ui.Choice(new[] { "Select checkpoint platform", "Windows", "macOS" }, Ui.Value(info["platform"]).ToLowerInvariant() switch { "windows" => 1, "darwin" or "macos" => 2, _ => 0 });
+            var strategy = Ui.Choice(new[] { "Use checkpoint keys", "Use current project keys", "Customize mapping" });
+            var body = Ui.Stack(10);
+            body.Children.Add(Ui.Field("Checkpoint source platform", platform));
+            body.Children.Add(Ui.Field("Mapping strategy", strategy));
+            var warning = Ui.Text("");
+            var table = new Grid { ColumnSpacing = 10, RowSpacing = 6 };
+            foreach (var w in new[] { 105, 145, 145, 145 }) table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(w) });
+            void Cell(UIElement el, int row, int col) { Grid.SetRow(el,row); Grid.SetColumn(el,col); table.Children.Add(el); }
+            table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            string[] headings = { "Output", "Checkpoint", "Project", "Final mapping" };
+            for (int c=0;c<4;c++) Cell(Ui.Text(headings[c],13,true),0,c);
+            var sourceLabels = new List<TextBlock>();
+            var editors = new List<TextBox>();
+            var dialog = new ContentDialog { Title = "Import checkpoint", PrimaryButtonText = "Import", CloseButtonText = "Cancel", XamlRoot = XamlRoot };
+            string[] roles = { "Accelerate", "Brake", "Left", "Right", "Handbrake" };
+            for (int i=0;i<keys.Length;i++) {
+                table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                Cell(Ui.Text(i + (mode == "mlp" && i<roles.Length ? " · " + roles[i] : "")),i+1,0);
+                var source = Ui.Text(""); sourceLabels.Add(source); Cell(source,i+1,1);
+                Cell(Ui.Text(i<projectKeys.Length ? KeyName(projectKeys[i]) + " (" + projectKeys[i] + ")" : "Not configured"),i+1,2);
+                var editor = Ui.Entry(); editors.Add(editor); Cell(editor,i+1,3);
+            }
+            bool updating = false;
+            void Validate() {
+                if (updating) return;
+                var assigned = editors.Select(e => int.TryParse(e.Text,out int k) ? k : -2).ToArray();
+                bool valid = assigned.All(k => k >= -1 && k <= 255) && assigned.Where(k=>k>=0).Distinct().Count()==assigned.Count(k=>k>=0);
+                bool countMatch = strategy.SelectedIndex != 1 || projectKeys.Length == keys.Length;
+                dialog.IsPrimaryButtonEnabled = platform.SelectedIndex > 0 && valid && countMatch;
+                warning.Text = !countMatch ? "Project and checkpoint output counts differ." : !valid ? "Use unique Windows VK codes (0–255), or -1 to disable." : assigned.Contains(-1) ? "Some outputs will be disabled." : "All outputs mapped. Final mapping uses Windows VK codes.";
+            }
+            void Refresh() {
+                updating = true;
+                for (int i=0;i<keys.Length;i++) {
+                    int translated = platform.SelectedIndex == 2 ? MacKeys.GetValueOrDefault(keys[i],-1) : keys[i];
+                    sourceLabels[i].Text = platform.SelectedIndex == 0 ? "Code " + keys[i] : KeyName(translated) + " (" + keys[i] + ")";
+                    if (strategy.SelectedIndex != 2 || string.IsNullOrEmpty(editors[i].Text))
+                        editors[i].Text = (strategy.SelectedIndex == 1 ? i<projectKeys.Length ? projectKeys[i] : -1 : translated).ToString();
+                    editors[i].IsReadOnly = strategy.SelectedIndex != 2;
+                }
+                updating = false; Validate();
+            }
+            platform.SelectionChanged += (_,_) => Refresh();
+            strategy.SelectionChanged += (_,_) => Refresh();
+            foreach (var editor in editors) editor.TextChanged += (_,_) => Validate();
+            body.Children.Add(new ScrollViewer { Content = table, MaxHeight = 340, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto });
+            body.Children.Add(warning);
+            dialog.Content = body;
+            Refresh();
+            if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
+            var mapping = keys.Select((k,i)=>(k,v:int.Parse(editors[i].Text))).ToDictionary(x=>x.k,x=>x.v);
+            if (MappingPath(file) is { } path) File.WriteAllText(path,System.Text.Json.JsonSerializer.Serialize(mapping));
+            _checkpoint.Text = file;
+            SaveSettings();
+        } catch (Exception ex) { _shell.Report("Checkpoint import: " + ex.Message, InfoBarSeverity.Error); }
+    }
+
     private void ChooseCheckpoint(string name)
     {
         if (_shell.ActiveProject is not { } project)
@@ -285,6 +380,7 @@ public sealed class PlayPage : UserControl
                 unlimited = _unlimited.IsChecked == true,
                 speed_limit = _current == "mlp" && _limiter.IsChecked == true ? speedLimit : 0,
                 recovery_wait = _current == "mlp" && _recovery.IsChecked == true ? recoveryWait : 0,
+                key_mapping = ReadMapping(),
                 recovery_pulse = recoveryPulse
             });
 
