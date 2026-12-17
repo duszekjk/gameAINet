@@ -127,6 +127,58 @@ Windows virtual-key codes and macOS CGKeyCodes differ; map each exported action 
 
 Run `git pull` from the repository root, repeat the platform's dependency installation commands, and relaunch. If an import fails, check that pip and the application use the same local Python environment. If a pretrained download fails, check internet access and the model provider; use another detector if necessary. Optional MP4 import requires FFmpeg (macOS: `brew install ffmpeg`; Windows: install FFmpeg and add it to PATH). Network architecture requires native Graphviz `dot` as well as the Python package. On macOS rerun `bash training/setup.sh`; on Windows the installer attempts to install Graphviz, or run `winget install --id Graphviz.Graphviz -e` if needed.
 
+
+#### Windows laboratory troubleshooting (PowerShell)
+
+Run commands from your existing checkout, not from inside .venv:
+
+```powershell
+Set-Location "$env:USERPROFILE\Downloads\driving\gameai\gameAINet"
+git pull --ff-only
+```
+
+**GTX 1070 / CUDA error: no kernel image is available for execution on the device.** GTX 1070 has compute capability 6.1 and is incompatible with the CUDA 12.8 PyTorch wheels used by the original installer. Use the updated installer with CUDA 12.6:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1 -Compute cu126
+.\.venv\Scripts\python.exe -c "import torch; print(torch.__version__); print(torch.cuda.get_device_name(0)); print(torch.ones(1, device='cuda'))"
+```
+
+If CUDA 12.6 still fails, report the GPU test output and driver version (`nvidia-smi`). CPU installation is a slower fallback (`-Compute cpu`). Do not reinstall CUDA 12.8 on GTX 1070.
+
+**C# error CS0266 in PlayPage.cs (UIElement / FrameworkElement).** This was corrected on master in commit `b24513e`. Pull the latest source and rebuild without reinstalling Python:
+
+```powershell
+git pull --ff-only
+dotnet publish .\windows\native\GameAINet.Windows.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -o .\windows\native\installed
+```
+
+**Command failed: 1.** This is a generic installer error, not the underlying cause. Capture the full output:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1 -Compute cu126 2>&1 | Tee-Object -FilePath install.log
+```
+
+For compilation failures only, capture a separate build log:
+
+```powershell
+dotnet publish .\windows\native\GameAINet.Windows.csproj -c Release -p:Platform=x64 -r win-x64 --self-contained true -o .\windows\native\installed 2>&1 | Tee-Object -FilePath build.log
+Select-String -Path .\build.log -Pattern 'error|błąd|warning|ostrzeżenie'
+```
+
+Report the first actual error, including its code, filename and line number. WMC1509 may accompany a failed C# compilation; investigate it separately if it persists after fixing the compiler error.
+
+**PowerShell path or launch errors.** Do not use CMD syntax (`cd /d`, `%USERPROFILE%`, `start ""`). Use:
+
+```powershell
+Set-Location "$env:USERPROFILE\Downloads\driving\gameai\gameAINet"
+Test-Path .\windows\native\installed\GameAINet.Windows.exe
+.\windows\native\installed\GameAINet.Windows.exe
+```
+
+Only launch if the build succeeded and Test-Path returns True. If the repository is elsewhere, substitute its actual path. Do not delete recordings or the virtual environment merely because compilation failed.
+
+
 ## Speedometer OCR for YOLO + MLP
 
 After recording, click **Configure speedometers for all sessions…** in the macOS Recording tab or **Configure speedometers…** in Windows Recording. The shared wizard shows the middle screenshot of each recording. Draw a tight rectangle around the speed **digits**, choose km/h or mph, and Continue. The rectangle carries forward into the next session and can be redrawn. Sessions without a visible speedometer can be skipped. The wizard stores normalized region coordinates in each session’s `speed_region.json` without modifying original screenshots. During YOLO preprocessing, aligned `speed.csv` files are written beside each session’s `frames.csv` (`file`, `t`, `speed_kmh`, `valid`).
