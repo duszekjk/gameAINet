@@ -32,7 +32,13 @@ internal static class Ui
         var stack = Stack(6);
         stack.Children.Add(Text(heading, 15, true));
         foreach (var element in elements) stack.Children.Add(element);
-        return Card(stack);
+        var card = Card(stack);
+        card.Tag = heading switch {
+            "Capture source" or "Screenshots" or "Timestamped events" or "Optional detection during recording" or "Latest session" or "Speedometer OCR and dataset tools" or "Dataset and checkpoints" or "Additional options" or "Dataset keyboard vocabulary" or "Project and model" or "Inference and keyboard prediction" or "Human corrections" or "Driving assistance · YOLO + MLP" or "Keyboard and mouse actions" or "Scheduled actions" => 1,
+            "Live recording preview" or "Training and validation loss" or "Prediction preview" or "Session length distribution (frames)" => 2,
+            _ => 4
+        };
+        return card;
     }
 
     public static UIElement Row(params UIElement[] elements)
