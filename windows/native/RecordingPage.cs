@@ -270,7 +270,8 @@ public sealed class RecordingPage : UserControl
             _sessionPlay!.Content="Pause";_sessionTimer.Start();
         });
         var playback=Ui.Row(Ui.Button("Previous",(_,_)=>{StopSessionPlayback();_sessionFrame--;ShowSessionFrame();}),_sessionPlay,Ui.Button("Next",(_,_)=>{StopSessionPlayback();_sessionFrame++;ShowSessionFrame();}),_framePosition);
-        Grid.SetRow(playback,1);preview.Children.Add(playback);
+        var playbackHost = new Border { Child = playback };
+        Grid.SetRow(playbackHost,1);preview.Children.Add(playbackHost);
         Grid.SetRow(_sessionDetails,2);preview.Children.Add(_sessionDetails);
         Grid.SetColumn(preview,1);browser.Children.Add(preview);
         _sessionTimer.Tick+=(_,_)=>{if(_sessionFrame+1>=_sessionImages.Length){StopSessionPlayback();return;}_sessionFrame++;ShowSessionFrame();};
