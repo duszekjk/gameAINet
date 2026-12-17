@@ -104,7 +104,7 @@ public sealed class PlayPage : UserControl
         _shell = shell;
         var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
-        body.Children.Add(Ui.Heading("Play studio", "Run trained models and monitor gameplay", "\uE7FC"));
+        body.Children.Add(Ui.Heading("Play studio", "Run trained models and monitor gameplay", "\uE7FC", "Start / toggle control"));
         body.Children.Add(_shell.CreateCapturePanel());
         body.Children.Add(_shell.CreateApproachPanel());
 

@@ -27,8 +27,16 @@ def window_source(hwnd):
     if not user32.IsWindow(hwnd) or user32.IsIconic(hwnd):
         raise RuntimeError("Selected game window is unavailable or minimized.")
     rect = wt.RECT()
-    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-        raise RuntimeError("Cannot read selected window bounds.")
+    user32.GetClientRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+    user32.ClientToScreen.argtypes = [wt.HWND, ctypes.POINTER(wt.POINT)]
+    if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
+        raise RuntimeError("Cannot read selected window client bounds.")
+    origin = wt.POINT(rect.left, rect.top)
+    if not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
+        raise RuntimeError("Cannot locate selected window client area.")
+    rect.right += origin.x - rect.left
+    rect.bottom += origin.y - rect.top
+    rect.left, rect.top = origin.x, origin.y
     width, height = rect.right - rect.left, rect.bottom - rect.top
     if width < 16 or height < 16:
         raise RuntimeError("Selected game window is too small.")

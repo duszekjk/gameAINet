@@ -250,12 +250,20 @@ internal static class Ui
         Visit(root);
     }
 
-    public static UIElement Heading(string title, string subtitle, string glyph)
+    public static UIElement Heading(string title, string subtitle, string glyph, string? shortcut = null)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
         row.Children.Add(new FontIcon { Glyph = glyph, FontSize = 28, VerticalAlignment = VerticalAlignment.Center });
         var labels = Stack(2); labels.Children.Add(Text(title, 26, true)); labels.Children.Add(Text(subtitle, 13)); row.Children.Add(labels);
-        var card = Card(row); card.Tag = -1; return card;
+        var header = new Grid { ColumnSpacing=12 };
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(1,GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
+        header.Children.Add(row);
+        if(shortcut is not null) {
+            var key = new Border { CornerRadius=new CornerRadius(8), Padding=new Thickness(14,5,14,5), Background=new SolidColorBrush(global::Windows.UI.Color.FromArgb(235,230,240,250)), Child=new TextBlock { Text="F8", FontSize=28, FontWeight=Microsoft.UI.Text.FontWeights.Bold, Foreground=new SolidColorBrush(global::Windows.UI.Color.FromArgb(255,20,45,75)), HorizontalAlignment=HorizontalAlignment.Center } };
+            var hint=Stack(2);hint.Children.Add(key);hint.Children.Add(Text(shortcut,11));Grid.SetColumn(hint,1);header.Children.Add(hint);
+        }
+        var card = Card(header); card.Tag = -1; return card;
     }
 
     private static readonly Dictionary<string,string> HelpTopics = new(StringComparer.OrdinalIgnoreCase) {

@@ -87,9 +87,14 @@ def windows_list():
 def rect_for(hwnd):
     windows()
     rect = wt.RECT()
-    if not user32.IsWindow(hwnd) or not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-        raise RuntimeError("Game window closed.")
-    return (rect.left, rect.top, rect.right, rect.bottom)
+    user32.GetClientRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+    user32.ClientToScreen.argtypes = [wt.HWND, ctypes.POINTER(wt.POINT)]
+    if not user32.IsWindow(hwnd) or user32.IsIconic(hwnd) or not user32.GetClientRect(hwnd, ctypes.byref(rect)):
+        raise RuntimeError("Game window closed or minimized.")
+    origin = wt.POINT(rect.left, rect.top)
+    if not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
+        raise RuntimeError("Cannot locate game client area.")
+    return (origin.x, origin.y, origin.x + rect.right - rect.left, origin.y + rect.bottom - rect.top)
 
 
 def focused(hwnd):

@@ -70,12 +70,27 @@ public sealed class RecordingPage : UserControl
     private Button? _sessionPlay;
     private readonly TextBlock _framePosition=Ui.Text("No frame selected",12);
     private void StopSessionPlayback() { _sessionTimer.Stop(); if(_sessionPlay is not null)_sessionPlay.Content="Play"; }
-    private void ShowSessionFrame()
+    private int _frameRequest;
+    private bool _frameLoading;
+    private async void ShowSessionFrame()
     {
         if(_sessionImages.Length==0)return;
         _sessionFrame=Math.Clamp(_sessionFrame,0,_sessionImages.Length-1);
-        _sessionPreview.Source=new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.GetFullPath(_sessionImages[_sessionFrame])));
-        _framePosition.Text=$"Frame {_sessionFrame+1:N0} / {_sessionImages.Length:N0}";
+        int index=_sessionFrame, version=_sessionVersion, request=++_frameRequest;
+        string path=_sessionImages[index];
+        _frameLoading=true;
+        try {
+            var file=await global::Windows.Storage.StorageFile.GetFileFromPathAsync(Path.GetFullPath(path));
+            using var stream=await file.OpenAsync(global::Windows.Storage.FileAccessMode.Read);
+            var decoder=await global::Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+            using var decoded=await decoder.GetSoftwareBitmapAsync(global::Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,global::Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied);
+            var bitmap=new Microsoft.UI.Xaml.Media.Imaging.SoftwareBitmapSource();
+            await bitmap.SetBitmapAsync(decoded);
+            if(version!=_sessionVersion || request!=_frameRequest)return;
+            _sessionPreview.Source=bitmap;
+            _framePosition.Text=$"Frame {index+1:N0} / {_sessionImages.Length:N0}";
+        } catch(Exception ex) { if(version==_sessionVersion && request==_frameRequest)_framePosition.Text=ex.Message; }
+        finally { if(request==_frameRequest)_frameLoading=false; }
     }
     private readonly Image _livePreview = new() { Height = 240, Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform };
     private readonly TextBlock _liveInfo = Ui.Text("Waiting for recorded frames");
@@ -189,7 +204,7 @@ public sealed class RecordingPage : UserControl
         _shell = shell;
         var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
-        body.Children.Add(Ui.Heading("Recording studio", "Capture gameplay and input events", "\uE7C8"));
+        body.Children.Add(Ui.Heading("Recording studio", "Capture gameplay and input events", "\uE7C8", "Start / stop recording"));
 
         var toolbar = Ui.Stack(8);
         _start = Ui.Action("Record · F8", "\uE7C8", async (_, _) => await StartAsync());
@@ -274,7 +289,7 @@ public sealed class RecordingPage : UserControl
         Grid.SetRow(playbackHost,1);preview.Children.Add(playbackHost);
         Grid.SetRow(_sessionDetails,2);preview.Children.Add(_sessionDetails);
         Grid.SetColumn(preview,1);browser.Children.Add(preview);
-        _sessionTimer.Tick+=(_,_)=>{if(_sessionFrame+1>=_sessionImages.Length){StopSessionPlayback();return;}_sessionFrame++;ShowSessionFrame();};
+        _sessionTimer.Tick+=(_,_)=>{if(_frameLoading)return;if(_sessionFrame+1>=_sessionImages.Length){StopSessionPlayback();return;}_sessionFrame++;ShowSessionFrame();};
         browser.Unloaded+=(_,_)=>StopSessionPlayback();
         _distribution.SizeChanged+=(_,_)=>RedrawDistribution();
         body.Children.Add(Ui.FillPanel("Recorded dataset",browser,4,Ui.Row(_datasetSummary,Ui.Button("Refresh sessions",async (_,_)=>await ScanSessionsAsync()))));
