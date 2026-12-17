@@ -169,7 +169,6 @@ public sealed class RecordingPage : UserControl
         var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
         body.Children.Add(Ui.Text("Recording", 28, true));
-        body.Children.Add(Ui.Text("Record synchronized gameplay screenshots and timestamped keyboard/mouse actions. Global shortcut: F8."));
 
         var toolbar = Ui.Stack(8);
         _start = Ui.Button("Start recording · F8", async (_, _) => await StartAsync());
@@ -178,16 +177,6 @@ public sealed class RecordingPage : UserControl
         SetRecording(false);
         toolbar.Children.Add(Ui.Row(_frames, _events));
         body.Children.Add(Ui.Card(toolbar));
-        body.Children.Add(Ui.Section("Live recording preview", _liveInfo, _livePreview));
-        body.Children.Add(Ui.Section("Elapsed", _elapsed));
-        body.Children.Add(Ui.Section("Size", _bytes));
-        body.Children.Add(Ui.Section("Keys", _keys));
-        body.Children.Add(Ui.Section("Mouse moves", _moves));
-        body.Children.Add(Ui.Section("Clicks", _clicks));
-        body.Children.Add(Ui.Section("Scroll events", _scrolls));
-        body.Children.Add(Ui.Section("Actual FPS", _actualFps));
-        body.Children.Add(Ui.Section("Frames per minute", _frameHistory));
-        body.Children.Add(Ui.Section("Input events per minute", _eventHistory));
         _frameHistory.SizeChanged += (_,_) => DispatcherQueue.TryEnqueue(UpdateCharts);
         _eventHistory.SizeChanged += (_,_) => DispatcherQueue.TryEnqueue(UpdateCharts);
         _previewTimer.Tick += async (_,_) => await RefreshLivePreviewAsync();
@@ -197,7 +186,7 @@ public sealed class RecordingPage : UserControl
         var capture = Ui.Stack();
         capture.Children.Add(Ui.Field("Output directory (active project)", _destination));
         capture.Children.Add(Ui.Row(Ui.Field("Capture area", _area), Ui.Field("Display source", _display)));
-        capture.Children.Add(Ui.Text("Selected window uses the window shown in the workspace toolbar. Refresh the display list when monitors change."));
+        capture.Children.Add(Ui.Text("Window selection: Workspace settings.", 12));
         _area.SelectionChanged += (_, _) => UpdateArea();
         capture.Children.Add(Ui.Button("Refresh displays", async (_, _) => await RefreshDisplaysAsync()));
         var crop = Ui.Stack(8);
@@ -213,7 +202,6 @@ public sealed class RecordingPage : UserControl
         var screenshots = Ui.Stack();
         screenshots.Children.Add(Ui.Row(Ui.Field("Resolution", _resolution), Ui.Field("Frames per second", _fps)));
         screenshots.Children.Add(Ui.Row(Ui.Field("Encoding", _format), Ui.Field("JPEG quality", _quality)));
-        screenshots.Children.Add(Ui.Text("Each recording becomes a session with frames.csv, events.csv, metadata.json and a frames/ folder."));
         body.Children.Add(Ui.Section("Screenshots", screenshots));
 
         body.Children.Add(Ui.Section("Timestamped events", new StackPanel { Spacing = 6, Children = { _keyboard, _movement, _buttons, _scroll, _audio, Ui.Text("Windows virtual-key codes differ from macOS keycodes. Retrain or remap before cross-platform playback.") } }));
@@ -228,6 +216,16 @@ public sealed class RecordingPage : UserControl
             Ui.Text("Speedometer boxes and color selection are saved per recording. Dataset equalization splits long sessions, retaining originals in a backup folder.")));
         body.Children.Add(Ui.Section("Latest session", _lastSession,
             Ui.Text("Recordings are saved directly to the selected project's recordings folder.")));
+        body.Children.Add(Ui.Section("Live recording preview", _liveInfo, _livePreview));
+        body.Children.Add(Ui.Metric("Elapsed", _elapsed));
+        body.Children.Add(Ui.Metric("Size", _bytes));
+        body.Children.Add(Ui.Metric("Keys", _keys));
+        body.Children.Add(Ui.Metric("Mouse moves", _moves));
+        body.Children.Add(Ui.Metric("Clicks", _clicks));
+        body.Children.Add(Ui.Metric("Scroll events", _scrolls));
+        body.Children.Add(Ui.Metric("Actual FPS", _actualFps));
+        body.Children.Add(Ui.Section("Frames per minute", _frameHistory));
+        body.Children.Add(Ui.Section("Input events per minute", _eventHistory));
         _sessions.SelectionChanged += (_,_) => PreviewSession();
         body.Children.Add(Ui.Section("Recorded dataset", _datasetSummary,
             Ui.Button("Refresh sessions", async (_,_) => await ScanSessionsAsync()),
