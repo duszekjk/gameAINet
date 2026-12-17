@@ -88,29 +88,21 @@ class NativeBridge:
             self.emit("play", **event)
 
     def _hotkey_down(self, key):
-        if key in self.last_keys:
-            return
-        if key not in (keyboard.Key.f8, keyboard.Key.f9, keyboard.Key.f12):
+        if key != keyboard.Key.f8 or key in self.last_keys:
             return
         self.last_keys.add(key)
-        if key == keyboard.Key.f12:
-            self.engine.stop()
-        elif key == keyboard.Key.f8:
-            try:
-                if self.recording and self.recording.poll() is None:
-                    self._stop_recording()
-                else:
-                    self.emit("recording", stage="request_start")
-            except Exception as exc:
-                self.emit("recording", status=str(exc), stage="error")
-        elif key == keyboard.Key.f9 and self.last_play:
-            try:
-                if self.engine.thread and self.engine.thread.is_alive():
+        try:
+            if self.recording and self.recording.poll() is None:
+                self._stop_recording()
+            elif self.engine.thread and self.engine.thread.is_alive():
+                if self.engine.takeover_event.is_set():
                     self.engine.resume()
                 else:
-                    self._start_play(self.last_play)
-            except Exception as exc:
-                self.emit("play", status=str(exc), stage="error")
+                    self.engine._human_input()
+            else:
+                self.emit("shortcut", action="toggle")
+        except Exception as exc:
+            self.emit("bridge", status=str(exc), stage="error")
 
     def _hotkey_up(self, key):
         self.last_keys.discard(key)
