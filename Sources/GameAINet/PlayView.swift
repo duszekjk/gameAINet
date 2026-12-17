@@ -196,7 +196,7 @@ struct PlayView: View {
 
                 }.workspaceCell(.medium)
                 }
-                WorkspacePanel(title: "Playback statistics", icon: "chart.bar") {
+                WorkspacePanel(title: "Playback statistics and diagnostics", icon: "chart.bar") {
                     HStack(alignment: .top, spacing: 20) {
                         VStack(alignment: .leading, spacing: 8) {
                             detail("Frames", String(player.capturedFrames))
@@ -212,18 +212,18 @@ struct PlayView: View {
                             detail("Processing FPS", player.meanLatencyMs > 0 ? String(format: "%.1f", 1000 / player.meanLatencyMs) : "—")
                             detail("Actual FPS (5 s)", String(format: "%.1f", player.actualInferenceFPS))
                         }.frame(maxWidth: .infinity, alignment: .leading)
+                        diagnostics.frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }.workspaceCell(.medium)
                 if player.captureConfiguration.captureKeyboard || player.captureConfiguration.captureMouseButtons { liveKeyboardPanel.workspaceCell(.medium) }
                 if player.captureConfiguration.captureMouseMovement { mouseTrajectoryPanel.workspaceCell(.large) }
-                if modelMode == "mlp" {
                     HStack(spacing: 24) {
-                        DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
+                        DrivingSpeedDial(speed: player.speedKmh, limit: modelMode == "mlp" && player.speedLimiterEnabled ? player.speedLimit : nil)
                             .frame(width: wide ? 300 : 220, height: wide ? 300 : 220)
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Driving telemetry", systemImage: "speedometer").font(.headline)
                             Text(speedSessionPath.isEmpty ? "No speedometer configured" : player.speedStatus).foregroundStyle(.secondary)
-                            if player.speedLimiterEnabled && player.speedLimit > 0 {
+                            if modelMode == "mlp" && player.speedLimiterEnabled && player.speedLimit > 0 {
                                 ZStack {
                                     Circle().fill(Color.white)
                                     Circle().strokeBorder(Color.red, lineWidth: 7)
@@ -235,7 +235,7 @@ struct PlayView: View {
                                 .accessibilityLabel("Speed limit")
                                 .accessibilityValue("\(player.speedLimit, specifier: "%.0f") kilometers per hour")
                             } else {
-                                Text("Limiter off").foregroundStyle(.secondary)
+                                Text(modelMode == "mlp" ? "Limiter off" : "Limiter unavailable for this model").foregroundStyle(.secondary)
                             }
                         }
                         Spacer()
@@ -243,8 +243,6 @@ struct PlayView: View {
                     .padding(20)
                     .glassEffect(in: .rect(cornerRadius: 28))
                     .workspaceCell(.large)
-                }
-                WorkspacePanel(title: "Diagnostics", icon: "slider.horizontal.3") { diagnostics }.workspaceCell(.medium)
                 WorkspacePanel(title: "Scheduled actions", icon: "slider.horizontal.3") { scheduledActions }.workspaceCell(.medium)
             }
             }
