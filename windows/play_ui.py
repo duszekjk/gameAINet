@@ -322,7 +322,8 @@ class PlayEngine:
                  "--recovery-wait", str(self.recovery_wait),
                  "--recovery-pulse", str(self.recovery_pulse)],
                 cwd=str(ROOT/"training"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True, bufsize=1,
+                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1,
+                env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"},
                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
             threading.Thread(target=self._stderr, args=(self.worker,), daemon=True).start()
             self._listen()
