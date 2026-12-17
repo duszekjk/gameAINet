@@ -126,6 +126,7 @@ public sealed class TrainingPage : UserControl
     private readonly MainWindow _shell;
     private readonly TextBlock _dataset = Ui.PathText("No project");
     private string? _datasetOverride;
+    private string? _outputOverride;
     private string? _datasetProjectRoot;
     private readonly TextBlock _output = Ui.PathText("No project");
     private readonly TextBlock _status = Ui.Text("Ready", 15, true);
@@ -270,7 +271,18 @@ public sealed class TrainingPage : UserControl
                 _datasetOverride = null;
                 RefreshProject();
             })),
-            Ui.Field("Preprocessed feature output", _output));
+            Ui.Field("Preprocessed feature output", _output),
+            Ui.Row(Ui.Button("Browse output…", async (_, _) => {
+                if (_running || _shell.ActiveProject is null) return;
+                var folder = await _shell.PickFolderAsync();
+                if (folder is null || _running) return;
+                _outputOverride = folder;
+                RefreshProject();
+            }), Ui.Button("Use project output", (_, _) => {
+                if (_running) return;
+                _outputOverride = null;
+                RefreshProject();
+            })));
         if (datasetPanel is FrameworkElement datasetElement) datasetElement.Tag = "student-preprocess";
         body.Children.Add(datasetPanel);
 
@@ -332,11 +344,12 @@ public sealed class TrainingPage : UserControl
         if (!_restoring && (project?.Root != _settingsRoot || !_formBuilt)) RestoreProject(project?.Root);
         if (_datasetProjectRoot != project?.Root) {
             _datasetOverride = null;
+            _outputOverride = null;
             _datasetProjectRoot = project?.Root;
         }
         _dataset.Text = _datasetOverride ?? project?.Recordings ?? "Create or open a project first";
-        _output.Text = project?.Output(_current) ?? "No project";
-        if (!_running && project is not null) LoadHistory(project.Output(_current));
+        _output.Text = _outputOverride ?? project?.Output(_current) ?? "No project";
+        if (!_running && project is not null) LoadHistory(_outputOverride ?? project.Output(_current));
         UpdateActions();
         _ = LoadKeyTilesAsync();
     }
@@ -429,7 +442,7 @@ public sealed class TrainingPage : UserControl
         _cache.Text = "Preprocessing cache: not inspected";
         _approachTitle.Text = approach switch { "mlp" => "YOLO detections → MLP", "simple" => "Single-frame vision", _ => "Advanced vision + controls" };
         UpdateActions();
-        _output.Text = _shell.ActiveProject?.Output(approach) ?? "No project";
+        _output.Text = _outputOverride ?? _shell.ActiveProject?.Output(approach) ?? "No project";
         foreach (var panel in _dynamicPanels) { _workspace?.Children.Remove(panel); if (panel is FrameworkElement element) _configurationPanels.Remove(element); }
         _dynamicPanels.Clear();
         _config.Children.Clear();
@@ -566,7 +579,7 @@ public sealed class TrainingPage : UserControl
             return;
         }
         StoreForm();
-        string output = project.Output(_current);
+        string output = _outputOverride ?? project.Output(_current);
         string checkpoint = Path.Combine(output, _current == "advanced" ? "" : _current, "latest.pt");
         bool resume = _runMode.SelectedIndex == 1;
         if (resume && operation == "train" && !File.Exists(checkpoint))
