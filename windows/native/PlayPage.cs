@@ -163,20 +163,20 @@ public sealed class PlayPage : UserControl
         body.Children.Add(_stopButton);
         body.Children.Add(Ui.Sized(Ui.Section("Playback status", toolbar), 2));
 
-        body.Children.Add(MetricStrip(
+        AddMetrics(body,
             ("Captured frames", _frames),
             ("Predictions", _predictions),
             ("Actions sent", _actions),
             ("Last prediction", _predictionAge),
-            ("Driving speed", _speed)));
-        body.Children.Add(MetricStrip(
+            ("Driving speed", _speed));
+        AddMetrics(body,
             ("Latest latency", _latestLatency),
             ("Mean latency", _meanLatency),
             ("Maximum latency", _maxLatency),
-            ("P95 latency", _p95Latency)));
-        body.Children.Add(MetricStrip(
+            ("P95 latency", _p95Latency));
+        AddMetrics(body,
             ("Processing FPS", _processingFps),
-            ("Actual FPS (5 sec)", _actualFps)));
+            ("Actual FPS (5 sec)", _actualFps));
 
         foreach (int key in new[] { 87,65,83,68,38,37,40,39,32,16,17,69,81,82,70 }) AddKeyTile(key);
         body.Children.Add(Ui.Section("Keyboard and mouse actions", _keyboard, _held, _lastAction));
@@ -196,16 +196,9 @@ public sealed class PlayPage : UserControl
         _confidence.ValueChanged += (_,_) => SaveSettings();
     }
 
-    private static UIElement MetricStrip(params (string Name, TextBlock Value)[] items)
+    private static void AddMetrics(WorkspaceMosaic grid, params (string Name, TextBlock Value)[] items)
     {
-        var grid = new WorkspaceMosaic();
-
-        for (int i = 0; i < items.Length; i++)
-        {
-            var card = Ui.Metric(items[i].Name, items[i].Value);
-            grid.Children.Add(card);
-        }
-        return grid;
+        foreach (var item in items) grid.Children.Add(Ui.Metric(item.Name, item.Value));
     }
 
     public void ChangeApproach(string approach)

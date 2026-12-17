@@ -12,6 +12,7 @@ internal sealed class WorkspaceMosaic : Panel
     private const double Unit = 112;
     private readonly List<(UIElement child, global::Windows.Foundation.Rect rect)> _layout = new();
     private double _measuredWidth;
+    private readonly Dictionary<UIElement, global::Windows.Foundation.Rect> _previous = new();
     private double Build(double width, bool measure)
     {
         width = Math.Max(1, width);
@@ -56,7 +57,23 @@ internal sealed class WorkspaceMosaic : Panel
     protected override global::Windows.Foundation.Size ArrangeOverride(global::Windows.Foundation.Size final)
     {
         if (Math.Abs(final.Width - _measuredWidth) > 1) Build(final.Width, false);
-        foreach (var item in _layout) item.child.Arrange(item.rect);
+        foreach (var item in _layout) {
+            item.child.Arrange(item.rect);
+            if (_previous.TryGetValue(item.child, out var old) && item.child is FrameworkElement element && (Math.Abs(old.X-item.rect.X)>2 || Math.Abs(old.Y-item.rect.Y)>2)) {
+                var transform = new TranslateTransform { X = old.X-item.rect.X, Y = old.Y-item.rect.Y };
+                element.RenderTransform = transform;
+                var animation = new Microsoft.UI.Xaml.Media.Animation.Storyboard();
+                foreach (var axis in new[] { "X", "Y" }) {
+                    var motion = new Microsoft.UI.Xaml.Media.Animation.DoubleAnimation { To = 0, Duration = new Duration(TimeSpan.FromMilliseconds(220)), EnableDependentAnimation = true, EasingFunction = new Microsoft.UI.Xaml.Media.Animation.CubicEase { EasingMode = Microsoft.UI.Xaml.Media.Animation.EasingMode.EaseOut } };
+                    Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTarget(motion, transform);
+                    Microsoft.UI.Xaml.Media.Animation.Storyboard.SetTargetProperty(motion, axis);
+                    animation.Children.Add(motion);
+                }
+                animation.Begin();
+            }
+        }
+        _previous.Clear();
+        foreach (var item in _layout) _previous[item.child] = item.rect;
         return final;
     }
 }

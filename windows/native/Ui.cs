@@ -60,7 +60,7 @@ internal static class Ui
         var card = Card(stack);
         card.Tag = heading switch {
             "Elapsed" or "Size" or "Keys" or "Mouse moves" or "Clicks" or "Scroll events" or "Actual FPS" => 0,
-            "Capture source" or "Screenshots" or "Recorded controls" or "Recording folder" or "Timestamped events" or "Optional detection during recording" or "Latest session" or "Speedometer OCR and dataset tools" or "Dataset and checkpoints" or "Additional options" or "Dataset keyboard vocabulary" or "Project and model" or "Inference and keyboard prediction" or "Human corrections" or "Driving assistance · YOLO + MLP" or "Keyboard and mouse actions" or "Scheduled actions" => 1,
+            "Capture source" or "Screenshots" or "Recorded controls" or "Recording folder" or "Timestamped events" or "Optional detection during recording" or "Latest session" or "Speedometer OCR and dataset tools" or "Dataset and checkpoints" or "Additional options" or "Dataset keyboard vocabulary" or "Project and model" or "Inference and keyboard prediction" or "Human corrections" or "Driving assistance · YOLO + MLP" or "Keyboard and mouse actions" => 1,
             "Model configuration" or "Preprocessing and training" or "Recorded dataset" or "Live playback telemetry" => 8,
             "Live recording preview" or "Prediction preview" or "Session length distribution (frames)" or "Diagnostics" or "Scheduled actions" => 2,
             "Training and validation loss" or "YOLO detection examples" => 4,
@@ -75,7 +75,7 @@ internal static class Ui
             var inner = Stack(6);
             while (stack.Children.Count > 0) { var child = stack.Children[0]; stack.Children.RemoveAt(0); inner.Children.Add(child); }
             stack.Children.Add(header); stack.Children.Add(inner);
-            header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; chevron.Text = expanded ? "▸" : "▾"; };
+            header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; chevron.Text = expanded ? "▸" : "▾"; card.Tag = expanded ? 0 : 2; card.InvalidateMeasure(); };
         }
         return card;
     }
@@ -102,6 +102,9 @@ internal static class Ui
         button.HorizontalContentAlignment = HorizontalAlignment.Center;
         button.VerticalContentAlignment = VerticalAlignment.Center;
         button.Background = Glass(false);
+        button.BorderBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(180,255,255,255));
+        button.BorderThickness = new Thickness(1);
+        button.Foreground = new SolidColorBrush(title.StartsWith("Stop") ? global::Windows.UI.Color.FromArgb(255,185,38,48) : global::Windows.UI.Color.FromArgb(255,35,112,205));
         button.CornerRadius = new CornerRadius(18);
         void Theme() { button.Background = Glass(button.ActualTheme == ElementTheme.Dark); }
         button.Loaded += (_,_) => Theme();

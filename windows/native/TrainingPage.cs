@@ -248,7 +248,7 @@ public sealed class TrainingPage : UserControl
         _chart.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => { if (_points.Count > 0) DrawChart(); });
         chartHost.Children.Add(_chart);
         if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CHART") != "1") body.Children.Add(Ui.Section("Training and validation loss", chartHost));
-        body.Children.Add(Ui.Section("Prediction preview", _preview));
+        body.Children.Add(Ui.Sized(Ui.Section("Prediction preview", _preview), 4));
         body.Children.Add(Ui.Section("YOLO detection examples", Ui.Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge."), _detectionPreviews));
         body.Children.Add(Ui.Section("Python process output",
             Ui.Button("Copy all logs", (_, _) => {

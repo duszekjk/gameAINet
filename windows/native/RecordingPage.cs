@@ -204,7 +204,7 @@ public sealed class RecordingPage : UserControl
         screenshots.Children.Add(Ui.Row(Ui.Field("Encoding", _format), Ui.Field("JPEG quality", _quality)));
         body.Children.Add(Ui.Section("Screenshots", screenshots));
 
-        body.Children.Add(Ui.Section("Recorded controls", new StackPanel { Spacing = 6, Children = { _keyboard, _movement, _buttons, _scroll, _audio, Ui.Text("Windows virtual-key codes differ from macOS keycodes. Retrain or remap before cross-platform playback.") } }));
+        body.Children.Add(Ui.Sized(Ui.Section("Recorded controls", new StackPanel { Spacing = 6, Children = { _keyboard, _movement, _buttons, _scroll, _audio, Ui.Text("Windows virtual-key codes differ from macOS keycodes. Retrain or remap before cross-platform playback.") } }), 2));
 
         body.Children.Add(Ui.Section("Optional detection during recording",
             Ui.Row(Ui.Field("Recording mode", _mode), Ui.Field("YOLO weights", _yolo)),
