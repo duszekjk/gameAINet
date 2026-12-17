@@ -23,7 +23,7 @@ public sealed class PlayPage : UserControl
     private readonly TextBlock _actions = Ui.Text("0", 22, true);
     private readonly Canvas _speedDial = new() { Width = 240, Height = 240 };
     private readonly TextBlock _speedStatus = Ui.Text("Waiting for OCR");
-    private FrameworkElement? _speedPanel;
+    private UIElement? _speedPanel;
     private double? _liveLimit;
     private readonly TextBlock _latestLatency = Ui.Text("—", 22, true);
     private readonly TextBlock _meanLatency = Ui.Text("—", 22, true);
