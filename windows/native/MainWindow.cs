@@ -190,8 +190,8 @@ public sealed class MainWindow : Window
         _approachChoice.SelectionChanged += (_, _) => {
             if (_restoringApproach) return;
             if (ActiveProject is { } p) { try { File.WriteAllText(System.IO.Path.Combine(p.Root, "windows-approach.txt"), Approach); } catch (Exception ex) { App.Log(ex.Message); } }
-            if (_page.Content == _training) _training.ChangeApproach(Approach);
-            if (_page.Content == _play) _play.ChangeApproach(Approach);
+            if (ReferenceEquals(_page.Content, _training)) _training.ChangeApproach(Approach);
+            if (ReferenceEquals(_page.Content, _play)) _play.ChangeApproach(Approach);
         };
         _windowChoice.SelectionChanged += (_, _) => SaveWindowPreference();
         toolbar.Children.Add(model);
