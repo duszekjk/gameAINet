@@ -22,7 +22,7 @@ internal static class Ui
     {
         var card = new Border {
             Child = content, CornerRadius = new CornerRadius(18),
-            Padding = new Thickness(12), Margin = new Thickness(0, 0, 0, 6),
+            Padding = new Thickness(14), Margin = new Thickness(0),
             BorderBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(210, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             Background = Glass(false)
@@ -33,17 +33,29 @@ internal static class Ui
         return card;
     }
 
-    private static AcrylicBrush Glass(bool dark) => new() {
-        TintColor = dark ? global::Windows.UI.Color.FromArgb(255, 12, 16, 22) : global::Windows.UI.Color.FromArgb(255,255,255,255),
-        TintOpacity = dark ? .18 : .12,
-        TintLuminosityOpacity = dark ? .45 : .65,
-        FallbackColor = dark ? global::Windows.UI.Color.FromArgb(255,24,28,34) : global::Windows.UI.Color.FromArgb(255,250,250,250)
-    };
+    // Transparent fallback is intentional: Acrylic may become opaque in virtual machines.
+    private static Brush Glass(bool dark) => new SolidColorBrush(
+        dark ? global::Windows.UI.Color.FromArgb(95, 20, 25, 34)
+             : global::Windows.UI.Color.FromArgb(120, 255, 255, 255));
+
+    private static string SectionGlyph(string heading)
+    {
+        if (heading.Contains("capture", StringComparison.OrdinalIgnoreCase) || heading.Contains("screen", StringComparison.OrdinalIgnoreCase)) return "\uE722";
+        if (heading.Contains("keyboard", StringComparison.OrdinalIgnoreCase) || heading.Contains("controls", StringComparison.OrdinalIgnoreCase)) return "\uE765";
+        if (heading.Contains("loss", StringComparison.OrdinalIgnoreCase) || heading.Contains("distribution", StringComparison.OrdinalIgnoreCase)) return "\uE9D2";
+        if (heading.Contains("preview", StringComparison.OrdinalIgnoreCase)) return "\uEB9F";
+        if (heading.Contains("dataset", StringComparison.OrdinalIgnoreCase) || heading.Contains("project", StringComparison.OrdinalIgnoreCase)) return "\uE8B7";
+        if (heading.Contains("speed", StringComparison.OrdinalIgnoreCase) || heading.Contains("driving", StringComparison.OrdinalIgnoreCase)) return "\uEC4A";
+        return "\uE713";
+    }
 
     public static UIElement Section(string heading, params UIElement[] elements)
     {
         var stack = Stack(6);
-        stack.Children.Add(Text(heading, 15, true));
+        var headingRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        headingRow.Children.Add(new FontIcon { Glyph = SectionGlyph(heading), FontSize = 17, Foreground = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 35, 112, 205)) });
+        headingRow.Children.Add(Text(heading, 15, true));
+        stack.Children.Add(headingRow);
         foreach (var element in elements) stack.Children.Add(element);
         var card = Card(stack);
         card.Tag = heading switch {
@@ -52,7 +64,7 @@ internal static class Ui
             _ => 4
         };
         if (heading is "Capture source" or "Screenshots" or "Timestamped events" or "Optional detection during recording" or "Additional options" or "Human corrections" or "Driving assistance · YOLO + MLP") {
-            var header = new Button { Content = heading + "  ▾", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+            var header = new Button { Content = heading + "  ▾", Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
             stack.Children.RemoveAt(0);
             var inner = Stack(6);
             while (stack.Children.Count > 0) { var child = stack.Children[0]; stack.Children.RemoveAt(0); inner.Children.Add(child); }
@@ -93,6 +105,12 @@ internal static class Ui
     public static Button Button(string label, RoutedEventHandler action)
     {
         var result = new Button { Content = label, Padding = new Thickness(12, 7, 12, 7), CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(12,255,255,255)) };
+        if (label.StartsWith("Start", StringComparison.OrdinalIgnoreCase) || label.StartsWith("Preprocess", StringComparison.OrdinalIgnoreCase)) {
+            result.Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 30, 112, 205));
+            result.Foreground = new SolidColorBrush(Colors.White);
+        } else if (label.StartsWith("Stop", StringComparison.OrdinalIgnoreCase)) {
+            result.Foreground = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 185, 38, 48));
+        }
         result.Click += action;
         return result;
     }
