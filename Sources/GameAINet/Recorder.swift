@@ -21,7 +21,19 @@ enum RecorderError: LocalizedError {
 final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelegate {
     @Published var configuration = RecorderConfiguration()
     @Published var availableTargets: [CaptureTarget] = []
-    @Published var selectedTargetID = ""
+    private var restoringTarget = false
+    private func sourceKey(_ id: String) -> String {
+        id.hasPrefix("window:") ? "GameAINet.capture.windowName" : "GameAINet.capture.displayName"
+    }
+    private func stableSourceName(_ target: CaptureTarget) -> String {
+        target.name.replacingOccurrences(of: #" \[\d+×\d+ pt\]$"#, with: "", options: .regularExpression)
+    }
+    @Published var selectedTargetID = "" {
+        didSet {
+            guard !restoringTarget, let target = availableTargets.first(where: { $0.id == selectedTargetID }) else { return }
+            UserDefaults.standard.set(stableSourceName(target), forKey: sourceKey(target.id))
+        }
+    }
     @Published var selectedSourceDimensions = ""
     @Published var isRecording = false
     @Published var isWaiting = false
@@ -73,16 +85,19 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 .sorted { $0.frame.width * $0.frame.height > $1.frame.width * $1.frame.height }
                 .map { CaptureTarget(kind: .window($0.windowID),
                     name: "\($0.owningApplication?.applicationName ?? "App") — \($0.title ?? "Window") [\(Int($0.frame.width))×\(Int($0.frame.height)) pt]") }
-            var targets = area == .window ? windows : displays
-            // Retain the selected identity across temporary window disappearance.
-            let compatible = area == .window ? selectedTargetID.hasPrefix("window:") : selectedTargetID.hasPrefix("display:")
-            if compatible, !targets.contains(where: { $0.id == selectedTargetID }),
-               let previous = availableTargets.first(where: { $0.id == selectedTargetID }) {
-                targets.append(previous)
-            }
-            if !compatible { selectedTargetID = "" }
+            let targets = area == .window ? windows : displays
+            let key = area == .window ? "GameAINet.capture.windowName" : "GameAINet.capture.displayName"
+            let remembered = UserDefaults.standard.string(forKey: key)
+            let matching = targets.filter { stableSourceName($0) == remembered }
+            let current = targets.first { $0.id == selectedTargetID }
+            let resolved = current.flatMap { target in
+                remembered == nil || stableSourceName(target) == remembered ? target : nil
+            } ?? (matching.count == 1 ? matching.first : nil)
+            restoringTarget = true
             availableTargets = targets
-            selectedSourceDimensions = availableTargets.first(where: { $0.id == selectedTargetID })?.name ?? ""
+            selectedTargetID = resolved?.id ?? ""
+            restoringTarget = false
+            selectedSourceDimensions = resolved?.name ?? (remembered.map { "Waiting for \($0)" } ?? "")
             errorText = nil
         } catch {
             guard generation == targetRefreshGeneration, !isRecording, !isWaiting else { return }
