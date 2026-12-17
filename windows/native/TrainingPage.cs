@@ -125,6 +125,8 @@ public sealed class TrainingPage : UserControl
 
     private readonly MainWindow _shell;
     private readonly TextBlock _dataset = Ui.PathText("No project");
+    private string? _datasetOverride;
+    private string? _datasetProjectRoot;
     private readonly TextBlock _output = Ui.PathText("No project");
     private readonly TextBlock _status = Ui.Text("Ready", 15, true);
     private readonly TextBlock _phase = Ui.Text("Ready to start");
@@ -256,7 +258,19 @@ public sealed class TrainingPage : UserControl
         body.Children.Add(_statusPanel);
 
         var datasetPanel = Ui.Section("Dataset and feature output",
-            Ui.Field("Recording dataset", _dataset), Ui.Field("Preprocessed feature output", _output));
+            Ui.Field("Recording dataset", _dataset),
+            Ui.Row(Ui.Button("Browse dataset…", async (_, _) => {
+                if (_running || _shell.ActiveProject is null) return;
+                var folder = await _shell.PickFolderAsync();
+                if (folder is null || _running) return;
+                _datasetOverride = folder;
+                RefreshProject();
+            }), Ui.Button("Use project recordings", (_, _) => {
+                if (_running) return;
+                _datasetOverride = null;
+                RefreshProject();
+            })),
+            Ui.Field("Preprocessed feature output", _output));
         if (datasetPanel is FrameworkElement datasetElement) datasetElement.Tag = "student-preprocess";
         body.Children.Add(datasetPanel);
 
@@ -316,7 +330,11 @@ public sealed class TrainingPage : UserControl
     {
         var project = _shell.ActiveProject;
         if (!_restoring && (project?.Root != _settingsRoot || !_formBuilt)) RestoreProject(project?.Root);
-        _dataset.Text = project?.Recordings ?? "Create or open a project first";
+        if (_datasetProjectRoot != project?.Root) {
+            _datasetOverride = null;
+            _datasetProjectRoot = project?.Root;
+        }
+        _dataset.Text = _datasetOverride ?? project?.Recordings ?? "Create or open a project first";
         _output.Text = project?.Output(_current) ?? "No project";
         if (!_running && project is not null) LoadHistory(project.Output(_current));
         UpdateActions();
@@ -346,7 +364,7 @@ public sealed class TrainingPage : UserControl
         int version = ++_keyLoadVersion;
         if (_shell.ActiveProject is not { } project) return;
         try {
-            var result = await _shell.SendAsync("dataset_keys", new { dataset = project.Recordings });
+            var result = await _shell.SendAsync("dataset_keys", new { dataset = _datasetOverride ?? project.Recordings });
             if (version != _keyLoadVersion || result["keys"] is not JsonArray keys) return;
             _keyTiles.Children.Clear(); _keyButtons.Clear(); _distributionValues.Clear();
             var existing = _editors.TryGetValue("keys", out var editor) && editor is TextBox entry ? entry.Text.Split(',').Select(x => x.Trim()).ToHashSet() : new HashSet<string>();
@@ -372,7 +390,7 @@ public sealed class TrainingPage : UserControl
         if (_shell.ActiveProject is not { } project) { _shell.Report("Select a project first"); return; }
         if (_current == "mlp") { _shell.Report("MLP requires ordered accelerate, brake, left, right and handbrake keys. Use the presets or edit the ordered list."); return; }
         try {
-            var result = await _shell.SendAsync("dataset_keys", new { dataset = project.Recordings });
+            var result = await _shell.SendAsync("dataset_keys", new { dataset = _datasetOverride ?? project.Recordings });
             if (result["keys"] is not JsonArray keys || keys.Count == 0) { _shell.Report("No recorded keyboard events found"); return; }
             var existing = _editors.TryGetValue("keys", out var editor) && editor is TextBox entry ? entry.Text.Split(',').Select(x => x.Trim()).ToHashSet() : new HashSet<string>();
             var choices = new List<(string code, CheckBox box)>();
@@ -543,6 +561,10 @@ public sealed class TrainingPage : UserControl
             return;
         }
         if (operation == "train" && _current != "mlp" && _runMode.SelectedIndex != 1 && _keyButtons.Count > 0 && !_keyButtons.Any(x => x.button.IsChecked == true)) { _shell.Report("Select at least one keyboard key", InfoBarSeverity.Warning); return; }
+        if (!Directory.Exists(_datasetOverride ?? project.Recordings)) {
+            _shell.Report("Select an existing recording dataset folder", InfoBarSeverity.Warning);
+            return;
+        }
         StoreForm();
         string output = project.Output(_current);
         string checkpoint = Path.Combine(output, _current == "advanced" ? "" : _current, "latest.pt");
@@ -601,7 +623,7 @@ public sealed class TrainingPage : UserControl
             _points.Clear();
             DrawChart();
             await _shell.SendAsync("train_start", new {
-                approach = _current, operation, dataset = project.Recordings, output,
+                approach = _current, operation, dataset = _datasetOverride ?? project.Recordings, output,
                 options = values, flags = activeFlags
             });
             _latest.Text = operation == "prepare" ? "Preprocessing requested" : "Training requested";
