@@ -168,15 +168,15 @@ public sealed class RecordingPage : UserControl
         _shell = shell;
         var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
-        body.Children.Add(Ui.Text("Recording", 28, true));
+        body.Children.Add(Ui.Text("Recording studio", 28, true));
 
         var toolbar = Ui.Stack(8);
-        _start = Ui.Button("Start recording · F8", async (_, _) => await StartAsync());
-        _stop = Ui.Button("Stop recording", async (_, _) => await StopAsync());
-        toolbar.Children.Add(Ui.Row(_start, _stop, _status));
+        _start = Ui.Action("Record · F8", "\uE7C8", async (_, _) => await StartAsync());
+        _stop = Ui.Action("Stop", "\uE71A", async (_, _) => await StopAsync());
+        toolbar.Children.Add(_status);
         SetRecording(false);
         toolbar.Children.Add(Ui.Row(_frames, _events));
-        body.Children.Add(Ui.Card(toolbar));
+        
         _frameHistory.SizeChanged += (_,_) => DispatcherQueue.TryEnqueue(UpdateCharts);
         _eventHistory.SizeChanged += (_,_) => DispatcherQueue.TryEnqueue(UpdateCharts);
         _previewTimer.Tick += async (_,_) => await RefreshLivePreviewAsync();
@@ -184,7 +184,7 @@ public sealed class RecordingPage : UserControl
         Loaded += (_,_) => { if (_liveRoot is not null) _previewTimer.Start(); };
 
         var capture = Ui.Stack();
-        capture.Children.Add(Ui.Field("Output directory (active project)", _destination));
+        
         capture.Children.Add(Ui.Row(Ui.Field("Capture area", _area), Ui.Field("Display source", _display)));
         capture.Children.Add(Ui.Text("Window selection: Workspace settings.", 12));
         _area.SelectionChanged += (_, _) => UpdateArea();
@@ -204,16 +204,18 @@ public sealed class RecordingPage : UserControl
         screenshots.Children.Add(Ui.Row(Ui.Field("Encoding", _format), Ui.Field("JPEG quality", _quality)));
         body.Children.Add(Ui.Section("Screenshots", screenshots));
 
-        body.Children.Add(Ui.Section("Timestamped events", new StackPanel { Spacing = 6, Children = { _keyboard, _movement, _buttons, _scroll, _audio, Ui.Text("Windows virtual-key codes differ from macOS keycodes. Retrain or remap before cross-platform playback.") } }));
+        body.Children.Add(Ui.Section("Recorded controls", new StackPanel { Spacing = 6, Children = { _keyboard, _movement, _buttons, _scroll, _audio, Ui.Text("Windows virtual-key codes differ from macOS keycodes. Retrain or remap before cross-platform playback.") } }));
 
         body.Children.Add(Ui.Section("Optional detection during recording",
             Ui.Row(Ui.Field("Recording mode", _mode), Ui.Field("YOLO weights", _yolo)),
             Ui.Field("Minimum YOLO confidence", _confidence)));
 
-        body.Children.Add(Ui.Section("Speedometer OCR and dataset tools",
-            Ui.Row(Ui.Button("Configure speedometers…", (_, _) => OpenSpeedometers()),
-                   Ui.Button("Equalize dataset…", async (_, _) => await EqualizeAsync())),
-            Ui.Text("Speedometer boxes and color selection are saved per recording. Dataset equalization splits long sessions, retaining originals in a backup folder.")));
+        body.Children.Add(Ui.Section("Recording folder", _destination));
+        body.Children.Add(Ui.Action("Speedometers", "\uEC4A", (_, _) => OpenSpeedometers()));
+        body.Children.Add(Ui.Action("Equalize dataset", "\uE8CB", async (_, _) => await EqualizeAsync()));
+        body.Children.Add(_start);
+        body.Children.Add(_stop);
+        body.Children.Add(Ui.Sized(Ui.Section("Recording status", toolbar), 2));
         body.Children.Add(Ui.Section("Latest session", _lastSession,
             Ui.Text("Recordings are saved directly to the selected project's recordings folder.")));
         body.Children.Add(Ui.Section("Live recording preview", _liveInfo, _livePreview));

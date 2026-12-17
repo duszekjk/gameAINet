@@ -54,15 +54,16 @@ internal static class Ui
         var stack = Stack(8);
         var headingRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         headingRow.Children.Add(new FontIcon { Glyph = SectionGlyph(heading), FontSize = 17, Foreground = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 35, 112, 205)) });
-        headingRow.Children.Add(Text(heading, 15, true));
+        headingRow.Children.Add(Text(heading, 14, true));
         stack.Children.Add(headingRow);
         foreach (var element in elements) stack.Children.Add(element);
         var card = Card(stack);
         card.Tag = heading switch {
             "Elapsed" or "Size" or "Keys" or "Mouse moves" or "Clicks" or "Scroll events" or "Actual FPS" => 0,
-            "Capture source" or "Screenshots" or "Timestamped events" or "Optional detection during recording" or "Latest session" or "Speedometer OCR and dataset tools" or "Dataset and checkpoints" or "Additional options" or "Dataset keyboard vocabulary" or "Project and model" or "Inference and keyboard prediction" or "Human corrections" or "Driving assistance · YOLO + MLP" or "Keyboard and mouse actions" or "Scheduled actions" => 1,
+            "Capture source" or "Screenshots" or "Recorded controls" or "Recording folder" or "Timestamped events" or "Optional detection during recording" or "Latest session" or "Speedometer OCR and dataset tools" or "Dataset and checkpoints" or "Additional options" or "Dataset keyboard vocabulary" or "Project and model" or "Inference and keyboard prediction" or "Human corrections" or "Driving assistance · YOLO + MLP" or "Keyboard and mouse actions" or "Scheduled actions" => 1,
             "Model configuration" or "Preprocessing and training" or "Recorded dataset" or "Live playback telemetry" => 8,
-            "Live recording preview" or "Training and validation loss" or "Prediction preview" or "Session length distribution (frames)" => 2,
+            "Live recording preview" or "Prediction preview" or "Session length distribution (frames)" or "Diagnostics" or "Scheduled actions" => 2,
+            "Training and validation loss" or "YOLO detection examples" => 4,
             "Frames per minute" or "Input events per minute" or "Executed mouse movements · normalized dx / dy" => 4,
             _ => 8
         };
@@ -79,6 +80,35 @@ internal static class Ui
         return card;
     }
 
+    public static UIElement Sized(UIElement element, int size)
+    {
+        if (element is FrameworkElement f) f.Tag = size;
+        return element;
+    }
+
+    public static Button Action(string title, string glyph, RoutedEventHandler action)
+    {
+        var button = Button(title, action);
+        var stack = Stack(6);
+        stack.HorizontalAlignment = HorizontalAlignment.Center;
+        stack.Children.Add(new FontIcon { Glyph = glyph, FontSize = 25, HorizontalAlignment = HorizontalAlignment.Center });
+        var caption = Text(title, 12, true);
+        caption.TextAlignment = TextAlignment.Center;
+        stack.Children.Add(caption);
+        button.Content = stack;
+        button.Tag = 0;
+        button.HorizontalAlignment = HorizontalAlignment.Stretch;
+        button.VerticalAlignment = VerticalAlignment.Stretch;
+        button.HorizontalContentAlignment = HorizontalAlignment.Center;
+        button.VerticalContentAlignment = VerticalAlignment.Center;
+        button.Background = Glass(false);
+        button.CornerRadius = new CornerRadius(18);
+        void Theme() { button.Background = Glass(button.ActualTheme == ElementTheme.Dark); }
+        button.Loaded += (_,_) => Theme();
+        button.ActualThemeChanged += (_,_) => Theme();
+        return button;
+    }
+
     public static UIElement Metric(string heading, TextBlock value)
     {
         value.FontSize = 23;
@@ -87,7 +117,7 @@ internal static class Ui
         var content = (StackPanel)tile.Child;
         content.Children.Add(Text(heading, 12));
         content.Children.Add(value);
-        tile.Tag = 0;
+        tile.Tag = 1;
         return tile;
     }
 

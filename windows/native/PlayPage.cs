@@ -107,15 +107,15 @@ public sealed class PlayPage : UserControl
         body.Children.Add(Ui.Text("Play", 28, true));
 
         var toolbar = Ui.Stack(10);
-        _startButton = Ui.Button("Start AI · F8", async (_, _) => await StartAsync());
-        _resumeButton = Ui.Button("Resume after takeover · F8", async (_, _) => await ResumeAsync());
-        _stopButton = Ui.Button("Stop AI", async (_, _) => await StopAsync());
-        toolbar.Children.Add(Ui.Row(_startButton, _resumeButton, _stopButton));
+        _startButton = Ui.Action("Play · F8", "\uE768", async (_, _) => await StartAsync());
+        _resumeButton = Ui.Action("Resume · F8", "\uE768", async (_, _) => await ResumeAsync());
+        _stopButton = Ui.Action("Stop AI", "\uE71A", async (_, _) => await StopAsync());
+        
         SetState("idle");
         toolbar.Children.Add(_status);
         toolbar.Children.Add(_stage);
         toolbar.Children.Add(_hint);
-        body.Children.Add(Ui.Card(toolbar));
+        
 
         var model = Ui.Stack();
         model.Children.Add(_modeLabel);
@@ -158,6 +158,10 @@ public sealed class PlayPage : UserControl
             Ui.Field("Recovery pulse, seconds", _recoveryPulse)));
         _drivingPanel = Ui.Section("Driving assistance · YOLO + MLP", speed);
         body.Children.Add(_drivingPanel);
+        body.Children.Add(_startButton);
+        body.Children.Add(_resumeButton);
+        body.Children.Add(_stopButton);
+        body.Children.Add(Ui.Sized(Ui.Section("Playback status", toolbar), 2));
 
         body.Children.Add(MetricStrip(
             ("Captured frames", _frames),

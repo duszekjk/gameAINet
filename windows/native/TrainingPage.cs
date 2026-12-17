@@ -205,11 +205,14 @@ public sealed class TrainingPage : UserControl
         }), compute));
 
         var controls = Ui.Stack(10);
-        _prepareButton = Ui.Button("Preprocess dataset", async (_, _) => await StartAsync("prepare"));
-        _startButton = Ui.Button("Start training", async (_, _) => await StartAsync("train"));
-        _rebuildButton = Ui.Button("Rebuild preprocessing", async (_, _) => await StartAsync("prepare", true));
-        _stopButton = Ui.Button("Stop preprocessing/training", async (_, _) => await StopAsync());
-        controls.Children.Add(Ui.Row(_startButton, _prepareButton, _rebuildButton, _stopButton));
+        _prepareButton = Ui.Action("Preprocess", "\uE9F5", async (_, _) => await StartAsync("prepare"));
+        _startButton = Ui.Action("Train", "\uE768", async (_, _) => await StartAsync("train"));
+        _rebuildButton = Ui.Action("Rebuild cache", "\uE72C", async (_, _) => await StartAsync("prepare", true));
+        _stopButton = Ui.Action("Stop", "\uE71A", async (_, _) => await StopAsync());
+        body.Children.Add(_startButton);
+        body.Children.Add(_prepareButton);
+        body.Children.Add(_rebuildButton);
+        body.Children.Add(_stopButton);
         controls.Children.Add(_status);
         controls.Children.Add(_phase);
         if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_PROGRESS") != "1") controls.Children.Add(_progress);
@@ -217,7 +220,7 @@ public sealed class TrainingPage : UserControl
         controls.Children.Add(_cache);
         controls.Children.Add(_workerInfo);
         controls.Children.Add(_epochSummary);
-        body.Children.Add(Ui.Section("Preprocessing and training", controls));
+        body.Children.Add(Ui.Sized(Ui.Section("Training status", controls), 2));
 
         body.Children.Add(Ui.Section("Dataset and checkpoints",
             Ui.Field("Recording dataset", _dataset), Ui.Field("Checkpoint output", _output),
