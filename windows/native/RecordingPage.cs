@@ -135,7 +135,7 @@ public sealed class RecordingPage : UserControl
     public RecordingPage(MainWindow shell)
     {
         _shell = shell;
-        var body = Ui.Stack(10);
+        var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
         body.Children.Add(Ui.Text("Recording", 28, true));
         body.Children.Add(Ui.Text("Record synchronized gameplay screenshots and timestamped keyboard/mouse actions. Global shortcut: F8."));
