@@ -77,11 +77,16 @@ struct PlayView: View {
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
+            WorkspaceAction(title: "Start AI", icon: "play.fill") {
+                lastStartRequest = "Start AI button clicked"
+                Task { await startControl(fromButton: true) }
+            }.disabled(requestingStart || player.starting || player.stopping).workspaceCell(.tiny)
             WorkspacePanel(title: "", icon: "keyboard") {
                 ShortcutKeyHint(key: "F1", action: "Start AI control")
-                    .help("F1 starts or resumes AI control. Physical keyboard or mouse input starts a correction recording. Use Fn if required.")
+                    .help("F1 starts or resumes AI control. When automatic human override is enabled, keyboard or mouse input starts a correction recording. Use Fn if required.")
                 ShortcutKeyHint(key: "F12", action: "Emergency stop")
                     .help("Stops AI control. Use Fn if required.")
+                Toggle("Automatic human override", isOn: $player.automaticHumanOverride)
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Speedometer OCR (optional, YOLO + MLP)", icon: "slider.horizontal.3", infoTopic: "ocr", compact: true) {
@@ -171,6 +176,14 @@ struct PlayView: View {
                 WorkspaceHeading(title: "Play studio", subtitle: "Run trained models and monitor gameplay", icon: "gamecontroller")
             GlassEffectContainer(spacing: 12) {
             WorkspaceMosaic(viewport: area.size) {
+                WorkspaceAction(title: "Stop AI", icon: "stop.fill") {
+                    Task { await player.stop() }
+                }.disabled(player.stopping).workspaceCell(.tiny)
+                if player.humanTakeover {
+                    WorkspaceAction(title: "Resume AI", icon: "play.fill") {
+                        Task { await startControl(fromButton: true) }
+                    }.disabled(player.stopping).workspaceCell(.tiny)
+                }
                 WorkspacePanel(title: "Playback", icon: "slider.horizontal.3") {
                     HStack {
                     Label(player.humanTakeover ? "Human correction recording" : "AI playing",
@@ -413,8 +426,11 @@ struct PlayView: View {
         }
     }
 
-    private func startControl() async {
-        if player.running && player.humanTakeover { player.resumeAfterTakeover(); return }
+    private func startControl(fromButton: Bool = false) async {
+        if player.running && player.humanTakeover {
+            if fromButton { player.activateGame() }
+            player.resumeAfterTakeover(); return
+        }
         guard !requestingStart, !player.starting, !player.stopping else {
             lastStartRequest = "Start ignored: previous startup or cleanup still in progress"
             return
@@ -437,7 +453,7 @@ struct PlayView: View {
         player.singleFramePlayback = modelMode == "simple" || modelMode == "mlp"
         player.captureConfiguration = recorder.configuration
         player.selectedTargetID = recorder.selectedTargetID
-        await player.start()
+        await player.start(activateSelectedGame: fromButton)
     }
 
     private func projectID(for target: CaptureTarget) -> String {
