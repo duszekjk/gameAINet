@@ -139,6 +139,7 @@ class NativeBridge:
             self.emit(topic, stage="error", status=str(exc))
 
     def _launch(self, command, topic, record=False):
+        self.emit(topic, line="Launching: " + subprocess.list2cmdline(command))
         proc = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                 errors="replace", bufsize=1,
@@ -200,7 +201,15 @@ class NativeBridge:
             self.record_stop_file.write_text("stop", encoding="utf-8")
         else:
             self.recording.terminate()
+        process = self.recording
         self.emit("recording", stage="stopping", status="Saving recording")
+        def stop_watchdog():
+            try:
+                process.wait(timeout=8)
+            except subprocess.TimeoutExpired:
+                self.emit("recording", line="Recorder did not stop within 8 seconds; terminating stalled process")
+                process.kill()
+        threading.Thread(target=stop_watchdog, daemon=True).start()
         return {"status": "stopping"}
 
     def _start_training(self, args):
