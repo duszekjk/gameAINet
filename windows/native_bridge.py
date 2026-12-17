@@ -91,6 +91,27 @@ class NativeBridge:
         if key != keyboard.Key.f8 or key in self.last_keys:
             return
         self.last_keys.add(key)
+        self._f8_long = False
+        self._f8_engine = self.engine.thread if self.engine.thread and self.engine.thread.is_alive() else None
+        if self._f8_engine:
+            self._f8_timer = threading.Timer(2.0, self._f8_hold)
+            self._f8_timer.daemon = True
+            self._f8_timer.start()
+
+    def _f8_hold(self):
+        if keyboard.Key.f8 in self.last_keys and self.engine.thread is self._f8_engine:
+            self._f8_long = True
+            self.engine.stop()
+
+    def _hotkey_up(self, key):
+        if key != keyboard.Key.f8 or key not in self.last_keys:
+            return
+        self.last_keys.discard(key)
+        timer = getattr(self, "_f8_timer", None)
+        if timer:
+            timer.cancel()
+        if self._f8_long:
+            return
         try:
             if self.recording and self.recording.poll() is None:
                 self._stop_recording()
@@ -98,14 +119,13 @@ class NativeBridge:
                 if self.engine.takeover_event.is_set():
                     self.engine.resume()
                 else:
-                    self.engine._human_input()
+                    self.engine.takeover_event.set()
+                    self.engine._release()
+                    self.engine._emit(status="Manual human takeover", stage="takeover")
             else:
                 self.emit("shortcut", action="toggle")
         except Exception as exc:
             self.emit("bridge", status=str(exc), stage="error")
-
-    def _hotkey_up(self, key):
-        self.last_keys.discard(key)
 
     def _relay(self, process, topic):
         try:
