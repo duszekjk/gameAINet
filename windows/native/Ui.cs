@@ -151,7 +151,10 @@ internal static class Ui
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = Text(label, 12); title.VerticalAlignment = VerticalAlignment.Center;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
-        grid.Children.Add(title); Grid.SetColumn(editor, 1); grid.Children.Add(editor);
+        grid.Children.Add(title);
+        if (editor is FrameworkElement field) Grid.SetColumn(field, 1);
+        else { var host = new Border { Child = editor }; Grid.SetColumn(host, 1); grid.Children.Add(host); return grid; }
+        grid.Children.Add(editor);
         if (editor is FrameworkElement element) element.MaxWidth = 160;
         return grid;
     }

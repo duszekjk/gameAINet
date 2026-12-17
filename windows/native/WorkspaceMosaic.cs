@@ -30,6 +30,7 @@ internal sealed class WorkspaceMosaic : Panel
         var occupied = new HashSet<(int x,int y)>();
         _layout.Clear();
         int bottom = 0, floor = 0;
+        double offset = 0;
         foreach (var child in Children) {
             if (child.Visibility == Visibility.Collapsed) continue;
             int size = child is FrameworkElement f && f.Tag is int n ? n : 8;
@@ -40,7 +41,8 @@ internal sealed class WorkspaceMosaic : Panel
                 if (measure) child.Measure(new global::Windows.Foundation.Size(panelWidth, double.PositiveInfinity));
                 double height = Math.Max(size == -1 ? 76 : 1, child.DesiredSize.Height);
                 int rows = Math.Max(1, (int)Math.Ceiling((height + Gap)/(cell+Gap)));
-                _layout.Add((child,new global::Windows.Foundation.Rect(0,bottom*(cell+Gap),panelWidth,height)));
+                _layout.Add((child,new global::Windows.Foundation.Rect(0,offset+bottom*(cell+Gap),panelWidth,height)));
+                offset += height + Gap - rows*(cell+Gap);
                 bottom += rows; floor = bottom;
                 continue;
             }
@@ -60,7 +62,7 @@ internal sealed class WorkspaceMosaic : Panel
             }
             for (int j=0;j<panelRows;j++) for(int i=0;i<span;i++) occupied.Add((bestX+i,bestY+j));
             bottom=Math.Max(bottom,bestY+panelRows);
-            _layout.Add((child,new global::Windows.Foundation.Rect(bestX*(cell+Gap),bestY*(cell+Gap),panelWidth,panelHeight)));
+            _layout.Add((child,new global::Windows.Foundation.Rect(bestX*(cell+Gap),offset+bestY*(cell+Gap),panelWidth,panelHeight)));
         }
         return _layout.Count == 0 ? 0 : _layout.Max(x=>x.rect.Y+x.rect.Height);
     }

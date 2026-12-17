@@ -589,8 +589,8 @@ public sealed class TrainingPage : UserControl
     private void UpdateActions()
     {
         foreach (var panel in _configurationPanels) panel.Visibility = _running ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var panel in _dashboardPanels) panel.Visibility = _running || _points.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (_statusPanel is not null) _statusPanel.Visibility = _running ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var panel in _dashboardPanels) panel.Visibility = _running || _points.Count > 0 || _logs.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_statusPanel is not null) _statusPanel.Visibility = _running || _logs.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_presetsPanel is not null) _presetsPanel.Visibility = !_running && _current == "mlp" ? Visibility.Visible : Visibility.Collapsed;
         if (_startButton is not null) _startButton.IsEnabled = !_running && (_current == "mlp" || _keyButtons.Count == 0 || _keyButtons.Any(x => x.button.IsChecked == true) || _runMode.SelectedIndex == 1);
         if (_prepareButton is not null) { _prepareButton.IsEnabled = !_running && _current == "mlp"; _prepareButton.Visibility = _current == "mlp" && !_running ? Visibility.Visible : Visibility.Collapsed; }
