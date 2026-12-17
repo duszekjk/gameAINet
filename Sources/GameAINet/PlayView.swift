@@ -196,21 +196,24 @@ struct PlayView: View {
 
                 }.workspaceCell(.medium)
                 }
-                Group {
-                    metric("Frames", String(player.capturedFrames)).workspaceCell(.small)
-                    metric("Predictions", String(player.predictions)).workspaceCell(.small)
-                    metric("Actions sent", String(player.executedActions)).workspaceCell(.small)
-                    metric("Last prediction", player.predictionAge).workspaceCell(.small)
-
-                }
-                Group {
-                        metric("Latest latency", latencyLabel(player.latestLatencyMs)).workspaceCell(.small)
-                        metric("Mean latency", latencyLabel(player.meanLatencyMs)).workspaceCell(.small)
-                        metric("Max latency", latencyLabel(player.maxLatencyMs)).workspaceCell(.small)
-                        metric("P95 latency", latencyLabel(player.p95LatencyMs)).workspaceCell(.small)
-                        metric("Processing FPS", player.meanLatencyMs > 0 ? String(format: "%.1f", 1000 / player.meanLatencyMs) : "—").workspaceCell(.small)
-                        metric("Actual FPS (5 s)", String(format: "%.1f", player.actualInferenceFPS)).workspaceCell(.small)
-                }
+                WorkspacePanel(title: "Playback statistics", icon: "chart.bar") {
+                    HStack(alignment: .top, spacing: 20) {
+                        VStack(alignment: .leading, spacing: 8) {
+                            detail("Frames", String(player.capturedFrames))
+                            detail("Predictions", String(player.predictions))
+                            detail("Actions sent", String(player.executedActions))
+                            detail("Last prediction", player.predictionAge)
+                            detail("Latest latency", latencyLabel(player.latestLatencyMs))
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                        VStack(alignment: .leading, spacing: 8) {
+                            detail("Mean latency", latencyLabel(player.meanLatencyMs))
+                            detail("Max latency", latencyLabel(player.maxLatencyMs))
+                            detail("P95 latency", latencyLabel(player.p95LatencyMs))
+                            detail("Processing FPS", player.meanLatencyMs > 0 ? String(format: "%.1f", 1000 / player.meanLatencyMs) : "—")
+                            detail("Actual FPS (5 s)", String(format: "%.1f", player.actualInferenceFPS))
+                        }.frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                }.workspaceCell(.medium)
                 if player.captureConfiguration.captureKeyboard || player.captureConfiguration.captureMouseButtons { liveKeyboardPanel.workspaceCell(.medium) }
                 if player.captureConfiguration.captureMouseMovement { mouseTrajectoryPanel.workspaceCell(.large) }
                 if modelMode == "mlp" && !speedSessionPath.isEmpty && !player.humanTakeover {
@@ -328,16 +331,6 @@ struct PlayView: View {
 
     private func latencyLabel(_ ms: Double) -> String {
         ms > 0 ? String(format: "%.1f ms", ms) : "—"
-    }
-
-    private func metric(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.system(.title2, design: .rounded).weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
-        }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .glassEffect(in: .rect(cornerRadius: 16))
     }
 
     private func detail(_ label: String, _ value: String) -> some View {
