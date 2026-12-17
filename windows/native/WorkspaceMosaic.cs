@@ -12,6 +12,14 @@ internal sealed class WorkspaceMosaic : Panel
     private const double Unit = 144;
     private readonly List<(UIElement child, global::Windows.Foundation.Rect rect)> _layout = new();
     private double _measuredWidth;
+    private string _filter = "";
+    public void Filter(string query) { _filter = query.Trim(); InvalidateMeasure(); }
+    private static bool Matches(UIElement element, string query) {
+        if (element is TextBlock text && text.Text.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+        if (element is ContentControl content && content.Content is string label && label.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
+        for (int i=0;i<VisualTreeHelper.GetChildrenCount(element);i++) if (VisualTreeHelper.GetChild(element,i) is UIElement child && Matches(child,query)) return true;
+        return false;
+    }
     private readonly Dictionary<UIElement, global::Windows.Foundation.Rect> _previous = new();
     private double Build(double width, bool measure)
     {
@@ -24,6 +32,7 @@ internal sealed class WorkspaceMosaic : Panel
         int bottom = 0;
         foreach (var child in Children) {
             if (child.Visibility == Visibility.Collapsed) continue;
+            if (_filter.Length > 0 && !Matches(child,_filter)) { if (!measure) child.Arrange(new global::Windows.Foundation.Rect(-10000,-10000,0,0)); continue; }
             int size = child is FrameworkElement f && f.Tag is int n ? n : 8;
             int preferred = size switch { -2 or -1 or 8 => columns, 0 => 1, 1 => 2, 2 => 4, _ => 8 };
             int span = Math.Min(preferred, columns);
@@ -66,6 +75,7 @@ internal sealed class WorkspaceMosaic : Panel
     protected override global::Windows.Foundation.Size ArrangeOverride(global::Windows.Foundation.Size final)
     {
         if (Math.Abs(final.Width - _measuredWidth) > 1) Build(final.Width, false);
+        foreach (var child in Children) if (!_layout.Any(x => x.child == child)) child.Arrange(new global::Windows.Foundation.Rect(-10000,-10000,0,0));
         foreach (var item in _layout) {
             item.child.Arrange(item.rect);
             if (_previous.TryGetValue(item.child, out var old) && item.child is FrameworkElement element && (Math.Abs(old.X-item.rect.X)>2 || Math.Abs(old.Y-item.rect.Y)>2)) {

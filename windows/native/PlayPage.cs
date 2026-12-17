@@ -156,7 +156,8 @@ public sealed class PlayPage : UserControl
                 var folder = await _shell.PickFolderAsync();
                 if (folder is not null) _speedSession.Text = folder;
             })));
-        body.Children.Add(Ui.Sized(Ui.Section("Speedometer OCR (optional, YOLO + MLP)", ocr), 1));
+        _ocrPanel = Ui.Sized(Ui.Section("Speedometer OCR (optional, YOLO + MLP)", ocr), 1);
+        body.Children.Add(_ocrPanel);
         speed.Children.Add(Ui.Row(_limiter, Ui.Field("Speed limit, km/h", _speedLimit)));
         speed.Children.Add(Ui.Row(_recovery,
             Ui.Field("Standstill wait, seconds", _recoveryWait),
@@ -206,6 +207,8 @@ public sealed class PlayPage : UserControl
         foreach (var item in items) grid.Children.Add(Ui.Metric(item.Name, item.Value));
     }
 
+    private UIElement? _ocrPanel;
+
     public void ChangeApproach(string approach)
     {
         SaveSettings();
@@ -217,6 +220,7 @@ public sealed class PlayPage : UserControl
             _ => "Visual encoder + recurrent controls"
         };
         if (_drivingPanel is not null) _drivingPanel.Visibility = approach == "mlp" ? Visibility.Visible : Visibility.Collapsed;
+        if (_ocrPanel is not null) _ocrPanel.Visibility = approach == "mlp" ? Visibility.Visible : Visibility.Collapsed;
         _unlimited.IsEnabled = approach != "advanced";
         _unlimited.IsChecked = approach != "advanced";
         _limiter.IsEnabled = approach == "mlp";

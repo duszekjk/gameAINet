@@ -134,6 +134,10 @@ public sealed class TrainingPage : UserControl
     private readonly ComboBox _runMode = Ui.Choice(new[] {
         "Start new training", "Resume from latest checkpoint" });
     private readonly WorkspaceMosaic _config = new() { Tag = -2 };
+    private readonly List<FrameworkElement> _configurationPanels = new();
+    private readonly List<FrameworkElement> _dashboardPanels = new();
+    private FrameworkElement? _presetsPanel;
+    private FrameworkElement? _statusPanel;
     private readonly WorkspaceFlow _keyTiles = new() { Gap = 4 };
     private readonly TextBlock _keySummary = Ui.Text("Load recorded keys", 12);
     private readonly Canvas _distribution = new() { Height = 210 };
@@ -230,7 +234,8 @@ public sealed class TrainingPage : UserControl
         controls.Children.Add(_cache);
         controls.Children.Add(_workerInfo);
         controls.Children.Add(_epochSummary);
-        body.Children.Add(Ui.Sized(Ui.Section("Training status", controls), 2));
+        _statusPanel = (FrameworkElement)Ui.Sized(Ui.Section("Training status", controls), 2);
+        body.Children.Add(_statusPanel);
 
         body.Children.Add(Ui.Section("Dataset and checkpoints",
             Ui.Field("Recording dataset", _dataset), Ui.Field("Checkpoint output", _output)));
@@ -241,13 +246,14 @@ public sealed class TrainingPage : UserControl
             Ui.Button("IJKL", (_, _) => SetKeys("73,75,74,76,32"))
         );
         _keyPresets = preset;
-        body.Children.Add(Ui.Card(new StackPanel {
+        _presetsPanel = Ui.Card(new StackPanel {
             Spacing = 8, Children = {
                 Ui.Text("Windows keyboard presets · accelerate, brake, left, right, handbrake"),
                 preset,
                 Ui.Text("Windows VK codes and macOS CGKeyCodes are different. Do not copy keycode lists between platforms.")
             }
-        }));
+        });
+        _presetsPanel.Tag = 1; body.Children.Add(_presetsPanel);
         body.Children.Add(Ui.Sized(Ui.Section("Select keyboard keys to include",
             Ui.Row(Ui.Button("Select all", (_,_) => SetAllKeys(true)), Ui.Button("Deselect all", (_,_) => SetAllKeys(false)), Ui.Button("Refresh", async (_,_) => await LoadKeyTilesAsync())),
             _keyTiles, _keySummary), 2));
@@ -255,6 +261,8 @@ public sealed class TrainingPage : UserControl
         if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CONFIG") != "1") body.Children.Add(_config);
         body.Children.Add(Ui.Section("Additional options", _flagArea));
 
+        foreach (var panel in body.Children.OfType<FrameworkElement>()) if (panel.Tag is not int tag || tag != -1) { if (panel != _statusPanel && panel != _stopButton) _configurationPanels.Add(panel); }
+        int dashboardStart = body.Children.Count;
         var chartHost = Ui.Stack(10);
         chartHost.Children.Add(_latest);
         _chart.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => { if (_points.Count > 0) DrawChart(); });
@@ -269,6 +277,7 @@ public sealed class TrainingPage : UserControl
                 global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(transfer);
             }), _logs));
 
+        foreach (var panel in body.Children.Skip(dashboardStart).OfType<FrameworkElement>()) _dashboardPanels.Add(panel);
         Content = new ScrollViewer {
             Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
@@ -324,6 +333,7 @@ public sealed class TrainingPage : UserControl
                 _distributionValues.Add((name, Ui.Number(key["count"])));
             }
             DrawDistribution();
+            UpdateActions();
             _keySummary.Text = _keyButtons.Count(x => x.button.IsChecked == true) + " of " + _keyButtons.Count + " keys selected";
         } catch (Exception ex) { _keySummary.Text = ex.Message; }
     }
@@ -455,6 +465,8 @@ public sealed class TrainingPage : UserControl
             checkbox.Unchecked += (_,_) => Persist();
         }
         _formBuilt = true;
+        _ = LoadKeyTilesAsync();
+        UpdateActions();
         App.Log("Training form built: " + approach);
     }
 
@@ -504,6 +516,7 @@ public sealed class TrainingPage : UserControl
             _shell.Report("The advanced model preprocesses automatically during training");
             return;
         }
+        if (operation == "train" && _current != "mlp" && _runMode.SelectedIndex != 1 && _keyButtons.Count > 0 && !_keyButtons.Any(x => x.button.IsChecked == true)) { _shell.Report("Select at least one keyboard key", InfoBarSeverity.Warning); return; }
         StoreForm();
         string output = project.Output(_current);
         string checkpoint = Path.Combine(output, _current == "advanced" ? "" : _current, "latest.pt");
@@ -562,9 +575,13 @@ public sealed class TrainingPage : UserControl
 
     private void UpdateActions()
     {
-        if (_startButton is not null) _startButton.IsEnabled = !_running;
+        foreach (var panel in _configurationPanels) panel.Visibility = _running ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var panel in _dashboardPanels) panel.Visibility = _running || _points.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (_statusPanel is not null) _statusPanel.Visibility = _running ? Visibility.Visible : Visibility.Collapsed;
+        if (_presetsPanel is not null) _presetsPanel.Visibility = !_running && _current == "mlp" ? Visibility.Visible : Visibility.Collapsed;
+        if (_startButton is not null) _startButton.IsEnabled = !_running && (_current == "mlp" || _keyButtons.Count == 0 || _keyButtons.Any(x => x.button.IsChecked == true) || _runMode.SelectedIndex == 1);
         if (_prepareButton is not null) { _prepareButton.IsEnabled = !_running && _current == "mlp"; _prepareButton.Visibility = _current == "mlp" && !_running ? Visibility.Visible : Visibility.Collapsed; }
-        if (_rebuildButton is not null) _rebuildButton.IsEnabled = !_running && _current == "mlp";
+        if (_rebuildButton is not null) { _rebuildButton.IsEnabled = !_running && _current == "mlp"; _rebuildButton.Visibility = _rebuildButton.IsEnabled ? Visibility.Visible : Visibility.Collapsed; }
         if (_stopButton is not null) { _stopButton.IsEnabled = _running; _stopButton.Visibility = _running ? Visibility.Visible : Visibility.Collapsed; }
     }
 

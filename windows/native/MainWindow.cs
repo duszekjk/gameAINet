@@ -155,6 +155,7 @@ public sealed class MainWindow : Window
 
         _navigation.Children.Add(Ui.Text("GameAINet", 20, true));
         _navigation.Children.Add(Ui.Text("Workspace", 12, true));
+        var search = new TextBox { PlaceholderText = "Search current view", Width = 240, HorizontalAlignment = HorizontalAlignment.Right };
         void AddPage(string caption, string tag, string glyph) {
             var button = Ui.Button(caption, (_, _) => {
                 if (ActiveProject is null) { ShowWelcome(); return; }
@@ -167,6 +168,7 @@ public sealed class MainWindow : Window
                 if (tag == "play") { _play.RefreshProject(); _play.ChangeApproach(Approach); }
                 if (tag != "recording" && tag != "training" && tag != "play") _analysis.ChangeSection(tag);
                 _selectedPage = tag;
+                search.Text = "";
                 SelectNavigation(tag);
                 App.Log("Navigation completed: " + tag);
                 } catch (Exception ex) { App.Log(ex.ToString()); Report(ex.Message, InfoBarSeverity.Error); }
@@ -189,8 +191,10 @@ public sealed class MainWindow : Window
         var mainPanel = new Grid();
         mainPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         mainPanel.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
-        var toolbar = Ui.Stack(10);
-        toolbar.Margin = new Thickness(16, 12, 16, 10);
+        var toolbar = Ui.Stack(4);
+        toolbar.Margin = new Thickness(18, 8, 18, 0);
+        toolbar.Children.Add(search);
+        search.TextChanged += (_,_) => { if (_page.Content is ScrollViewer scroll && scroll.Content is WorkspaceMosaic mosaic) mosaic.Filter(search.Text); else if (_page.Content is ContentControl control && control.Content is ScrollViewer inner && inner.Content is WorkspaceMosaic cells) cells.Filter(search.Text); };
 
         var projects = Ui.Row(
             Ui.Text("Project", 15, true), _projectChoice,
@@ -227,7 +231,7 @@ public sealed class MainWindow : Window
         var settingsButton = Ui.Button("Workspace settings", (_, _) => { _selectedPage = "settings"; _page.Content = settingsView; SelectNavigation("settings"); });
         _navButtons["settings"] = settingsButton;
         _navigation.Children.Add(settingsButton);
-        toolbar.Visibility = Visibility.Collapsed;
+        toolbar.Visibility = Visibility.Visible;
         Grid.SetRow(toolbar, 0);
         mainPanel.Children.Add(toolbar);
 
