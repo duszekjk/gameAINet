@@ -106,6 +106,7 @@ public sealed class PlayPage : UserControl
         body.Margin = new Thickness(18);
         body.Children.Add(Ui.Heading("Play studio", "Run trained models and monitor gameplay", "\uE7FC"));
         body.Children.Add(_shell.CreateCapturePanel());
+        body.Children.Add(_shell.CreateApproachPanel());
 
         var toolbar = Ui.Stack(10);
         _startButton = Ui.Action("Play · F8", "\uE768", async (_, _) => await StartAsync());
@@ -223,8 +224,8 @@ public sealed class PlayPage : UserControl
             "mlp" => "Frozen detector → feature arrays → dense MLP",
             _ => "Visual encoder + recurrent controls"
         };
-        if (_drivingPanel is not null) _drivingPanel.Visibility = approach == "mlp" ? Visibility.Visible : Visibility.Collapsed;
-        if (_ocrPanel is not null) _ocrPanel.Visibility = approach == "mlp" ? Visibility.Visible : Visibility.Collapsed;
+        if (_drivingPanel is not null) _drivingPanel.Visibility = !_active && approach == "mlp" ? Visibility.Visible : Visibility.Collapsed;
+        if (_ocrPanel is not null) _ocrPanel.Visibility = !_active && approach == "mlp" ? Visibility.Visible : Visibility.Collapsed;
         _unlimited.IsEnabled = approach != "advanced";
         _unlimited.IsChecked = approach != "advanced";
         _limiter.IsEnabled = approach == "mlp";

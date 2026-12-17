@@ -78,9 +78,9 @@ internal static class Ui
             var inner = Stack(6);
             while (stack.Children.Count > 0) { var child = stack.Children[0]; stack.Children.RemoveAt(0); inner.Children.Add(child); }
             stack.Children.Add(header); stack.Children.Add(inner);
-            header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; chevron.Text = expanded ? "▸" : "▾"; card.Tag = expanded ? 0 : 2; card.InvalidateMeasure(); };
+            header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; chevron.Text = expanded ? "▸" : "▾"; card.Tag = expanded ? 0 : 2; card.InvalidateMeasure(); if (card.Parent is WorkspaceMosaic mosaic) mosaic.InvalidateMeasure(); };
         }
-        if (card.Tag is int span && span != 8) { card.Child = null; card.Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }; }
+        if (card.Tag is int span && span != 8) { card.Child = null; card.Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, ZoomMode = ZoomMode.Disabled }; }
         return card;
     }
 
@@ -150,6 +150,7 @@ internal static class Ui
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var title = Text(label, 12); title.VerticalAlignment = VerticalAlignment.Center;
+        title.TextTrimming = TextTrimming.CharacterEllipsis;
         grid.Children.Add(title); Grid.SetColumn(editor, 1); grid.Children.Add(editor);
         if (editor is FrameworkElement element) element.MaxWidth = 160;
         return grid;

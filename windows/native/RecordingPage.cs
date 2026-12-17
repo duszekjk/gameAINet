@@ -215,7 +215,7 @@ public sealed class RecordingPage : UserControl
         screenshots.Children.Add(Ui.InlineField("Encoding", _format)); screenshots.Children.Add(Ui.InlineField("JPEG quality", _quality));
         body.Children.Add(Ui.Section("Screenshots", screenshots));
 
-        body.Children.Add(Ui.Sized(Ui.Section("Recorded controls", new StackPanel { Spacing = 6, Children = { _keyboard, _movement, _buttons, _scroll, _audio, Ui.Text("Windows virtual-key codes differ from macOS keycodes. Retrain or remap before cross-platform playback.") } }), 2));
+        body.Children.Add(Ui.Sized(Ui.Section("Recorded controls", new StackPanel { Spacing = 2, Children = { _keyboard, _movement, _buttons, _scroll, _audio } }), 1));
 
         body.Children.Add(Ui.Section("Optional detection during recording",
             Ui.Row(Ui.Field("Recording mode", _mode), Ui.Field("YOLO weights", _yolo)),
@@ -243,9 +243,9 @@ public sealed class RecordingPage : UserControl
         body.Children.Add(Ui.Section("Input events per minute", _eventHistory));
         _livePanels.AddRange(body.Children.Skip(liveStart).OfType<FrameworkElement>());
         _sessions.SelectionChanged += (_,_) => PreviewSession();
-        body.Children.Add(Ui.Section("Recorded dataset", _datasetSummary,
+        body.Children.Add(Ui.Sized(Ui.Section("Recorded dataset", _datasetSummary,
             Ui.Button("Refresh sessions", async (_,_) => await ScanSessionsAsync()),
-            _sessions, _sessionDetails, _sessionPreview));
+            _sessions, _sessionDetails, _sessionPreview), 4));
         body.Children.Add(Ui.Section("Session length distribution (frames)", _distribution));
         body.Children.Add(Ui.Section("Process output", _log));
         Content = new ScrollViewer {

@@ -26,7 +26,7 @@ public sealed class MainWindow : Window
     private readonly StackPanel _noticePanel = Ui.Stack(4);
     private readonly ContentControl _page = new();
     private readonly Dictionary<string, Button> _navButtons = new();
-    private readonly Image _workspaceBackground = new() { Stretch = Stretch.UniformToFill, Opacity = .78, IsHitTestVisible = false };
+    private readonly Image _workspaceBackground = new() { Stretch = Stretch.UniformToFill, Opacity = 1, IsHitTestVisible = false };
     private string? _backgroundFile;
     private int _backgroundVersion;
 
@@ -39,7 +39,7 @@ public sealed class MainWindow : Window
             var file = await Task.Run(() => Directory.EnumerateDirectories(root, "session_*").OrderByDescending(x => x)
                 .SelectMany(x => Directory.Exists(System.IO.Path.Combine(x, "frames")) ? Directory.EnumerateFiles(System.IO.Path.Combine(x, "frames")).Where(f => f.EndsWith(".jpg", StringComparison.OrdinalIgnoreCase) || f.EndsWith(".png", StringComparison.OrdinalIgnoreCase)).OrderByDescending(f => f).Take(1) : Enumerable.Empty<string>()).FirstOrDefault());
             if (version != _backgroundVersion || root != ActiveProject?.Recordings || file == _backgroundFile) return;
-            _workspaceBackground.Source = file is null ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 1280, UriSource = new Uri(System.IO.Path.GetFullPath(file)) };
+            _workspaceBackground.Source = file is null ? null : new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { UriSource = new Uri(System.IO.Path.GetFullPath(file)) };
             _backgroundFile = file;
         } catch (Exception ex) { App.Log("Workspace background: " + ex.Message); }
     }
@@ -114,13 +114,15 @@ public sealed class MainWindow : Window
 
     }
 
-    internal UIElement CreateTrainingApproachPanel(ComboBox runMode)
+    internal UIElement CreateApproachPanel() => CreateTrainingApproachPanel(null);
+
+    internal UIElement CreateTrainingApproachPanel(ComboBox? runMode)
     {
         var choice = Ui.Choice(new[] { "Advanced Vision", "Single-frame Vision", "YOLO + MLP" });
         choice.SelectedIndex = _approachChoice.SelectedIndex;
         choice.SelectionChanged += (_,_) => { if (choice.SelectedIndex >= 0 && _approachChoice.SelectedIndex != choice.SelectedIndex) _approachChoice.SelectedIndex = choice.SelectedIndex; };
         _approachChoice.SelectionChanged += (_,_) => choice.SelectedIndex = _approachChoice.SelectedIndex;
-        return Ui.Sized(Ui.Section("Training approach", Ui.InlineField("Approach", choice), runMode), 1);
+        return Ui.Sized(runMode is null ? Ui.Section("Training approach", Ui.InlineField("Approach", choice)) : Ui.Section("Training approach", Ui.InlineField("Approach", choice), runMode), 1);
     }
 
     internal UIElement CreateWindowSelector()
@@ -194,7 +196,7 @@ public sealed class MainWindow : Window
         var toolbar = Ui.Stack(4);
         toolbar.Margin = new Thickness(18, 8, 18, 0);
         toolbar.Children.Add(search);
-        search.TextChanged += (_,_) => { if (_page.Content is ScrollViewer scroll && scroll.Content is WorkspaceMosaic mosaic) mosaic.Filter(search.Text); else if (_page.Content is ContentControl control && control.Content is ScrollViewer inner && inner.Content is WorkspaceMosaic cells) cells.Filter(search.Text); };
+        search.TextChanged += (_,_) => { void FilterTree(DependencyObject node) { if (node is WorkspaceMosaic mosaic) { mosaic.Filter(search.Text); return; } for (int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++) FilterTree(VisualTreeHelper.GetChild(node,i)); } if (_page.Content is DependencyObject current) FilterTree(current); };
 
         var projects = Ui.Row(
             Ui.Text("Project", 15, true), _projectChoice,

@@ -134,6 +134,9 @@ public sealed class TrainingPage : UserControl
     private readonly ComboBox _runMode = Ui.Choice(new[] {
         "Start new training", "Resume from latest checkpoint" });
     private readonly WorkspaceMosaic _config = new() { Tag = -2 };
+    private WorkspaceMosaic? _workspace;
+    private int _configInsertion;
+    private readonly List<UIElement> _dynamicPanels = new();
     private readonly List<FrameworkElement> _configurationPanels = new();
     private readonly List<FrameworkElement> _dashboardPanels = new();
     private FrameworkElement? _presetsPanel;
@@ -205,6 +208,7 @@ public sealed class TrainingPage : UserControl
         _runMode.SelectionChanged += (_,_) => { foreach (var item in _keyButtons) item.button.IsEnabled = _current != "mlp" && _runMode.SelectedIndex != 1; UpdateActions(); };
         _distribution.SizeChanged += (_,_) => DispatcherQueue.TryEnqueue(DrawDistribution);
         var body = new WorkspaceMosaic();
+        _workspace = body;
         body.Margin = new Thickness(18);
         body.Children.Add(Ui.Heading("Training studio", "Configure and train gameplay models", "\uE9D9"));
         body.Children.Add(_shell.CreateTrainingApproachPanel(_runMode));
@@ -258,8 +262,8 @@ public sealed class TrainingPage : UserControl
         body.Children.Add(Ui.Sized(Ui.Section("Select keyboard keys to include",
             Ui.Row(Ui.Button("Select all", (_,_) => SetAllKeys(true)), Ui.Button("Deselect all", (_,_) => SetAllKeys(false)), Ui.Button("Refresh", async (_,_) => await LoadKeyTilesAsync())),
             _keyTiles, _keySummary), 2));
-        body.Children.Add(Ui.Sized(Ui.Section("Dataset input distribution", Ui.Text("Recorded key-down events · excludes frame frequency estimates", 12), _distribution), 4));
-        if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CONFIG") != "1") body.Children.Add(_config);
+        _configInsertion = body.Children.Count;
+        body.Children.Add(Ui.Sized(Ui.Section("Dataset input distribution", Ui.Text("Recorded key-down events · excludes frame frequency estimates", 12), _distribution), 8));
         body.Children.Add(Ui.Section("Additional options", _flagArea));
 
         foreach (var panel in body.Children.OfType<FrameworkElement>()) if (panel.Tag is not int tag || tag != -1) { if (panel != _statusPanel && panel != _stopButton) _configurationPanels.Add(panel); }
@@ -402,6 +406,8 @@ public sealed class TrainingPage : UserControl
         _approachTitle.Text = approach switch { "mlp" => "YOLO detections → MLP", "simple" => "Single-frame vision", _ => "Advanced vision + controls" };
         UpdateActions();
         _output.Text = _shell.ActiveProject?.Output(approach) ?? "No project";
+        foreach (var panel in _dynamicPanels) { _workspace?.Children.Remove(panel); if (panel is FrameworkElement element) _configurationPanels.Remove(element); }
+        _dynamicPanels.Clear();
         _config.Children.Clear();
         _flagArea.Children.Clear();
         _editors.Clear();
@@ -451,7 +457,12 @@ public sealed class TrainingPage : UserControl
             if (!groups.TryGetValue(group, out var panel)) {
                 panel = Ui.Stack(3);
                 groups[group] = panel;
-                _config.Children.Add(Ui.Sized(Ui.Section(group, panel), group is "Architecture" or "Image augmentation" or "Detection and preprocessing" ? 2 : 1));
+                var tile = Ui.Sized(Ui.Section(group, panel), group is "Architecture" or "Image augmentation" or "Detection and preprocessing" ? 2 : 1);
+                if (_workspace is not null && Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CONFIG") != "1") {
+                    _workspace.Children.Insert(Math.Min(_configInsertion + _dynamicPanels.Count, _workspace.Children.Count), tile);
+                    _dynamicPanels.Add(tile);
+                    if (tile is FrameworkElement element) _configurationPanels.Add(element);
+                }
             }
             var cell = Ui.InlineField(setting.Label, input);
             panel.Children.Add(cell);
