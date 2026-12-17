@@ -281,6 +281,7 @@ class Session:
             if self.mode != "yolo":
                 target = self.base / "frames" / filename
                 frame.save(target, format="JPEG" if self.encoding == "jpeg" else "PNG", **params)
+                self.image_bytes += target.stat().st_size
             self.frame_writer.writerow({
                 "t": relative(captured_at, self.start),
                 "index": self.frames_count,
@@ -410,7 +411,9 @@ def record(args):
                 next_frame = max(next_frame + 1.0 / args.fps, time.monotonic())
                 if session.frames_count == 1 or session.frames_count % max(1, round(args.fps)) == 0:
                     print(f"Frames: {session.frames_count} | Events: {session.events_count}", flush=True)
-                    print(json.dumps({"kind": "recording_stats", "frames": session.frames_count, "events": session.events_count, "elapsed": time.monotonic() - session.start, "bytes": session.image_bytes, "counts": dict(session.event_counts)}), flush=True)
+                    with session.lock:
+                        stats = {"kind": "recording_stats", "frames": session.frames_count, "events": session.events_count, "elapsed": time.monotonic() - session.start, "bytes": session.image_bytes, "counts": dict(session.event_counts)}
+                    print(json.dumps(stats), flush=True)
         except KeyboardInterrupt:
             print("Stopping...")
         finally:
