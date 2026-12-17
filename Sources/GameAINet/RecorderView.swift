@@ -167,6 +167,15 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }
                 Text("Total capture: \(recorder.configuration.framesPerSecond * Double(recorder.configuration.parallelRecordingStreams ?? 1), specifier: "%.1f") FPS; each session keeps \(recorder.configuration.framesPerSecond, specifier: "%.1f") FPS.")
                     .font(.caption).foregroundStyle(.secondary)
+                Picker("Discard recordings shorter than", selection: Binding(
+                    get: { recorder.configuration.minimumRecordingSeconds ?? 10 },
+                    set: { recorder.configuration.minimumRecordingSeconds = $0 }
+                )) {
+                    Text("Disabled").tag(0)
+                    ForEach([5, 10, 15, 20, 25], id: \.self) { seconds in
+                        Text("\(seconds) seconds").tag(seconds)
+                    }
+                }
                 Picker("Image format", selection: $recorder.configuration.imageEncoding) {
                     ForEach(ImageEncoding.allCases) { Text($0.rawValue).tag($0) }
                 }
