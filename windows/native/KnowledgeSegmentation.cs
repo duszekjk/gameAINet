@@ -33,6 +33,7 @@ internal static class KnowledgeSegmentation
         var config=new StackPanel{Spacing=4};
         config.Children.Add(Ui.Text("Model and Python configuration",13,true));
         var checkpointLabel=Ui.Text("");
+        var browse=Ui.Button("Choose…",async (_,_)=>{try{var picker=new global::Windows.Storage.Pickers.FolderPicker();picker.FileTypeFilter.Add("*");var window=App.KnowledgePickerWindow;if(window==null)return;WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(window));var folder=await picker.PickSingleFolderAsync();if(folder!=null)checkpoint.Text=folder.Path;}catch(Exception ex){status.Text=ex.Message;}});
         prev.Click+=async (_,_)=>await Run(index-1);
         next.Click+=async (_,_)=>await Run(index+1);
         run.Click+=async (_,_)=>await Run(index);
@@ -42,7 +43,6 @@ internal static class KnowledgeSegmentation
                 var files=await picker.PickMultipleFilesAsync();if(files.Count==0)return;frames.Clear();frames.AddRange(files.Select(f=>f.Path));index=0;await Run(0);
             }catch(Exception ex){status.Text=ex.Message;}
         };
-        var browse=Ui.Button("Choose…",async (_,_)=>{try{var picker=new global::Windows.Storage.Pickers.FolderPicker();picker.FileTypeFilter.Add("*");var window=App.KnowledgePickerWindow;if(window==null)return;WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(window));var folder=await picker.PickSingleFolderAsync();if(folder!=null)checkpoint.Text=folder.Path;}catch(Exception ex){status.Text=ex.Message;}});
         panel.Children.Add(Ui.Text("Interactive semantic segmentation · YOLO26s fine-tuned",17,true));
         panel.Children.Add(Ui.Row(choose,prev,next,run));var fields=Ui.Stack(4);fields.Children.Add(Ui.Field("Python executable",python));fields.Children.Add(Ui.Field("Fine-tuning directory",checkpoint));fields.Children.Add(browse);config.Children.Add(fields);panel.Children.Add(config);panel.Children.Add(status);
         resultPanel.Children.Add(images);resultPanel.Children.Add(Ui.Field("Overlay opacity",opacity));resultPanel.Children.Add(detail);resultPanel.Children.Add(pixel);resultPanel.Children.Add(Ui.Button("Show all classes",(_,_)=>{isolated=-1;Draw();}));resultPanel.Children.Add(legend);resultPanel.Children.Add(Ui.Text("Checkpoint:"));resultPanel.Children.Add(checkpointLabel);resultPanel.Children.Add(Ui.Text("Every pixel has a semantic class. Separate cars share the same class ID. Click either image to inspect the corresponding native mask pixel."));panel.Children.Add(resultPanel);
