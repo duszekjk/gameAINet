@@ -951,6 +951,35 @@ from epochsignal import add_monitor_arguments, monitored_classifier, report_clas
 import time
 
 @monitored_classifier
+def mirror_training_batch(x, y, metadata, left, right, selected):
+    """Mirror only selected training rows; never mutate the preprocessing cache."""
+    if not selected.any():
+        return x, y
+    x = x.clone()
+    y = y.clone()
+    n = len(metadata["active_classes"])
+    size = metadata["slots"] * (n + 6)
+    boxes = x[selected, :size].reshape(-1, metadata["slots"], n + 6)
+    boxes[..., n] = torch_where_valid(boxes[..., n], boxes[..., n+5])
+    x[selected, :size] = boxes.reshape(-1, size)
+    road = metadata.get("road_features", 0)
+    if road:
+        spans = x[selected, size:size+road].reshape(-1, road//3, 3)
+        left_edge, right_edge = spans[...,0].clone(), spans[...,1].clone()
+        import torch
+        valid = spans[...,2] > 0
+        spans[...,0] = torch.where(valid, 1-right_edge, left_edge)
+        spans[...,1] = torch.where(valid, 1-left_edge, right_edge)
+        x[selected,size:size+road] = spans.reshape(-1,road)
+    y[selected,left], y[selected,right] = y[selected,right].clone(), y[selected,left].clone()
+    return x,y
+
+
+def torch_where_valid(x, valid):
+    import torch
+    return torch.where(valid > 0, 1-x, x)
+
+
 def train(args):
     import torch
     from torch import nn
@@ -978,6 +1007,12 @@ def train(args):
         train_idx.extend(indices[:cut].tolist())
         val_idx.extend(indices[cut:].tolist())
     key_count = len(metadata["keys"])
+    flip_pair = None
+    if args.horizontal_flip > 0:
+        keys = metadata["keys"]
+        if args.flip_left is None or args.flip_right is None or args.flip_left == args.flip_right or args.flip_left not in keys or args.flip_right not in keys:
+            raise ValueError("Horizontal flip requires distinct left and right key codes included in the model.")
+        flip_pair = (keys.index(args.flip_left), keys.index(args.flip_right))
     single = args.single_action
     offset = int(single and not args.force_key)
     if args.force_key and not single:
@@ -1065,7 +1100,11 @@ def train(args):
         epoch_started = time.perf_counter()
         epoch_indices, used, cap = balanced_mlp_indices(train_idx,y,42+epoch)
         announce("info",message=f"Balanced epoch {epoch}: {len(epoch_indices)}/{len(train_idx)} frames; key counts {used[:-1].tolist()}, idle {used[-1]}, cap {cap}")
-        loader = DataLoader(TensorDataset(torch.from_numpy(x[epoch_indices]),torch.from_numpy(y[epoch_indices])),batch_size=args.batch,shuffle=True)
+        epoch_x, epoch_y = torch.from_numpy(x[epoch_indices]), torch.from_numpy(y[epoch_indices])
+        if flip_pair is not None:
+            selected = torch.rand(len(epoch_x)) < args.horizontal_flip
+            epoch_x, epoch_y = mirror_training_batch(epoch_x, epoch_y, metadata, *flip_pair, selected)
+        loader = DataLoader(TensorDataset(epoch_x,epoch_y),batch_size=args.batch,shuffle=True)
         model.train()
         losses = []
         recorded = torch.zeros(key_count)
@@ -1094,7 +1133,7 @@ def train(args):
                 # Recompute training distribution using the same final model and thresholds.
                 predicted = torch.zeros(key_count)
                 for start in range(0,len(epoch_indices),args.batch):
-                    tx=torch.from_numpy(x[epoch_indices[start:start+args.batch]]).to(device)
+                    tx=epoch_x[start:start+args.batch].to(device)
                     predicted += decode(model(tx)).sum(0).cpu()
             accuracy = (decode(val_logits) == val_y.bool()).all(dim=1).float().mean().item()
             announce("distribution", keys=metadata["keys"], series={
@@ -1278,8 +1317,13 @@ def cli():
     p.add_argument('--force-key', action='store_true')
     p.add_argument('--resume', action='store_true')
     p.add_argument('--init-checkpoint', default='')
+    p.add_argument("--horizontal-flip", type=float, default=0)
+    p.add_argument("--flip-left", type=int)
+    p.add_argument("--flip-right", type=int)
     add_monitor_arguments(p)
     args = p.parse_args()
+    if not 0 <= args.horizontal_flip <= 1:
+        p.error("Horizontal flip probability must be between 0 and 1")
     if not 1 <= args.workers <= 64 or not 1 <= args.detect_batch <= 512:
         p.error("Workers must be between 1 and 64; detection batch between 1 and 512")
     if args.command == "worker":
