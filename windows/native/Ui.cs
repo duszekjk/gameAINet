@@ -15,9 +15,11 @@ internal static class Ui
             TextWrapping = TextWrapping.Wrap
         };
 
-    public static TextBlock PathText(string text = "")
+    public static TextBlock PathText(string text = "") => FitText(text, 14, 8);
+
+    public static TextBlock FitText(string text, int maximum = 14, int minimum = 8, bool bold = false)
     {
-        var label = Text(text, 12);
+        var label = Text(text, maximum, bold);
         label.TextWrapping = TextWrapping.NoWrap;
         label.TextTrimming = TextTrimming.CharacterEllipsis;
         bool updating = false;
@@ -26,19 +28,48 @@ internal static class Ui
             if (updating || label.ActualWidth <= 0) return;
             updating = true;
             try {
-                var probe = new TextBlock { Text = label.Text, FontFamily = label.FontFamily, TextWrapping = TextWrapping.NoWrap };
-                for (int size=12;size>=8;size--) {
-                    probe.FontSize = size;
+                var probe = new TextBlock { Text = label.Text, FontFamily = label.FontFamily, FontWeight = label.FontWeight, TextWrapping = TextWrapping.NoWrap };
+                double lo = minimum, hi = maximum;
+                for (int i=0;i<8;i++) {
+                    double mid = (lo+hi)/2;
+                    probe.FontSize = mid;
                     probe.Measure(new global::Windows.Foundation.Size(double.PositiveInfinity,double.PositiveInfinity));
-                    label.FontSize = size;
-                    if (probe.DesiredSize.Width <= label.ActualWidth) break;
+                    if (probe.DesiredSize.Width <= label.ActualWidth) lo=mid; else hi=mid;
                 }
+                label.FontSize = Math.Round(lo*4)/4;
                 ToolTipService.SetToolTip(label,label.Text);
             } finally { updating = false; }
         }
+        label.Loaded += (_,_) => Fit();
         label.SizeChanged += (_,_) => Fit();
         label.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_,_) => Fit());
         return label;
+    }
+
+    public static void FitEditor(Control editor, Func<string> value, double reservedWidth = 12)
+    {
+        bool updating = false;
+        void Fit()
+        {
+            if (updating || editor.ActualWidth <= reservedWidth) return;
+            updating = true;
+            try {
+                string text = value();
+                var probe = new TextBlock { Text = text, FontFamily = editor.FontFamily };
+                double lo=8, hi=14;
+                for (int i=0;i<8;i++) {
+                    double mid=(lo+hi)/2; probe.FontSize=mid;
+                    probe.Measure(new global::Windows.Foundation.Size(double.PositiveInfinity,double.PositiveInfinity));
+                    if (probe.DesiredSize.Width <= editor.ActualWidth-reservedWidth) lo=mid; else hi=mid;
+                }
+                editor.FontSize=Math.Round(lo*4)/4;
+                ToolTipService.SetToolTip(editor,text);
+            } finally { updating=false; }
+        }
+        editor.Loaded += (_,_) => Fit();
+        editor.SizeChanged += (_,_) => Fit();
+        if (editor is ComboBox combo) combo.SelectionChanged += (_,_) => Fit();
+        if (editor is TextBox entry) entry.TextChanged += (_,_) => Fit();
     }
 
     public static StackPanel Stack(double spacing = 12)
@@ -83,7 +114,7 @@ internal static class Ui
         var stack = Stack(4);
         var headingRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
         headingRow.Children.Add(new FontIcon { Glyph = SectionGlyph(heading), FontSize = 14, Foreground = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 35, 112, 205)) });
-        var headingText = Text(heading, 13, true); headingText.Opacity = .76; headingRow.Children.Add(headingText);
+        var headingText = FitText(heading, 14, 9, true); headingText.Opacity = .76; headingRow.Children.Add(headingText);
         stack.Children.Add(headingRow);
         foreach (var element in elements) stack.Children.Add(element);
         var card = Card(stack);
@@ -191,13 +222,13 @@ internal static class Ui
         var grid = new Grid { ColumnSpacing = 6 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var title = Text(label, 12); title.VerticalAlignment = VerticalAlignment.Center;
+        var title = FitText(label, 13, 9); title.VerticalAlignment = VerticalAlignment.Center;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         grid.Children.Add(title);
         if (editor is FrameworkElement field) Grid.SetColumn(field, 1);
         else { var host = new Border { Child = editor }; Grid.SetColumn(host, 1); grid.Children.Add(host); return grid; }
         grid.Children.Add(editor);
-        if (editor is FrameworkElement element) { element.HorizontalAlignment = HorizontalAlignment.Stretch; element.MinWidth = 0; }
+        if (editor is FrameworkElement element) { element.HorizontalAlignment = HorizontalAlignment.Stretch; element.MinWidth = 0; element.MaxWidth = 160; }
         return grid;
     }
 
@@ -214,13 +245,14 @@ internal static class Ui
         var combo = new ComboBox { MinWidth = 0, MinHeight = 24, Height = 24, FontSize = 12, CornerRadius = new CornerRadius(6), Padding = new Thickness(5,0,5,0), HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var text in choices) combo.Items.Add(text);
         combo.SelectedIndex = selected;
+        FitEditor(combo, () => combo.SelectedItem?.ToString() ?? combo.PlaceholderText ?? "", 34);
         return combo;
     }
 
     public static string Chosen(ComboBox combo) => combo.SelectedItem?.ToString() ?? "";
 
     public static TextBox Entry(string value = "", string placeholder = "")
-        => new() { Text = value, PlaceholderText = placeholder, MinWidth = 0, MinHeight = 24, Height = 24, FontSize = 12, CornerRadius = new CornerRadius(6), Padding = new Thickness(5,1,5,1) };
+        { var entry = new TextBox { Text = value, PlaceholderText = placeholder, MinWidth = 0, MinHeight = 24, Height = 24, FontSize = 14, CornerRadius = new CornerRadius(6), Padding = new Thickness(5,1,5,1) }; FitEditor(entry, () => string.IsNullOrEmpty(entry.Text) ? entry.PlaceholderText : entry.Text); return entry; }
 
     public static Button Button(string label, RoutedEventHandler action)
     {
