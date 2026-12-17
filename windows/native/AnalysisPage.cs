@@ -334,46 +334,6 @@ public sealed class AnalysisPage : UserControl
 
     private void ShowEducation()
     {
-        string path = Path.Combine(AppContext.BaseDirectory, "EDUCATION_CONTENT.md");
-        // Resolve via the same repository root as the Python worker.
-        for (var dir = new DirectoryInfo(AppContext.BaseDirectory); dir is not null; dir = dir.Parent)
-        {
-            string candidate = Path.Combine(dir.FullName, "EDUCATION_CONTENT.md");
-            if (File.Exists(candidate)) { path = candidate; break; }
-        }
-        if (!File.Exists(path))
-        {
-            _content.Children.Add(Ui.Text("Educational content was not found"));
-            return;
-        }
-        string[] lines = File.ReadAllLines(path);
-        string title = "Introduction";
-        var paragraphs = new List<string>();
-        void Flush()
-        {
-            if (paragraphs.Count == 0) return;
-            var paragraph = new TextBlock {
-                Text = string.Join(Environment.NewLine, paragraphs),
-                TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true,
-                Visibility = Visibility.Collapsed
-            };
-            var toggle = Ui.Button(title, (_, _) => {
-                paragraph.Visibility = paragraph.Visibility == Visibility.Visible
-                    ? Visibility.Collapsed : Visibility.Visible;
-            });
-            toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
-            _content.Children.Add(Ui.Card(new StackPanel { Spacing = 8, Children = { toggle, paragraph } }));
-            paragraphs.Clear();
-        }
-        foreach (var line in lines)
-        {
-            if (line.StartsWith("## "))
-            {
-                Flush();
-                title = line[3..];
-            }
-            else paragraphs.Add(line);
-        }
-        Flush();
+        _content.Children.Add(new KnowledgeLibrary());
     }
 }

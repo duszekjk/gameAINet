@@ -1,0 +1,854 @@
+[
+  {
+    "id": "driving-keys",
+    "title": "Driving keys",
+    "category": "App help",
+    "definition": "Driving keys map predicted action channels to physical keyboard keycodes rather than printable characters. Several keys can be held simultaneously.",
+    "equation": "action = (accelerate, brake, left, right[, handbrake])",
+    "symbols": "Each component is a binary held-key state; keycode identifiers are platform dependent.",
+    "example": "Arrow key preset on macOS: accelerate 126, brake 125, left 123 and right 124. A left turn while accelerating activates two channels.",
+    "tradeoffs": "Wrong bindings can make an otherwise correct model appear to fail. Check the game’s controls before playback.",
+    "app": "GameAINet offers arrow, WASD, IJKL or custom codes. It drives keyboard inputs, not a physical joystick.",
+    "reference": "Apple Developer, Events and Input Monitoring",
+    "url": "https://developer.apple.com/documentation/appkit/nsevent",
+    "related": [
+      "keyboard-classes",
+      "threshold"
+    ]
+  },
+  {
+    "id": "driving-assistance",
+    "title": "Driving assistance",
+    "category": "App help",
+    "definition": "Driving assistance adds rule-based interventions to model control. This is a separate control policy, not an improvement to the learned model.",
+    "equation": "control = policy(prediction, measured speed, recent actions)",
+    "symbols": "The policy may depend on OCR-derived speed and inference ticks; it is not a continuous-time safety guarantee.",
+    "example": "A stalled vehicle may trigger a predefined recovery action when reliable speed OCR reports zero.",
+    "tradeoffs": "Incorrect OCR or delayed screenshots can trigger an inappropriate action. Assistance should be tested independently.",
+    "app": "The app's assistance requires valid live speedometer OCR; settings are applied when playback starts.",
+    "reference": "Sutton and Barto (2018), Reinforcement Learning: An Introduction, Chapter 1 (free text)",
+    "url": "http://incompleteideas.net/book/the-book-2nd.html",
+    "related": [
+      "ocr",
+      "latency",
+      "threshold"
+    ]
+  },
+  {
+    "id": "capture-source",
+    "title": "Capture source",
+    "category": "App help",
+    "definition": "The capture source is the selected screen or application window from which screenshots are recorded and used during inference.",
+    "equation": "crop aspect ratio = crop width / crop height",
+    "symbols": "Width and height are measured in pixels; a centered crop discards content outside the selected region.",
+    "example": "Cropping a 1920×1080 frame to 4:3 while retaining its full height leaves 1440×1080 pixels before resizing.",
+    "tradeoffs": "If the minimap or road edges are cropped away, the model never receives that information.",
+    "app": "The recorder centers the crop and preserves the chosen aspect ratio; final saved resolution is configured separately.",
+    "reference": "Apple Developer, ScreenCaptureKit",
+    "url": "https://developer.apple.com/documentation/screencapturekit",
+    "related": [
+      "resolution",
+      "fps",
+      "preprocessing"
+    ]
+  },
+  {
+    "id": "recorded-controls",
+    "title": "Recorded controls",
+    "category": "App help",
+    "definition": "Recording captures key transitions and held states aligned with screenshots. Key events are not limited to screenshot instants.",
+    "equation": "held(t) = {k | press(k) ≤ t < release(k)}",
+    "symbols": "t is a timestamp; k is a physical keycode. The formula assumes matching key-down and key-up events.",
+    "example": "At a screenshot between a left-key press and release, the left-key target is 1 even if no transition occurred on that frame.",
+    "tradeoffs": "Dropped events, focus changes or misaligned clocks contaminate target labels.",
+    "app": "The app stores physical keycodes and records events independently of the screenshot sampling rate.",
+    "reference": "Apple Developer, NSEvent",
+    "url": "https://developer.apple.com/documentation/appkit/nsevent",
+    "related": [
+      "keyboard-classes",
+      "fps"
+    ]
+  },
+  {
+    "id": "quality",
+    "title": "Target model quality",
+    "category": "App help",
+    "definition": "A target training quality level is a stopping or progress criterion, not proof that the model drives successfully.",
+    "equation": "stop if monitored metric ≤ target (for loss)",
+    "symbols": "The inequality direction depends on the selected metric; a lower loss is usually better.",
+    "example": "A target loss of 0.1 would be reached after an epoch reports 0.09, but only under the same loss definition and scaling.",
+    "tradeoffs": "Training and validation losses need not move together. A model can overfit or exploit an easy but unhelpful objective.",
+    "app": "GameAINet forecasts quality using recent completed epochs; validation is the primary signal, not actual in-game success.",
+    "reference": "Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 11",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "loss",
+      "gap",
+      "standardized-evaluation"
+    ]
+  },
+  {
+    "id": "tbptt",
+    "title": "Recurrent backpropagation",
+    "category": "AI lesson",
+    "definition": "Truncated backpropagation through time (TBPTT) differentiates a recurrent network through a bounded sequence of steps, then detaches the state from the gradient graph.",
+    "equation": "∂L/∂θ ≈ gradient through the last K recurrent transitions",
+    "symbols": "K is the truncation window in frames; the recurrent state can live much longer than K.",
+    "example": "With K=4, gradient history covers at most four consecutive recurrent steps before detachment.",
+    "tradeoffs": "Larger K can capture longer dependencies but raises memory cost; small K misses distant credit assignment.",
+    "app": "GameAINet keeps per-session recurrent memory across frames while bounding gradient history separately.",
+    "reference": "Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 10",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "gru",
+      "gradient-accumulation"
+    ]
+  },
+  {
+    "id": "prefetch",
+    "title": "Prefetch",
+    "category": "Engineering",
+    "definition": "Prefetch prepares upcoming data on CPU before the trainer needs it, overlapping data preparation with compute.",
+    "equation": "effective step time ≈ max(data preparation time, compute time)",
+    "symbols": "This is an idealized overlap limit; synchronization, memory bandwidth and worker overhead add latency.",
+    "example": "If decoding takes 40 ms and training takes 80 ms, perfect overlap can approach 80 ms rather than 120 ms.",
+    "tradeoffs": "Too many workers or prefetched batches can increase RAM pressure and contention.",
+    "app": "The app exposes CPU prefetch worker and queued-step settings; zero queued steps disables step prefetch.",
+    "reference": "PyTorch documentation, Data Loading",
+    "url": "https://docs.pytorch.org/docs/stable/data.html",
+    "related": [
+      "cache",
+      "latency"
+    ]
+  },
+  {
+    "id": "learning-rate",
+    "title": "Learning rate",
+    "category": "AI lesson",
+    "definition": "The learning rate controls the size of an optimization update.",
+    "equation": "θₜ₊₁ = θₜ − η ∇L(θₜ)",
+    "symbols": "θ denotes model parameters, η the learning rate, and L the objective.",
+    "example": "For L(θ) = θ², 0 < η < 1 converges; η = 1 oscillates.",
+    "tradeoffs": "This convergence bound is specific to the quadratic example.",
+    "app": "This demonstration does not change training settings.",
+    "reference": "Goodfellow et al. (2016), Deep Learning, Chapter 8",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "loss",
+      "epochs"
+    ]
+  },
+  {
+    "id": "mse",
+    "title": "Mean squared error",
+    "category": "AI lesson",
+    "definition": "Mean squared error averages squared differences between predictions and targets.",
+    "equation": "MSE = (1/n) Σᵢ (ŷᵢ − yᵢ)²",
+    "symbols": "n is the number of scalar observations, y the target and ŷ the prediction.",
+    "example": "For target zero and prediction 0.5, squared error is 0.25.",
+    "tradeoffs": "Larger errors receive disproportionately greater penalties.",
+    "app": "Compare losses only under identical definitions.",
+    "reference": "Goodfellow et al. (2016), Deep Learning",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "loss",
+      "accuracy"
+    ]
+  },
+  {
+    "id": "epochs",
+    "title": "Epochs",
+    "category": "AI lesson",
+    "definition": "An epoch is one complete traversal of the training samples as defined by the dataset loader, not a fixed number of seconds.",
+    "equation": "updates per epoch ≈ ceil(N/B) / A",
+    "symbols": "N is training sample count; B is microbatch size; A is gradient-accumulation steps. The relation is illustrative for an ordinary sample-based loader.",
+    "example": "For N=1,000 samples and B=100, ten minibatches form one epoch; with accumulation over two batches there are about five optimizer updates.",
+    "tradeoffs": "More epochs create more learning opportunities but also overfitting risk. Compare validation trends rather than an arbitrary epoch count.",
+    "app": "Training duration and additional epochs when resuming are configurable in GameAINet; recurrent streams alter the simple counting example.",
+    "reference": "Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 8",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "batch-size",
+      "gap",
+      "checkpoint"
+    ]
+  },
+  {
+    "id": "batch-size",
+    "title": "Batch size",
+    "category": "AI lesson",
+    "definition": "Batch size is how many training examples or active streams a training operation processes together. It changes memory use and gradient noise.",
+    "equation": "g_batch = (1/B) Σᵢ ∇ℓᵢ(θ)",
+    "symbols": "B is the number of examples in this simplified independent-sample equation; ℓᵢ is each example's loss.",
+    "example": "Four examples with scalar gradients 1, 2, 3 and 6 have average gradient 3.",
+    "tradeoffs": "Larger batches often consume more memory; very small batches produce noisier gradient estimates.",
+    "app": "In the advanced recurrent trainer, batch size bounds concurrent session streams, not simply arbitrary independent frames. The MLP has an ordinary minibatch setting.",
+    "reference": "Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 8",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "epochs",
+      "gradient-accumulation"
+    ]
+  },
+  {
+    "id": "gradient-accumulation",
+    "title": "Gradient accumulation",
+    "category": "AI lesson",
+    "definition": "Gradient accumulation adds gradients across several forward/backward steps before making an optimizer update.",
+    "equation": "g = (1/A) Σⱼ gⱼ; θ ← optimizer(θ,g)",
+    "symbols": "A counts accumulation steps; gⱼ is each microstep gradient. Exact normalization depends on the implemented loss reduction.",
+    "example": "Accumulating four appropriately normalized microbatch gradients produces approximately one update using four microbatches.",
+    "tradeoffs": "Accumulation saves activation memory relative to one large concurrent batch but does not make different batch statistics or optimizer schedules identical.",
+    "app": "Advanced Vision's labeled control aggregates recurrent frame gradients before each optimizer step; its profiling control is separate.",
+    "reference": "Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 8",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "batch-size",
+      "tbptt"
+    ]
+  },
+  {
+    "id": "dropout",
+    "title": "Dropout",
+    "category": "AI lesson",
+    "definition": "Dropout randomly masks selected activations during training to reduce reliance on any single feature. Evaluation normally disables random masking.",
+    "equation": "h̃ = m ⊙ h / (1 − p)",
+    "symbols": "Each m component is Bernoulli(1−p); p is the masking probability. This is inverted dropout.",
+    "example": "With p=0.25, each feature has 75% chance to remain active during a training step.",
+    "tradeoffs": "Excessive dropout can erase control history or visual signals and cause underfitting.",
+    "app": "Advanced Vision offers separate current-frame encoded-feature and control-history dropout. Its existing notes specify that past predictions remain available.",
+    "reference": "Srivastava et al. (2014), Dropout: A Simple Way to Prevent Neural Networks from Overfitting",
+    "url": "https://jmlr.org/papers/v15/srivastava14a.html",
+    "related": [
+      "augmentation",
+      "gap"
+    ]
+  },
+  {
+    "id": "augmentation",
+    "title": "Image augmentation",
+    "category": "AI lesson",
+    "definition": "Data augmentation transforms training examples while retaining appropriate labels, encouraging robustness to nonessential visual changes.",
+    "equation": "x′ = T(x); target(x′) = target(x) when T preserves the task",
+    "symbols": "T may change brightness, contrast, saturation, hue and sharpness; label preservation is an assumption.",
+    "example": "Apply the same brightness change to a frame and its historical frames so the recurrent input does not see artificial flicker.",
+    "tradeoffs": "Strong hue or brightness changes can hide traffic lights or invalidate visual cues. Validation should use unmodified samples.",
+    "app": "GameAINet samples one session-level color adjustment per epoch and leaves validation unchanged. The UI previews the factor extremes.",
+    "reference": "Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 7",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "dropout",
+      "preprocessing"
+    ]
+  },
+  {
+    "id": "initialization",
+    "title": "Weight initialization",
+    "category": "AI lesson",
+    "definition": "Initialization chooses model parameters before training: random weights, pretrained image features or a compatible checkpoint.",
+    "equation": "Var(W) ≈ 2 / fan_in (He initialization for ReLU layers)",
+    "symbols": "fan_in is the number of inputs to a weight layer; other activations call for other initialization schemes.",
+    "example": "For a ReLU layer with 128 inputs, the illustrative target variance is 2/128.",
+    "tradeoffs": "Incompatible tensor shapes prevent weight loading; even compatible weights may be unsuitable for a changed task.",
+    "app": "GameAINet distinguishes new-model initialization from resuming training; checkpoint compatibility includes vocabulary and visual architecture.",
+    "reference": "He et al. (2015), Delving Deep into Rectifiers, ICCV",
+    "url": "https://arxiv.org/abs/1502.01852",
+    "related": [
+      "encoder",
+      "checkpoint"
+    ]
+  },
+  {
+    "id": "encoder",
+    "title": "Visual encoders",
+    "category": "AI lesson",
+    "definition": "A visual encoder converts pixels into learned feature vectors. Convolutional and mobile architectures differ in parameter count, throughput and representation quality.",
+    "equation": "z = encoder(image); z ∈ ℝᵈ",
+    "symbols": "d is the embedding dimension, selected by architecture; parameters and shapes must match a saved checkpoint.",
+    "example": "A 224×224×3 frame can become a compact feature vector, which recurrent or dense layers then consume.",
+    "tradeoffs": "A larger encoder can capture more visual detail but costs more memory and computation; a different width can invalidate checkpoints.",
+    "app": "GameAINet provides CNN, ResNet, MobileNet and EfficientNet choices; Advanced Vision shares image features across its recurrent sequence.",
+    "reference": "He et al. (2016), Deep Residual Learning for Image Recognition",
+    "url": "https://arxiv.org/abs/1512.03385",
+    "related": [
+      "advanced",
+      "simple",
+      "fusion"
+    ]
+  },
+  {
+    "id": "fusion",
+    "title": "Feature fusion",
+    "category": "AI lesson",
+    "definition": "Feature fusion combines information from multiple modalities, such as visual features, keyboard history, mouse history and preceding predictions.",
+    "equation": "h = f([z_image; z_controls; z_previous])",
+    "symbols": "Brackets denote concatenation; f is a learned projection or network. Input dimensions must be consistent.",
+    "example": "A racing frame may suggest turning left while actual pressed keys reveal that the car is already braking.",
+    "tradeoffs": "Misaligned timestamps or missing modalities cause misleading correlations; missing values require an explicit encoding.",
+    "app": "The advanced model fuses shared visual features, control history and previous predictions before recurrent processing.",
+    "reference": "Baltrušaitis, Ahuja and Morency (2019), Multimodal Machine Learning: A Survey and Taxonomy",
+    "url": "https://arxiv.org/abs/1705.09406",
+    "related": [
+      "advanced",
+      "gru",
+      "recorded-controls"
+    ]
+  },
+  {
+    "id": "gru",
+    "title": "GRU and recurrent state",
+    "category": "AI lesson",
+    "definition": "A gated recurrent unit (GRU) maintains a hidden state and uses gates to combine new information with past context.",
+    "equation": "hₜ = (1 − zₜ) ⊙ nₜ + zₜ ⊙ hₜ₋₁",
+    "symbols": "h is hidden state, z is update gate, n is candidate state, t is frame index; this common formulation varies by implementation.",
+    "example": "A road curve can continue influencing steering after the camera briefly loses the road edge.",
+    "tradeoffs": "State can drift across long recordings, and training through lengthy sequences is expensive.",
+    "app": "Advanced Vision carries its recurrent state across a session; gradient windows are separately truncated by TBPTT.",
+    "reference": "Cho et al. (2014), Learning Phrase Representations using RNN Encoder–Decoder",
+    "url": "https://arxiv.org/pdf/1406.1078",
+    "related": [
+      "advanced",
+      "tbptt",
+      "fusion"
+    ]
+  },
+  {
+    "id": "advanced",
+    "title": "Advanced Vision",
+    "category": "Model guide",
+    "definition": "Advanced Vision uses image encoding together with temporal state and recorded control context to predict future keyboard and mouse actions.",
+    "equation": "predictionₜ = head(GRU(fusion(encoder(frameₜ), historyₜ, previousₜ)))",
+    "symbols": "This is a conceptual data-flow diagram, not an exact layer-by-layer tensor specification.",
+    "example": "Unlike a one-frame classifier, it can use recent motion and previous actions to disambiguate a turn.",
+    "tradeoffs": "It is more expressive but harder to train and debug than a stateless classifier; its action loss is not comparable to MLP BCE.",
+    "app": "The project has shared visual encoding, recurrent memory, recent actual actions and preceding predicted actions; consult the architecture viewer for current tensor shapes.",
+    "reference": "Goodfellow, Bengio and Courville (2016), Deep Learning, Chapters 9–10",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "encoder",
+      "fusion",
+      "gru",
+      "loss"
+    ]
+  },
+  {
+    "id": "simple",
+    "title": "Simple Vision",
+    "category": "Model guide",
+    "definition": "Simple Vision maps a single screenshot to independently predicted held-key outputs. It has no recurrent memory in its prediction interface.",
+    "equation": "p(k held | image) = sigmoid(f_k(image))",
+    "symbols": "f_k is the logit for key k; sigmoid maps a logit to probability in [0,1].",
+    "example": "A frame of a left bend may produce accelerate=0.9 and left=0.8 at the same time.",
+    "tradeoffs": "One frame cannot distinguish visually identical states requiring different actions because of earlier motion.",
+    "app": "GameAINet learns the active keyboard vocabulary from the training recordings and predicts all currently held keys.",
+    "reference": "Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 6",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "encoder",
+      "keyboard-classes",
+      "bce"
+    ]
+  },
+  {
+    "id": "mlp",
+    "title": "YOLO + MLP",
+    "category": "Model guide",
+    "definition": "An MLP (multilayer perceptron) uses dense layers on a fixed-size numerical feature vector rather than processing raw pixels directly.",
+    "equation": "h₁ = activation(W₁x + b₁); p = sigmoid(W₂h₁ + b₂)",
+    "symbols": "x is the detector feature vector, W and b are learned parameters; outputs can be independently active.",
+    "example": "With 15 detection slots and C observed classes, the detector vector has 15×(C+6) inputs; YOLOPv2 adds 15 road-boundary values.",
+    "tradeoffs": "Fast dense inference does not eliminate detector cost; missing road geometry or unstable box ordering limits accuracy.",
+    "app": "GameAINet freezes YOLO, caches extracted features and trains a small MLP on observed classes and held-key labels.",
+    "reference": "Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 6",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "detector",
+      "preprocessing",
+      "bce"
+    ]
+  },
+  {
+    "id": "detector",
+    "title": "Object detection and YOLO",
+    "category": "AI lesson",
+    "definition": "An object detector localizes instances and assigns categories, usually returning bounding boxes and confidence scores.",
+    "equation": "box = (center_x, center_y, width, height, confidence, class)",
+    "symbols": "Position and size can be normalized to [0,1] relative to frame dimensions; confidence is model dependent.",
+    "example": "A frame with 18 cars is truncated to the top 15 detections by confidence in the GameAINet MLP feature contract.",
+    "tradeoffs": "Detection confidence is not a calibrated probability. Traffic-object boxes alone cannot encode road curvature.",
+    "app": "The MLP preprocesses up to 15 confidence-sorted boxes; YOLOPv2 adds five road cross-sections; detector weights remain frozen.",
+    "reference": "Ultralytics, Object Detection documentation",
+    "url": "https://docs.ultralytics.com/tasks/detect/",
+    "related": [
+      "confidence",
+      "segmentation",
+      "iou"
+    ]
+  },
+  {
+    "id": "confidence",
+    "title": "Detection confidence",
+    "category": "AI lesson",
+    "definition": "Detector confidence is a model-specific score used to filter candidate detections; it is not necessarily a calibrated probability of correctness.",
+    "equation": "keep detection if score ≥ τ",
+    "symbols": "score and τ are dimensionless values in [0,1]; postprocessing may additionally use NMS.",
+    "example": "With τ=0.25, a score of 0.20 is discarded while a score of 0.80 is retained.",
+    "tradeoffs": "A high threshold misses small/occluded objects; a low threshold admits noisy boxes and changes MLP inputs.",
+    "app": "GameAINet's YOLO preprocessing exposes minimum confidence separately from the keyboard prediction threshold.",
+    "reference": "Ultralytics, Object Detection documentation",
+    "url": "https://docs.ultralytics.com/tasks/detect/",
+    "related": [
+      "detector",
+      "threshold",
+      "iou"
+    ]
+  },
+  {
+    "id": "balancing",
+    "title": "Class imbalance and balancing",
+    "category": "AI lesson",
+    "definition": "Dataset balancing changes how often frequently occurring versus rare control states appear during training.",
+    "equation": "effective sampling weight(class) ∝ 1 / observed frequency(class)",
+    "symbols": "This is a common conceptual strategy, not GameAINet's precise sampler. Multilabel frames belong to several key classes.",
+    "example": "If forward is held in 90% of frames and left in 10%, naive sampling mostly teaches forward.",
+    "tradeoffs": "Over-balancing can misrepresent real driving frequencies and yield excessive rare actions; preserve an untouched evaluation distribution.",
+    "app": "GameAINet limits common held-key and no-key cases using counts from the selected frequent keys; its selected validation frames remain fixed.",
+    "reference": "He and Garcia (2009), Learning from Imbalanced Data, IEEE TKDE",
+    "url": "https://doi.org/10.1109/TKDE.2008.239",
+    "related": [
+      "distribution",
+      "balanced-accuracy",
+      "f1"
+    ]
+  },
+  {
+    "id": "keyboard-classes",
+    "title": "Keyboard state representation",
+    "category": "App help",
+    "definition": "A keyboard-state classifier uses independent binary labels for each tracked physical key, allowing simultaneous keypresses.",
+    "equation": "y ∈ {0,1}ᴷ",
+    "symbols": "K is the number of tracked keys; yₖ=1 means key k is held, not just newly pressed.",
+    "example": "For classes [forward, left, brake], holding forward and left gives [1,1,0].",
+    "tradeoffs": "Class order is part of the checkpoint contract. A changed class vocabulary can break inference even if dimensions accidentally match.",
+    "app": "Only observed selected classes become MLP outputs; Advanced Vision checkpoints retain their saved vocabulary when resuming.",
+    "reference": "PyTorch, BCEWithLogitsLoss documentation",
+    "url": "https://docs.pytorch.org/docs/stable/generated/torch.nn.BCEWithLogitsLoss.html",
+    "related": [
+      "bce",
+      "threshold",
+      "recorded-controls"
+    ]
+  },
+  {
+    "id": "checkpoint",
+    "title": "Checkpoints and transfer learning",
+    "category": "AI lesson",
+    "definition": "A checkpoint persists model parameters and metadata so inference or training can resume from a chosen state.",
+    "equation": "best = argmin_epoch(validation loss)",
+    "symbols": "This simplified rule applies when 'best' is determined by validation loss; the actual selection metric can differ per trainer.",
+    "example": "After ten epochs, best.pt may represent epoch seven while latest.pt represents epoch ten.",
+    "tradeoffs": "Resuming can require matching model architecture, class vocabulary and optimizer state; initializing weights is not equivalent to resuming.",
+    "app": "The app distinguishes best/latest checkpoints and new-run initialization from continuing existing training.",
+    "reference": "PyTorch, Saving and Loading Models",
+    "url": "https://docs.pytorch.org/tutorials/beginner/saving_loading_models.html",
+    "related": [
+      "epochs",
+      "initialization",
+      "gap"
+    ]
+  },
+  {
+    "id": "loss",
+    "title": "Training and validation loss",
+    "category": "AI lesson",
+    "definition": "Loss is the scalar training objective optimized by gradient updates; different models can combine different loss components.",
+    "equation": "L_total = Σⱼ λⱼ Lⱼ",
+    "symbols": "λⱼ are component weights. Scales and reductions determine which components dominate.",
+    "example": "With keyboard BCE=0.2 weighted ×100 and mouse loss=0.1 weighted ×500, the two contributions are 20 and 50.",
+    "tradeoffs": "A falling objective does not guarantee better driving. Different objective scales must not be used to rank model families.",
+    "app": "Advanced Vision jointly weights keyboard and mouse losses; MLP uses weighted BCE. Compare shared evaluation metrics instead.",
+    "reference": "Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 8",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "mse",
+      "bce",
+      "ce",
+      "standardized-evaluation"
+    ]
+  },
+  {
+    "id": "gap",
+    "title": "Generalization gap",
+    "category": "Evaluation",
+    "definition": "The generalization gap compares validation and training performance measured with compatible definitions.",
+    "equation": "gap = L_validation − L_training",
+    "symbols": "Both losses must use the same objective and aggregation; positive gap often suggests worse generalization.",
+    "example": "Train loss 0.12 and validation loss 0.20 give gap +0.08.",
+    "tradeoffs": "Data augmentation, dropout and unbalanced subsets can make train/validation losses differ for reasons other than overfitting.",
+    "app": "The app displays learning curves and gap diagnostics. A chronological validation split may be easier or harder than unseen games.",
+    "reference": "Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 5",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "loss",
+      "checkpoint",
+      "standardized-evaluation"
+    ]
+  },
+  {
+    "id": "standardized-evaluation",
+    "title": "Standardized evaluation",
+    "category": "App help",
+    "definition": "Standardized evaluation assesses different model families on identical frozen examples with shared output definitions and metric reductions.",
+    "equation": "score(model) = metric(predictions, common ground truth)",
+    "symbols": "The same classes, thresholds, missing-class rules and validation frames must be used for fair comparison.",
+    "example": "Compare a recurrent vision model and MLP on the same frames using key F1 and inference latency, not their different loss scales.",
+    "tradeoffs": "Macro and micro reductions answer different questions; live driving introduces additional distribution shift.",
+    "app": "GameAINet's existing notes explicitly say common cross-model evaluation results are not yet available; this lesson does not imply they are.",
+    "reference": "scikit-learn, Model evaluation documentation",
+    "url": "https://scikit-learn.org/stable/modules/model_evaluation.html",
+    "related": [
+      "f1",
+      "balanced-accuracy",
+      "latency"
+    ]
+  },
+  {
+    "id": "f1",
+    "title": "Macro and micro F1",
+    "category": "Evaluation",
+    "definition": "F1 is the harmonic mean of precision and recall. For multilabel keyboard predictions it can be aggregated per key or across all decisions.",
+    "equation": "F1 = 2PR / (P + R) = 2TP / (2TP + FP + FN)",
+    "symbols": "TP=true positives, FP=false positives, FN=false negatives; P=precision and R=recall.",
+    "example": "TP=8, FP=2, FN=2 gives P=0.8, R=0.8 and F1=0.8.",
+    "tradeoffs": "Micro F1 pools all key decisions and favors frequent keys; macro F1 averages class F1 and highlights rare keys. Empty-class convention must be explicit.",
+    "app": "Use identical labels and thresholds when comparing Simple Vision, YOLO+MLP and Advanced Vision; shared evaluation is not yet a completed leaderboard.",
+    "reference": "scikit-learn, Precision, recall and F-measures",
+    "url": "https://scikit-learn.org/stable/modules/model_evaluation.html",
+    "related": [
+      "precision",
+      "recall",
+      "standardized-evaluation"
+    ]
+  },
+  {
+    "id": "precision",
+    "title": "Precision",
+    "category": "Evaluation",
+    "definition": "Precision answers: among actions predicted active, what fraction was actually active?",
+    "equation": "precision = TP / (TP + FP)",
+    "symbols": "TP and FP are counted for a chosen key or pooled according to an explicitly chosen reduction.",
+    "example": "The model predicts left ten times; eight are correct, so left precision is 8/10=0.8.",
+    "tradeoffs": "Very conservative predictions can achieve high precision while missing many necessary actions; undefined denominators need a rule.",
+    "app": "The value must be computed from aligned keyboard predictions and recorded held states, not detector box confidence.",
+    "reference": "scikit-learn, Precision, recall and F-measures",
+    "url": "https://scikit-learn.org/stable/modules/model_evaluation.html",
+    "related": [
+      "recall",
+      "f1",
+      "threshold"
+    ]
+  },
+  {
+    "id": "recall",
+    "title": "Recall",
+    "category": "Evaluation",
+    "definition": "Recall answers: among genuinely active actions, what fraction did the model detect?",
+    "equation": "recall = TP / (TP + FN)",
+    "symbols": "TP=true positives and FN=false negatives for a chosen class/reduction.",
+    "example": "Left is held in twelve ground-truth frames and detected in nine, giving recall 9/12=0.75.",
+    "tradeoffs": "Lower thresholds increase recall but can also create false positive keypresses.",
+    "app": "Use time-aligned held states, and distinguish macro per-key from micro pooled recall.",
+    "reference": "scikit-learn, Precision, recall and F-measures",
+    "url": "https://scikit-learn.org/stable/modules/model_evaluation.html",
+    "related": [
+      "precision",
+      "f1",
+      "threshold"
+    ]
+  },
+  {
+    "id": "accuracy",
+    "title": "Accuracy and exact match",
+    "category": "Evaluation",
+    "definition": "Accuracy can mean fraction of correct binary key decisions or exact-match accuracy, where every key in the frame must be correct.",
+    "equation": "exact match = (1/N) Σᵢ 𝟙[ŷᵢ = yᵢ]",
+    "symbols": "N is number of frames; yᵢ and ŷᵢ are complete binary vectors, so a single wrong bit fails exact match.",
+    "example": "For three frames with key vectors correctly matched on two, exact-match accuracy is 2/3.",
+    "tradeoffs": "Ordinary bitwise accuracy can be inflated by the many keys not pressed; exact match is stricter.",
+    "app": "Do not interpret the trainer's displayed accuracy as exact-match without checking that trainer's aggregation.",
+    "reference": "scikit-learn, Accuracy and subset accuracy",
+    "url": "https://scikit-learn.org/stable/modules/model_evaluation.html",
+    "related": [
+      "balanced-accuracy",
+      "f1",
+      "keyboard-classes"
+    ]
+  },
+  {
+    "id": "balanced-accuracy",
+    "title": "Balanced accuracy",
+    "category": "Evaluation",
+    "definition": "Balanced accuracy averages sensitivity over classes; binary balanced accuracy averages positive recall and negative recall.",
+    "equation": "BA = (TPR + TNR) / 2",
+    "symbols": "TPR=TP/(TP+FN) and TNR=TN/(TN+FP); both denominators require explicit conventions.",
+    "example": "If forward is present 90% of the time, an always-forward predictor has 90% ordinary accuracy but BA=0.5.",
+    "tradeoffs": "For multilabel outputs, compute an agreed per-key BA then macro-average; this extension must be stated.",
+    "app": "Useful for rare driving keys, but class-absent validation subsets need special handling.",
+    "reference": "scikit-learn, Balanced accuracy score",
+    "url": "https://scikit-learn.org/stable/modules/generated/sklearn.metrics.balanced_accuracy_score.html",
+    "related": [
+      "balancing",
+      "accuracy",
+      "distribution"
+    ]
+  },
+  {
+    "id": "frequency-mae",
+    "title": "Action frequency MAE",
+    "category": "Evaluation",
+    "definition": "Action frequency MAE compares how often each key is predicted active versus actually active over the same evaluation frames.",
+    "equation": "frequency MAE = (1/K) Σₖ |f̂ₖ − fₖ|",
+    "symbols": "K is number of keys; f values are active-frame fractions in [0,1]; multiply by 100 for percentage-point units.",
+    "example": "A key active in 30% of frames but predicted active in 50% contributes 0.20 absolute frequency error.",
+    "tradeoffs": "Matching frequencies does not mean matching timing: a model can press the right number of times at entirely wrong moments.",
+    "app": "It is a supplementary distribution diagnostic, not a substitute for F1 or live driving.",
+    "reference": "scikit-learn, Mean absolute error",
+    "url": "https://scikit-learn.org/stable/modules/generated/sklearn.metrics.mean_absolute_error.html",
+    "related": [
+      "distribution",
+      "f1"
+    ]
+  },
+  {
+    "id": "latency",
+    "title": "Inference latency and throughput",
+    "category": "Engineering",
+    "definition": "Latency is elapsed time to complete a specified operation; throughput is completed operations per second. They are related but not identical.",
+    "equation": "ideal serial FPS = 1000 / latency_ms",
+    "symbols": "The formula assumes sequential non-overlapping steps, steady state and latency expressed in milliseconds.",
+    "example": "At 40 ms per complete screenshot-to-decision operation, the serial upper bound is 25 FPS.",
+    "tradeoffs": "Batching and pipelines can increase throughput without reducing single-item latency. Include screen capture and preprocessing in end-to-end play measurements.",
+    "app": "The training view's batch-1 forward latency excludes capture, decoding and input injection; Play reports full processing latency and observed FPS separately.",
+    "reference": "PyTorch, Performance Tuning Guide",
+    "url": "https://docs.pytorch.org/tutorials/recipes/recipes/tuning_guide.html",
+    "related": [
+      "fps",
+      "cache",
+      "prefetch"
+    ]
+  },
+  {
+    "id": "fps",
+    "title": "Frames per second",
+    "category": "Engineering",
+    "definition": "Frames per second measures sampling or processing frequency. Recording FPS and inference FPS describe different pipelines.",
+    "equation": "FPS = processed_frames / elapsed_seconds",
+    "symbols": "Elapsed seconds use wall-clock time; processing FPS can differ from actual sustained capture cadence.",
+    "example": "Five screenshots in one second mean 5 capture FPS even if the model could process 30 frames per second.",
+    "tradeoffs": "High capture FPS increases data volume and compute; unlimited inference cannot exceed the slowest pipeline stage.",
+    "app": "The app can run inference immediately on the next available frame while recording retains its configured rate; Play displays actual and processing FPS.",
+    "reference": "PyTorch, Performance Tuning Guide",
+    "url": "https://docs.pytorch.org/tutorials/recipes/recipes/tuning_guide.html",
+    "related": [
+      "latency",
+      "resolution",
+      "capture-source"
+    ]
+  },
+  {
+    "id": "ocr",
+    "title": "Optical character recognition",
+    "category": "AI lesson",
+    "definition": "Optical character recognition converts pixels depicting text into machine-readable symbols, such as a vehicle's speedometer digits.",
+    "equation": "speed = parse(OCR(crop(frame)))",
+    "symbols": "The recognized string and numeric speed are not guaranteed correct; confidence or plausibility validation may be required.",
+    "example": "An OCR output of 'O8' instead of '08' can corrupt speed unless corrected by explicit parsing rules.",
+    "tradeoffs": "Stylized digits, motion blur and poor contrast can cause recognition errors; validate the result before using it for control.",
+    "app": "GameAINet extracts a configured HUD region and uses speed OCR for driving assistance; OCR quality depends on crop, colors and preprocessing.",
+    "reference": "PaddleOCR documentation",
+    "url": "https://www.paddleocr.ai/latest/en/index.html",
+    "related": [
+      "driving-assistance",
+      "preprocessing"
+    ]
+  },
+  {
+    "id": "cache",
+    "title": "Dataset caching",
+    "category": "Engineering",
+    "definition": "Dataset caching retains decoded images or derived features so subsequent epochs avoid repeated expensive work.",
+    "equation": "hit rate = cache hits / requested items",
+    "symbols": "A hit avoids a cache miss; RAM budget, eviction policy and whether features are safe to reuse determine actual benefit.",
+    "example": "If 800 of 1,000 image requests hit the cache, the hit rate is 80%.",
+    "tradeoffs": "An oversized cache risks memory pressure, and caching augmented features can accidentally freeze random transformations.",
+    "app": "Advanced Vision exposes separate total and validation cache memory budgets; YOLO+MLP caches preprocessed detector features.",
+    "reference": "PyTorch documentation, Data Loading",
+    "url": "https://docs.pytorch.org/docs/stable/data.html",
+    "related": [
+      "prefetch",
+      "augmentation",
+      "latency"
+    ]
+  },
+  {
+    "id": "future",
+    "title": "Future-frame prediction",
+    "category": "AI lesson",
+    "definition": "Future-frame prediction is an auxiliary training task that tries to predict what the visual scene will look like at later time steps.",
+    "equation": "L_future = (1/N) Σ |predicted RGB − target RGB|",
+    "symbols": "N counts compared scalar color values; normalization and number of horizons affect magnitude.",
+    "example": "A predicted image of a road curve is compared with the recorded future image at the configured horizon.",
+    "tradeoffs": "Averaged predictions may blur, and visually plausible frames do not necessarily imply good keyboard control.",
+    "app": "Advanced Vision can train on video-only sessions using valid future image targets; the loss and visualization are separate from action quality.",
+    "reference": "Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 12",
+    "url": "https://www.deeplearningbook.org/",
+    "related": [
+      "mse",
+      "loss",
+      "advanced"
+    ]
+  },
+  {
+    "id": "threshold",
+    "title": "Prediction threshold",
+    "category": "AI lesson",
+    "definition": "A decision threshold converts a continuous model output probability into a binary action.",
+    "equation": "predict held if p ≥ τ",
+    "symbols": "p is model output in [0,1]; τ is the selected threshold, not the detector's confidence filter.",
+    "example": "At τ=0.75, a left-key probability 0.70 does not activate the key; 0.82 does.",
+    "tradeoffs": "Larger thresholds typically reduce false positives but increase missed controls; calibration is model dependent.",
+    "app": "GameAINet's Play view exposes a keyboard confidence threshold separate from detector confidence.",
+    "reference": "scikit-learn, Precision-recall tradeoffs",
+    "url": "https://scikit-learn.org/stable/modules/model_evaluation.html",
+    "related": [
+      "precision",
+      "recall",
+      "confidence"
+    ]
+  },
+  {
+    "id": "distribution",
+    "title": "Keyboard state distribution",
+    "category": "Evaluation",
+    "definition": "Keyboard state distribution summarizes how frequently each key or complete key combination occurs.",
+    "equation": "fₖ = (1/N) Σᵢ yᵢₖ",
+    "symbols": "N is number of frames, yᵢₖ is 1 when key k is held in frame i; fₖ is a proportion.",
+    "example": "If brake is held in 12 of 100 frames, its empirical frequency is 12%.",
+    "tradeoffs": "Rare keys may be poorly learned; matching marginal frequencies does not establish correct timing or combinations.",
+    "app": "Use recorded held states to interpret balancing and prediction frequency diagnostics.",
+    "reference": "He and Garcia (2009), Learning from Imbalanced Data",
+    "url": "https://doi.org/10.1109/TKDE.2008.239",
+    "related": [
+      "balancing",
+      "frequency-mae"
+    ]
+  },
+  {
+    "id": "preprocessing",
+    "title": "Feature preprocessing",
+    "category": "Engineering",
+    "definition": "Feature preprocessing converts raw captured data into the normalized representation expected by the model.",
+    "equation": "x_normalized = (x − μ) / σ",
+    "symbols": "μ and σ are mean and nonzero standard deviation for standardization; not all GameAINet inputs use this transform.",
+    "example": "A box centered at x=320 in a width-640 frame is encoded as normalized center_x=0.5.",
+    "tradeoffs": "Training/playback must use identical transforms and class ordering; statistics calculated on validation data can cause leakage.",
+    "app": "The YOLO+MLP pipeline serializes normalized box geometry, observed class vocabulary and missing-slot flags.",
+    "reference": "scikit-learn, Preprocessing data",
+    "url": "https://scikit-learn.org/stable/modules/preprocessing.html",
+    "related": [
+      "mlp",
+      "detector",
+      "resolution"
+    ]
+  },
+  {
+    "id": "resolution",
+    "title": "Image resolution",
+    "category": "Engineering",
+    "definition": "Image resolution is the pixel width and height of a captured or model input image, independent of its aspect ratio.",
+    "equation": "pixel count = width × height",
+    "symbols": "Dimensions are in pixels; processing cost may grow with the number of pixels, depending on architecture.",
+    "example": "Doubling both 320×180 dimensions to 640×360 quadruples the pixel count.",
+    "tradeoffs": "Higher resolution may preserve small traffic signs but costs memory and processing time. Incorrect resizing can distort objects.",
+    "app": "Crop framing and saved output resolution are separate GameAINet recording controls.",
+    "reference": "Apple Developer, ScreenCaptureKit",
+    "url": "https://developer.apple.com/documentation/screencapturekit",
+    "related": [
+      "capture-source",
+      "fps",
+      "encoder"
+    ]
+  },
+  {
+    "id": "segmentation",
+    "title": "Semantic segmentation",
+    "category": "AI lesson",
+    "definition": "Semantic segmentation assigns a semantic class to each pixel. This preserves road shape that ordinary object boxes cannot express.",
+    "equation": "mask(x,y) ∈ {road, background, lane, …}",
+    "symbols": "Each pixel receives a class; binary road masks are a special case. Mask coordinates align to image geometry.",
+    "example": "At five image heights, find the leftmost and rightmost drivable road pixels to create compact road-boundary features.",
+    "tradeoffs": "Coarse sampling can miss islands, occlusions and curves between rows; noisy masks can create false road boundaries.",
+    "app": "YOLOPv2 provides a drivable-area mask used to generate five road cross-sections; lane-marking regions are approximated as boxes.",
+    "reference": "Ultralytics, Segmentation documentation",
+    "url": "https://docs.ultralytics.com/tasks/segment/",
+    "related": [
+      "detector",
+      "iou",
+      "mlp"
+    ]
+  },
+  {
+    "id": "iou",
+    "title": "Intersection over Union",
+    "category": "AI lesson",
+    "definition": "Intersection over Union (IoU) measures overlap between a predicted region and a reference region.",
+    "equation": "IoU = area(A ∩ B) / area(A ∪ B)",
+    "symbols": "A and B are boxes or pixel masks; empty union requires an explicit convention.",
+    "example": "If two boxes overlap over 30 square pixels and their union covers 60, IoU=0.5.",
+    "tradeoffs": "IoU tests geometric agreement, not whether an object class is correct; box IoU can hide lane-shape errors.",
+    "app": "Useful to understand detector evaluation and NMS, although GameAINet does not train its selected detector during MLP learning.",
+    "reference": "Ultralytics, Object Detection documentation",
+    "url": "https://docs.ultralytics.com/tasks/detect/",
+    "related": [
+      "detector",
+      "segmentation",
+      "confidence"
+    ]
+  },
+  {
+    "id": "bce",
+    "title": "Binary cross-entropy",
+    "category": "AI lesson",
+    "definition": "Binary cross-entropy (BCE) trains independent binary targets, which is appropriate for multiple simultaneous keyboard keys.",
+    "equation": "BCE = −[y ln(p) + (1−y) ln(1−p)]",
+    "symbols": "y∈{0,1} and p∈(0,1); the displayed expression is for one binary label before weights and reduction.",
+    "example": "When y=1 and p=0.9, BCE is about 0.105; for p=0.1 it is about 2.303.",
+    "tradeoffs": "Use logits-based implementation for numerical stability; positive-class weights alter the effective objective.",
+    "app": "The MLP uses positive-weighted BCE for independent held-key predictions.",
+    "reference": "PyTorch, BCEWithLogitsLoss",
+    "url": "https://docs.pytorch.org/docs/stable/generated/torch.nn.BCEWithLogitsLoss.html",
+    "related": [
+      "ce",
+      "keyboard-classes",
+      "mlp"
+    ]
+  },
+  {
+    "id": "ce",
+    "title": "Cross-entropy",
+    "category": "AI lesson",
+    "definition": "Categorical cross-entropy scores one choice among mutually exclusive classes, unlike BCE for simultaneously held keys.",
+    "equation": "CE = −Σ꜀ y꜀ ln(p꜀)",
+    "symbols": "c indexes classes; y is one-hot or a probability distribution and p is a normalized categorical distribution.",
+    "example": "If the correct class has predicted probability 0.8, categorical CE is approximately 0.223.",
+    "tradeoffs": "Applying a single softmax to independent keyboard keys would incorrectly prohibit simultaneous left and accelerate.",
+    "app": "GameAINet's multilabel key outputs generally use binary targets; categorical CE is taught for comparison, not asserted as their objective.",
+    "reference": "PyTorch, CrossEntropyLoss",
+    "url": "https://docs.pytorch.org/docs/stable/generated/torch.nn.CrossEntropyLoss.html",
+    "related": [
+      "bce",
+      "loss",
+      "keyboard-classes"
+    ]
+  }
+]
