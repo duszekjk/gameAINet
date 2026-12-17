@@ -1,16 +1,6 @@
 name: Windows native UI
 
 on:
-  push:
-    branches: [feature/native-windows-winui]
-  pull_request:
-    paths:
-      - "windows/**"
-      - "scripts/install-windows.ps1"
-      - "training/**"
-      - "education/racing-ai/windows_record.py"
-      - "training/equalize_dataset.py"
-      - ".github/workflows/windows-native.yml"
   workflow_dispatch:
 
 concurrency:
