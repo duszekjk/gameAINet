@@ -15,12 +15,17 @@ namespace GameAINet.Native;
 public sealed class AnalysisPage : UserControl
 {
     private readonly MainWindow _shell;
-    private readonly StackPanel _content = Ui.Stack(10);
+    private readonly WorkspaceMosaic _content = new();
     private string _section = "benchmark";
     private readonly TextBlock _benchmarkStatus = Ui.Text("Ready to benchmark pretrained detectors");
     private readonly TextBox _benchmarkCount = Ui.Entry("200");
     private readonly TextBox _benchmarkConfidence = Ui.Entry("0.25");
-    private readonly StackPanel _benchmarkOutput = Ui.Stack(10);
+    private readonly WorkspaceMosaic _benchmarkOutput = new();
+    private readonly TextBlock _benchmarkProgress = Ui.Text("0 / 0");
+    private readonly TextBlock _analysisLog = Ui.Text("");
+    private DateTimeOffset _lastReport;
+    private bool _analysisRunning;
+    private Button? _benchmarkStart, _benchmarkStop;
     private readonly TextBlock _architectureStatus = Ui.Text("Generate model graphs with torchview + Graphviz");
     private readonly StackPanel _architectureOutput = Ui.Stack(10);
 
@@ -57,12 +62,15 @@ public sealed class AnalysisPage : UserControl
                 controls.Children.Add(Ui.Row(
                     Ui.Field("Sampled frames", _benchmarkCount),
                     Ui.Field("Detection confidence", _benchmarkConfidence)));
-                controls.Children.Add(Ui.Row(
-                    Ui.Button("Start detector benchmark", async (_, _) => await BenchmarkAsync()),
-                    Ui.Button("Stop", async (_, _) => await StopAnalysisAsync())));
+                _benchmarkStart = Ui.Button("Start detector benchmark", async (_, _) => await BenchmarkAsync());
+                _benchmarkStop = Ui.Button("Stop", async (_, _) => await StopAnalysisAsync());
+                controls.Children.Add(Ui.Row(_benchmarkStart, _benchmarkStop));
+                controls.Children.Add(_benchmarkProgress);
+                SetAnalysisState(_analysisRunning);
                 controls.Children.Add(_benchmarkStatus);
                 _content.Children.Add(Ui.Card(controls));
                 _content.Children.Add(Ui.Section("Detector comparison", _benchmarkOutput));
+                _content.Children.Add(Ui.Section("Worker diagnostics", _analysisLog));
                 ShowBenchmarkReport();
                 break;
             case "experiments":
@@ -87,8 +95,14 @@ public sealed class AnalysisPage : UserControl
         }
     }
 
+    private void SetAnalysisState(bool running) {
+        _analysisRunning = running;
+        if (_benchmarkStart is not null) _benchmarkStart.IsEnabled = !running;
+        if (_benchmarkStop is not null) _benchmarkStop.IsEnabled = running;
+    }
     private async Task BenchmarkAsync()
     {
+        if (_analysisRunning) return;
         if (_shell.ActiveProject is not { } project)
         {
             _shell.Report("Select a project to benchmark", InfoBarSeverity.Warning);
@@ -104,6 +118,7 @@ public sealed class AnalysisPage : UserControl
         }
         try
         {
+            SetAnalysisState(true); _analysisLog.Text = ""; _benchmarkStatus.Text = "Launching benchmark";
             await _shell.SendAsync("analysis_start", new {
                 kind = "benchmark", dataset = project.Recordings,
                 output = Path.Combine(project.Checkpoints, "benchmark"),
@@ -111,7 +126,7 @@ public sealed class AnalysisPage : UserControl
             });
             _benchmarkStatus.Text = "Benchmark running";
         }
-        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+        catch (Exception ex) { SetAnalysisState(false); _shell.Report(ex.Message, InfoBarSeverity.Error); }
     }
 
     private async Task ArchitectureAsync()
@@ -140,9 +155,13 @@ public sealed class AnalysisPage : UserControl
             _benchmarkStatus.Text = status.ToString();
             _architectureStatus.Text = status.ToString();
         }
-        if (Ui.Value(message["kind"], "") == "frame" ||
-            Ui.Value(message["stage"], "") == "exited")
+        if (message["line"] is { } line) { _analysisLog.Text += line.ToString() + Environment.NewLine; if (_analysisLog.Text.Length > 8000) _analysisLog.Text = _analysisLog.Text[^8000..]; }
+        string stage = Ui.Value(message["stage"], "");
+        if (stage is "exited" or "error") SetAnalysisState(false);
+        if (message["data"] is JsonObject d && Ui.Value(message["kind"], "") == "frame") _benchmarkProgress.Text = $"{Ui.Value(d["index"])} / {Ui.Value(d["total"])}";
+        if ((Ui.Value(message["kind"], "") == "frame" && (DateTimeOffset.UtcNow - _lastReport).TotalSeconds > 1) || stage == "exited")
         {
+            _lastReport = DateTimeOffset.UtcNow;
             if (_section == "benchmark") ShowBenchmarkReport();
             else if (_section == "architecture") ShowArchitecture();
         }
@@ -172,19 +191,35 @@ public sealed class AnalysisPage : UserControl
             _benchmarkOutput.Children.Add(Ui.Text("Sample " + Ui.Value(data["index"]) + " of " +
                                                   Ui.Value(data["total"])));
             if (data["stats"] is JsonObject stats)
-                foreach (var model in stats)
+                foreach (var model in stats.OrderBy(x => Ui.Number(x.Value?["mean_ms"], double.MaxValue)))
                 {
                     if (model.Value is not JsonObject metrics) continue;
-                    _benchmarkOutput.Children.Add(Ui.Card(new StackPanel { Spacing = 6, Children = { Ui.Text(model.Key, 17, true),
-                        Ui.Text("Mean: " + Ui.Number(metrics["mean_ms"]).ToString("F1") + " ms"),
-                        Ui.Text("P95: " + Ui.Number(metrics["p95_ms"]).ToString("F1") + " ms"),
-                        Ui.Text("FPS: " + Ui.Number(metrics["fps"]).ToString("F1")) } }));
+                    var panel = Ui.Stack(6);
+                    panel.Children.Add(Ui.Text(model.Key,17,true));
+                    panel.Children.Add(Ui.Text($"Mean: {Ui.Number(metrics["mean_ms"]):F1} ms · P95: {Ui.Number(metrics["p95_ms"]):F1} ms"));
+                    panel.Children.Add(Ui.Text($"FPS: {Ui.Number(metrics["fps"]):F1}"));
+                    string folder = Ui.Value(data["folder"], "");
+                    foreach (string suffix in new[] { ".jpg", "_raw.jpg" }) {
+                        string file = Path.Combine(folder, model.Key + suffix);
+                        if (!File.Exists(file)) continue;
+                        var image = new Image { Height = 180, Stretch = Stretch.Uniform, Source = new BitmapImage(new Uri(Path.GetFullPath(file))) };
+                        var button = new Button { Content = image, Padding = new Thickness(0) };
+                        button.Click += async (_,_) => await ShowImageAsync(file, model.Key + suffix);
+                        panel.Children.Add(button);
+                    }
+                    var card = Ui.Card(panel); card.Tag = 1; _benchmarkOutput.Children.Add(card);
                 }
             if (data["errors"] is JsonObject failures && failures.Count > 0)
                 _benchmarkOutput.Children.Add(Ui.Text("Detector failures: " + failures.ToJsonString()));
         }
         catch (IOException ex) { _benchmarkOutput.Children.Add(Ui.Text(ex.Message)); }
         catch (System.Text.Json.JsonException) { _benchmarkOutput.Children.Add(Ui.Text("Invalid benchmark report")); }
+    }
+
+    private async Task ShowImageAsync(string path, string title) {
+        var image = new Image { Source = new BitmapImage(new Uri(Path.GetFullPath(path))), Stretch = Stretch.Uniform, MaxHeight = 720 };
+        var scroll = new ScrollViewer { Content = image, ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 8, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto };
+        await new ContentDialog { Title = title, Content = scroll, CloseButtonText = "Close", XamlRoot = XamlRoot }.ShowAsync();
     }
 
     private void ShowExperiments()
@@ -218,7 +253,7 @@ public sealed class AnalysisPage : UserControl
                     "  ·  Validation " + last.val.ToString("G5") +
                     "  ·  Best validation " + best.ToString("G5")));
                 var chart = new Canvas { Height = 190, MinWidth = 350 };
-                chart.SizeChanged += (_, _) => Plot(chart, metrics);
+                chart.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => Plot(chart, metrics));
                 card.Children.Add(chart);
             }
             _content.Children.Add(Ui.Card(card));
