@@ -254,7 +254,7 @@ public sealed class PlayPage : UserControl
     private static readonly Dictionary<int,int> MacKeys = new() {
         [0]=65,[1]=83,[2]=68,[3]=70,[4]=72,[5]=71,[6]=90,[7]=88,[8]=67,[9]=86,[11]=66,[12]=81,[13]=87,[14]=69,[15]=82,[16]=89,[17]=84,[18]=49,[19]=50,[20]=51,[21]=52,[22]=54,[23]=53,[25]=57,[26]=55,[28]=56,[29]=48,[31]=79,[32]=85,[34]=73,[35]=80,[37]=76,[38]=74,[40]=75,[45]=78,[46]=77,[49]=32,[36]=13,[53]=27,[123]=37,[124]=39,[125]=40,[126]=38
     };
-    private static string KeyName(int k) => k switch {
+    private static string MappingKeyName(int k) => k switch {
         -1 => "Unassigned", 32 => "Space", 37 => "Left", 38 => "Up", 39 => "Right", 40 => "Down", 13 => "Enter", 27 => "Escape",
         >=65 and <=90 => ((char)k).ToString(), >=48 and <=57 => ((char)k).ToString(), _ => "VK " + k
     };
@@ -294,7 +294,7 @@ public sealed class PlayPage : UserControl
                 table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 Cell(Ui.Text(i + (mode == "mlp" && i<roles.Length ? " · " + roles[i] : "")),i+1,0);
                 var source = Ui.Text(""); sourceLabels.Add(source); Cell(source,i+1,1);
-                Cell(Ui.Text(i<projectKeys.Length ? KeyName(projectKeys[i]) + " (" + projectKeys[i] + ")" : "Not configured"),i+1,2);
+                Cell(Ui.Text(i<projectKeys.Length ? MappingKeyName(projectKeys[i]) + " (" + projectKeys[i] + ")" : "Not configured"),i+1,2);
                 var editor = Ui.Entry(); editors.Add(editor); Cell(editor,i+1,3);
             }
             bool updating = false;
@@ -310,7 +310,7 @@ public sealed class PlayPage : UserControl
                 updating = true;
                 for (int i=0;i<keys.Length;i++) {
                     int translated = platform.SelectedIndex == 2 ? MacKeys.GetValueOrDefault(keys[i],-1) : keys[i];
-                    sourceLabels[i].Text = platform.SelectedIndex == 0 ? "Code " + keys[i] : KeyName(translated) + " (" + keys[i] + ")";
+                    sourceLabels[i].Text = platform.SelectedIndex == 0 ? "Code " + keys[i] : MappingKeyName(translated) + " (" + keys[i] + ")";
                     if (strategy.SelectedIndex != 2 || string.IsNullOrEmpty(editors[i].Text))
                         editors[i].Text = (strategy.SelectedIndex == 1 ? i<projectKeys.Length ? projectKeys[i] : -1 : translated).ToString();
                     editors[i].IsReadOnly = strategy.SelectedIndex != 2;
