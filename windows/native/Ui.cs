@@ -7,7 +7,7 @@ namespace GameAINet.Native;
 
 internal static class Ui
 {
-    public static TextBlock Text(string text, int size = 14, bool bold = false)
+    public static TextBlock Text(string text, int size = 12, bool bold = false)
         => new() {
             Text = text,
             FontSize = size,
@@ -56,7 +56,7 @@ internal static class Ui
             try {
                 string text = value();
                 var probe = new TextBlock { Text = text, FontFamily = editor.FontFamily };
-                double lo=8, hi=14;
+                double lo=8, hi=12;
                 for (int i=0;i<8;i++) {
                     double mid=(lo+hi)/2; probe.FontSize=mid;
                     probe.Measure(new global::Windows.Foundation.Size(double.PositiveInfinity,double.PositiveInfinity));
@@ -79,7 +79,7 @@ internal static class Ui
     {
         var card = new Border {
             Child = content, CornerRadius = new CornerRadius(18),
-            Padding = new Thickness(9), Margin = new Thickness(0),
+            Padding = new Thickness(6), Margin = new Thickness(0),
             BorderBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(210, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             Background = Glass(false)
@@ -111,10 +111,13 @@ internal static class Ui
 
     public static UIElement Section(string heading, params UIElement[] elements)
     {
-        var stack = Stack(4);
-        var headingRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 5 };
-        headingRow.Children.Add(new FontIcon { Glyph = SectionGlyph(heading), FontSize = 14, Foreground = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 35, 112, 205)) });
-        var headingText = FitText(heading, 14, 9, true); headingText.Opacity = .76; headingRow.Children.Add(headingText);
+        var stack = Stack(2);
+        var headingRow = new Grid { ColumnSpacing = 3 };
+        headingRow.ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
+        headingRow.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(1,GridUnitType.Star) });
+        headingRow.ColumnDefinitions.Add(new ColumnDefinition { Width=GridLength.Auto });
+        headingRow.Children.Add(new FontIcon { Glyph = SectionGlyph(heading), FontSize = 12, Foreground = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 35, 112, 205)) });
+        var headingText = FitText(heading, 12, 9, true); headingText.Opacity = .76; Grid.SetColumn(headingText,1); headingRow.Children.Add(headingText);
         stack.Children.Add(headingRow);
         foreach (var element in elements) stack.Children.Add(element);
         var card = Card(stack);
@@ -129,13 +132,13 @@ internal static class Ui
         };
         if (heading is "Capture source" or "Screenshots" or "Timestamped events" or "Optional detection during recording" or "Additional options" or "Human corrections" or "Driving assistance · YOLO + MLP") {
             var chevron = Text("▾", 13);
-            headingRow.Children.Add(chevron);
+            Grid.SetColumn(chevron,2); headingRow.Children.Add(chevron);
             stack.Children.RemoveAt(0);
-            var header = new Button { Content = headingRow, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left, Padding = new Thickness(0), MinHeight = 20 };
-            var inner = Stack(3);
+            var header = new Button { Content = headingRow, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(0), MinHeight = 16 };
+            var inner = Stack(1);
             while (stack.Children.Count > 0) { var child = stack.Children[0]; stack.Children.RemoveAt(0); inner.Children.Add(child); }
             stack.Children.Add(header); stack.Children.Add(inner);
-            header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; chevron.Text = expanded ? "▸" : "▾"; card.Tag = expanded ? 0 : 2; card.InvalidateMeasure(); if (card.Parent is WorkspaceMosaic mosaic) mosaic.InvalidateMeasure(); };
+            header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; chevron.Text = expanded ? "▸" : "▾"; card.Tag = expanded ? 0 : 1; card.InvalidateMeasure(); if (card.Parent is WorkspaceMosaic mosaic) mosaic.InvalidateMeasure(); };
         }
         if (card.Tag is int span && span != 8) { card.Child = null; card.Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, ZoomMode = ZoomMode.Disabled }; }
         return card;
@@ -204,7 +207,7 @@ internal static class Ui
 
     public static UIElement Row(params UIElement[] elements)
     {
-        var panel = new WorkspaceFlow { Gap = 8 };
+        var panel = new WorkspaceFlow { Gap = 4 };
         foreach (var element in elements) panel.Children.Add(element);
         return panel;
     }
@@ -226,15 +229,15 @@ internal static class Ui
         var row = new StackPanel { Orientation=Orientation.Horizontal, Spacing=3, VerticalAlignment=VerticalAlignment.Center };
         row.Children.Add(text);
         var info = Button("ⓘ", async (sender,_) => { if(sender is FrameworkElement element && element.XamlRoot is { } root) await new KnowledgeLibrary().OpenTopic(id,root); });
-        info.Padding=new Thickness(2,0,2,0);info.MinHeight=18;info.FontSize=12;ToolTipService.SetToolTip(info,"Learn about "+label);row.Children.Add(info);return row;
+        info.Padding=new Thickness(2,0,2,0);info.MinHeight=14;info.Height=14;info.FontSize=10;ToolTipService.SetToolTip(info,"Learn about "+label);row.Children.Add(info);return row;
     }
 
     public static UIElement InlineField(string label, UIElement editor)
     {
-        var grid = new Grid { ColumnSpacing = 6 };
+        var grid = new Grid { ColumnSpacing = 3 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        var title = FitText(label, 13, 9); title.VerticalAlignment = VerticalAlignment.Center;
+        var title = FitText(label, 12, 9); title.VerticalAlignment = VerticalAlignment.Center;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
         grid.Children.Add(HelpLabel(label,title));
         if (editor is FrameworkElement field) Grid.SetColumn(field, 1);
@@ -246,7 +249,7 @@ internal static class Ui
 
     public static UIElement Field(string label, UIElement editor)
     {
-        var panel = Stack(4);
+        var panel = Stack(1);
         panel.Children.Add(HelpLabel(label,Text(label, 12)));
         panel.Children.Add(editor);
         return panel;
@@ -254,7 +257,7 @@ internal static class Ui
 
     public static ComboBox Choice(string[] choices, int selected = 0)
     {
-        var combo = new ComboBox { MinWidth = 0, MinHeight = 24, Height = 24, FontSize = 12, CornerRadius = new CornerRadius(6), Padding = new Thickness(5,0,5,0), HorizontalAlignment = HorizontalAlignment.Stretch };
+        var combo = new ComboBox { MinWidth = 0, MinHeight = 20, Height = 20, FontSize = 12, CornerRadius = new CornerRadius(6), Padding = new Thickness(5,0,5,0), HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var text in choices) combo.Items.Add(text);
         combo.SelectedIndex = selected;
         FitEditor(combo, () => combo.SelectedItem?.ToString() ?? combo.PlaceholderText ?? "", 34);
@@ -264,7 +267,7 @@ internal static class Ui
     public static string Chosen(ComboBox combo) => combo.SelectedItem?.ToString() ?? "";
 
     public static TextBox Entry(string value = "", string placeholder = "")
-        { var entry = new TextBox { Text = value, PlaceholderText = placeholder, MinWidth = 0, MinHeight = 24, Height = 24, FontSize = 14, CornerRadius = new CornerRadius(6), Padding = new Thickness(5,1,5,1) }; FitEditor(entry, () => string.IsNullOrEmpty(entry.Text) ? entry.PlaceholderText : entry.Text); return entry; }
+        { var entry = new TextBox { Text = value, PlaceholderText = placeholder, MinWidth = 0, MinHeight = 20, Height = 20, FontSize = 12, CornerRadius = new CornerRadius(6), Padding = new Thickness(5,1,5,1) }; FitEditor(entry, () => string.IsNullOrEmpty(entry.Text) ? entry.PlaceholderText : entry.Text); return entry; }
 
     public static Button Button(string label, RoutedEventHandler action)
     {

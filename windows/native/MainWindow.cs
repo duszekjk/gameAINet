@@ -140,7 +140,7 @@ public sealed class MainWindow : Window
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         var refresh = Ui.Button("↻", async (_,_) => { await RefreshWindowsAsync(); Sync(); });
-        refresh.Padding = new Thickness(4,0,4,0); refresh.MinHeight = 24; refresh.Height = 24;
+        refresh.Padding = new Thickness(4,0,4,0); refresh.MinHeight = 20; refresh.Height = 20;
         row.Children.Add(choice); Grid.SetColumn(refresh,1); row.Children.Add(refresh); return row;
     }
 

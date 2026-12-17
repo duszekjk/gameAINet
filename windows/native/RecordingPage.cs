@@ -193,14 +193,14 @@ public sealed class RecordingPage : UserControl
         Unloaded += (_,_) => _previewTimer.Stop();
         Loaded += (_,_) => { if (_liveRoot is not null) _previewTimer.Start(); };
 
-        var capture = Ui.Stack(3);
+        var capture = Ui.Stack(1);
         
         capture.Children.Add(Ui.InlineField("Area", _area));
         capture.Children.Add(Ui.InlineField("Window", _shell.CreateWindowSelector()));
         capture.Children.Add(Ui.InlineField("Display", _display));
         _area.SelectionChanged += (_, _) => UpdateArea();
         capture.Children.Add(Ui.Button("Refresh displays", async (_, _) => await RefreshDisplaysAsync()));
-        var crop = Ui.Stack(8);
+        var crop = Ui.Stack(2);
         crop.Children.Add(Ui.Row(Ui.Field("Center crop aspect ratio", _ratio),
                                  Ui.Field("Crop fraction", _centerFraction)));
         crop.Children.Add(_cropDescription);
@@ -210,12 +210,12 @@ public sealed class RecordingPage : UserControl
         _crop = crop;
         body.Children.Add(Ui.Section("Capture source", capture));
 
-        var screenshots = Ui.Stack(3);
+        var screenshots = Ui.Stack(1);
         screenshots.Children.Add(Ui.InlineField("Resolution", _resolution)); screenshots.Children.Add(Ui.InlineField("FPS", _fps));
         screenshots.Children.Add(Ui.InlineField("Encoding", _format)); screenshots.Children.Add(Ui.InlineField("JPEG quality", _quality));
         body.Children.Add(Ui.Section("Screenshots", screenshots));
 
-        body.Children.Add(Ui.Sized(Ui.Section("Recorded controls", new StackPanel { Spacing = 2, Children = { _keyboard, _movement, _buttons, _scroll, _audio } }), 1));
+        body.Children.Add(Ui.Sized(Ui.Section("Recorded controls", new StackPanel { Spacing = 0, Children = { _keyboard, _movement, _buttons, _scroll, _audio } }), 1));
 
         body.Children.Add(Ui.Section("Optional detection during recording",
             Ui.Row(Ui.Field("Recording mode", _mode), Ui.Field("YOLO weights", _yolo)),
@@ -227,7 +227,7 @@ public sealed class RecordingPage : UserControl
         _setupPanels.AddRange(body.Children.OfType<FrameworkElement>().Where(x => x.Tag is not int tag || tag != -1));
         body.Children.Add(_start);
         body.Children.Add(_stop);
-        body.Children.Add(Ui.Sized(Ui.Section("Recording status", toolbar), 2));
+        body.Children.Add(Ui.Sized(Ui.Section("Recording status", toolbar), 1));
         body.Children.Add(Ui.Section("Latest session", _lastSession,
             Ui.Text("Recordings are saved directly to the selected project's recordings folder.")));
         int liveStart = body.Children.Count;

@@ -25,7 +25,8 @@ internal sealed class WorkspaceMosaic : Panel
     {
         width = Math.Max(1, width);
         int columns = Math.Clamp((int)((width + Gap) / (Unit + Gap)), 1, 16);
-        if (width >= 960) columns = Math.Max(8, columns);
+        // Keep cells wide enough for compact controls; do not force eight columns at narrow widths.
+        if (width >= 1120) columns = Math.Max(8, columns);
         double cell = Math.Max(1, (width - Gap * (columns - 1)) / columns);
         var occupied = new HashSet<(int x,int y)>();
         _layout.Clear();
@@ -49,6 +50,12 @@ internal sealed class WorkspaceMosaic : Panel
             int panelRows = size switch { 2 => 2, 4 => 4, _ => 1 };
             if (columns < 4 && size != 0) panelRows = Math.Max(panelRows, 2);
             double panelHeight = panelRows*(cell+Gap)-Gap;
+            if (size == 1 && child is Border card && card.Child is ScrollViewer scroll && scroll.Content is UIElement content) {
+                content.Measure(new global::Windows.Foundation.Size(Math.Max(1,panelWidth-card.Padding.Left-card.Padding.Right-2),double.PositiveInfinity));
+                double needed=content.DesiredSize.Height+card.Padding.Top+card.Padding.Bottom+2;
+                panelRows=Math.Max(panelRows,(int)Math.Ceiling((needed+Gap)/(cell+Gap)));
+                panelHeight=panelRows*(cell+Gap)-Gap;
+            }
             if (measure) child.Measure(new global::Windows.Foundation.Size(panelWidth,panelHeight));
             int bestX = 0, bestY = bottom;
             bool found = false;
