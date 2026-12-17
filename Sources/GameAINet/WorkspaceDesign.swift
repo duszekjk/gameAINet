@@ -1,0 +1,668 @@
+import SwiftUI
+import AppKit
+import UniformTypeIdentifiers
+
+private struct WorkspaceScreenshotKey: EnvironmentKey {
+    static let defaultValue: NSImage? = nil
+}
+extension EnvironmentValues {
+    var workspaceScreenshot: NSImage? {
+        get { self[WorkspaceScreenshotKey.self] }
+        set { self[WorkspaceScreenshotKey.self] = newValue }
+    }
+}
+
+enum WorkspacePalette {
+    static func color(for tab: Int) -> Color {
+        switch tab {
+        case 0: Color(red: 0.94, green: 0.32, blue: 0.47)
+        case 1: .blue
+        case 2: .teal
+        case 4: .purple
+        case 5: .indigo
+        case 6: .mint
+        default: .cyan
+        }
+    }
+}
+
+private struct WorkspaceAccentKey: EnvironmentKey {
+    static let defaultValue: Color = .blue
+}
+extension EnvironmentValues {
+    var workspaceAccent: Color {
+        get { self[WorkspaceAccentKey.self] }
+        set { self[WorkspaceAccentKey.self] = newValue }
+    }
+}
+
+enum WorkspacePanelKind: Equatable {
+    case settings, metric, chart, preview
+    var padding: CGFloat {
+        switch self {
+        case .metric: 12
+        case .preview: 10
+        default: 16
+        }
+    }
+}
+
+struct WorkspaceGrid<Content: View>: View {
+    var minimumWidth: CGFloat = 300
+    var spacing: CGFloat = 14
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: minimumWidth), spacing: spacing, alignment: .top)], alignment: .leading, spacing: spacing) {
+            content()
+        }
+    }
+}
+
+private struct WorkspaceCellSpanKey: EnvironmentKey {
+    static let defaultValue: WorkspaceCellSize = .small
+}
+private struct WorkspaceScrollFocusKey: EnvironmentKey {
+    static let defaultValue: (UUID) -> Void = { _ in }
+}
+private struct WorkspaceCellBoundsKey: EnvironmentKey {
+    static let defaultValue: CGSize? = nil
+}
+extension EnvironmentValues {
+    var workspaceCellSpan: WorkspaceCellSize {
+        get { self[WorkspaceCellSpanKey.self] }
+        set { self[WorkspaceCellSpanKey.self] = newValue }
+    }
+    var workspaceScrollFocus: (UUID) -> Void {
+        get { self[WorkspaceScrollFocusKey.self] }
+        set { self[WorkspaceScrollFocusKey.self] = newValue }
+    }
+    var workspaceCellBounds: CGSize? {
+        get { self[WorkspaceCellBoundsKey.self] }
+        set { self[WorkspaceCellBoundsKey.self] = newValue }
+    }
+}
+
+/// Fit content without publishing geometry changes during an AppKit layout pass.
+private struct WorkspaceFittedContent<Content: View>: View {
+    let bounds: CGSize
+    let content: Content
+
+    var body: some View {
+        ViewThatFits(in: .vertical) {
+            content.fixedSize(horizontal: false, vertical: true)
+            ScrollView(.vertical) {
+                content
+            }
+        }
+        .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
+        .clipped()
+    }
+}
+
+struct WorkspacePanel<Content: View>: View {
+    @Environment(\.workspaceCellBounds) private var cellBounds
+    @Environment(\.workspaceCellSpan) private var cellSpan
+    @State private var presentationWindow: NSWindow?
+    let title: String
+    let icon: String
+    var kind: WorkspacePanelKind = .settings
+    var infoTopic: String? = nil
+    var compact: Bool = false
+    var settingsColumns: Bool = false
+    @ViewBuilder var content: () -> Content
+
+    private var panelContent: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if !title.isEmpty {
+            HStack(spacing: 5) {
+            Label(title, systemImage: icon)
+                .font(.headline)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+                .foregroundStyle(.secondary)
+                if let infoTopic { EducationInfoButton(topic: infoTopic) }
+                if kind == .chart {
+                    Spacer()
+                    Button { presentVisualization() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }.buttonStyle(.glass).help("Full screen")
+                    Menu { Button("Export PNG…") { exportVisualization(pdf: false) }; Button("Export PDF…") { exportVisualization(pdf: true) } } label: { Image(systemName: "square.and.arrow.up") }.menuStyle(.borderlessButton).fixedSize()
+                }
+            }
+            }
+            if settingsColumns {
+                WorkspaceSettingsFlow(columns: cellSpan == .large ? 3 : cellSpan == .medium ? 2 : 1, spacing: 3) { content() }
+            } else { content() }
+        }
+    }
+
+    private func presentVisualization() {
+        let window = NSWindow(contentRect: NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.title = title
+        window.titleVisibility = .hidden
+        window.titlebarAppearsTransparent = true
+        window.styleMask.insert(.fullSizeContentView)
+        window.contentView = NSHostingView(rootView:
+            content()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\.workspaceCellBounds, nil)
+                .background(Color.white)
+                .ignoresSafeArea()
+                .overlay(alignment: .topTrailing) {
+                    Button("Close") { [weak window] in window?.close() }
+                        .keyboardShortcut(.cancelAction)
+                        .buttonStyle(.glass)
+                        .padding(8)
+                }
+                .environment(\.colorScheme, .light))
+        presentationWindow = window
+        window.makeKeyAndOrderFront(nil)
+        window.toggleFullScreen(nil)
+    }
+
+    private func exportVisualization(pdf: Bool) {
+        let size = CGSize(width: 1600, height: 900)
+        let renderer = ImageRenderer(content: content()
+            .frame(width: size.width, height: size.height)
+            .background(Color.white).environment(\.colorScheme, .light))
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = title + (pdf ? ".pdf" : ".png")
+        panel.allowedContentTypes = [pdf ? .pdf : .png]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        do {
+            if pdf {
+                var bounds = CGRect(origin: .zero, size: size)
+                guard let context = CGContext(url as CFURL, mediaBox: &bounds, nil) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                renderer.render { _, draw in
+                    context.beginPDFPage(nil)
+                    draw(context)
+                    context.endPDFPage()
+                }
+                context.closePDF()
+            } else {
+                renderer.scale = 2
+                guard let image = renderer.cgImage,
+                      let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+                    throw CocoaError(.fileWriteUnknown)
+                }
+                try data.write(to: url, options: .atomic)
+            }
+        } catch {
+            let alert = NSAlert(error: error)
+            alert.runModal()
+        }
+    }
+
+    var body: some View {
+        Group {
+            if let cellBounds, kind == .chart {
+                panelContent
+                    .padding(kind.padding)
+                    .frame(width: cellBounds.width, height: cellBounds.height, alignment: .topLeading)
+            } else if let cellBounds {
+                WorkspaceFittedContent(
+                    bounds: CGSize(width: max(1, cellBounds.width - 2 * kind.padding),
+                                   height: max(1, cellBounds.height - 2 * kind.padding)),
+                    content: panelContent
+                )
+                .padding(kind.padding)
+                .frame(width: cellBounds.width, height: cellBounds.height, alignment: .topLeading)
+            } else {
+                panelContent
+                    .padding(kind.padding)
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+            }
+        }
+        .glassEffect(in: .rect(cornerRadius: 18))
+        .workspaceSearchable(title)
+    }
+}
+
+struct WorkspaceBackground: View {
+    @Environment(\.workspaceScreenshot) private var screenshot
+    @Environment(\.colorScheme) private var colorScheme
+    var body: some View {
+        ZStack {
+            (colorScheme == .dark ? Color.black : Color.white)
+            if let screenshot {
+                GeometryReader { proxy in
+                    Image(nsImage: screenshot).resizable().scaledToFill()
+                        .frame(width: proxy.size.width, height: proxy.size.height)
+                        .clipped()
+                        .overlay(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.22))
+                }.transition(.opacity)
+            }
+        }.ignoresSafeArea().allowsHitTesting(false)
+    }
+}
+
+private struct WorkspaceSearchTitles: PreferenceKey {
+    static let defaultValue: [String] = []
+    static func reduce(value: inout [String], nextValue: () -> [String]) {
+        value.append(contentsOf: nextValue())
+    }
+}
+private struct WorkspaceSearchQueryKey: EnvironmentKey {
+    static let defaultValue = ""
+}
+extension EnvironmentValues {
+    var workspaceSearchQuery: String {
+        get { self[WorkspaceSearchQueryKey.self] }
+        set { self[WorkspaceSearchQueryKey.self] = newValue }
+    }
+}
+extension View {
+    func workspaceSearchable(_ title: String) -> some View {
+        self.preference(key: WorkspaceSearchTitles.self, value: title.isEmpty ? [] : [title])
+    }
+}
+
+struct WorkspaceSurface<Content: View>: View {
+    var accent: Color = .blue
+    @ViewBuilder var content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    var body: some View {
+        ScrollViewReader { reader in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 16) { content() }
+                    .buttonStyle(.glass)
+                    .pickerStyle(.menu)
+                    .controlSize(.regular)
+                    .padding(18)
+                    .frame(maxWidth: .infinity)
+            }
+            .environment(\.workspaceScrollFocus, { id in
+                Task { @MainActor in
+                    await Task.yield()
+                    withAnimation(reduceMotion ? nil : .easeInOut(duration: 1)) { reader.scrollTo(id, anchor: .center) }
+                }
+            })
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct WorkspaceGlassBar<Content: View>: View {
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        HStack(spacing: 12) { content() }
+            .controlSize(.regular)
+        .padding(10)
+        .glassEffect(in: .rect(cornerRadius: 18))
+    }
+}
+
+struct WorkspaceMetric: View {
+    let label: String
+    let value: String
+    var icon: String = "chart.bar"
+
+    var body: some View {
+        WorkspacePanel(title: label, icon: icon, kind: .metric) {
+            Text(value)
+                .font(.system(.title, design: .rounded, weight: .semibold))
+                .monospacedDigit()
+                .contentTransition(.numericText())
+                .animation(.smooth, value: value)
+                .lineLimit(1)
+                .minimumScaleFactor(0.6)
+        }
+    }
+}
+
+enum WorkspaceCellSize: Equatable {
+    case tiny, small, medium, wide, large
+    var area: Int { columns * rows }
+    var columns: Int {
+        switch self { case .tiny: 1; case .small: 2; case .medium: 4; case .wide, .large: 8 }
+    }
+    var rows: Int {
+        switch self { case .tiny, .small, .wide: 1; case .medium: 2; case .large: 4 }
+    }
+}
+
+private struct WorkspaceCellSizeKey: LayoutValueKey {
+    static let defaultValue: WorkspaceCellSize = .medium
+}
+
+private struct WorkspaceCellHiddenKey: LayoutValueKey {
+    static let defaultValue = false
+}
+private struct WorkspaceScaledCell<Content: View>: View {
+    let size: WorkspaceCellSize
+    let content: Content
+    @State private var scrollID = UUID()
+    @State private var searchTitles: [String] = []
+    @Environment(\.workspaceSearchQuery) private var query
+    private var filteredOut: Bool {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return !term.isEmpty && !searchTitles.contains { $0.localizedCaseInsensitiveContains(term) }
+    }
+    @Environment(\.workspaceScrollFocus) private var focus
+    var body: some View {
+        GeometryReader { proxy in
+            let referenceWidth = max(1, proxy.size.width)
+            let referenceHeight = max(1, proxy.size.height)
+            content
+                .environment(\.workspaceCellBounds, CGSize(width: referenceWidth, height: referenceHeight))
+                .environment(\.workspaceCellSpan, size)
+                .frame(width: referenceWidth, height: referenceHeight)
+                .minimumScaleFactor(0.3)
+        }
+        .id(scrollID)
+        .onPreferenceChange(WorkspaceSearchTitles.self) { searchTitles = $0 }
+        .opacity(filteredOut ? 0 : 1)
+        .clipped()
+        .animation(nil, value: filteredOut)
+        .allowsHitTesting(!filteredOut)
+        .accessibilityHidden(filteredOut)
+        .layoutValue(key: WorkspaceCellHiddenKey.self, value: filteredOut)
+        .layoutValue(key: WorkspaceCellSizeKey.self, value: size)
+        .onChange(of: size) { _, _ in focus(scrollID) }
+    }
+}
+
+extension View {
+    func workspaceCell(_ size: WorkspaceCellSize) -> some View {
+        WorkspaceScaledCell(size: size, content: self)
+    }
+}
+
+/// Fixed square lattice. All cells share one scale; content never changes row height.
+struct WorkspaceMosaic<Content: View>: View {
+    var viewport: CGSize
+    var spacing: CGFloat = 48
+    @ViewBuilder var content: () -> Content
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        WorkspaceMosaicLayout(viewport: viewport, spacing: spacing) {
+            content()
+        }
+        .clipped()
+        // Apply the transaction to the entire layout, so neighbouring cells
+        // move together even when only one cell changes its span.
+        .animation(reduceMotion ? nil : .easeInOut(duration: 1.0))
+    }
+}
+
+private struct WorkspaceMosaicLayout: Layout {
+    var viewport: CGSize
+    var spacing: CGFloat = 48
+
+    private struct Placement {
+        var index: Int
+        var column: Int
+        var row: Int
+        var width: Int
+        var height: Int
+    }
+
+    private func pack(columns: Int, subviews: Subviews) -> [Placement] {
+        var occupied = Set<Int>()
+        var result: [Placement] = []
+        for (index, view) in subviews.enumerated() {
+            guard !view[WorkspaceCellHiddenKey.self] else { continue }
+            let size = view[WorkspaceCellSizeKey.self]
+            let span = size.columns
+            let rows = size.rows
+            var row = 0
+            var column = 0
+            while true {
+                if column + span <= columns &&
+                    (row..<(row+rows)).allSatisfy({ y in
+                        (column..<(column+span)).allSatisfy { x in !occupied.contains(y*columns+x) }
+                    }) { break }
+                column += 1
+                if column >= columns { column = 0; row += 1 }
+            }
+            for y in row..<(row+rows) {
+                for x in column..<(column+span) { occupied.insert(y*columns+x) }
+            }
+            result.append(Placement(index: index, column: column, row: row, width: span, height: rows))
+        }
+        return result
+    }
+
+    private func plan(width: CGFloat, subviews: Subviews) -> (CGFloat, [Placement]) {
+        let visible = subviews.filter { !$0[WorkspaceCellHiddenKey.self] }
+        let minimum = visible.map { $0[WorkspaceCellSizeKey.self].columns }.max() ?? 1
+        let maximum = max(minimum, Int(min(64, max(1, width / (144 * 0.99)))))
+        let aspect = width / max(1, viewport.height - 110)
+        var best: (CGFloat, [Placement], CGFloat)?
+        for columns in minimum...maximum {
+            let pitch = width / CGFloat(columns)
+            let placements = pack(columns: columns, subviews: subviews)
+            let rows = max(1, placements.map { $0.row + $0.height }.max() ?? 1)
+            let gridAspect = CGFloat(columns) / CGFloat(rows)
+            let scale = pitch / 144
+            let empty = CGFloat(columns * rows - visible.reduce(0) { $0 + $1[WorkspaceCellSizeKey.self].area }) / CGFloat(columns * rows)
+            let score = abs(log(gridAspect / max(0.1, aspect))) + empty * 0.5 + max(0, scale - 1) * 2 + max(0, 0.6 - scale) * 4
+            if best == nil || score < best!.2 { best = (pitch, placements, score) }
+        }
+        return (best!.0, best!.1)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let proposed = proposal.width ?? viewport.width
+        let width = max(1, proposed.isFinite ? proposed : (viewport.width.isFinite ? viewport.width : 1152))
+        let (pitch, placements) = plan(width: width, subviews: subviews)
+        return CGSize(width: width, height: CGFloat(placements.map { $0.row + $0.height }.max() ?? 0) * pitch)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (pitch, placements) = plan(width: max(1, bounds.width), subviews: subviews)
+        let gap = 12.0
+        for view in subviews where view[WorkspaceCellHiddenKey.self] {
+            view.place(at: CGPoint(x: bounds.minX - 10000, y: bounds.minY - 10000),
+                       anchor: .topLeading, proposal: ProposedViewSize(width: 0, height: 0))
+        }
+        for p in placements {
+            let width = max(1, CGFloat(p.width) * pitch - gap)
+            let height = max(1, CGFloat(p.height) * pitch - gap)
+            subviews[p.index].place(
+                at: CGPoint(x: bounds.minX + CGFloat(p.column)*pitch + gap/2,
+                            y: bounds.minY + CGFloat(p.row)*pitch + gap/2),
+                anchor: .topLeading,
+                proposal: ProposedViewSize(width: width, height: height))
+        }
+    }
+}
+
+private struct GridSettingsLayout: Layout {
+    var expanded: Bool
+    var spacing: CGFloat = 3
+    private func metrics(_ width: CGFloat, _ views: Subviews) -> (Int, CGFloat, [CGFloat]) {
+        let count = max(1, min(views.count, Int(min(CGFloat(max(1, views.count)), max(1, width.isFinite ? (width + spacing) / (155 + spacing) : 1)))))
+        let columnWidth = max(1, (width - CGFloat(count - 1) * spacing) / CGFloat(count))
+        var heights = Array(repeating: CGFloat.zero, count: (views.count + count - 1) / count)
+        for (index, view) in views.enumerated() {
+            heights[index / count] = max(heights[index / count], view.sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height)
+        }
+        return (count, columnWidth, heights)
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let proposed = proposal.width ?? 280
+        let width = proposed.isFinite ? max(1, proposed) : 280
+        let (_, _, heights) = metrics(width, subviews)
+        return CGSize(width: width, height: heights.reduce(0, +) + CGFloat(max(0, heights.count - 1)) * spacing)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (count, width, heights) = metrics(bounds.width, subviews)
+        var y = bounds.minY
+        for (index, view) in subviews.enumerated() {
+            if index > 0 && index % count == 0 { y += heights[index / count - 1] + spacing }
+            view.place(at: CGPoint(x: bounds.minX + CGFloat(index % count) * (width + spacing), y: y),
+                       anchor: .topLeading, proposal: ProposedViewSize(width: width, height: nil))
+        }
+    }
+}
+
+struct WorkspaceSettingsColumns<Content: View>: View {
+    var expanded: Bool
+    @ViewBuilder var content: () -> Content
+
+    var body: some View {
+        GridSettingsLayout(expanded: expanded) {
+            content()
+        }
+        .controlSize(.regular)
+    }
+}
+
+struct WorkspaceAction: View {
+    let title: String
+    let icon: String
+    var active: Bool = false
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            VStack(spacing: 5) {
+                Image(systemName: icon)
+                Text(title).font(.caption).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .padding(8)
+        }
+        .buttonStyle(.glass)
+        .tint(active ? .red : nil)
+        .workspaceSearchable(title)
+    }
+}
+
+
+
+struct WorkspaceSharedControlsData {
+    var source: AnyView
+    var approach: AnyView
+    var keyboard: AnyView?
+}
+private struct WorkspaceSharedControlsKey: EnvironmentKey {
+    static let defaultValue: WorkspaceSharedControlsData? = nil
+}
+extension EnvironmentValues {
+    var workspaceSharedControls: WorkspaceSharedControlsData? {
+        get { self[WorkspaceSharedControlsKey.self] }
+        set { self[WorkspaceSharedControlsKey.self] = newValue }
+    }
+}
+struct WorkspaceSharedControls: View {
+    @Environment(\.workspaceSharedControls) private var controls
+    var body: some View {
+        if let controls {
+            WorkspacePanel(title: "Capture source", icon: "macwindow") { controls.source }.workspaceCell(.small)
+            WorkspacePanel(title: "Training approach", icon: "brain.head.profile") { controls.approach }.workspaceCell(.small)
+            if let keyboard = controls.keyboard {
+                WorkspacePanel(title: "Keyboard settings", icon: "keyboard") { keyboard }.workspaceCell(.small)
+            }
+        }
+    }
+}
+
+struct WorkspaceHeading: View {
+    let title: String
+    let subtitle: String
+    let icon: String
+    var status: String? = nil
+    var running = false
+    var trailing: AnyView? = nil
+    var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                Label(title, systemImage: icon).font(.largeTitle.bold())
+                Text(subtitle).foregroundStyle(.secondary)
+            }
+            Spacer()
+            if let status { WorkspaceStatusHint(status: status, running: running) }
+            if let trailing { trailing }
+        }
+        .padding(14)
+        .glassEffect(in: .rect(cornerRadius: 18))
+    }
+}
+
+struct WorkspaceStatusHint: View {
+    @Environment(\.workspaceAccent) private var accent
+    let status: String
+    let running: Bool
+    private var okay: Bool { status == "Ready" || status.lowercased().contains("finished") || status.lowercased().contains("completed") }
+    var body: some View {
+        HStack(spacing: 12) {
+            Image(systemName: running ? "waveform.path" : okay ? "checkmark" : "exclamationmark.triangle")
+                .font(.system(size: 24, weight: .semibold))
+                .frame(minWidth: 64, minHeight: 48)
+                .foregroundStyle(.white)
+                .background(running || okay ? accent : Color.orange, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.25)))
+            VStack(alignment: .leading, spacing: 3) {
+                Text(status).font(.headline).lineLimit(2)
+                Text("Training status").font(.caption).foregroundStyle(.secondary)
+            }
+        }.accessibilityElement(children: .combine)
+    }
+}
+
+struct TrainingDirectoryRow: View {
+    let title: String
+    @Binding var path: String
+    var body: some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(title).font(.caption2).foregroundStyle(.secondary)
+            HStack(spacing: 4) {
+            Text(path.isEmpty ? "Not selected" : path).lineLimit(1).truncationMode(.middle).help(path)
+            Spacer(minLength: 0)
+            Button {
+                let panel = NSOpenPanel()
+                panel.canChooseDirectories = true
+                panel.canChooseFiles = false
+                panel.canCreateDirectories = true
+                if !path.isEmpty { panel.directoryURL = URL(fileURLWithPath: path) }
+                if panel.runModal() == .OK, let url = panel.url { path = url.path }
+            } label: { Image(systemName: "folder") }
+            .buttonStyle(.glass).controlSize(.small).help("Choose \(title.lowercased()) directory")
+            }
+        }
+    }
+}
+
+private struct WorkspaceSettingsFlow: Layout {
+    let columns: Int
+    let spacing: CGFloat
+
+    private func arrangement(width: CGFloat, subviews: Subviews) -> (CGFloat, [CGPoint], CGFloat) {
+        let count = max(1, columns)
+        let columnWidth = max(1, (width - CGFloat(count - 1) * spacing) / CGFloat(count))
+        let heights = subviews.map { $0.sizeThatFits(ProposedViewSize(width: columnWidth, height: nil)).height }
+        let target = (heights.reduce(0, +) + CGFloat(max(0, heights.count - count)) * spacing) / CGFloat(count)
+        var column = 0
+        var y: CGFloat = 0
+        var total: CGFloat = 0
+        var points: [CGPoint] = []
+        for (index, height) in heights.enumerated() {
+            if column < count - 1 && y > 0 && (y + height > target && abs(y - target) < abs(y + height - target) || heights.count - index == count - column - 1) {
+                column += 1
+                y = 0
+            }
+            points.append(CGPoint(x: CGFloat(column) * (columnWidth + spacing), y: y))
+            total = max(total, y + height)
+            y += height + spacing
+        }
+        return (columnWidth, points, total)
+    }
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let proposed = proposal.width ?? 280
+        let width = proposed.isFinite ? max(1, proposed) : 280
+        return CGSize(width: width, height: arrangement(width: width, subviews: subviews).2)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (width, points, _) = arrangement(width: bounds.width, subviews: subviews)
+        for (index, view) in subviews.enumerated() {
+            view.place(at: CGPoint(x: bounds.minX + points[index].x, y: bounds.minY + points[index].y), anchor: .topLeading, proposal: ProposedViewSize(width: width, height: nil))
+        }
+    }
+}

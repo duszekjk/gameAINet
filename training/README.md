@@ -8,7 +8,7 @@ bash training/setup.sh
 swift run GameAINet
 ```
 
-The setup creates a project-local `.venv`, installs PyTorch, torchvision, Pillow and NumPy, and prints whether Apple's MPS GPU backend is available. The Training tab defaults to `.venv/bin/python`; custom interpreters can still be selected.
+The setup installs native Graphviz through Homebrew if `dot` is missing (Homebrew must be installed first), verifies `dot -V`, and checks the Python torchview and graphviz imports. The setup creates a project-local `.venv`, installs PyTorch, torchvision, Pillow and NumPy, and prints whether Apple's MPS GPU backend is available. The Training tab defaults to `.venv/bin/python`; custom interpreters can still be selected.
 
 Select either a session folder containing `frames.csv` and `events.csv`, or its parent folder containing one or two sessions. Choose an output folder for checkpoints and start training.
 

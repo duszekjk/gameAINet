@@ -10,6 +10,7 @@ struct TrainingView: View {
     private var selectedProjectID: String { projects.selectedProjectID }
     @State private var learningRateText = ""
     @State private var stateClipText = ""
+    @State private var keyboardCount = 0
     @State private var showGallery = false
     @State private var showEpochSignal = false
     @State private var galleryPhase = "train"
@@ -26,21 +27,15 @@ struct TrainingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !isTraining && summaryMode == nil {
-                HStack {
-                    Button("EpochSignal · remote training monitor", systemImage: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.buttonStyle(.glass)
-                    Spacer()
-                }.padding(12)
-            }
             Group {
                 if mlp.running && mlp.phase == "preprocess" {
                     preprocessingDashboard
                 } else if isTraining || summaryMode != nil {
                     trainingDashboard
                 } else if modelMode == "simple" {
-                    MLPTrainingView(controller: mlp, trainer: trainer, simple: true)
+                    MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp, trainer: trainer, simple: true)
                 } else if modelMode == "mlp" {
-                    MLPTrainingView(controller: mlp, trainer: trainer)
+                    MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp, trainer: trainer)
                 } else if trainer.running {
                     trainingDashboard
                 } else {
@@ -59,7 +54,10 @@ struct TrainingView: View {
         .onChange(of: selectedProjectID) {  if !isTraining { summaryMode = nil } }
         .sheet(isPresented: $showEpochSignal) {
             VStack(alignment: .leading, spacing: 16) {
-                HStack { Text("EpochSignal · remote training monitor").font(.title2.bold()); Spacer(); Button("Done") { showEpochSignal = false }.buttonStyle(.glassProminent) }
+                HStack { Text("EpochSignal · remote training monitor").font(.title2.bold()); Spacer(); Button("Done") { showEpochSignal = false }.buttonStyle(.glassProminent).controlSize(.large) }
+                Link(destination: URL(string: "https://github.com/duszekjk/EpochSignal")!) {
+                    Label("EpochSignal on GitHub", systemImage: "arrow.up.right.square")
+                }
                 Form {
                     Section("Connection and experiment identity") {
                     TextField("Server URL (HTTPS)", text: $trainer.epochSignalURL)
@@ -121,67 +119,33 @@ struct TrainingView: View {
     }
 
     private var configurationForm: some View {
-        Form {
-            Section {
-                Label("Advanced Vision", systemImage: "brain.head.profile").font(.title2.bold()).foregroundStyle(Color.blue)
-                Text("Visual encoder · recurrent control prediction · future-frame learning").font(.callout).foregroundStyle(.secondary)
-            }
-            if trainer.running {
-                Section("Training status") {
-                    HStack {
-                        Text(trainer.status)
-                        Spacer()
-                        Button("Stop training") { trainer.stop() }
-                    }
-                    ProgressView(value: trainer.phaseProgress)
-                    HStack {
-                        Text("Epoch \(trainer.currentEpoch)/\(trainer.targetEpoch) · \(trainer.phase == "train" ? "Training" : "Validation") · \(Int(trainer.phaseProgress * 100))%")
-                        Spacer()
-                        Text("ETA: \(etaText(trainer.epochETA))")
-                    }
-                    .font(.caption).monospacedDigit()
-                    ProgressView(value: trainer.overallProgress)
-                    HStack {
-                        Text("Total training · \(Int(trainer.overallProgress * 100))%")
-                        Spacer()
-                        Text("ETA: \(etaText(trainer.totalETA))")
-                    }
-                    .font(.caption).monospacedDigit()
-                }
-            } else {
-                Section("Start new training or resume") {
-                    TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: "advanced")
-                    Text(trainer.resumeTraining ? "Continue with the saved model and optimizer. Epochs are additional." : "Start a new run using the initialization settings below. Existing checkpoints may be overwritten.").font(.caption).foregroundStyle(.secondary)
-                }
-                Section("Dataset and checkpoints") {
-                    HStack {
-                        Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
-                            .lineLimit(1).truncationMode(.middle)
-                        Spacer()
-
-                    }
-                    HStack {
-                        Text(trainer.output.isEmpty ? "No checkpoint directory" : trainer.output)
-                            .lineLimit(1).truncationMode(.middle)
-                        Spacer()
-
-                    }
-                }
+        GeometryReader { viewport in
+            WorkspaceSurface {
+                WorkspaceHeading(title: "Training studio", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : (modelMode == "vision" ? trainer.status : mlp.status), running: isTraining)
+                GlassEffectContainer(spacing: 12) {
+                    WorkspaceMosaic(viewport: viewport.size) {
+                        WorkspaceSharedControls()
+            WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.workspaceCell(.tiny)
+            if !trainer.running {
+                WorkspaceAction(title: "Start training", icon: "play.fill") { trainer.start() }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty).workspaceCell(.tiny)
+                WorkspacePanel(title: "Dataset and checkpoints", icon: "folder", compact: true) {
+                    TrainingDirectoryRow(title: "Dataset", path: $trainer.dataset)
+                    TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
+                }.workspaceCell(.small)
                 if !trainer.dataset.isEmpty {
-                    Section("Select keyboard keys to include") {
-                        Text("Exclude accidental key presses. Excluded keys are ignored in training and validation without modifying recordings.").font(.caption).foregroundStyle(.secondary)
+                    WorkspacePanel(title: "Select keyboard keys to include", icon: "keyboard", infoTopic: "keyboard-classes", compact: true) {
+                        
                         if trainer.resumeTraining || trainer.initializationMode == "full" {
-                            Text("The existing checkpoint fixes the keyboard vocabulary. Start a new run with random, ImageNet or shared-core initialization to change it.").font(.caption).foregroundStyle(.secondary)
+                            Label("Keyboard vocabulary locked", systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary)
                         }
-                        KeyboardSelectionView(directory: trainer.dataset, selection: $trainer.selectedAdvancedKeys, selectionDataset: $trainer.advancedSelectionDataset)
+                        KeyboardSelectionView(directory: trainer.dataset, selection: $trainer.selectedAdvancedKeys, selectionDataset: $trainer.advancedSelectionDataset, onCount: { keyboardCount = $0 })
                             .disabled(trainer.resumeTraining || trainer.initializationMode == "full")
-                    }
-                    FullWidthDisclosure("Dataset input distribution") {
+                    }.workspaceCell(keyboardCount <= 18 ? .medium : .large)
+                    WorkspacePanel(title: "Dataset input distribution", icon: "chart.xyaxis.line") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
-                    }
+                    }.workspaceCell(.large)
                 }
-                FullWidthDisclosure("Model architecture and initial weights") {
-                    HStack { EducationInfoButton(topic: "encoder"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+                WorkspacePanel(title: "Model architecture and initial weights", icon: "brain.head.profile", infoTopic: "encoder", settingsColumns: true) {
                     Picker("Image encoder", selection: $trainer.backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
                         Text("MobileNetV3 Large").tag("mobilenet_large")
@@ -218,8 +182,6 @@ struct TrainingView: View {
                              : "Starts all model weights from random initialization.")
                             .font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("Larger encoders can extract richer visual features but increase training time and memory use. Changing encoder architecture requires starting a new model rather than resuming an incompatible checkpoint.")
-                        .font(.caption).foregroundStyle(.secondary)
                     VStack(alignment: .leading, spacing: 8) {
                         HStack { Text("Dense network widths").font(.headline); EducationInfoButton(topic: "fusion") }
                         Picker("Fusion layers", selection: $trainer.fusionWidth) {
@@ -231,13 +193,9 @@ struct TrainingView: View {
                         Picker("Long-context summary", selection: $trainer.summaryWidth) {
                             ForEach([256,512,768,1024], id: \.self) { Text("\($0) units").tag($0) }
                         }
-                        Text("Defaults preserve the existing architecture. Smaller widths reduce parameters and may improve speed. New widths require a fresh training run; resume restores checkpoint widths.")
-                            .font(.caption).foregroundStyle(.secondary)
                     }
                     .disabled(trainer.resumeTraining)
                     Toggle("Predict four future RGB frames (64×64 grid)", isOn: $trainer.predictFutureFrames)
-                    Text("Predicts screenshots +3, +6, +9 and +12, each 32×32. Adds a 4096-unit dense layer, RGB projection and two 3×3 convolutions.")
-                        .font(.caption).foregroundStyle(.secondary)
                     if trainer.predictFutureFrames {
                         Picker("Future diversity loss weight", selection: $trainer.futureDiversityWeight) {
                             Text("Off").tag(0.0)
@@ -258,19 +216,14 @@ struct TrainingView: View {
                             }
                         }
                         .disabled(trainer.futureDiversityWeight == 0)
-                        Text("Penalizes low average MAE between randomly paired predictions. Samples new RGB pixel positions each batch. Defaults: weight 0.5, threshold 0.2, 128 pixels. Validation loss is unchanged.")
-                            .font(.caption).foregroundStyle(.secondary)
                     }
                     Picker("Mouse signal", selection: $trainer.mouseMode) {
                         Text("Automatic detection").tag("auto")
                         Text("Cursor displacement").tag("cursor")
                         Text("Raw mouse delta").tag("raw")
                     }
-                    Text("Six multi-scale frames · shared image encoder · 8192 recurrent features · 30 keyboard/button events + 30 mouse movements")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                FullWidthDisclosure("Structured input dropout") {
-                    HStack { EducationInfoButton(topic: "dropout"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+                }.workspaceCell(.medium)
+                WorkspacePanel(title: "Structured input dropout", icon: "slider.horizontal.3", infoTopic: "dropout", compact: true) {
                     Picker("Current frame", selection: $trainer.currentFrameDropout) {
                         Text("Off").tag(0.0)
                         Text("0.1%").tag(0.001)
@@ -283,13 +236,13 @@ struct TrainingView: View {
                         Text("0.5% (default)").tag(0.005)
                         Text("1%").tag(0.01)
                     }
-                    Text("Training only. Keyboard and mouse history are masked together; previous predictions remain available. Current-frame dropout masks its encoded features without altering the image cache.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                FullWidthDisclosure("Image augmentation") {
-                    HStack { EducationInfoButton(topic: "augmentation"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
-                    Toggle("Color and sharpness augmentation", isOn: $trainer.colorAugmentation)
+                }.workspaceCell(.small)
+                Group {
                     if trainer.colorAugmentation {
+                        WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Toggle("Color and sharpness", isOn: $trainer.colorAugmentation)
                         HStack {
                             Text("Brightness ±\(Int(trainer.brightnessAugmentation * 100))%")
                             Slider(value: $trainer.brightnessAugmentation, in: 0...0.5, step: 0.05)
@@ -310,11 +263,22 @@ struct TrainingView: View {
                             Text("Hue ±\(Int(trainer.hueAugmentation * 360))°")
                             Slider(value: $trainer.hueAugmentation, in: 0...0.05, step: 0.005)
                         }
+
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                            AugmentationPreviewGrid(dataset: trainer.dataset,
+                                brightness: trainer.brightnessAugmentation, contrast: trainer.contrastAugmentation,
+                                saturation: trainer.saturationAugmentation, sharpness: trainer.sharpnessAugmentation,
+                                hue: trainer.hueAugmentation)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                        }
+                    } else {
+                        WorkspaceAction(title: "Image augmentation", icon: "photo.badge.plus") {
+                            trainer.colorAugmentation = true
+                        }.help("Enable image augmentation")
                     }
-                    Text("One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                FullWidthDisclosure("Target model quality") {
+                }.workspaceCell(trainer.colorAugmentation ? .medium : .tiny)
+                WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
                     Picker("Metric", selection: $trainer.qualityMetric) {
                         Text("Unweighted MSE").tag("mse")
                         Text("Weighted loss").tag("weighted")
@@ -325,11 +289,8 @@ struct TrainingView: View {
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 110)
                     }
-                    Text("The same target is evaluated separately for validation and training. Validation is the primary quality indicator. Both forecasts use the latest 20 completed epochs (minimum 5).")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                FullWidthDisclosure("Optimization and training parameters") {
-                    HStack { EducationInfoButton(topic: "batch-size"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+                }.workspaceCell(.small)
+                WorkspacePanel(title: "Recurrent state", icon: "slider.horizontal.3", infoTopic: "gru", compact: true) {
                     HStack {
                         Text("Recurrent input clip (±)")
                         TextField("1.0", text: $stateClipText)
@@ -339,21 +300,21 @@ struct TrainingView: View {
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 100)
                     }
-                    Text("Limits the 8192 state values only when reused as input; the state output remains unrestricted.")
-                        .font(.caption).foregroundStyle(.secondary)
-                    Picker("Loss function", selection: $trainer.lossMode) {
+                    }.workspaceCell(.small)
+                WorkspacePanel(title: "Loss function", icon: "slider.horizontal.3", infoTopic: "loss", compact: true) {
+                    Picker("Objective", selection: $trainer.lossMode) {
                         Text("Frequency-weighted MSE (one-hot)").tag("mse")
                         Text("Frequency-weighted MAE (one-hot)").tag("mae")
                         Text("Composite (CE / BCE / Huber)").tag("composite")
                     }
-                    Picker("Keyboard loss multiplier", selection: $trainer.actionLossScale) {
+                    Picker("Keyboard weight", selection: $trainer.actionLossScale) {
                         Text("1×").tag(1.0)
                         Text("10×").tag(10.0)
                         Text("25×").tag(25.0)
                         Text("100× (default)").tag(100.0)
                         Text("200×").tag(200.0)
                     }
-                    Picker("Mouse loss multiplier", selection: $trainer.mouseLossScale) {
+                    Picker("Mouse weight", selection: $trainer.mouseLossScale) {
                         Text("1×").tag(1.0)
                         Text("10×").tag(10.0)
                         Text("100×").tag(100.0)
@@ -361,8 +322,8 @@ struct TrainingView: View {
                         Text("500× (default)").tag(500.0)
                         Text("1000×").tag(1000.0)
                     }
-                    Text("The shared action GRU predicts keyboard and mouse jointly. Default loss weights: keyboard 100×, mouse 500×. Requires fresh training; previous separate-decoder checkpoints cannot be resumed.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    }.workspaceCell(.small)
+                WorkspacePanel(title: "Epochs and batches", icon: "slider.horizontal.3", infoTopic: "batch-size", settingsColumns: true) {
                     Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: $trainer.epochs) {
                         ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in Text(n.formatted()).tag(n) }
                     }
@@ -371,8 +332,8 @@ struct TrainingView: View {
                         ForEach([1,2,4,8,16,32,64,128], id: \.self) { Text(String($0)).tag($0) }
                     }
                     Stepper("Video-only streams per batch: \(trainer.videoStreams)", value: $trainer.videoStreams, in: 0...max(0, trainer.batchSize - 1))
-                    Text("Remaining streams prioritize sessions with recorded controls. Video-only sessions require future-frame prediction enabled.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    }.workspaceCell(.small)
+                WorkspacePanel(title: "Recurrent backpropagation", icon: "slider.horizontal.3", infoTopic: "tbptt", compact: true) {
                     Picker("Recurrent backpropagation", selection: $trainer.tbpttFrames) {
                         Text("Detached (1 frame)").tag(1)
                         Text("2 frames").tag(2)
@@ -381,32 +342,28 @@ struct TrainingView: View {
                         Text("8 frames").tag(8)
                         Text("16 frames").tag(16)
                     }
-                    Text("Backpropagates through consecutive recurrent states, then detaches at each window boundary. Longer windows use more memory.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    }.workspaceCell(.small)
+                WorkspacePanel(title: "Image cache", icon: "slider.horizontal.3", compact: true) {
                     Slider(value: $trainer.totalCacheGiB, in: 0...TrainingController.maximumCacheGiB, step: 4) {
-                        Text("Total image RAM cache: \(Int(trainer.totalCacheGiB)) GiB")
+                        Text("Total: \(Int(trainer.totalCacheGiB)) GiB")
                     }
                     Slider(value: $trainer.validationCacheGiB, in: 0...trainer.totalCacheGiB, step: 1) {
-                        Text("Validation RAM: \(Int(trainer.validationCacheGiB)) GiB")
+                        Text("Validation: \(Int(trainer.validationCacheGiB)) GiB")
                     }
                     .onChange(of: trainer.totalCacheGiB) { _, total in
                         if trainer.validationCacheGiB > total { trainer.validationCacheGiB = total }
                     }
-                    Text("Training RAM: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB")
-                    Text("Maximum \(Int(TrainingController.maximumCacheGiB)) GiB (80% of installed RAM, rounded down to a multiple of 4 GiB). Default total: 40 GiB. Cache allocations do not include model or temporary tensor memory.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text("Training: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB · max \(Int(TrainingController.maximumCacheGiB)) GiB").font(.caption2).foregroundStyle(.secondary)
+                    }.workspaceCell(.small)
+                WorkspacePanel(title: "Prefetch", icon: "slider.horizontal.3", infoTopic: "prefetch", compact: true) {
                     Stepper("Prefetch workers: \(trainer.prefetchWorkers)", value: $trainer.prefetchWorkers, in: 1...32)
-                    Text("Parallel CPU workers for image loading and preparation. Start with 4 and compare profiler timings.")
-                        .font(.caption).foregroundStyle(.secondary)
                     Stepper("Prefetch steps: \(trainer.prefetchSteps)", value: $trainer.prefetchSteps, in: 0...32)
-                    Text("Prepares upcoming batched training steps in background CPU memory. Zero disables prefetching.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    }.workspaceCell(.small)
+                WorkspacePanel(title: "Profiling and gradients", icon: "slider.horizontal.3", infoTopic: "gradient-accumulation", compact: true) {
                     Stepper("Profiling steps: \(trainer.profileSteps)", value: $trainer.profileSteps, in: 0...64)
-                    Text("Synchronizes the first training steps to measure stage timings. Zero disables profiling.")
-                        .font(.caption).foregroundStyle(.secondary)
                     Stepper("Gradient accumulation frames: \(trainer.sequenceLength)", value: $trainer.sequenceLength, in: 2...32)
-                    Text("The 8192-value memory persists across the recording; gradients do not propagate between frames. This controls optimizer update frequency.")
-                        .font(.caption).foregroundStyle(.secondary)
+                    }.workspaceCell(.small)
+                WorkspacePanel(title: "Optimizer and Python", icon: "slider.horizontal.3", compact: true) {
                     HStack {
                         EducationLabel(title: "Learning rate", topic: "learning-rate")
                         TextField("Learning rate", text: $learningRateText)
@@ -420,40 +377,31 @@ struct TrainingView: View {
                         TextField("python3", text: $trainer.python)
                             .textFieldStyle(.roundedBorder)
                     }
-                }
-                Section {
-                    Text(trainer.status).font(.callout).textSelection(.enabled)
-                    if trainer.dataset.isEmpty || trainer.output.isEmpty { Text("Select a project with a dataset and checkpoint directory before training.").foregroundStyle(.secondary) }
-                    Button("Start training", systemImage: "play.fill") { trainer.start() }
-                        .buttonStyle(.glassProminent)
-                        .controlSize(.large)
-                        .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty)
-                }
+                }.workspaceCell(.small)
+
             }
             if !trainer.galleryPreviews.isEmpty {
-                FullWidthDisclosure("Preview gallery") {
+                WorkspacePanel(title: "Preview gallery", icon: "photo") {
                     Button("Open full-screen gallery (\(trainer.galleryPreviews.count) samples)") {
                         showGallery = true
                     }
-                }
+                }.workspaceCell(.small)
             }
             if let trainInput = trainer.trainingPreviewInput, let trainPredicted = trainer.trainingPreviewPredicted, let trainDifference = trainer.trainingPreviewDifference {
-                FullWidthDisclosure("Training future-frame preview") {
-                    HStack { EducationInfoButton(topic: "future"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+                WorkspacePanel(title: "Training future-frame preview", icon: "photo", infoTopic: "future") {
                     Text("Training sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
                     futurePreview(input: trainInput, predicted: trainPredicted, difference: trainDifference)
-                }
+                }.workspaceCell(.large)
             }
             if let input = trainer.previewInput, let predicted = trainer.previewPredicted, let difference = trainer.previewDifference {
-                FullWidthDisclosure("Validation future-frame preview") {
+                WorkspacePanel(title: "Validation future-frame preview", icon: "photo") {
                     Text("Validation sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
                     futurePreview(input: input, predicted: predicted, difference: difference)
-                }
+                }.workspaceCell(.large)
             }
-            FullWidthDisclosure("Inference latency (batch 1)") {
-                    HStack { EducationInfoButton(topic: "latency"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+            WorkspacePanel(title: "Inference latency (batch 1)", icon: "clock", infoTopic: "latency") {
                 if let median = trainer.inferenceMedianMs, let p95 = trainer.inferenceP95Ms {
                     Text("Median: \(median.formatted(.number.precision(.fractionLength(1)))) ms · P95: \(p95.formatted(.number.precision(.fractionLength(1)))) ms")
                         .monospacedDigit()
@@ -462,21 +410,14 @@ struct TrainingView: View {
                 } else {
                     Text("Measured after the first epoch.").foregroundStyle(.secondary)
                 }
+            }.workspaceCell(.small)
+            trainingLossCard.workspaceCell(.large)
+            if !dashboard.classification {
+                actionLossCard.workspaceCell(.large)
+                mouseLossCard.workspaceCell(.large)
+                mseCard.workspaceCell(.large)
             }
-            FullWidthDisclosure("Training objective (weighted loss)") {
-                    HStack { EducationInfoButton(topic: "loss"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
-                trainingLossCard.frame(height: 340)
-                if !dashboard.classification {
-                    actionLossCard.frame(height: 320)
-                    mouseLossCard.frame(height: 320)
-                }
-            }
-            FullWidthDisclosure("Unweighted MSE (diagnostic)") {
-                    HStack { EducationInfoButton(topic: "mse"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
-                Text("Measured without action-frequency weights. This is not the optimization objective.").font(.caption).foregroundStyle(.secondary)
-                mseCard.frame(height: 320)
-            }
-            FullWidthDisclosure("Process output") {
+            WorkspacePanel(title: "Process output", icon: "slider.horizontal.3") {
                 HStack {
                     Text(trainer.status).foregroundStyle(.secondary)
                     Spacer()
@@ -493,9 +434,12 @@ struct TrainingView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .frame(minHeight: 160, maxHeight: 300)
-            }
+            }.workspaceCell(.large)
         }
-        .formStyle(.grouped)
+        }
+        }
+        }
+
     }
 
     private var dashboard: DashboardMetrics {
@@ -518,30 +462,22 @@ struct TrainingView: View {
     }
 
     private var preprocessingDashboard: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                HStack {
-                    Label("Preprocessing dataset", systemImage: "photo.on.rectangle.angled").font(.title2.bold())
-                    Spacer()
-                    Button("Stop preprocessing") { mlp.stop() }.buttonStyle(.glassProminent).tint(.red)
+        GeometryReader { area in
+            WorkspaceSurface {
+                WorkspaceHeading(title: "Preprocessing dataset", subtitle: mlp.status, icon: "photo.on.rectangle.angled")
+                GlassEffectContainer(spacing: 12) {
+                    WorkspaceMosaic(viewport: area.size) {
+                        progressCard("Preprocessing progress", progress: mlp.phaseProgress,
+                            subtitle: "\(mlp.preprocessCompleted) / \(mlp.preprocessTotal) frames · ETA \(etaText(mlp.preprocessETA))").workspaceCell(.wide)
+                        WorkspacePanel(title: "Preprocessing", icon: "clock", compact: true) {
+                            Text("\(mlp.preprocessFPS, specifier: "%.1f") FPS · Elapsed \(etaText(mlp.preprocessElapsed))").font(.caption)
+                            Button("Stop preprocessing") { mlp.stop() }.buttonStyle(.glass).tint(.red)
+                        }.workspaceCell(.small)
+                        if !mlp.previews.isEmpty { detectionGallery(mlp.previews).workspaceCell(.large) }
+                        logCard.workspaceCell(.large)
+                    }
                 }
-                Text(mlp.status).foregroundStyle(.secondary)
-                progressCard("Preprocessing progress", progress: mlp.phaseProgress,
-                    subtitle: "\(mlp.preprocessCompleted) / \(mlp.preprocessTotal) frames")
-                HStack {
-                    metricValue("Frames per second", mlp.preprocessFPS > 0 ? mlp.preprocessFPS : nil)
-                    VStack(alignment: .leading) {
-                        Text("Elapsed").font(.caption)
-                        Text(etaText(mlp.preprocessElapsed)).monospacedDigit()
-                    }.frame(maxWidth: .infinity)
-                    VStack(alignment: .leading) {
-                        Text("Preprocessing ETA").font(.caption)
-                        Text(etaText(mlp.preprocessETA)).monospacedDigit()
-                    }.frame(maxWidth: .infinity)
-                }
-                if !mlp.previews.isEmpty { detectionGallery(mlp.previews) }
-                logCard.frame(height: 160)
-            }.padding(16)
+            }
         }
     }
 
@@ -580,30 +516,35 @@ struct TrainingView: View {
                 }
             }.frame(height: 490)
             if let previewExportError { Text(previewExportError).foregroundStyle(.red) }
-        }.padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+        }.padding(12).glassEffect(in: .rect(cornerRadius: 20))
     }
 
     private var trainingDashboard: some View {
         let data = dashboard
         return GeometryReader { area in
-            let compact = area.size.height < 680
-            let height: CGFloat = compact ? 300 : 360
-            ScrollView(.vertical) {
-                VStack(spacing: compact ? 8 : 12) {
-                    HStack {
-                        Label(isTraining ? "Training in progress" : "Training summary", systemImage: isTraining ? "cpu" : "chart.bar.xaxis").font(.title2.bold())
+            WorkspaceSurface {
+                WorkspaceHeading(title: "Training studio", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : (modelMode == "vision" ? trainer.status : mlp.status), running: isTraining)
+                GlassEffectContainer(spacing: 12) {
+                WorkspaceMosaic(viewport: area.size) {
+                    if isTraining { Group {
+                        progressCard("Current epoch", progress: data.phaseProgress,
+                            subtitle: "Epoch \(data.epoch)/\(data.epochs) · \(data.phase) · ETA \(etaText(data.epochETA))").workspaceCell(.wide)
+                        progressCard("Overall progress", progress: data.overallProgress,
+                            subtitle: "ETA \(etaText(data.totalETA))").workspaceCell(.wide)
+                    } }
+                    WorkspacePanel(title: "Training control", icon: "slider.horizontal.3", compact: true) {
+                        Text(isTraining ? "Training in progress" : "Training summary").font(.caption)
                         Text(data.status).lineLimit(1).foregroundStyle(.secondary)
-                        Spacer()
                         if isTraining {
                             Button("Stop training") { if mlp.running { mlp.stop() } else { trainer.stop() } }
-                                .buttonStyle(.glassProminent).tint(.red)
+                                .buttonStyle(.glassProminent).controlSize(.large).tint(.red)
                         } else {
                             Button("Back to training settings") { summaryMode = nil }
                             Button("Test model in Play") { selectedTab = 2 }
-                                .buttonStyle(.glassProminent)
+                                .buttonStyle(.glassProminent).controlSize(.large)
                                 .disabled(data.points.isEmpty || !FileManager.default.fileExists(atPath: summaryCheckpoint))
                         }
-                    }
+                    }.workspaceCell(.small)
                     if !isTraining {
                         chartCard("Run summary") {
                             HStack {
@@ -612,62 +553,55 @@ struct TrainingView: View {
                                 metricValue("Final training loss", data.points.last?.train)
                                 metricValue("Final validation loss", data.points.last?.validation)
                             }
-                        }.frame(minHeight: 90)
+                        }.workspaceCell(.medium)
                     }
-                    if isTraining { HStack(spacing: 10) {
-                        progressCard("Current epoch", progress: data.phaseProgress,
-                            subtitle: "Epoch \(data.epoch)/\(data.epochs) · \(data.phase) · ETA \(etaText(data.epochETA))")
-                        progressCard("Overall progress", progress: data.overallProgress,
-                            subtitle: "ETA \(etaText(data.totalETA))")
-                    } }
-                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 10), count: area.size.width >= 780 ? 2 : 1), spacing: 10) {
-                        trainingLossCard.frame(minHeight: height)
-                        if data.classification { classifierAccuracyCard.frame(minHeight: height) }
+                    Group {
+                        trainingLossCard.workspaceCell(.large)
+                        if data.classification { classifierAccuracyCard.workspaceCell(.large) }
                         if !data.classification {
-                            actionLossCard.frame(minHeight: height)
-                            mouseLossCard.frame(minHeight: height)
-                            mseCard.frame(minHeight: height)
-                            previewCard.frame(minHeight: height)
+                            actionLossCard.workspaceCell(.large)
+                            mouseLossCard.workspaceCell(.large)
+                            mseCard.workspaceCell(.large)
+                            previewCard.workspaceCell(.large)
                         }
                     }
                     if data.classification, let path = mlp.predictionPreview, let image = NSImage(contentsOfFile: path) {
                         chartCard("YOLO · recorded vs predicted keyboard state") {
                             Image(nsImage: image).resizable().scaledToFit()
-                        }.frame(minHeight: 320)
+                        }.workspaceCell(.large)
                     }
-                    if !data.detectionPreviews.isEmpty { detectionGallery(data.detectionPreviews) }
+                    if !data.detectionPreviews.isEmpty { detectionGallery(data.detectionPreviews).workspaceCell(.large) }
                     if !trainer.dataset.isEmpty {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
-                            .padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+                            .padding(12).glassEffect(in: .rect(cornerRadius: 20)).workspaceCell(.large)
                     }
                     if !data.distributions.isEmpty {
                         chartCard("Keyboard held-state distribution · recorded vs predicted") {
                             KeyboardDistributionChart(keys: data.keys, series: data.distributions)
-                        }.frame(minHeight: 260)
+                        }.workspaceCell(.large)
                     }
-                    latestMetricsCard.frame(minHeight: 112)
-                    if !data.classification { qualityCard.frame(minHeight: compact ? 90 : 118) }
-                    logCard.frame(height: compact ? 120 : 160)
-                }.padding(compact ? 10 : 16).frame(maxWidth: .infinity)
-            }.frame(width: area.size.width, height: area.size.height)
+                    latestMetricsCard.workspaceCell(.small)
+                    if !data.classification { qualityCard.workspaceCell(.small) }
+                    logCard.workspaceCell(.large)
+                }
+                }
+            }
         }
     }
 
     private func progressCard(_ title: String, progress: Double, subtitle: String) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Text(title).font(.headline)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 Spacer()
                 Text("\(Int(progress * 100))%").monospacedDigit()
             }
             ProgressView(value: progress)
-            Text(subtitle).font(.caption).foregroundStyle(.secondary)
-                .lineLimit(1).minimumScaleFactor(0.7)
         }
         .padding(12)
-        .frame(maxWidth: .infinity)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.white.opacity(0.09)))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .glassEffect(in: .rect(cornerRadius: 16))
     }
 
     private func chartCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -677,13 +611,13 @@ struct TrainingView: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
+        .glassEffect(in: .rect(cornerRadius: 24))
     }
 
     private var latestMetricsCard: some View {
-        chartCard("Latest completed epoch · exact metrics") {
+        WorkspacePanel(title: "Latest completed epoch · exact metrics", icon: "chart.bar", compact: true) {
             if let p = dashboard.points.last {
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 4), alignment: .leading) {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), alignment: .leading, spacing: 2) {
                     metricValue("Training loss", p.train)
                     metricValue("Validation loss", p.validation)
                     if let accuracy = p.accuracy { metricValue("Validation key accuracy (%)", accuracy * 100) }
@@ -767,25 +701,14 @@ struct TrainingView: View {
     }
 
     private var qualityCard: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Target quality").font(.headline)
-                Spacer()
-                Text(trainer.qualityMetric == "mse" ? "Unweighted MSE" : "Weighted loss")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Text("Goal ≤ \(trainer.qualityTarget.formatted(.number.precision(.significantDigits(3))))")
-                .font(.callout).monospacedDigit()
-            qualityForecastRow("Validation", forecast: trainer.qualityForecast)
-            Divider()
-            qualityForecastRow("Training", forecast: trainer.trainingQualityForecast)
-            Text("Validation indicates generalization; training is diagnostic. Trend estimates are not guarantees.")
-                .font(.caption2).foregroundStyle(.secondary)
+        WorkspacePanel(title: "Target quality", icon: "target", compact: true) {
+            Text("Goal ≤ \(trainer.qualityTarget.formatted(.number.precision(.significantDigits(3)))) · \(trainer.qualityMetric == "mse" ? "MSE" : "Weighted loss")").font(.caption)
+            HStack(alignment: .top, spacing: 6) {
+                qualityForecastRow("Validation", forecast: trainer.qualityForecast)
+                Spacer(minLength: 0)
+                qualityForecastRow("Training", forecast: trainer.trainingQualityForecast)
+            }.font(.caption2)
         }
-        .font(.callout)
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
     private func qualityForecastRow(_ title: String, forecast: QualityForecast) -> some View {
@@ -796,10 +719,10 @@ struct TrainingView: View {
                 Label("Target reached", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(.green)
             case .insufficient:
-                Text("Forecast pending · need 5 completed epochs")
+                Text("Pending · 5 epochs needed")
                     .foregroundStyle(.secondary)
             case .stalled:
-                Text("No finite ETA · loss plateauing or worsening")
+                Text("No finite ETA")
                     .foregroundStyle(.orange)
             case .uncertain:
                 Text("No reliable finite forecast")
@@ -816,13 +739,13 @@ struct TrainingView: View {
     private var logCard: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Process logs").font(.headline)
+                Text("Process output").font(.headline)
                 Spacer()
                 Button("Copy logs") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(dashboard.logs.joined(separator: "\n"), forType: .string)
                 }
-                .disabled(trainer.logLines.isEmpty)
+                .disabled(dashboard.logs.isEmpty)
             }
             ScrollView {
                 Text(dashboard.logs.joined(separator: "\n"))
@@ -832,7 +755,8 @@ struct TrainingView: View {
             }
         }
         .padding(12)
-        .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .glassEffect(in: .rect(cornerRadius: 20))
     }
 
     private static func epochSignalSlug(_ name: String) -> String {
@@ -1086,9 +1010,164 @@ private struct EpochMetricChart: View {
                     }
                 }
                 .chartXSelection(value: $selectedEpoch)
+                .id(useLog)
                 .frame(minHeight: 180)
                 if let best { Text("Best validation: \(number(best.value)) · epoch \(best.epoch)").font(.caption).foregroundStyle(.secondary) }
             }
+        }
+    }
+}
+
+private struct AugmentationPreviewGrid: View {
+    @Environment(\.workspaceCellBounds) private var cellBounds
+    let dataset: String
+    let brightness: Double
+    let contrast: Double
+    let saturation: Double
+    let sharpness: Double
+    let hue: Double
+    @State private var source: NSImage?
+    @State private var previews: [NSImage] = []
+
+    private var parameters: [Double] { [brightness, contrast, saturation, sharpness, hue] }
+
+    private var tileSide: CGFloat {
+        let bounds = cellBounds ?? CGSize(width: 576, height: 288)
+        let padding = 2 * WorkspacePanelKind.settings.padding
+        let availableWidth = (bounds.width - padding - 10) / 2
+        let availableHeight = bounds.height - padding - 24 - 18 - 8
+        return max(1, min((availableWidth - 12) / 2, (availableHeight - 4) / 2))
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            HStack {
+                Text("−\(Int(hue * 360))°").frame(maxWidth: .infinity)
+                Text("+\(Int(hue * 360))°").frame(maxWidth: .infinity)
+            }.frame(width: tileSide * 2 + 4)
+                .font(.caption2).foregroundStyle(.secondary)
+            ForEach(0..<2, id: \.self) { row in
+                HStack(spacing: 4) {
+                    ForEach(0..<2, id: \.self) { column in
+                        let index = row * 2 + column
+                        Group {
+                            if previews.indices.contains(index) {
+                                Image(nsImage: previews[index]).resizable().scaledToFit()
+                            } else {
+                                ProgressView().controlSize(.small)
+                            }
+                        }
+                        .frame(width: tileSide, height: tileSide)
+                        .overlay(alignment: .bottomLeading) {
+                            Text(row == 0 ? "Min" : "Max").font(.caption2)
+                                .padding(3).background(.thinMaterial, in: .rect(cornerRadius: 4))
+                        }
+                    }
+                }
+            }
+        }
+        .task(id: dataset) {
+            let path = dataset
+            let selected = await Task.detached(priority: .utility) { () -> URL? in
+                Self.randomFrame(in: path)
+            }.value
+            guard !Task.isCancelled else { return }
+            source = selected.flatMap { NSImage(contentsOf: $0) } ?? NSApp.applicationIconImage
+            refresh()
+        }
+        .onChange(of: parameters) { _, _ in refresh() }
+    }
+
+    nonisolated private static func randomFrame(in path: String) -> URL? {
+        guard !path.isEmpty, let files = FileManager.default.enumerator(at: URL(fileURLWithPath: path), includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return nil }
+        var chosen: URL?
+        var count = 0
+        while let url = files.nextObject() as? URL {
+            guard url.deletingLastPathComponent().lastPathComponent == "frames",
+                  ["png", "jpg", "jpeg", "webp"].contains(url.pathExtension.lowercased()) else { continue }
+            count += 1
+            if Int.random(in: 1...count) == 1 { chosen = url }
+        }
+        return chosen
+    }
+
+    private func refresh() {
+        guard let source else { return }
+        let side = 128
+        guard let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
+            bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+            bytesPerRow: side * 4, bitsPerPixel: 32),
+            let context = NSGraphicsContext(bitmapImageRep: bitmap) else { return }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = context
+        let ratio = min(CGFloat(side) / max(1, source.size.width), CGFloat(side) / max(1, source.size.height))
+        let width = source.size.width * ratio, height = source.size.height * ratio
+        source.draw(in: CGRect(x: (CGFloat(side)-width)/2, y: (CGFloat(side)-height)/2, width: width, height: height))
+        NSGraphicsContext.restoreGraphicsState()
+        guard let bytes = bitmap.bitmapData else { return }
+        let count = side * side
+        let rgb = (0..<count).map { index -> SIMD3<Double> in
+            let p = index * 4
+            return SIMD3(Double(bytes[p])/255, Double(bytes[p+1])/255, Double(bytes[p+2])/255)
+        }
+        func luminance(_ pixel: SIMD3<Double>) -> Double {
+            let red: Double = 0.2989 * pixel.x
+            let green: Double = 0.587 * pixel.y
+            let blue: Double = 0.114 * pixel.z
+            return red + green + blue
+        }
+        var total: Double = 0
+        for pixel in rgb { total += luminance(pixel) }
+        let mean: Double = total / Double(count)
+        func clamp(_ v: SIMD3<Double>) -> SIMD3<Double> {
+            SIMD3(min(1,max(0,v.x)), min(1,max(0,v.y)), min(1,max(0,v.z)))
+        }
+        previews = (0..<4).compactMap { index in
+            let sign = index < 2 ? -1.0 : 1.0
+            let angle = (index % 2 == 0 ? -1.0 : 1.0) * hue * 2 * Double.pi
+            let transformed = rgb.map { pixel -> SIMD3<Double> in
+                let gray = luminance(pixel)
+                let g = SIMD3<Double>(repeating: gray)
+                let m = SIMD3<Double>(repeating: mean)
+                let saturationFactor: Double = 1 + sign * saturation
+                let contrastFactor: Double = 1 + sign * contrast
+                let brightnessFactor: Double = 1 + sign * brightness
+                let saturated: SIMD3<Double> = g + (pixel - g) * saturationFactor
+                let contrasted: SIMD3<Double> = m + (saturated - m) * contrastFactor
+                let v: SIMD3<Double> = contrasted * brightnessFactor
+                let r: Double = v.x
+                let green: Double = v.y
+                let blue: Double = v.z
+                let y: Double = 0.299 * r + 0.587 * green + 0.114 * blue
+                let i: Double = 0.596 * r - 0.274 * green - 0.322 * blue
+                let q: Double = 0.211 * r - 0.523 * green + 0.312 * blue
+                let ir = i*cos(angle)-q*sin(angle), qr = i*sin(angle)+q*cos(angle)
+                let redOut: Double = y + 0.956 * ir + 0.621 * qr
+                let greenOut: Double = y - 0.272 * ir - 0.647 * qr
+                let blueOut: Double = y - 1.106 * ir + 1.703 * qr
+                return clamp(SIMD3<Double>(redOut, greenOut, blueOut))
+            }
+            guard let output = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: side, pixelsHigh: side,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
+                bytesPerRow: side*4, bitsPerPixel: 32), let dest = output.bitmapData else { return nil }
+            for p in 0..<count {
+                var value = transformed[p]
+                if index >= 2 && sharpness > 0 {
+                    var sum = SIMD3<Double>(repeating: 0)
+                    for dy in -1...1 { for dx in -1...1 {
+                        let x = min(side-1,max(0,p%side+dx)), y = min(side-1,max(0,p/side+dy))
+                        sum += transformed[y*side+x]
+                    } }
+                    value = clamp(value + sharpness*(value-sum/9))
+                }
+                dest[p*4] = UInt8(value.x*255)
+                dest[p*4+1] = UInt8(value.y*255)
+                dest[p*4+2] = UInt8(value.z*255)
+                dest[p*4+3] = bytes[p*4+3]
+            }
+            let image = NSImage(size: NSSize(width: side, height: side))
+            image.addRepresentation(output)
+            return image
         }
     }
 }

@@ -4,10 +4,57 @@ import Charts
 struct EducationTopic: Identifiable {
     let id: String
     let title: String
-    var ready: Bool { ["learning-rate", "mse"].contains(id) }
+    enum Category: String, CaseIterable {
+        case lesson = "AI lesson"
+        case help = "App help"
+        case architecture = "Model guide"
+        case engineering = "Engineering"
+        case evaluation = "Evaluation"
+        var icon: String {
+            switch self {
+            case .lesson: return "book"
+            case .help: return "questionmark.circle"
+            case .architecture: return "cpu"
+            case .engineering: return "gearshape"
+            case .evaluation: return "chart.bar"
+            }
+        }
+    }
+    var category: Category {
+        switch id {
+        case "driving-keys", "driving-assistance", "capture-source", "recorded-controls", "quality", "keyboard-classes", "standardized-evaluation": return .help
+        case "advanced", "simple", "mlp": return .architecture
+        case "prefetch", "cache", "latency", "fps", "resolution", "preprocessing": return .engineering
+        case "f1", "precision", "recall", "accuracy", "balanced-accuracy", "frequency-mae", "gap", "distribution": return .evaluation
+        default: return .lesson
+        }
+    }
+    var ready: Bool { ["learning-rate", "mse"].contains(id) || EducationLessons.all[id] != nil }
     static let all: [Self] = [
-        ("learning-rate","Learning rate"),("mse","Mean squared error"),("epochs","Epochs"),("batch-size","Batch size"),("gradient-accumulation","Gradient accumulation"),("dropout","Dropout"),("augmentation","Image augmentation"),("initialization","Weight initialization"),("encoder","Visual encoders"),("fusion","Feature fusion"),("gru","GRU and recurrent state"),("advanced","Advanced Vision"),("simple","Simple Vision"),("mlp","YOLO + MLP"),("detector","Object detection and YOLO"),("confidence","Detection confidence"),("balancing","Class imbalance and balancing"),("keyboard-classes","Keyboard state representation"),("checkpoint","Checkpoints and transfer learning"),("loss","Training and validation loss"),("gap","Generalization gap"),("f1","Macro and micro F1"),("precision","Precision"),("recall","Recall"),("accuracy","Accuracy and exact match"),("balanced-accuracy","Balanced accuracy"),("frequency-mae","Action frequency MAE"),("latency","Inference latency and throughput"),("fps","Frames per second"),("ocr","Optical character recognition"),("cache","Dataset caching"),("future","Future-frame prediction"),("threshold","Prediction threshold"),("distribution","Keyboard state distribution"),("preprocessing","Feature preprocessing"),("resolution","Image resolution"),("segmentation","Semantic segmentation"),("iou","Intersection over Union"),("bce","Binary cross-entropy"),("ce","Cross-entropy")
+        ("driving-keys","Driving keys"),("driving-assistance","Driving assistance"),("capture-source","Capture source"),("recorded-controls","Recorded controls"),("quality","Target model quality"),("tbptt","Recurrent backpropagation"),("prefetch","Prefetch"),("learning-rate","Learning rate"),("mse","Mean squared error"),("epochs","Epochs"),("batch-size","Batch size"),("gradient-accumulation","Gradient accumulation"),("dropout","Dropout"),("augmentation","Image augmentation"),("initialization","Weight initialization"),("encoder","Visual encoders"),("fusion","Feature fusion"),("gru","GRU and recurrent state"),("advanced","Advanced Vision"),("simple","Simple Vision"),("mlp","YOLO + MLP"),("detector","Object detection and YOLO"),("confidence","Detection confidence"),("balancing","Class imbalance and balancing"),("keyboard-classes","Keyboard state representation"),("checkpoint","Checkpoints and transfer learning"),("loss","Training and validation loss"),("gap","Generalization gap"),("standardized-evaluation","Standardized evaluation"),("f1","Macro and micro F1"),("precision","Precision"),("recall","Recall"),("accuracy","Accuracy and exact match"),("balanced-accuracy","Balanced accuracy"),("frequency-mae","Action frequency MAE"),("latency","Inference latency and throughput"),("fps","Frames per second"),("ocr","Optical character recognition"),("cache","Dataset caching"),("future","Future-frame prediction"),("threshold","Prediction threshold"),("distribution","Keyboard state distribution"),("preprocessing","Feature preprocessing"),("resolution","Image resolution"),("segmentation","Semantic segmentation"),("iou","Intersection over Union"),("bce","Binary cross-entropy"),("ce","Cross-entropy")
     ].map { Self(id: $0.0, title: $0.1) }
+    static let notes: [String: [String]] = [
+        "keyboard-classes": ["Only selected keys observed in training targets become output classes.", "For Advanced Vision, the existing checkpoint fixes the keyboard vocabulary when resuming or using full initialization. Start a new run with random, ImageNet or shared-core initialization to change it."],
+        "standardized-evaluation": ["Common evaluation results are not available yet. No cross-model ranking is calculated from incompatible losses.", "A shared validation dataset and evaluator are required to compare all three approaches using the same metrics."],
+        "augmentation": ["One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.", "The four previews combine negative and positive hue with the minimum and maximum brightness, contrast, saturation and sharpness factors. Sharpness ranges from zero to the selected maximum."],
+        "recorded-controls": ["Events are recorded independently of screenshot frequency. Physical keycodes are stored, not typed characters."],
+        "capture-source": ["Crop is centered and preserves the selected aspect ratio. Output resolution is configured separately."],
+        "fps": ["Process the next available frame immediately after prediction. Recording and correction recording retain their configured FPS."],
+        "driving-assistance": ["Requires valid live speedometer OCR. Settings apply when playback starts. Recovery timing follows inference ticks."],
+        "driving-keys": ["Arrow keys: ↑ 126, ↓ 125, ← 123, → 124. WASD: W 13, S 1, A 0, D 2. IJKL: I 34, K 40, J 38, L 37.", "Choose a preset or enter four or five custom keycodes in accelerate, brake, left, right, handbrake order. Space (49) is automatically added to four-key configurations. Simultaneous keys are supported. Physical gamepads and joysticks are not supported by this keyboard-only MLP."],
+        "detector": ["Parallel image decoding overlaps inference. Ultralytics detectors use batched inference; YOLOPv2 currently processes one image per model call.", "15 boxes per frame, sorted by confidence; only classes actually observed in the dataset remain in the one-hot inputs. Each box has normalized center/size, confidence and presence. YOLOPv2 adds 5 road cross-sections (left/right edge + validity = 15 values). Missing boxes are zero. YOLO weights remain frozen.", "YOLOPv2 converts the road mask to compact boundary samples and lane markings to approximate boxes. Other driving detectors identify traffic objects, not lane geometry. YOLOPv2 uses a dedicated TorchScript adapter and may fall back to CPU on macOS."],
+        "balancing": ["Training frames are shuffled every epoch. Balancing randomly limits common held-key and no-key situations to the average frame count of the most common selected keys. Rare keys are preserved. Validation is balanced once and its selected frames remain fixed across epochs."],
+        "simple": ["Each screenshot predicts all held keyboard keys at the next screenshot. Vocabulary is extracted from training data."],
+        "dropout": ["Training only. Keyboard and mouse history are masked together; previous predictions remain available. Current-frame dropout masks its encoded features without altering the image cache."],
+        "encoder": ["Larger encoders can extract richer visual features but increase training time and memory use. Changing encoder architecture requires starting a new model rather than resuming an incompatible checkpoint.", "Defaults preserve the existing architecture. Smaller widths reduce parameters and may improve speed. New widths require a fresh training run; resume restores checkpoint widths.", "Predicts multiple future RGB frames as an auxiliary task. Current training controls describe the future-frame preview as a 64×64 grid; verify exact tensor sizes from the active checkpoint.", "Penalizes low average MAE between randomly paired predictions. Samples new RGB pixel positions each batch. Defaults: weight 0.5, threshold 0.2, 128 pixels. Validation loss is unchanged.", "Six multi-scale frames · shared image encoder · 8192 recurrent features · 30 keyboard/button events + 30 mouse movements"],
+        "quality": ["The same target is evaluated separately for validation and training. Validation is the primary quality indicator. Both forecasts use the latest 20 completed epochs (minimum 5)."],
+        "gru": ["Limits the 8192 state values only when reused as input; the state output remains unrestricted."],
+        "loss": ["A loss function measures prediction error; optimization minimizes this value.", "The shared action GRU predicts keyboard and mouse jointly. Default loss weights: keyboard 100×, mouse 500×. Requires fresh training; previous separate-decoder checkpoints cannot be resumed."],
+        "batch-size": ["An epoch is one pass through the training dataset; a batch groups samples for processing.", "Remaining streams prioritize sessions with recorded controls. Video-only sessions require future-frame prediction enabled."],
+        "tbptt": ["Backpropagates through consecutive recurrent states, then detaches at each window boundary. Longer windows use more memory."],
+        "prefetch": ["Parallel CPU workers for image loading and preparation. Start with 4 and compare profiler timings.", "Prepares upcoming batched training steps in background CPU memory. Zero disables prefetching."],
+        "gradient-accumulation": ["Synchronizes the first training steps to measure stage timings. Zero disables profiling.", "Recurrent state persists across a session; backpropagation history is limited separately by the TBPTT window. Accumulation controls optimizer update frequency."]
+    ]
     static func find(_ id: String) -> Self { all.first { $0.id == id } ?? Self(id: id, title: id) }
 }
 
@@ -34,19 +81,34 @@ struct EducationLabel: View {
 }
 
 struct EducationLibrary: View {
-    @State private var query = ""
     @State private var selected: EducationTopic?
+    @State private var category: EducationTopic.Category?
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            Text("AI Knowledge Base").font(.largeTitle.bold())
-            Text("Theory, mathematical foundations and practical experiments").foregroundStyle(.secondary)
-            TextField("Search concepts", text: $query).textFieldStyle(.roundedBorder)
-            List(EducationTopic.all.filter { query.isEmpty || $0.title.localizedCaseInsensitiveContains(query) }) { topic in
-                Button { selected = topic } label: {
-                    HStack { Text(topic.title); Spacer(); Text(topic.ready ? "Example" : "Pending").font(.caption).foregroundStyle(.secondary) }
-                }.buttonStyle(.plain)
+        GeometryReader { viewport in
+            WorkspaceSurface {
+                WorkspaceHeading(title: "AI Knowledge Base", subtitle: "AI theory, experiments and application guides", icon: "book")
+                GlassEffectContainer(spacing: 12) {
+                    WorkspaceMosaic(viewport: viewport.size) {
+                        WorkspacePanel(title: "Content type", icon: "line.3.horizontal.decrease.circle", compact: true) {
+                            Picker("Content type", selection: $category) {
+                                Text("All").tag(nil as EducationTopic.Category?)
+                                ForEach(EducationTopic.Category.allCases, id: \.self) { item in
+                                    Text(item.rawValue).tag(Optional(item))
+                                }
+                            }.pickerStyle(.menu)
+                        }.workspaceCell(.small)
+                        ForEach(EducationTopic.all.filter { category == nil || $0.category == category }) { topic in
+                            Button { selected = topic } label: {
+                                VStack(alignment: .leading, spacing: 6) {
+                                    Text(topic.title).font(.headline)
+                                    Label(topic.ready ? topic.category.rawValue : "Pending", systemImage: topic.category.icon).font(.caption).foregroundStyle(.secondary)
+                                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                            }.buttonStyle(.glass).workspaceSearchable(topic.title + " " + topic.category.rawValue).workspaceCell(.tiny)
+                        }
+                    }
+                }
             }
-        }.padding(20).sheet(item: $selected) { EducationSheet(topic: $0) }
+        }.sheet(item: $selected) { EducationSheet(topic: $0) }
     }
 }
 
@@ -58,7 +120,7 @@ struct EducationSheet: View {
             HStack {
                 VStack(alignment: .leading) {
                     Text(topic.title).font(.largeTitle.bold())
-                    Text(topic.ready ? "Educational example" : "Content pending").foregroundStyle(.secondary)
+                    Label(topic.ready ? topic.category.rawValue : "Content pending", systemImage: topic.category.icon).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Done") { dismiss() }.buttonStyle(.glassProminent).keyboardShortcut(.cancelAction)
@@ -70,7 +132,11 @@ struct EducationSheet: View {
                     case "learning-rate": LearningRateLesson()
                     case "mse": MSELesson()
                     default:
-                        ContentUnavailableView("Lesson not yet authored", systemImage: "book.closed", description: Text("This topic is registered for future educational content."))
+                        if let lesson = EducationLessons.all[topic.id] {
+                            EducationReferenceLesson(topic: topic, lesson: lesson)
+                        } else {
+                            ContentUnavailableView("Content not yet authored", systemImage: "book.closed", description: Text("No reviewed content is registered for this topic."))
+                        }
                     }
                 }.frame(maxWidth: .infinity, alignment: .leading)
             }
@@ -95,7 +161,9 @@ private struct LearningRateLesson: View {
         }.chartYScale(domain: 0...9).chartXAxisLabel("Update").chartYAxisLabel("Loss").frame(height: 220)
         Text("For this quadratic, 0 < η < 1 converges; η = 1 oscillates without improvement. This bound is specific to the example, not a universal neural-network rule.")
         Text("In GameAINet, the learning rate is configured before training. This demonstration does not change the actual training configuration.")
-        Text("Further reading: Goodfellow, Bengio and Courville, Deep Learning (2016), Chapter 8.").font(.caption)
+        Text("Further reading").font(.title2.bold())
+        Link("Goodfellow, Bengio and Courville (2016), Deep Learning, Chapter 8 — free official online text", destination: URL(string: "https://www.deeplearningbook.org/")!)
+        Link("Buy the book — MIT Press", destination: URL(string: "https://mitpress.mit.edu/9780262035613/deep-learning/")!)
     }
 }
 
@@ -117,6 +185,7 @@ private struct MSELesson: View {
         }.chartXAxisLabel("Prediction").chartYAxisLabel("Squared error").frame(height: 220)
         Text("Squared error: " + (prediction*prediction).formatted(.number.precision(.fractionLength(3))))
         Text("GameAINet reports unweighted MSE as a diagnostic for advanced vision training. Its exact aggregation and target components must be documented from the training implementation before interpreting it across experiments.")
-        Text("Further reading: Bishop, Pattern Recognition and Machine Learning (2006), Chapter 1.").font(.caption)
+        Text("Further reading").font(.title2.bold())
+        Link("Bishop (2006), Pattern Recognition and Machine Learning, Chapter 1 — buy from Springer", destination: URL(string: "https://link.springer.com/book/9780387310732")!)
     }
 }

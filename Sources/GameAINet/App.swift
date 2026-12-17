@@ -10,7 +10,11 @@ struct GameAINetApp: App {
     @StateObject private var player = PlayController()
     @StateObject private var projects = ProjectStore()
     @State private var selectedTab = 0
-    @State private var showKeyboardSettings = false
+    @State private var searchQuery = ""
+    @State private var searchMonitor: Any?
+    @FocusState private var searchFocused: Bool
+    private var searchEnabled: Bool { !recorder.isRecording && !recorder.isWaiting && !player.running && !player.starting && !player.stopping }
+    @State private var workspaceScreenshot: NSImage?
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     @AppStorage("GameAINet.simple.simultaneous") private var simultaneous = true
     @AppStorage("GameAINet.simple.includeNone") private var includeNone = true
@@ -23,53 +27,23 @@ struct GameAINetApp: App {
     var body: some Scene {
         WindowGroup("Game AI Recorder — " + (projects.project(id: projects.selectedProjectID)?.name ?? "No project")) {
             NavigationSplitView {
-                List(selection: Binding<Int?>(get: { selectedTab }, set: { if let value = $0 { selectedTab = value } })) {
+                List(selection: Binding<Int?>(get: { selectedTab }, set: { if let value = $0, !recorder.isRecording, !recorder.isWaiting, !player.running, !player.starting, !player.stopping { selectedTab = value } })) {
                     Section("Workspace") {
-                        Label("Recording", systemImage: "record.circle").tag(0)
-                        Label("Training", systemImage: "chart.xyaxis.line").tag(1)
-                        Label("Play", systemImage: "gamecontroller").tag(2)
+                        Label { Text("Recording") } icon: { Image(systemName: "record.circle").foregroundStyle(WorkspacePalette.color(for: 0)) }.tag(0)
+                        Label { Text("Training") } icon: { Image(systemName: "chart.xyaxis.line").foregroundStyle(WorkspacePalette.color(for: 1)) }.tag(1)
+                        Label { Text("Play") } icon: { Image(systemName: "gamecontroller").foregroundStyle(WorkspacePalette.color(for: 2)) }.tag(2)
                     }
                     Section("Analysis") {
-                        Label("Benchmark", systemImage: "speedometer").tag(4)
-                        Label("Experiments", systemImage: "chart.bar.xaxis").tag(5)
-                        Label("AI Knowledge Base", systemImage: "book").tag(6)
-                        Label("Architecture", systemImage: "point.3.connected.trianglepath.dotted").tag(3)
+                        Label { Text("Benchmark") } icon: { Image(systemName: "speedometer").foregroundStyle(WorkspacePalette.color(for: 4)) }.tag(4)
+                        Label { Text("Experiments") } icon: { Image(systemName: "chart.bar.xaxis").foregroundStyle(WorkspacePalette.color(for: 5)) }.tag(5)
+                        Label { Text("AI Knowledge Base") } icon: { Image(systemName: "book").foregroundStyle(WorkspacePalette.color(for: 6)) }.tag(6)
+                        Label { Text("Architecture") } icon: { Image(systemName: "point.3.connected.trianglepath.dotted").foregroundStyle(WorkspacePalette.color(for: 3)) }.tag(3)
                     }
                 }
                 .listStyle(.sidebar)
                 .navigationSplitViewColumnWidth(min: 170, ideal: 205, max: 260)
             } detail: {
             VStack(spacing: 12) {
-                if selectedTab != 3 && selectedTab != 5 && selectedTab != 6 {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack {
-                            Picker("Area", selection: $recorder.configuration.area) {
-                                ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
-                            }
-                            Picker("Source", selection: $recorder.selectedTargetID) {
-                                Text("Choose a source").tag("")
-                                ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
-                            }
-                            Button("Refresh sources", systemImage: "arrow.clockwise") { Task { await recorder.refreshTargets() } }.buttonStyle(.glass)
-                        }
-                        Picker("Training approach", selection: $modelMode) {
-                            Text("Vision + controls (advanced)").tag("vision")
-                            Text("Vision + controls (simple)").tag("simple")
-                            Text("YOLO boxes → MLP").tag("mlp")
-                        }.pickerStyle(.segmented)
-                        DisclosureGroup("Keyboard settings", isExpanded: $showKeyboardSettings) {
-                        HStack {
-                            Toggle("Allow simultaneous keys", isOn: $simultaneous)
-                            Toggle("Include no-key class", isOn: $includeNone).disabled(simultaneous)
-                            Spacer()
-                        }
-                        Text("Use the same keyboard settings as the trained checkpoint during playback.").font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
-                    .padding(14)
-                    .glassEffect(.regular, in: .rect(cornerRadius: 22))
-                    .disabled(recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running)
-                }
             if selectedTab == 6 { EducationLibrary().frame(maxWidth: .infinity, maxHeight: .infinity) } else if projects.selectedProjectID.isEmpty {
                 VStack(spacing: 20) {
                     Image(systemName: "gamecontroller.fill").font(.system(size: 64)).foregroundStyle(.tint)
@@ -85,7 +59,7 @@ struct GameAINetApp: App {
                 case 1: TrainingView(trainer: trainer, projects: projects, mlp: mlp, selectedTab: $selectedTab)
                 case 2: PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder)
                 case 4: DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer)
-                case 3: ArchitectureComparisonView()
+                case 3: ArchitectureComparisonView(trainer: trainer, mlp: mlp)
                 case 5: ExperimentComparisonView(output: trainer.output)
                 case 6: EducationLibrary()
                 default: RecorderView(recorder: recorder, projects: projects)
@@ -94,10 +68,69 @@ struct GameAINetApp: App {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             }
-            .padding(12)
-            .tint(selectedTab == 0 ? .red : selectedTab == 2 ? .teal : selectedTab == 4 ? .purple : .blue)
+            .environment(\.workspaceSharedControls, [1, 2, 4].contains(selectedTab) ? WorkspaceSharedControlsData(
+                source: AnyView(WorkspaceSettingsColumns(expanded: false) {
+                    Picker("Area", selection: $recorder.configuration.area) {
+                        ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
+                    }
+                    HStack {
+Picker("Window or display", selection: $recorder.selectedTargetID) {
+                        Text("Choose a source").tag("")
+                        ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
+                    }
+Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
+}
+                }.disabled(busy)),
+                approach: AnyView(VStack(alignment: .leading, spacing: 3) {
+                    Picker("Training approach", selection: $modelMode) {
+                    Text("Advanced Vision").tag("vision")
+                    Text("Simple Vision").tag("simple")
+                    Text("YOLO + MLP").tag("mlp")
+                }.pickerStyle(.menu).disabled(busy)
+                    if selectedTab == 1 {
+                        TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: modelMode == "vision" ? "advanced" : modelMode)
+                    }
+                }),
+                keyboard: selectedTab == 4 ? nil : AnyView(VStack(alignment: .leading, spacing: 6) {
+                    Toggle("Allow simultaneous keys", isOn: $simultaneous)
+                    Toggle("Include no-key class", isOn: $includeNone).disabled(simultaneous)
+                }.disabled(busy).help("Use the same keyboard settings as the trained checkpoint during playback."))
+            ) : nil)
+            .background { WorkspaceBackground() }
+            .environment(\.workspaceScreenshot, workspaceScreenshot)
+            .environment(\.workspaceSearchQuery, searchEnabled ? searchQuery : "")
+            .toolbar {
+                ToolbarItem(placement: .automatic) {
+                    HStack(spacing: 5) {
+                        Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                        TextField("Search current view", text: $searchQuery)
+                            .textFieldStyle(.plain)
+                            .focused($searchFocused)
+                            .frame(width: 180)
+                        if !searchQuery.isEmpty {
+                            Button { searchQuery = "" } label: { Image(systemName: "xmark.circle.fill") }.buttonStyle(.borderless)
+                        }
+                    }.disabled(!searchEnabled)
+                }
             }
-            .frame(minWidth: 950, minHeight: 680)
+            .onChange(of: selectedTab) { searchQuery = ""; searchFocused = false }
+            .onChange(of: searchEnabled) { if !searchEnabled { searchQuery = ""; searchFocused = false } }
+            .onAppear { installSearchMonitor() }
+            .onDisappear { if let searchMonitor { NSEvent.removeMonitor(searchMonitor) }; searchMonitor = nil }
+            .task(id: projects.selectedProjectID) {
+                let root = projects.project(id: projects.selectedProjectID)?.destinationPath
+                let latest = await Task.detached(priority: .utility) { Self.randomRecentScreenshot(in: root) }.value
+                guard !Task.isCancelled else { return }
+                withAnimation(.smooth(duration: 0.4)) { workspaceScreenshot = latest.flatMap { NSImage(contentsOf: $0) } }
+            }
+            .tint(WorkspacePalette.color(for: selectedTab))
+            .environment(\.workspaceAccent, WorkspacePalette.color(for: selectedTab))
+            .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+            }
+            // Reserve the full-size 8 × 4 lattice, workspace padding, detail padding,
+            // maximum sidebar width and space for the split divider/header.
+            .frame(minWidth: 8 * 144 + 2 * 18 + 2 * 12 + 260 + 8,
+                   minHeight: 4 * 144 + 2 * 18 + 2 * 12 + 110)
             .task { await recorder.refreshTargets() }
             .onChange(of: recorder.configuration.area) {  Task { await recorder.refreshTargets() } }
             .onChange(of: recorder.selectedTargetID) { _, id in player.selectedTargetID = id }
@@ -129,6 +162,46 @@ struct GameAINetApp: App {
                 Button("Project Management…") { openManagement() }.disabled(busy)
             }
         }
+    }
+
+    private func installSearchMonitor() {
+        guard searchMonitor == nil else { return }
+        searchMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
+            guard searchEnabled, event.window?.isKeyWindow == true, event.window?.attachedSheet == nil else { return event }
+            if event.keyCode == 53 && searchFocused {
+                searchQuery = ""; searchFocused = false; return nil
+            }
+            guard event.keyCode == 49, !event.isARepeat, !searchFocused,
+                  event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
+                  !(event.window?.firstResponder is NSTextView) else { return event }
+            searchFocused = true
+            return nil
+        }
+    }
+
+    nonisolated private static func randomRecentScreenshot(in root: String?) -> URL? {
+        guard let root else { return nil }
+        let fm = FileManager.default
+        let base = URL(fileURLWithPath: root)
+        func directories(_ url: URL) -> [URL] {
+            ((try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])) ?? []).filter {
+                (try? $0.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true
+            }
+        }
+        let sessions = directories(base).filter { $0.lastPathComponent.hasPrefix("session_") }
+            .sorted { $0.lastPathComponent > $1.lastPathComponent }
+        for session in sessions.isEmpty ? [base] : sessions {
+            let folders = [session.appendingPathComponent("frames")] + directories(session).filter {
+                $0.lastPathComponent.hasPrefix("stream_")
+            }.map { $0.appendingPathComponent("frames") }
+            for folder in folders.shuffled() {
+                let images = (try? fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])) ?? []
+                if let image = images.filter({ ["jpg", "jpeg", "png", "heic", "webp"].contains($0.pathExtension.lowercased()) }).randomElement() {
+                    return image
+                }
+            }
+        }
+        return nil
     }
 
     private var busy: Bool { recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running || player.starting || player.stopping }
@@ -170,6 +243,8 @@ private final class WindowObserverView: NSView {
         }
         observedWindow = window
         if let window {
+            window.titlebarAppearsTransparent = true
+            window.styleMask.insert(.fullSizeContentView)
             NotificationCenter.default.addObserver(self, selector: #selector(windowWillClose(_:)), name: NSWindow.willCloseNotification, object: window)
         }
     }
@@ -222,21 +297,14 @@ private struct ExperimentComparisonView: View {
     }
     private func number(_ v: Double?) -> String { v.map { String(format: "%.6g", $0) } ?? "—" }
     var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: 20) {
-                HStack {
-                    VStack(alignment: .leading) {
-                        Text("Experiment comparison").font(.largeTitle.bold())
-                        Text("Saved training histories · current project").foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button("Refresh", systemImage: "arrow.clockwise") { reload() }.buttonStyle(.glass)
-                }
-                Text("Loss objectives and validation splits may differ. Raw losses are descriptive, not a cross-model quality ranking.").font(.callout).foregroundStyle(.secondary)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 220))], spacing: 12) {
+        GeometryReader { viewport in
+            WorkspaceSurface {
+                WorkspaceHeading(title: "Experiments", subtitle: "Compare training results", icon: "chart.xyaxis.line", trailing: AnyView(Button("Refresh", systemImage: "arrow.clockwise") { reload() }.buttonStyle(.glass)))
+            GlassEffectContainer(spacing: 12) {
+            WorkspaceMosaic(viewport: viewport.size) {
+                Group {
                     ForEach(histories) { h in
-                        VStack(alignment: .leading, spacing: 10) {
-                            Text(h.title).font(.headline)
+                        WorkspacePanel(title: h.title, icon: "chart.bar", compact: true) {
                             if h.samples.isEmpty { Text("No saved history").foregroundStyle(.secondary) }
                             else {
                                 LabeledContent("Completed epoch", value: String(h.samples.last?.epoch ?? 0))
@@ -247,17 +315,12 @@ private struct ExperimentComparisonView: View {
                                 LabeledContent("Final key accuracy", value: h.samples.last?.accuracy.map { String(format: "%.2f%%", $0 * 100) } ?? "—")
                                 LabeledContent("Best key accuracy", value: h.samples.compactMap(\.accuracy).max().map { String(format: "%.2f%%", $0 * 100) } ?? "—")
                             }
-                        }.padding(16).frame(maxWidth: .infinity, alignment: .leading)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
+                        }.workspaceCell(.medium)
                     }
                 }
-                Picker("Loss", selection: $validation) { Text("Training").tag(false); Text("Validation").tag(true) }.pickerStyle(.segmented)
-                HStack { Text("Architecture-specific loss histories").font(.title2.bold()); EducationInfoButton(topic: "loss") }
-                Text("Independent scales and objectives. Inspect convergence within each architecture, not relative model quality.").font(.caption).foregroundStyle(.secondary)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                     ForEach(histories) { h in
                         VStack(alignment: .leading, spacing: 12) {
-                            Text(h.title).font(.headline)
+                            HStack { Text("Loss display · \(h.title)").font(.headline); EducationInfoButton(topic: "loss"); Spacer(); Picker("Loss", selection: $validation) { Text("Training").tag(false); Text("Validation").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize() }
                             if h.samples.isEmpty {
                                 ContentUnavailableView("No saved history", systemImage: "chart.xyaxis.line")
                             } else {
@@ -275,21 +338,17 @@ private struct ExperimentComparisonView: View {
                                 }
                                 .chartXAxisLabel("Epoch").chartYAxisLabel("Original loss")
                                 .chartXSelection(value: $selectedEpoch)
-                                .frame(height: 240)
+                                .frame(maxHeight: .infinity)
                                 if let selectedEpoch {
                                     LabeledContent("Epoch \(selectedEpoch)", value: number(h.samples.first { $0.epoch == selectedEpoch }.flatMap { validation ? $0.validation : $0.train }))
                                 }
                             }
                         }.padding(16).frame(maxWidth: .infinity, minHeight: 300, alignment: .topLeading)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
+                            .glassEffect(in: .rect(cornerRadius: 24)).workspaceCell(.large)
                     }
-                }
-                HStack { Text("Generalization gap").font(.title2.bold()); EducationInfoButton(topic: "gap") }
-                Text("Validation minus training loss, within each method. A growing gap can indicate overfitting, but different objectives and training-time augmentation affect interpretation.").font(.caption).foregroundStyle(.secondary)
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 320), spacing: 16)], spacing: 16) {
                     ForEach(histories) { h in
                         VStack(alignment: .leading, spacing: 10) {
-                            Text(h.title).font(.headline)
+                            HStack { Text("Generalization gap · \(h.title)").font(.headline); EducationInfoButton(topic: "gap") }
                             let paired = h.samples.filter { $0.train != nil && $0.validation != nil }
                             if paired.isEmpty {
                                 ContentUnavailableView("No paired measurements", systemImage: "chart.xyaxis.line")
@@ -304,30 +363,26 @@ private struct ExperimentComparisonView: View {
                                                 .foregroundStyle(h.id == "advanced" ? Color.blue : h.id == "simple" ? Color.purple : Color.teal).symbolSize(12)
                                         }
                                     }
-                                }.chartXAxisLabel("Epoch").chartYAxisLabel("Validation − training loss").frame(height: 220)
+                                }.chartXAxisLabel("Epoch").chartYAxisLabel("Validation − training loss").frame(maxHeight: .infinity)
                                 if let last = paired.last, let train = last.train, let val = last.validation {
                                     LabeledContent("Latest gap · epoch \(last.epoch)", value: number(val - train))
                                 }
                             }
                         }.padding(16).frame(maxWidth: .infinity, minHeight: 280, alignment: .topLeading)
-                            .background(.quaternary, in: RoundedRectangle(cornerRadius: 24))
+                            .glassEffect(in: .rect(cornerRadius: 24)).workspaceCell(.large)
                     }
-                }
-                VStack(alignment: .leading, spacing: 12) {
-                    Label("Standardized evaluation", systemImage: "checkmark.seal").font(.title2.bold())
-                    Text("Common evaluation results are not available yet. No cross-model ranking is calculated from incompatible losses.").foregroundStyle(.secondary)
+                WorkspacePanel(title: "Standardized evaluation", icon: "slider.horizontal.3", infoTopic: "standardized-evaluation") {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 10) {
                         ForEach(["Macro F1", "Micro F1", "Exact match accuracy", "Balanced accuracy", "Macro precision", "Macro recall", "Action frequency MAE"], id: \.self) { metric in
                             VStack(alignment: .leading, spacing: 6) {
                                 Text(metric).font(.subheadline.weight(.medium))
                                 Text("—").font(.title.monospacedDigit())
-                                Text("Not evaluated").font(.caption).foregroundStyle(.secondary)
-                            }.padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                                .background(.quaternary, in: RoundedRectangle(cornerRadius: 16))
+                                
+                            }.padding(4).frame(maxWidth: .infinity, alignment: .leading)
                         }
                     }
-                }.padding(16).background(Color.secondary.opacity(0.05), in: RoundedRectangle(cornerRadius: 24))
-                HStack { Text("Recorded validation key accuracy").font(.title2.bold()); EducationInfoButton(topic: "accuracy") }
+                }.workspaceCell(.medium)
+                WorkspacePanel(title: "Recorded validation key accuracy", icon: "chart.xyaxis.line", kind: .chart, infoTopic: "accuracy") {
                 Text("Historical classifier measurements only · not a standardized evaluation").font(.caption).foregroundStyle(.secondary)
                 Chart {
                     ForEach(histories) { h in
@@ -338,9 +393,12 @@ private struct ExperimentComparisonView: View {
                             }
                         }
                     }
-                }.chartYScale(domain: 0...100).chartXAxisLabel("Epoch").chartYAxisLabel("Accuracy (%)").frame(height: 300)
+                }.chartYScale(domain: 0...100).chartXAxisLabel("Epoch").chartYAxisLabel("Accuracy (%)").frame(maxHeight: .infinity)
                 Text("Advanced Vision does not currently record this classifier metric. A shared evaluation dataset and evaluator are required for a fair three-way comparison.").font(.caption).foregroundStyle(.secondary)
-            }.padding(20)
+                }.workspaceCell(.large)
+            }
+            }
+            }
         }.task(id: output) { reload() }
     }
 }

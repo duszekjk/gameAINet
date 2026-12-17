@@ -365,20 +365,25 @@ final class MLPTrainingController: ObservableObject {
 }
 
 struct MLPTrainingView: View {
+    var openEpochSignal: () -> Void = {}
     @ObservedObject var controller: MLPTrainingController
     @ObservedObject var trainer: TrainingController
     var simple = false
+    @State private var keyboardCount = 0
     @State private var selectedPreview: String? = nil
 
     var body: some View {
-        Form {
-            Section {
-                Label(simple ? "Simple Vision" : "YOLO + MLP", systemImage: simple ? "eye" : "viewfinder").font(.title2.bold()).foregroundStyle(simple ? Color.purple : Color.teal)
-                Text(simple ? "Single-frame image classifier · keyboard state" : "Frozen object detector · compact features · dense classifier").font(.callout).foregroundStyle(.secondary)
-            }
-            Section("Start new training or resume") {
-                    HStack { EducationInfoButton(topic: "checkpoint"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
-                TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: simple ? "simple" : "mlp")
+        GeometryReader { viewport in
+            WorkspaceSurface {
+                WorkspaceHeading(title: simple ? "Simple Vision" : "YOLO + MLP", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : controller.status, running: controller.running)
+                GlassEffectContainer(spacing: 12) {
+                    WorkspaceMosaic(viewport: viewport.size) {
+                        WorkspaceSharedControls()
+            WorkspaceAction(title: "Start training", icon: "play.fill") {
+                controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
+            }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running).workspaceCell(.tiny)
+            WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right", action: openEpochSignal).workspaceCell(.tiny)
+            WorkspacePanel(title: "Initial weights", icon: "slider.horizontal.3", infoTopic: "checkpoint", settingsColumns: true) {
                 if !trainer.resumeTraining {
                     Toggle("Initialize from compatible checkpoint", isOn: Binding(
                         get: { trainer.initializationMode == "full" },
@@ -395,35 +400,21 @@ struct MLPTrainingView: View {
                         }
                     }
                 }
-            }
-            Section("Dataset and output") {
-                HStack {
-                    Text(trainer.dataset.isEmpty ? "No dataset selected" : trainer.dataset)
-                        .lineLimit(1).truncationMode(.middle)
-                    Spacer()
-
-                }
-                HStack {
-                    Text(trainer.output.isEmpty ? "No output selected" : trainer.output)
-                        .lineLimit(1).truncationMode(.middle)
-                    Spacer()
-
-                }
-                Text(simple ? "Simple checkpoints and labels are stored under output/simple/." : "The original frames and advanced best.pt/latest.pt are never modified. MLP files are stored under output/mlp/.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            Section("Training duration") {
-                    HStack { EducationInfoButton(topic: "epochs"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+            }.workspaceCell(.medium)
+            WorkspacePanel(title: "Dataset and output", icon: "folder", compact: true) {
+                TrainingDirectoryRow(title: "Dataset", path: $trainer.dataset)
+                TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
+            }.workspaceCell(.small)
+            WorkspacePanel(title: "Training duration", icon: "clock", infoTopic: "epochs") {
                 Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: simple ? $controller.simpleEpochs : $controller.epochs) {
                     ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in
                         Text(n.formatted()).tag(n)
                     }
                 }
                 .pickerStyle(.menu)
-            }.disabled(controller.running)
+            }.workspaceCell(.small).disabled(controller.running)
             if simple {
-                FullWidthDisclosure("Image classifier and optimization") {
-                    HStack { EducationInfoButton(topic: "simple"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+                WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizontal.3", infoTopic: "simple", settingsColumns: true) {
                     Picker("Encoder", selection: $controller.simpleBackbone) {
                         ForEach(["mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"], id: \.self) { name in
                             Text(name).tag(name)
@@ -436,25 +427,18 @@ struct MLPTrainingView: View {
                         ForEach([8,16,32,64,128], id: \.self) { n in Text(String(n)).tag(n) }
                     }
                     TextField("Learning rate", value: $controller.simpleLR, format: .number)
-                    Text("Each screenshot predicts all held keyboard keys at the next screenshot. Vocabulary is extracted from training data.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
+                }.workspaceCell(.large)
                 .disabled(controller.running)
-                FullWidthDisclosure("Dataset balancing") {
-                    HStack { EducationInfoButton(topic: "balancing"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+                WorkspacePanel(title: "Dataset balancing", icon: "slider.horizontal.3", infoTopic: "balancing", settingsColumns: true) {
                     Toggle("Balance training frames", isOn: $controller.simpleBalance)
                     Stepper("Average of top \(controller.simpleBalanceTop) keys", value: $controller.simpleBalanceTop, in: 1...20)
                         .disabled(!controller.simpleBalance)
-                    Text("Training frames are shuffled every epoch. Balancing randomly limits common held-key and no-key situations to the average frame count of the most common selected keys. Rare keys are preserved. Validation is balanced once and its selected frames remain fixed across epochs.")
-                        .font(.caption).foregroundStyle(.secondary)
-                }.disabled(controller.running)
-                Section("Select keyboard inputs to include") {
-                    HStack { EducationInfoButton(topic: "keyboard-classes"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
-                    KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset)
-                }.disabled(controller.running)
+                }.workspaceCell(.medium).disabled(controller.running)
+                WorkspacePanel(title: "Select keyboard inputs to include", icon: "keyboard", infoTopic: "keyboard-classes") {
+                    KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
+                }.workspaceCell(keyboardCount <= 18 ? .medium : .large).disabled(controller.running)
             } else {
-            FullWidthDisclosure("Detector and feature preprocessing") {
-                    HStack { EducationInfoButton(topic: "detector"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+            WorkspacePanel(title: "Detector and feature preprocessing", icon: "slider.horizontal.3", infoTopic: "detector", settingsColumns: true) {
                 Picker("Detector", selection: $controller.detector) {
                     Text("Driving: Fine-tuned YOLO26s-sem 256 + YOLO26n 512").tag("yolo26roadft")
                     Text("Driving: Original YOLO26s-sem 256 + YOLO26n 512").tag("yolo26road")
@@ -482,15 +466,8 @@ struct MLPTrainingView: View {
                     .disabled(controller.running)
                 Stepper("Detection batch: \(controller.detectionBatch)", value: $controller.detectionBatch, in: 1...512)
                     .disabled(controller.running)
-                Text("Parallel image decoding overlaps inference. Ultralytics detectors use batched inference; YOLOPv2 currently processes one image per model call.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("15 boxes per frame, sorted by confidence; only classes actually observed in the dataset remain in the one-hot inputs. Each box has normalized center/size, confidence and presence. YOLOPv2 adds 5 road cross-sections (left/right edge + validity = 15 values). Missing boxes are zero. YOLO weights remain frozen.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("YOLOPv2 converts the road mask to compact boundary samples and lane markings to approximate boxes. Other driving detectors identify traffic objects, not lane geometry. YOLOPv2 uses a dedicated TorchScript adapter and may fall back to CPU on macOS.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            FullWidthDisclosure("Dense MLP architecture and optimization") {
-                    HStack { EducationInfoButton(topic: "mlp"); Text("About this concept").font(.caption).foregroundStyle(.secondary); Spacer() }
+            }.workspaceCell(.medium)
+            WorkspacePanel(title: "Dense MLP architecture and optimization", icon: "brain.head.profile", infoTopic: "mlp", settingsColumns: true) {
                 TextField("Hidden units (comma-separated)", text: $controller.hidden)
                     .textFieldStyle(.roundedBorder)
                 Picker("Dropout", selection: $controller.dropout) {
@@ -508,8 +485,8 @@ struct MLPTrainingView: View {
                     TextField("0.001", value: $controller.learningRate, format: .number)
                         .textFieldStyle(.roundedBorder)
                 }
-            }
-            Section("Select driving keys (MLP outputs)") {
+            }.workspaceCell(.large)
+            WorkspacePanel(title: "Select driving keys (MLP outputs)", icon: "slider.horizontal.3", infoTopic: "driving-keys", settingsColumns: true) {
                 HStack {
                     Button("Arrow keys") { controller.keys = "126,125,123,124,49" }
                     Button("WASD") { controller.keys = "13,1,0,2,49" }
@@ -520,13 +497,15 @@ struct MLPTrainingView: View {
                 TextField("Accelerate, brake, left, right, handbrake (macOS keycodes)", text: $controller.keys)
                     .textFieldStyle(.roundedBorder)
                     .disabled(controller.running)
-                Text("Arrow keys: ↑ 126, ↓ 125, ← 123, → 124. WASD: W 13, S 1, A 0, D 2. IJKL: I 34, K 40, J 38, L 37.")
-                    .font(.caption).foregroundStyle(.secondary)
-                Text("Choose a preset or enter four or five custom keycodes in accelerate, brake, left, right, handbrake order. Space (49) is automatically added to four-key configurations. Simultaneous keys are supported. Physical gamepads and joysticks are not supported by this keyboard-only MLP.")
-                    .font(.caption).foregroundStyle(.secondary)
+            }.workspaceCell(.medium)
             }
+            if controller.running {
+                WorkspacePanel(title: "Progress", icon: "clock", compact: true) {
+                    ProgressView(value: controller.progress)
+                    Text(controller.status).font(.caption).lineLimit(1)
+                }.workspaceCell(.wide)
             }
-            Section("Preprocessing and training") {
+            WorkspacePanel(title: "Preprocessing and training", icon: "slider.horizontal.3", settingsColumns: true) {
                 HStack {
                     Button("Preprocess dataset") {
                         controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
@@ -536,16 +515,12 @@ struct MLPTrainingView: View {
                             controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: false, monitor: trainer, forcePreprocess: true)
                         }
                     }
-                    Button(simple ? "Train classifier" : "Train MLP", systemImage: "play.fill") {
-                        controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
-                    }
-                    .buttonStyle(.glassProminent)
+
                 }
                 .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running)
                 if controller.running {
                     Button("Stop preprocessing/training") { controller.stop() }
                 }
-                if controller.running { ProgressView(value: controller.progress) }
                 Text(controller.status).font(.caption)
                 if let loss = controller.validationLoss, let train = controller.trainLoss {
                     LabeledContent("Training loss", value: String(format: "%.5f", train))
@@ -556,9 +531,9 @@ struct MLPTrainingView: View {
                 }
                 Text(simple ? "Uses existing PyTorch training dependencies." : "Run once: .venv/bin/python -m pip install -r training/mlp-requirements.txt. On Apple Silicon, PyTorch uses MPS when available.")
                     .font(.caption).foregroundStyle(.secondary)
-            }
+            }.workspaceCell(.medium)
             if !simple && !controller.previews.isEmpty {
-                FullWidthDisclosure("YOLO detection examples") {
+                WorkspacePanel(title: "YOLO detection examples", icon: "photo") {
                     Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge.")
                         .font(.caption).foregroundStyle(.secondary)
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 180))], spacing: 8) {
@@ -576,18 +551,21 @@ struct MLPTrainingView: View {
                             NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: first)])
                         }
                     }
-                }
+                }.workspaceCell(.large)
             }
             if !controller.lines.isEmpty {
-                FullWidthDisclosure("Process output") {
+                WorkspacePanel(title: "Process output", icon: "slider.horizontal.3") {
                     ForEach(controller.lines.indices, id: \.self) { index in
                         Text(controller.lines[index]).font(.system(.caption, design: .monospaced))
                             .textSelection(.enabled)
                     }
-                }
+                }.workspaceCell(.large)
             }
         }
-        .formStyle(.grouped)
+        }
+        }
+        }
+
         .sheet(isPresented: Binding(get: { selectedPreview != nil }, set: { if !$0 { selectedPreview = nil } })) {
             VStack {
                 if let path = selectedPreview, let image = NSImage(contentsOfFile: path) {
@@ -609,16 +587,17 @@ struct MLPTrainingView: View {
 }
 
 struct KeyboardSelectionView: View {
+    @Environment(\.workspaceAccent) private var accent
     let directory: String
     @Binding var selection: Set<Int>?
     @Binding var selectionDataset: String?
+    var onCount: (Int) -> Void = { _ in }
     @State private var counts: [Int: Int] = [:]
     @State private var loading = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                HStack { Text("Keyboard classes").font(.headline); EducationInfoButton(topic: "keyboard-classes") }
                 Spacer()
                 Button("Select all") { selection = Set(counts.keys) }
                 Button("Deselect all") { selection = [] }
@@ -626,7 +605,7 @@ struct KeyboardSelectionView: View {
             if loading { ProgressView("Reading recorded keys…") }
             else if counts.isEmpty { Text("No recorded keyboard keys found.").foregroundStyle(.secondary) }
             else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 116), spacing: 12)], spacing: 12) {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 86), spacing: 6)], spacing: 6) {
                     ForEach(counts.keys.sorted(), id: \.self) { key in
                         let enabled = selection?.contains(key) ?? true
                         Button {
@@ -634,28 +613,28 @@ struct KeyboardSelectionView: View {
                             if enabled { next.remove(key) } else { next.insert(key) }
                             selection = next
                         } label: {
-                            VStack(spacing: 6) {
-                                Text(InputFrequencyReader.keyName(key)).font(.title3.bold())
-                                Text("\((counts[key] ?? 0).formatted()) presses").font(.caption).monospacedDigit()
-                                Image(systemName: enabled ? "checkmark.circle.fill" : "circle").font(.caption)
+                            VStack(spacing: 2) {
+                                HStack(spacing: 3) { Text(InputFrequencyReader.keyName(key)).font(.caption.bold()); Image(systemName: enabled ? "checkmark.circle.fill" : "circle").font(.caption2) }
+                                Text("\((counts[key] ?? 0).formatted())").font(.caption2).monospacedDigit()
                             }
-                            .foregroundStyle(enabled ? Color.primary : Color.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 82)
+                            .foregroundStyle(enabled ? Color.white : Color.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 28)
                             .padding(6)
-                            .background(enabled ? Color.accentColor.opacity(0.13) : Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 9))
-                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(enabled ? Color.accentColor : Color.secondary.opacity(0.3), lineWidth: 1))
+                            .background(enabled ? accent : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(enabled ? accent : Color.secondary.opacity(0.3), lineWidth: 1))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .padding(.vertical, 8)
-                Text("\(selection?.intersection(Set(counts.keys)).count ?? counts.count) of \(counts.count) keys selected. Only selected keys observed in training targets become output classes.")
+                .padding(.vertical, 2)
+                Text("\(selection?.intersection(Set(counts.keys)).count ?? counts.count) of \(counts.count) keys selected.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
         .task(id: directory) {
             counts = [:]
+            onCount(0)
             if selectionDataset != directory {
                 selection = nil
                 selectionDataset = directory
@@ -668,6 +647,7 @@ struct KeyboardSelectionView: View {
             }.value
             guard !Task.isCancelled else { return }
             counts = result
+            onCount(result.count)
             loading = false
         }
     }
