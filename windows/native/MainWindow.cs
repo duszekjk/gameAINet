@@ -26,7 +26,7 @@ public sealed class MainWindow : Window
     private readonly StackPanel _noticePanel = Ui.Stack(4);
     private readonly ContentControl _page = new();
     private readonly Dictionary<string, Button> _navButtons = new();
-    private readonly Image _workspaceBackground = new() { Stretch = Stretch.UniformToFill, Opacity = .22, IsHitTestVisible = false };
+    private readonly Image _workspaceBackground = new() { Stretch = Stretch.UniformToFill, Opacity = .78, IsHitTestVisible = false };
     private string? _backgroundFile;
     private int _backgroundVersion;
 
@@ -116,7 +116,7 @@ public sealed class MainWindow : Window
 
     private void BuildShell()
     {
-        var root = new Grid { Background = new SolidColorBrush(Colors.White), RequestedTheme = ElementTheme.Light };
+        var root = new Grid { Background = new SolidColorBrush(Colors.White) };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
         _noticePanel.Margin = new Thickness(12, 8, 12, 4);
