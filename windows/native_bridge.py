@@ -138,8 +138,39 @@ class NativeBridge:
         except Exception as exc:
             self.emit(topic, stage="error", status=str(exc))
 
+    def _relay_record_file(self, process, path):
+        try:
+            with path.open("r", encoding="utf-8", errors="replace") as stream:
+                while True:
+                    line = stream.readline()
+                    if line:
+                        self.emit("recording", line=line.rstrip("\r\n"))
+                    elif process.poll() is not None:
+                        break
+                    else:
+                        time.sleep(.1)
+            status = process.wait()
+            if self.recording is process and self.record_stop_file is not None:
+                self.record_stop_file.unlink(missing_ok=True)
+                self.record_stop_file = None
+            self.emit("recording", stage="exited", exit_code=status,
+                      status="Finished" if status == 0 else "Process exited: " + str(status))
+        except Exception as exc:
+            self.emit("recording", stage="error", status=str(exc))
+
     def _launch(self, command, topic, record=False):
         self.emit(topic, line="Launching: " + subprocess.list2cmdline(command))
+        if record:
+            # Avoid nested anonymous stdout pipes and inherited console handles on Windows.
+            log_path = Path(tempfile.gettempdir()) / ("gameainet-recorder-" + uuid4().hex + ".log")
+            self.emit(topic, line="Recorder output file: " + str(log_path))
+            with log_path.open("wb") as output:
+                proc = subprocess.Popen(command, cwd=ROOT, stdin=subprocess.DEVNULL,
+                                        stdout=output, stderr=subprocess.STDOUT,
+                                        creationflags=CREATE_FLAGS, close_fds=True)
+            self.recording = proc
+            threading.Thread(target=self._relay_record_file, args=(proc, log_path), daemon=True).start()
+            return proc
         proc = subprocess.Popen(command, cwd=ROOT, stdout=subprocess.PIPE,
                                 stderr=subprocess.STDOUT, text=True, encoding="utf-8",
                                 errors="replace", bufsize=1,
