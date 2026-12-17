@@ -19,13 +19,26 @@ internal static class Ui
         => new() { Orientation = Orientation.Vertical, Spacing = spacing };
 
     public static Border Card(UIElement content)
-        => new() {
+    {
+        var card = new Border {
             Child = content, CornerRadius = new CornerRadius(18),
             Padding = new Thickness(12), Margin = new Thickness(0, 0, 0, 6),
-            BorderBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(70, 120, 120, 120)),
+            BorderBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(210, 255, 255, 255)),
             BorderThickness = new Thickness(1),
-            Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(15, 120, 120, 120))
+            Background = Glass(false)
         };
+        void ApplyTheme() { bool dark = card.ActualTheme == ElementTheme.Dark; card.Background = Glass(dark); card.BorderBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(dark ? (byte)65 : (byte)210, 255,255,255)); }
+        card.Loaded += (_,_) => ApplyTheme();
+        card.ActualThemeChanged += (_,_) => ApplyTheme();
+        return card;
+    }
+
+    private static AcrylicBrush Glass(bool dark) => new() {
+        TintColor = dark ? global::Windows.UI.Color.FromArgb(255, 12, 16, 22) : global::Windows.UI.Color.FromArgb(255,255,255,255),
+        TintOpacity = dark ? .18 : .12,
+        TintLuminosityOpacity = dark ? .45 : .65,
+        FallbackColor = dark ? global::Windows.UI.Color.FromArgb(255,24,28,34) : global::Windows.UI.Color.FromArgb(255,250,250,250)
+    };
 
     public static UIElement Section(string heading, params UIElement[] elements)
     {
@@ -79,7 +92,7 @@ internal static class Ui
 
     public static Button Button(string label, RoutedEventHandler action)
     {
-        var result = new Button { Content = label, Padding = new Thickness(10, 6, 10, 6) };
+        var result = new Button { Content = label, Padding = new Thickness(12, 7, 12, 7), CornerRadius = new CornerRadius(14), Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(12,255,255,255)) };
         result.Click += action;
         return result;
     }
