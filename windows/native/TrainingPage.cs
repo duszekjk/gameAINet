@@ -119,7 +119,7 @@ public sealed class TrainingPage : UserControl
     private readonly TextBlock _status = Ui.Text("Ready", 15, true);
     private readonly TextBlock _phase = Ui.Text("Waiting for training");
     private readonly TextBlock _latest = Ui.Text("No completed epochs");
-    private readonly ProgressBar _progress = new() { Minimum = 0, Maximum = 100, Value = 0 };
+    private readonly TextBlock _progress = Ui.Text("0%");
     private readonly ComboBox _runMode = Ui.Choice(new[] {
         "Start new training", "Resume from latest checkpoint" });
     private readonly StackPanel _config = Ui.Stack();
@@ -236,14 +236,14 @@ public sealed class TrainingPage : UserControl
         Content = new ScrollViewer {
             Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
-        ChangeApproach("advanced");
+        App.Log("Training page shell constructed");
     }
     private readonly UIElement _keyPresets;
 
     public void RefreshProject()
     {
         var project = _shell.ActiveProject;
-        if (!_restoring && project?.Root != _settingsRoot) RestoreProject(project?.Root);
+        if (!_restoring && (project?.Root != _settingsRoot || !_formBuilt)) RestoreProject(project?.Root);
         _dataset.Text = project?.Recordings ?? "Create or open a project first";
         _output.Text = project?.Output(_current) ?? "No project";
     }
@@ -284,6 +284,8 @@ public sealed class TrainingPage : UserControl
     public void ChangeApproach(string approach)
     {
         if (!Settings.ContainsKey(approach)) return;
+        if (_formBuilt && _current == approach) return;
+        App.Log("Training form build: " + approach);
         if (_formBuilt) Persist();
         _formBuilt = false;
         _current = approach;
@@ -309,7 +311,7 @@ public sealed class TrainingPage : UserControl
             if (setting.Choices is not null)
             {
                 var combo = Ui.Choice(setting.Choices);
-                combo.SelectedItem = value;
+                combo.SelectedIndex = Math.Max(0, Array.IndexOf(setting.Choices, value));
                 input = combo;
             }
             else input = Ui.Entry(value);
@@ -337,7 +339,7 @@ public sealed class TrainingPage : UserControl
             checkbox.Unchecked += (_,_) => Persist();
         }
         _formBuilt = true;
-        RefreshProject();
+        App.Log("Training form built: " + approach);
     }
 
     private void StoreForm()
@@ -405,7 +407,7 @@ public sealed class TrainingPage : UserControl
             DrawChart();
             _latest.Text = "Training started";
             _status.Text = "Running";
-            _progress.Value = 0;
+            _progress.Text = "0%";
         }
         catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
     }
@@ -430,7 +432,7 @@ public sealed class TrainingPage : UserControl
         {
             _phase.Text = "Epoch " + Ui.Value(data["epoch"]) + " · " +
                           Ui.Value(data["phase"]) + " · " + Ui.Value(data["percent"], "0") + "%";
-            _progress.Value = Math.Clamp(Ui.Number(data["percent"]), 0, 100);
+            _progress.Text = Math.Clamp(Ui.Number(data["percent"]), 0, 100).ToString("F1") + "%";
         }
         else if (kind == "epoch")
         {
