@@ -105,7 +105,6 @@ public sealed class PlayPage : UserControl
         var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
         body.Children.Add(Ui.Text("Play", 28, true));
-        body.Children.Add(Ui.Text("Load a trained checkpoint, focus the selected game window, and let the model act. Human input starts a correction recording."));
 
         var toolbar = Ui.Stack(10);
         _startButton = Ui.Button("Start AI · F8", async (_, _) => await StartAsync());
@@ -128,7 +127,6 @@ public sealed class PlayPage : UserControl
             })));
         model.Children.Add(_checkpoint);
         model.Children.Add(Ui.Button("Edit output mapping", async (_, _) => { if (File.Exists(_checkpoint.Text)) await ImportCheckpointAsync(_checkpoint.Text); }));
-        model.Children.Add(Ui.Text("The worker reads model architecture and vocabulary directly from the checkpoint."));
         body.Children.Add(Ui.Section("Project and model", model));
 
         var inference = Ui.Stack();
@@ -161,22 +159,20 @@ public sealed class PlayPage : UserControl
         _drivingPanel = Ui.Section("Driving assistance · YOLO + MLP", speed);
         body.Children.Add(_drivingPanel);
 
-        var all = new WorkspaceMosaic();
-        all.Children.Add(MetricStrip(
+        body.Children.Add(MetricStrip(
             ("Captured frames", _frames),
             ("Predictions", _predictions),
             ("Actions sent", _actions),
             ("Last prediction", _predictionAge),
             ("Driving speed", _speed)));
-        all.Children.Add(MetricStrip(
+        body.Children.Add(MetricStrip(
             ("Latest latency", _latestLatency),
             ("Mean latency", _meanLatency),
             ("Maximum latency", _maxLatency),
             ("P95 latency", _p95Latency)));
-        all.Children.Add(MetricStrip(
+        body.Children.Add(MetricStrip(
             ("Processing FPS", _processingFps),
             ("Actual FPS (5 sec)", _actualFps)));
-        body.Children.Add(Ui.Section("Live playback telemetry", all));
 
         foreach (int key in new[] { 87,65,83,68,38,37,40,39,32,16,17,69,81,82,70 }) AddKeyTile(key);
         body.Children.Add(Ui.Section("Keyboard and mouse actions", _keyboard, _held, _lastAction));
@@ -202,10 +198,7 @@ public sealed class PlayPage : UserControl
 
         for (int i = 0; i < items.Length; i++)
         {
-            var card = Ui.Card(new StackPanel {
-                Spacing = 6, Children = { Ui.Text(items[i].Name, 12), items[i].Value }
-            });
-            card.Tag = 1;
+            var card = Ui.Metric(items[i].Name, items[i].Value);
             grid.Children.Add(card);
         }
         return grid;
