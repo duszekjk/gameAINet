@@ -47,8 +47,10 @@ internal sealed class KnowledgeLibrary : UserControl
         var root = host ?? XamlRoot;
         if (root is null) return;
         var panel=Ui.Stack(12);
-        var scroll=new ScrollViewer { Content=panel, Width=Math.Min(740,Math.Max(280,root.Size.Width-100)), Height=Math.Min(650,Math.Max(240,root.Size.Height-160)) };
-        var dialog=new ContentDialog { Title=Ui.Value(initial["title"]), Content=scroll, CloseButtonText="Done", XamlRoot=root };
+        var scroll=new ScrollViewer { Content=panel, Width=Math.Min(1500,Math.Max(280,root.Size.Width-100)), Height=Math.Min(850,Math.Max(240,root.Size.Height-120)), HorizontalScrollMode=ScrollMode.Disabled, HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled };
+        var dialog=new ContentDialog { Title=Ui.Value(initial["title"]), Content=scroll, CloseButtonText="Done", XamlRoot=root, FullSizeDesired=true, MaxWidth=Math.Max(280,root.Size.Width-32) };
+        dialog.Resources["ContentDialogMaxWidth"]=Math.Max(280,root.Size.Width-32);
+        dialog.Resources["ContentDialogMaxHeight"]=Math.Max(240,root.Size.Height-32);
         void Render(JsonObject topic) {
             panel.Children.Clear(); dialog.Title=Ui.Value(topic["title"]);
             panel.Children.Add(Ui.Text(Ui.Value(topic["category"]),12));
