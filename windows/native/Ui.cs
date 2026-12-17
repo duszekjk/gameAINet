@@ -20,8 +20,8 @@ internal static class Ui
 
     public static Border Card(UIElement content)
         => new() {
-            Child = content, CornerRadius = new CornerRadius(14),
-            Padding = new Thickness(18), Margin = new Thickness(0, 0, 0, 12),
+            Child = content, CornerRadius = new CornerRadius(18),
+            Padding = new Thickness(12), Margin = new Thickness(0, 0, 0, 6),
             BorderBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(70, 120, 120, 120)),
             BorderThickness = new Thickness(1),
             Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(15, 120, 120, 120))
@@ -29,8 +29,8 @@ internal static class Ui
 
     public static UIElement Section(string heading, params UIElement[] elements)
     {
-        var stack = Stack(12);
-        stack.Children.Add(Text(heading, 18, true));
+        var stack = Stack(6);
+        stack.Children.Add(Text(heading, 15, true));
         foreach (var element in elements) stack.Children.Add(element);
         return Card(stack);
     }
@@ -44,7 +44,7 @@ internal static class Ui
 
     public static UIElement Field(string label, UIElement editor)
     {
-        var panel = Stack(5);
+        var panel = Stack(3);
         panel.Children.Add(Text(label, 13));
         panel.Children.Add(editor);
         return panel;
