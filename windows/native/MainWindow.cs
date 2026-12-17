@@ -46,6 +46,7 @@ public sealed class MainWindow : Window
 
     private void SelectNavigation(string tag)
     {
+        DispatcherQueue.TryEnqueue(()=> { if(_page.Content is DependencyObject current) Ui.ApplyAccent(current,tag); });
         foreach (var pair in _navButtons) {
             pair.Value.FontWeight = pair.Key == tag ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
             pair.Value.Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(pair.Key == tag ? (byte)230 : (byte)0, 230, 120, 35));
@@ -183,7 +184,7 @@ public sealed class MainWindow : Window
                 App.Log("Navigation completed: " + tag);
                 } catch (Exception ex) { App.Log(ex.ToString()); Report(ex.Message, InfoBarSeverity.Error); }
             });
-            button.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, Children = { new FontIcon { Glyph = glyph, FontSize = 16, Foreground = new SolidColorBrush(tag switch { "recording" => Colors.DeepPink, "training" => Colors.DodgerBlue, "play" => Colors.DarkCyan, "benchmark" => Colors.MediumPurple, "experiments" => Colors.Indigo, _ => Colors.Teal }) }, Ui.Text(caption, 13) } };
+            button.Content = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 9, Children = { new FontIcon { Glyph = glyph, FontSize = 16, Foreground = new SolidColorBrush(Ui.Accent(tag)) }, Ui.Text(caption, 13) } };
             button.HorizontalContentAlignment = HorizontalAlignment.Left;
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             _navButtons[tag] = button;

@@ -212,6 +212,31 @@ internal static class Ui
         return panel;
     }
 
+    public static global::Windows.UI.Color Accent(string page) => page switch {
+        "recording" => global::Windows.UI.Color.FromArgb(255,224,57,125),
+        "training" => global::Windows.UI.Color.FromArgb(255,35,112,205),
+        "play" => global::Windows.UI.Color.FromArgb(255,0,145,150),
+        "benchmark" => global::Windows.UI.Color.FromArgb(255,137,80,205),
+        "experiments" => global::Windows.UI.Color.FromArgb(255,92,91,204),
+        "architecture" => global::Windows.UI.Color.FromArgb(255,0,145,165),
+        "education" => global::Windows.UI.Color.FromArgb(255,0,137,125),
+        _ => global::Windows.UI.Color.FromArgb(255,35,112,205)
+    };
+    public static void ApplyAccent(DependencyObject root,string page)
+    {
+        var brush=new SolidColorBrush(Accent(page));
+        void Visit(DependencyObject node) {
+            if(node is FontIcon icon) icon.Foreground=brush;
+            if(node is Button button && button.Tag is int tag && tag==0 && button.Content is StackPanel) {
+                button.Foreground=brush;
+                button.Resources["ButtonForegroundPointerOver"]=brush;
+                button.Resources["ButtonForegroundPressed"]=brush;
+            }
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(node);i++)Visit(VisualTreeHelper.GetChild(node,i));
+        }
+        Visit(root);
+    }
+
     public static UIElement Heading(string title, string subtitle, string glyph)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
@@ -234,6 +259,7 @@ internal static class Ui
 
     public static UIElement InlineField(string label, UIElement editor)
     {
+        if (label.Length > 20) return Field(label,editor);
         var grid = new Grid { ColumnSpacing = 3 };
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
@@ -251,6 +277,7 @@ internal static class Ui
     {
         var panel = Stack(1);
         panel.Children.Add(HelpLabel(label,Text(label, 12)));
+        if(editor is FrameworkElement field){field.HorizontalAlignment=HorizontalAlignment.Stretch;field.MinWidth=0;}
         panel.Children.Add(editor);
         return panel;
     }
@@ -271,13 +298,17 @@ internal static class Ui
 
     public static Button Button(string label, RoutedEventHandler action)
     {
-        var result = new Button { Content = label, Padding = new Thickness(10, 6, 10, 6), CornerRadius = new CornerRadius(9), Background = new SolidColorBrush(Colors.Transparent) };
+        var result = new Button { Content = label, Padding = new Thickness(4, 1, 4, 1), CornerRadius = new CornerRadius(9), Background = new SolidColorBrush(Colors.Transparent) };
         if (label.StartsWith("Start", StringComparison.OrdinalIgnoreCase) || label.StartsWith("Preprocess", StringComparison.OrdinalIgnoreCase)) {
             result.Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 30, 112, 205));
             result.Foreground = new SolidColorBrush(Colors.White);
         } else if (label.StartsWith("Stop", StringComparison.OrdinalIgnoreCase)) {
             result.Foreground = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 185, 38, 48));
         }
+        result.Resources["ButtonBackgroundPointerOver"] = new SolidColorBrush(global::Windows.UI.Color.FromArgb(245,225,235,248));
+        result.Resources["ButtonForegroundPointerOver"] = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255,20,45,75));
+        result.Resources["ButtonBackgroundPressed"] = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255,195,215,240));
+        result.Resources["ButtonForegroundPressed"] = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255,20,45,75));
         result.Click += action;
         return result;
     }

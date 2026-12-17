@@ -67,7 +67,7 @@ public sealed class AnalysisPage : UserControl
                 controls.Children.Add(_benchmarkProgress);
                 SetAnalysisState(_analysisRunning);
                 controls.Children.Add(_benchmarkStatus);
-                _content.Children.Add(Ui.Card(controls));
+                _content.Children.Add(Ui.Sized(Ui.Section("Benchmark configuration",controls),1));
                 _content.Children.Add(Ui.Section("Detector comparison", _benchmarkOutput));
                 _content.Children.Add(Ui.Section("Worker diagnostics", _analysisLog));
                 ShowBenchmarkReport();
@@ -78,9 +78,7 @@ public sealed class AnalysisPage : UserControl
                 break;
             case "architecture":
                 _content.Children.Add(Ui.Heading("Network architecture", "Trace the installed PyTorch architecture and baseline; the graphs are derived from executed operations.", "\uE943"));
-                _content.Children.Add(Ui.Row(
-                    Ui.Button("Generate / refresh", async (_, _) => await ArchitectureAsync()),
-                    _architectureStatus));
+                _content.Children.Add(Ui.Sized(Ui.Section("Architecture generation", Ui.Button("Generate / refresh", async (_, _) => await ArchitectureAsync()), _architectureStatus),1));
                 _content.Children.Add(Ui.Section("Graph output", _architectureOutput));
                 ShowArchitecture();
                 break;
@@ -221,7 +219,7 @@ public sealed class AnalysisPage : UserControl
     private void ShowExperiments()
     {
         // Preserve the overview header created in ChangeSection.
-        while (_content.Children.Count > 2) _content.Children.RemoveAt(2);
+        while (_content.Children.Count > 1) _content.Children.RemoveAt(1);
         if (_shell.ActiveProject is not { } project)
         {
             _content.Children.Add(Ui.Text("Select a project to view training history"));
@@ -248,11 +246,11 @@ public sealed class AnalysisPage : UserControl
                     "Epoch " + last.epoch + "  ·  Train " + last.train.ToString("G5") +
                     "  ·  Validation " + last.val.ToString("G5") +
                     "  ·  Best validation " + best.ToString("G5")));
-                var chart = new Canvas { Height = 190, MinWidth = 350 };
+                var chart = new Canvas { MinHeight = 120, VerticalAlignment = VerticalAlignment.Stretch };
                 chart.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => Plot(chart, metrics));
                 card.Children.Add(chart);
             }
-            _content.Children.Add(Ui.Card(card));
+            _content.Children.Add(Ui.Sized(Ui.Card(card),2));
         }
     }
 
@@ -291,8 +289,9 @@ public sealed class AnalysisPage : UserControl
     {
         canvas.Children.Clear();
         if (points.Count == 0) return;
-        double width = Math.Max(350, canvas.ActualWidth);
-        double h = canvas.Height;
+        double width = canvas.ActualWidth;
+        double h = canvas.ActualHeight;
+        if(width<30 || h<30)return;
         double max = Math.Max(1e-8, points.Max(p => Math.Max(p.train, p.val)) * 1.1);
         int start = points[0].epoch;
         int end = points[^1].epoch;

@@ -158,7 +158,7 @@ public sealed class TrainingPage : UserControl
         MinHeight = 160, MaxHeight = 260,
         FontFamily = new FontFamily("Consolas")
     };
-    private readonly Canvas _chart = new() { Height = 210, MinWidth = 350 };
+    private readonly Canvas _chart = new() { MinHeight = 120, HorizontalAlignment = HorizontalAlignment.Stretch, VerticalAlignment = VerticalAlignment.Stretch };
     private readonly Dictionary<string, FrameworkElement> _editors = new();
     private readonly Dictionary<string, CheckBox> _switches = new();
     private readonly Dictionary<string, Dictionary<string, string>> _remembered = new();
@@ -215,13 +215,13 @@ public sealed class TrainingPage : UserControl
         body.Children.Add(_shell.CreateCapturePanel());
         
         var compute = Ui.Text("Compute device not checked");
-        body.Children.Add(Ui.Row(Ui.Button("Check compute device", async (_, _) => {
+        var computeControls = Ui.Row(Ui.Button("Check compute device", async (_, _) => {
             try {
                 var info = await _shell.SendAsync("compute_info");
                 compute.Text = Ui.Value(info["device"]) + " · " + Ui.Value(info["gpu"], "") +
                     " · PyTorch " + Ui.Value(info["torch"]) + " · CUDA " + Ui.Value(info["cuda"], "not available");
             } catch (Exception ex) { compute.Text = ex.Message; }
-        }), compute));
+        }), compute);
 
         var controls = Ui.Stack(10);
         _prepareButton = Ui.Action("Preprocess", "\uE9F5", async (_, _) => await StartAsync("prepare"));
@@ -243,7 +243,7 @@ public sealed class TrainingPage : UserControl
         body.Children.Add(_statusPanel);
 
         body.Children.Add(Ui.Section("Dataset and checkpoints",
-            Ui.Field("Recording dataset", _dataset), Ui.Field("Checkpoint output", _output)));
+            Ui.Field("Recording dataset", _dataset), Ui.Field("Checkpoint output", _output), computeControls));
 
         var preset = Ui.Row(
             Ui.Button("Arrow keys", (_, _) => SetKeys("38,40,37,39,32")),
@@ -268,10 +268,12 @@ public sealed class TrainingPage : UserControl
 
         foreach (var panel in body.Children.OfType<FrameworkElement>()) if (panel.Tag is not int tag || tag != -1) { if (panel != _statusPanel && panel != _stopButton) _configurationPanels.Add(panel); }
         int dashboardStart = body.Children.Count;
-        var chartHost = Ui.Stack(10);
+        var chartHost = new Grid { RowSpacing=4 };
+        chartHost.RowDefinitions.Add(new RowDefinition { Height=GridLength.Auto });
+        chartHost.RowDefinitions.Add(new RowDefinition { Height=new GridLength(1,GridUnitType.Star) });
         chartHost.Children.Add(_latest);
         _chart.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(() => { if (_points.Count > 0) DrawChart(); });
-        chartHost.Children.Add(_chart);
+        Grid.SetRow(_chart,1); chartHost.Children.Add(_chart);
         if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CHART") != "1") body.Children.Add(Ui.Section("Training and validation loss", chartHost));
         body.Children.Add(Ui.Sized(Ui.Section("Prediction preview", _preview), 4));
         body.Children.Add(Ui.Section("YOLO detection examples", Ui.Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge."), _detectionPreviews));
@@ -457,14 +459,14 @@ public sealed class TrainingPage : UserControl
             if (!groups.TryGetValue(group, out var panel)) {
                 panel = Ui.Stack(3);
                 groups[group] = panel;
-                var tile = Ui.Sized(Ui.Section(group, panel), group is "Architecture" or "Image augmentation" or "Detection and preprocessing" ? 2 : 1);
+                var tile = Ui.Sized(Ui.Section(group, panel), group is "Image augmentation" or "Detection and preprocessing" ? 2 : 1);
                 if (_workspace is not null && Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CONFIG") != "1") {
                     _workspace.Children.Insert(Math.Min(_configInsertion + _dynamicPanels.Count, _workspace.Children.Count), tile);
                     _dynamicPanels.Add(tile);
                     if (tile is FrameworkElement element) _configurationPanels.Add(element);
                 }
             }
-            var cell = Ui.InlineField(setting.Label, input);
+            var cell = group == "Architecture" ? Ui.Field(setting.Label,input) : Ui.InlineField(setting.Label, input);
             panel.Children.Add(cell);
         }
         foreach (var flag in Flags[approach])
@@ -703,8 +705,9 @@ public sealed class TrainingPage : UserControl
     private void DrawChart()
     {
         _chart.Children.Clear();
-        double width = Math.Max(350, _chart.ActualWidth);
-        double height = _chart.Height;
+        double width = _chart.ActualWidth;
+        double height = _chart.ActualHeight;
+        if(width<50 || height<50)return;
         var lineBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(110, 125, 125, 125));
         var axis = new Line { X1 = 34, X2 = 34, Y1 = 12, Y2 = height - 23,
                               Stroke = lineBrush, StrokeThickness = 1 };
