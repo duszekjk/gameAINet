@@ -41,7 +41,7 @@ public sealed class PlayPage : UserControl
     private readonly TextBlock _lastAction = Ui.Text("No action sent");
     private readonly TextBlock _held = Ui.Text("No keys held");
     private readonly TextBlock _stage = Ui.Text("Idle");
-    private readonly TextBlock _hint = Ui.Text("F9 starts/resumes AI control; F12 is emergency stop.");
+    private readonly TextBlock _hint = Ui.Text("F8 starts AI or toggles AI/human control. Stop ends playback.");
     private readonly Slider _confidence = new() {
         Minimum = .50, Maximum = .99, StepFrequency = .01, Value = .70, MinWidth = 250
     };
@@ -108,9 +108,9 @@ public sealed class PlayPage : UserControl
         body.Children.Add(Ui.Text("Load a trained checkpoint, focus the selected game window, and let the model act. Human input starts a correction recording."));
 
         var toolbar = Ui.Stack(10);
-        _startButton = Ui.Button("Start AI · F9", async (_, _) => await StartAsync());
-        _resumeButton = Ui.Button("Resume after takeover · F9", async (_, _) => await ResumeAsync());
-        _stopButton = Ui.Button("Stop · F12", async (_, _) => await StopAsync());
+        _startButton = Ui.Button("Start AI · F8", async (_, _) => await StartAsync());
+        _resumeButton = Ui.Button("Resume after takeover · F8", async (_, _) => await ResumeAsync());
+        _stopButton = Ui.Button("Stop AI", async (_, _) => await StopAsync());
         toolbar.Children.Add(Ui.Row(_startButton, _resumeButton, _stopButton));
         SetState("idle");
         toolbar.Children.Add(_status);
@@ -144,7 +144,7 @@ public sealed class PlayPage : UserControl
             var folder = await _shell.PickFolderAsync();
             if (folder is not null) _correction.Text = folder;
         }));
-        correction.Children.Add(Ui.Text("Physical input pauses AI control and appends a new session with recent screenshot context. F9 resumes AI. F12 releases AI-held inputs."));
+        correction.Children.Add(Ui.Text("Physical input pauses AI control and appends a new session with recent screenshot context. F8 toggles AI and human correction. Stop ends playback and releases inputs."));
         body.Children.Add(Ui.Section("Human corrections", correction));
 
         var speed = Ui.Stack();
@@ -307,6 +307,7 @@ public sealed class PlayPage : UserControl
     public void Receive(JsonObject eventObject)
     {
         if (eventObject["status"] is { } status) _status.Text = status.ToString();
+        if (Ui.Value(eventObject["stage"], "") == "request_start") { _ = StartAsync(); return; }
         if (eventObject["stage"] is { } stage) { _stage.Text = "Play stage: " + stage; SetState(stage.ToString()); }
         if (eventObject["status"] is { } diagnostic) _diagnostics.Text = diagnostic.ToString();
         if (eventObject["captured_frames"] is { } frames) _frames.Text = frames.ToString();
