@@ -282,7 +282,7 @@ public sealed class PlayPage : UserControl
             var warning = Ui.Text("");
             var table = new Grid { ColumnSpacing = 10, RowSpacing = 6 };
             foreach (var w in new[] { 105, 145, 145, 145 }) table.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(w) });
-            void Cell(UIElement el, int row, int col) { Grid.SetRow(el,row); Grid.SetColumn(el,col); table.Children.Add(el); }
+            void Cell(FrameworkElement el, int row, int col) { Grid.SetRow(el,row); Grid.SetColumn(el,col); table.Children.Add(el); }
             table.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             string[] headings = { "Output", "Checkpoint", "Project", "Final mapping" };
             for (int c=0;c<4;c++) Cell(Ui.Text(headings[c],13,true),0,c);
