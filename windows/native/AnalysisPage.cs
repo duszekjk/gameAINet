@@ -296,22 +296,72 @@ public sealed class AnalysisPage : UserControl
 
     private static void Plot(Canvas canvas, List<(int epoch, double train, double val)> points) => WorkspaceCharts.Loss(canvas,points);
 
+    private const string GraphHtml = """
+<!doctype html><html><head><meta charset="utf-8">
+    <style>
+    body{margin:0;background:#000;font:14px -apple-system,system-ui;color:#17233a}
+    .layout{display:grid;grid-template-rows:1fr;height:100vh;gap:0;padding:2px;box-sizing:border-box}
+    .pane{position:relative;background:white;border:1px solid #000;border-radius:10px;overflow:hidden}
+    .toolbar{position:absolute;top:8px;left:8px;z-index:10;background:#ffffffb8;backdrop-filter:blur(20px);padding:3px;border-radius:14px;box-shadow:0 1px 5px #0002}
+    button{margin-left:5px;cursor:pointer;border:1px solid #8884;border-radius:20px;padding:3px 9px;background:#fff9;color:#17233a;font:inherit}
+    .viewport{position:absolute;inset:0;overflow:auto}
+    .canvas{transform-origin:top left;display:block;width:max-content;padding:0;margin:auto}
+    .canvas img{display:block;max-width:none;width:auto;height:auto;pointer-events:none;user-select:none;-webkit-user-drag:none}.viewport{cursor:grab;user-select:none;-webkit-user-select:none;touch-action:none}.viewport:active{cursor:grabbing}
+    </style></head><body><div class="layout">
+    <section class="pane"><div class="toolbar"><button onclick="zoom(0,1.25)">+</button><button onclick="zoom(0,.8)">−</button><button onclick="fit()">Fit</button></div><div class="viewport" id="v0"><div class="canvas" id="c0"><img src="GRAPH.svg"></div></div></section>
+    </div><script>
+    const scales=[1];
+    const viewport=document.getElementById('v0');
+    const canvas=document.getElementById('c0');
+    const img=canvas.querySelector('img');
+    let fitting=true;
+    function apply(scale){
+      scales[0]=scale;
+      img.style.width=(img.naturalWidth*scale)+'px';
+      img.style.height=(img.naturalHeight*scale)+'px';
+      canvas.style.marginTop=Math.max(0,(viewport.clientHeight-img.naturalHeight*scale)/2)+'px';
+    }
+    function fit(){
+      fitting=true;
+      if(!img.naturalWidth || !img.naturalHeight)return;
+      apply(Math.min((Math.max(1,viewport.clientWidth-24))/img.naturalWidth,
+                     (Math.max(1,viewport.clientHeight-24))/img.naturalHeight,1));
+      viewport.scrollLeft=0;viewport.scrollTop=0;
+    }
+    function zoom(i,m){fitting=false;apply(Math.max(.0001,Math.min(8,scales[0]*m)));}
+    img.addEventListener('load',fit);
+    if(img.complete)fit();
+    new ResizeObserver(()=>{if(fitting)fit()}).observe(viewport);
+    document.querySelectorAll('.viewport').forEach((el,i)=>{
+      el.addEventListener('wheel',e=>{e.preventDefault();const before=scales[0], rect=el.getBoundingClientRect(), x=e.clientX-rect.left,y=e.clientY-rect.top;const left=el.scrollLeft,top=el.scrollTop;zoom(i,Math.exp(-e.deltaY*.005));const ratio=scales[0]/before;el.scrollLeft=(left+x)*ratio-x;el.scrollTop=(top+y)*ratio-y;},{passive:false});
+      let drag=false,x=0,y=0,left=0,top=0;
+      el.addEventListener('pointerdown',e=>{if(e.button!==0)return;e.preventDefault();window.getSelection()?.removeAllRanges();drag=true;x=e.clientX;y=e.clientY;left=el.scrollLeft;top=el.scrollTop;el.setPointerCapture(e.pointerId)});
+      el.addEventListener('pointermove',e=>{if(drag){e.preventDefault();el.scrollLeft=left-(e.clientX-x);el.scrollTop=top-(e.clientY-y)}});
+      el.addEventListener('selectstart',e=>e.preventDefault());
+      el.addEventListener('dragstart',e=>e.preventDefault());
+      el.addEventListener('lostpointercapture',()=>drag=false);
+      el.addEventListener('pointerup',()=>drag=false);
+      el.addEventListener('pointercancel',()=>drag=false);
+    });
+    </script></body></html>
+""";
+    private WebView2 GraphViewer(string svg)
+    {
+        string html=Path.ChangeExtension(svg,".html");
+        File.WriteAllText(html,GraphHtml.Replace("GRAPH.svg",Path.GetFileName(svg)));
+        return new WebView2 { Source=new Uri(Path.GetFullPath(html)), HorizontalAlignment=HorizontalAlignment.Stretch, VerticalAlignment=VerticalAlignment.Stretch };
+    }
     private readonly List<Window> _graphWindows = new();
     private void OpenGraph(string svg, string title)
     {
-        var window = new Window { Title=title };
-        var web = new WebView2 { Source=new Uri(Path.GetFullPath(svg)) };
+        var window=new Window { Title=title };
+        var web=GraphViewer(svg);
         var grid=new Grid();
-        grid.RowDefinitions.Add(new RowDefinition { Height=GridLength.Auto });
-        grid.RowDefinitions.Add(new RowDefinition { Height=new GridLength(1,GridUnitType.Star) });
-        var toolbar=new StackPanel { Orientation=Orientation.Horizontal, Spacing=4, HorizontalAlignment=HorizontalAlignment.Right };
-        double zoom=1;
-        toolbar.Children.Add(Ui.Button("−",(_,_)=>{zoom=Math.Max(.25,zoom/1.25);if(web.CoreWebView2!=null)web.ZoomFactor=zoom;}));
-        toolbar.Children.Add(Ui.Button("+",(_,_)=>{zoom=Math.Min(8,zoom*1.25);if(web.CoreWebView2!=null)web.ZoomFactor=zoom;}));
-        toolbar.Children.Add(Ui.Button("Fit",(_,_)=>{zoom=1;if(web.CoreWebView2!=null)web.ZoomFactor=1;}));
-        toolbar.Children.Add(Ui.Button("Share / save SVG",async (_,_)=>await SaveGraphAsync(svg,window)));
+        grid.Children.Add(web);
+        var toolbar=new StackPanel { Orientation=Orientation.Horizontal, Spacing=4, HorizontalAlignment=HorizontalAlignment.Right, VerticalAlignment=VerticalAlignment.Top, Margin=new Thickness(8) };
+        toolbar.Children.Add(Ui.Button("Share",async (_,_)=>await SaveGraphAsync(svg,window)));
         toolbar.Children.Add(Ui.Button("Close",(_,_)=>window.Close()));
-        grid.Children.Add(toolbar);Grid.SetRow(web,1);grid.Children.Add(web);
+        grid.Children.Add(toolbar);
         window.Content=grid;
         _graphWindows.Add(window);
         window.Closed+=(_,_)=>{web.Close();_graphWindows.Remove(window);};
@@ -337,13 +387,13 @@ public sealed class AnalysisPage : UserControl
     private void ShowArchitecture()
     {
         while(_content.Children.Count>2) _content.Children.RemoveAt(2);
-        foreach (string model in new[] { "advanced", "simple", "mlp", "alexnet" })
+        foreach (string model in new[] { "mlp", "simple", "advanced", "alexnet" })
         {
             string svg=Path.Combine(ArchitectureFolder,model+".svg");
             if(!File.Exists(svg))continue;
             try {
-                var web=new WebView2 { Source=new Uri(Path.GetFullPath(svg)), HorizontalAlignment=HorizontalAlignment.Stretch, VerticalAlignment=VerticalAlignment.Stretch };
-                string title=model switch { "advanced"=>"Advanced Vision", "simple"=>"Simple Vision", "mlp"=>"YOLO + MLP", _=>"AlexNet" };
+                var web=GraphViewer(svg);
+                string title=model switch { "advanced"=>"Advanced Vision", "simple"=>"Simple Vision", "mlp"=>"MLP", _=>"AlexNet · torchvision" };
                 _content.Children.Add(Ui.FillPanel(title,web,4,Ui.Row(Ui.Button("Full screen",(_,_)=>OpenGraph(svg,title)),Ui.Button("Share / save SVG",async (_,_)=>await SaveGraphAsync(svg)))));
             } catch(Exception ex) { _architectureStatus.Text=ex.Message; }
         }
