@@ -62,6 +62,7 @@ internal sealed class KnowledgeLibrary : StackPanel
     }
     private static void AddExperiment(StackPanel panel,string id)
     {
+        KnowledgeVisuals.Add(panel,id);
         if (KnowledgeExperiments.Add(panel,id)) return;
         if(id is not ("learning-rate" or "mse" or "accuracy" or "balancing" or "balanced-accuracy")) return;
         var slider=new Slider { Minimum=id=="learning-rate"?.01:id=="mse"?-2:50, Maximum=id=="learning-rate"?1:id=="mse"?2:100, StepFrequency=id=="learning-rate"?.01:id=="mse"?.05:1, Value=id=="learning-rate"?.15:id=="mse"?.5:90 };

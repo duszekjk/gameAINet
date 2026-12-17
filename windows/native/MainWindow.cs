@@ -88,6 +88,8 @@ public sealed class MainWindow : Window
 
     public MainWindow()
     {
+        App.KnowledgePickerWindow = this;
+
         Title = "GameAINet";
         try
         {

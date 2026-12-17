@@ -5,6 +5,8 @@ namespace GameAINet.Native;
 
 public partial class App : Application
 {
+    internal static Window? KnowledgePickerWindow { get; set; }
+
     private Window? _window;
     private static readonly string LogPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "GameAINet-startup.log");
     private static readonly object LogLock = new();
