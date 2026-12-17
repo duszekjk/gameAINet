@@ -22,7 +22,7 @@ public sealed class AnalysisPage : UserControl
     private readonly TextBox _benchmarkDataset = Ui.Entry("");
     private readonly TextBox _benchmarkCount = Ui.Entry("200");
     private readonly TextBox _benchmarkConfidence = Ui.Entry("0.25");
-    private readonly WorkspaceMosaic _benchmarkOutput = new();
+    private readonly List<UIElement> _benchmarkTiles = new();
     private readonly TextBlock _benchmarkProgress = Ui.Text("0 / 0");
     private readonly TextBlock _analysisLog = Ui.Text("");
     private DateTimeOffset _lastReport;
@@ -76,7 +76,6 @@ public sealed class AnalysisPage : UserControl
                 SetAnalysisState(_analysisRunning);
                 controls.Children.Add(_benchmarkStatus);
                 _content.Children.Add(Ui.Sized(Ui.Section("Benchmark configuration",controls),1));
-                _content.Children.Add(Ui.FillPanel("Detector comparison", new ScrollViewer { Content=_benchmarkOutput },4));
                 _content.Children.Add(Ui.FillPanel("Worker diagnostics", new ScrollViewer { Content=_analysisLog },2));
                 ShowBenchmarkReport();
                 break;
@@ -183,51 +182,40 @@ public sealed class AnalysisPage : UserControl
 
     private void ShowBenchmarkReport()
     {
-        _benchmarkOutput.Children.Clear();
+        if (_section != "benchmark") return;
+        foreach(var tile in _benchmarkTiles) _content.Children.Remove(tile);
+        _benchmarkTiles.Clear();
+        void Add(UIElement tile) { _benchmarkTiles.Add(tile); _content.Children.Add(tile); }
         string? path = _shell.ActiveProject is { } project
             ? Path.Combine(project.Checkpoints, "benchmark") : null;
-        if (path is null || !Directory.Exists(path))
-        {
-            _benchmarkOutput.Children.Add(Ui.Text("No benchmark results yet"));
-            return;
-        }
-        var report = Directory.EnumerateFiles(path, "report.json", SearchOption.AllDirectories)
-            .Select(name => new FileInfo(name)).OrderByDescending(f => f.LastWriteTimeUtc)
-            .FirstOrDefault();
-        if (report is null)
-        {
-            _benchmarkOutput.Children.Add(Ui.Text("No benchmark report yet"));
-            return;
-        }
+        if (path is null || !Directory.Exists(path)) return;
         try
         {
-            if (JsonNode.Parse(File.ReadAllText(report.FullName)) is not JsonObject data) return;
-            _benchmarkOutput.Children.Add(Ui.Text("Sample " + Ui.Value(data["index"]) + " of " +
-                                                  Ui.Value(data["total"])));
+            var report = Directory.EnumerateFiles(path, "report.json", SearchOption.AllDirectories)
+                .Select(name => new FileInfo(name)).OrderByDescending(f => f.LastWriteTimeUtc).FirstOrDefault();
+            if(report is null || JsonNode.Parse(File.ReadAllText(report.FullName)) is not JsonObject data) return;
+            string sample = $"Sample {Ui.Value(data["index"])} / {Ui.Value(data["total"])}";
             if (data["stats"] is JsonObject stats)
                 foreach (var model in stats.OrderBy(x => Ui.Number(x.Value?["mean_ms"], double.MaxValue)))
                 {
                     if (model.Value is not JsonObject metrics) continue;
-                    var panel = Ui.Stack(6);
-                    panel.Children.Add(Ui.Text(model.Key,17,true));
-                    panel.Children.Add(Ui.Text($"Mean: {Ui.Number(metrics["mean_ms"]):F1} ms · P95: {Ui.Number(metrics["p95_ms"]):F1} ms"));
-                    panel.Children.Add(Ui.Text($"FPS: {Ui.Number(metrics["fps"]):F1}"));
                     string folder = Ui.Value(data["folder"], "");
-                    foreach (string suffix in new[] { ".jpg", "_raw.jpg" }) {
+                    foreach (string suffix in new[] { ".jpg", "_raw.jpg" })
+                    {
                         string file = Path.Combine(folder, model.Key + suffix);
                         if (!File.Exists(file)) continue;
-                        var image = new Image { Height = 180, Stretch = Stretch.Uniform, Source = new BitmapImage(new Uri(Path.GetFullPath(file))) };
-                        var button = new Button { Content = image, Padding = new Thickness(0) };
-                        button.Click += async (_,_) => await ShowImageAsync(file, model.Key + suffix);
-                        panel.Children.Add(button);
+                        string title = model.Key + (suffix == "_raw.jpg" ? " · Raw detection" : " · Processed detection");
+                        var image = new Image { Stretch = Stretch.Uniform, HorizontalAlignment=HorizontalAlignment.Stretch, VerticalAlignment=VerticalAlignment.Stretch, Source = new BitmapImage(new Uri(Path.GetFullPath(file))) };
+                        var button = new Button { Content = image, Padding = new Thickness(0), BorderThickness=new Thickness(0), Background=new SolidColorBrush(Microsoft.UI.Colors.Transparent), HorizontalAlignment=HorizontalAlignment.Stretch, VerticalAlignment=VerticalAlignment.Stretch, HorizontalContentAlignment=HorizontalAlignment.Stretch, VerticalContentAlignment=VerticalAlignment.Stretch };
+                        button.Click += async (_,_) => await ShowImageAsync(file, title);
+                        Add(Ui.FillPanel(title, button, 2, Ui.Text($"{sample} · Mean {Ui.Number(metrics["mean_ms"]):F1} ms · P95 {Ui.Number(metrics["p95_ms"]):F1} ms · {Ui.Number(metrics["fps"]):F1} FPS",11)));
                     }
-                    var card = Ui.Card(panel); card.Tag = 1; _benchmarkOutput.Children.Add(card);
                 }
             if (data["errors"] is JsonObject failures && failures.Count > 0)
-                _benchmarkOutput.Children.Add(Ui.Text("Detector failures: " + failures.ToJsonString()));
+                Add(Ui.Sized(Ui.Card(Ui.Text("Detector failures: " + failures.ToJsonString())),2));
         }
-        catch (IOException ex) { _benchmarkOutput.Children.Add(Ui.Text(ex.Message)); }
-        catch (System.Text.Json.JsonException) { _benchmarkOutput.Children.Add(Ui.Text("Invalid benchmark report")); }
+        catch (IOException ex) { _benchmarkStatus.Text=ex.Message; }
+        catch (System.Text.Json.JsonException) { _benchmarkStatus.Text="Waiting for benchmark report"; }
     }
 
     private async Task ShowImageAsync(string path, string title) {
