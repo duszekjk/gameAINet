@@ -307,10 +307,18 @@ public sealed class TrainingPage : UserControl
         if (!_rememberedFlags.TryGetValue(approach, out var flagValues))
             flagValues = new Dictionary<string, bool>();
 
-        var grid = new Grid { ColumnSpacing = 16, RowSpacing = 14 };
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        int index = 0;
+        var groups = new Dictionary<string, WorkspaceMosaic>();
+        string Group(string name) => name switch {
+            "detector" or "weights" or "confidence" or "workers" or "detect-batch" => "Detection and preprocessing",
+            "epochs" or "batch" or "lr" or "sequence" or "dropout" => "Optimization",
+            "keys" or "mouse" or "balance-top" => "Input controls",
+            "backbone" or "init-mode" or "init-checkpoint" or "fusion-width" or "action-width" or "summary-width" or "hidden" => "Architecture",
+            "brightness" or "contrast" or "saturation" or "sharpness" or "hue" or "current-frame-dropout" or "control-history-dropout" => "Augmentation",
+            "training-cache-gib" or "validation-cache-gib" or "prefetch-steps" or "prefetch-workers" or "profile-steps" => "Memory and performance",
+            "loss" or "action-loss-scale" or "mouse-loss-scale" or "state-clip" or "future-diversity-weight" or "future-diversity-threshold" or "future-diversity-pixels" => "Loss functions",
+            "video-streams" or "tbptt-frames" or "video-fps" or "video-aspect-width" or "video-aspect-height" => "Video training",
+            _ => "Experiment tracking"
+        };
         foreach (var setting in Settings[approach])
         {
             string value = saved.GetValueOrDefault(setting.Name, setting.Default);
@@ -325,16 +333,19 @@ public sealed class TrainingPage : UserControl
             _editors[setting.Name] = input;
             if (input is ComboBox choice) choice.SelectionChanged += (_,_) => Persist();
             if (input is TextBox entry) entry.TextChanged += (_,_) => Persist();
+            string group = Group(setting.Name);
+            if (!groups.TryGetValue(group, out var panel)) {
+                panel = new WorkspaceMosaic();
+                groups[group] = panel;
+                var section = Ui.Stack(6);
+                var toggle = Ui.Button(group + "  ▾", (_, _) => panel.Visibility = panel.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible);
+                section.Children.Add(toggle); section.Children.Add(panel);
+                _config.Children.Add(section);
+            }
             var cell = (FrameworkElement)Ui.Field(setting.Label, input);
-            int row = index / 2;
-            if (row >= grid.RowDefinitions.Count)
-                grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-            Grid.SetRow(cell, row);
-            Grid.SetColumn(cell, index % 2);
-            grid.Children.Add(cell);
-            index++;
+            cell.Tag = 1;
+            panel.Children.Add(cell);
         }
-        _config.Children.Add(grid);
         foreach (var flag in Flags[approach])
         {
             var checkbox = new CheckBox {
@@ -374,7 +385,7 @@ public sealed class TrainingPage : UserControl
         string output = project.Output(_current);
         string checkpoint = Path.Combine(output, _current == "advanced" ? "" : _current, "latest.pt");
         bool resume = _runMode.SelectedIndex == 1;
-        if (resume && !File.Exists(checkpoint))
+        if (resume && operation == "train" && !File.Exists(checkpoint))
         {
             _shell.Report("Resume requires an existing checkpoint at: " + checkpoint, InfoBarSeverity.Warning);
             return;
@@ -392,7 +403,7 @@ public sealed class TrainingPage : UserControl
 
         var values = new Dictionary<string, string>(_remembered[_current]);
         // An existing checkpoint controls its own vocabulary.
-        if (resume)
+        if (resume && operation == "train")
         {
             values.Remove("init-checkpoint");
             if (_current == "advanced") values.Remove("init-mode");
