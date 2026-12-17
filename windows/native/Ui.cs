@@ -217,6 +217,18 @@ internal static class Ui
         var card = Card(row); card.Tag = -1; return card;
     }
 
+    private static readonly Dictionary<string,string> HelpTopics = new(StringComparer.OrdinalIgnoreCase) {
+        ["Learning rate"]="learning-rate", ["Epochs"]="epochs", ["Batch size"]="batch-size", ["Dropout"]="dropout", ["Capture source"]="capture-source", ["Recorded controls"]="recorded-controls", ["Image augmentation"]="augmentation", ["Target model quality"]="quality", ["Recurrent backpropagation"]="tbptt", ["Prefetch"]="prefetch", ["Image cache"]="cache", ["Loss function"]="loss", ["Training approach"]="advanced", ["Speedometer OCR"]="ocr", ["Driving assistance"]="driving-assistance", ["Detection confidence"]="confidence", ["Resolution"]="resolution", ["FPS"]="fps", ["Keyboard settings"]="keyboard-classes", ["Dataset input distribution"]="distribution", ["Gradient accumulation"]="gradient-accumulation", ["Weight initialization"]="initialization", ["Recurrent state"]="gru", ["Accuracy"]="accuracy", ["Precision"]="precision", ["Recall"]="recall", ["F1"]="f1"
+    };
+    private static UIElement HelpLabel(string label, TextBlock text)
+    {
+        if (!HelpTopics.TryGetValue(label,out var id)) return text;
+        var row = new StackPanel { Orientation=Orientation.Horizontal, Spacing=3, VerticalAlignment=VerticalAlignment.Center };
+        row.Children.Add(text);
+        var info = Button("ⓘ", async (sender,_) => { if(sender is FrameworkElement element && element.XamlRoot is { } root) await new KnowledgeLibrary().OpenTopic(id,root); });
+        info.Padding=new Thickness(2,0,2,0);info.MinHeight=18;info.FontSize=12;ToolTipService.SetToolTip(info,"Learn about "+label);row.Children.Add(info);return row;
+    }
+
     public static UIElement InlineField(string label, UIElement editor)
     {
         var grid = new Grid { ColumnSpacing = 6 };
@@ -224,7 +236,7 @@ internal static class Ui
         grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
         var title = FitText(label, 13, 9); title.VerticalAlignment = VerticalAlignment.Center;
         title.TextTrimming = TextTrimming.CharacterEllipsis;
-        grid.Children.Add(title);
+        grid.Children.Add(HelpLabel(label,title));
         if (editor is FrameworkElement field) Grid.SetColumn(field, 1);
         else { var host = new Border { Child = editor }; Grid.SetColumn(host, 1); grid.Children.Add(host); return grid; }
         grid.Children.Add(editor);
@@ -235,7 +247,7 @@ internal static class Ui
     public static UIElement Field(string label, UIElement editor)
     {
         var panel = Stack(4);
-        panel.Children.Add(Text(label, 12));
+        panel.Children.Add(HelpLabel(label,Text(label, 12)));
         panel.Children.Add(editor);
         return panel;
     }

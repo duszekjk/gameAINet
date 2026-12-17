@@ -14,6 +14,10 @@
     "related": [
       "keyboard-classes",
       "threshold"
+    ],
+    "notes": [
+      "Arrow keys: ↑ 126, ↓ 125, ← 123, → 124. WASD: W 13, S 1, A 0, D 2. IJKL: I 34, K 40, J 38, L 37.",
+      "Choose a preset or enter four or five custom keycodes in accelerate, brake, left, right, handbrake order. Space (49) is automatically added to four-key configurations. Simultaneous keys are supported. Physical gamepads and joysticks are not supported by this keyboard-only MLP."
     ]
   },
   {
@@ -32,6 +36,9 @@
       "ocr",
       "latency",
       "threshold"
+    ],
+    "notes": [
+      "Requires valid live speedometer OCR. Settings apply when playback starts. Recovery timing follows inference ticks."
     ]
   },
   {
@@ -50,6 +57,9 @@
       "resolution",
       "fps",
       "preprocessing"
+    ],
+    "notes": [
+      "Crop is centered and preserves the selected aspect ratio. Output resolution is configured separately."
     ]
   },
   {
@@ -67,6 +77,9 @@
     "related": [
       "keyboard-classes",
       "fps"
+    ],
+    "notes": [
+      "Events are recorded independently of screenshot frequency. Physical keycodes are stored, not typed characters."
     ]
   },
   {
@@ -85,6 +98,9 @@
       "loss",
       "gap",
       "standardized-evaluation"
+    ],
+    "notes": [
+      "The same target is evaluated separately for validation and training. Validation is the primary quality indicator. Both forecasts use the latest 20 completed epochs (minimum 5)."
     ]
   },
   {
@@ -102,6 +118,9 @@
     "related": [
       "gru",
       "gradient-accumulation"
+    ],
+    "notes": [
+      "Backpropagates through consecutive recurrent states, then detaches at each window boundary. Longer windows use more memory."
     ]
   },
   {
@@ -119,6 +138,10 @@
     "related": [
       "cache",
       "latency"
+    ],
+    "notes": [
+      "Parallel CPU workers for image loading and preparation. Start with 4 and compare profiler timings.",
+      "Prepares upcoming batched training steps in background CPU memory. Zero disables prefetching."
     ]
   },
   {
@@ -188,6 +211,10 @@
     "related": [
       "epochs",
       "gradient-accumulation"
+    ],
+    "notes": [
+      "An epoch is one pass through the training dataset; a batch groups samples for processing.",
+      "Remaining streams prioritize sessions with recorded controls. Video-only sessions require future-frame prediction enabled."
     ]
   },
   {
@@ -205,6 +232,10 @@
     "related": [
       "batch-size",
       "tbptt"
+    ],
+    "notes": [
+      "Synchronizes the first training steps to measure stage timings. Zero disables profiling.",
+      "Recurrent state persists across a session; backpropagation history is limited separately by the TBPTT window. Accumulation controls optimizer update frequency."
     ]
   },
   {
@@ -222,6 +253,9 @@
     "related": [
       "augmentation",
       "gap"
+    ],
+    "notes": [
+      "Training only. Keyboard and mouse history are masked together; previous predictions remain available. Current-frame dropout masks its encoded features without altering the image cache."
     ]
   },
   {
@@ -239,6 +273,10 @@
     "related": [
       "dropout",
       "preprocessing"
+    ],
+    "notes": [
+      "One random color adjustment per session per training epoch, shared by every current and historical frame and future-frame target. Validation is unchanged; cached image features remain consistent.",
+      "The four previews combine negative and positive hue with the minimum and maximum brightness, contrast, saturation and sharpness factors. Sharpness ranges from zero to the selected maximum."
     ]
   },
   {
@@ -274,6 +312,13 @@
       "advanced",
       "simple",
       "fusion"
+    ],
+    "notes": [
+      "Larger encoders can extract richer visual features but increase training time and memory use. Changing encoder architecture requires starting a new model rather than resuming an incompatible checkpoint.",
+      "Defaults preserve the existing architecture. Smaller widths reduce parameters and may improve speed. New widths require a fresh training run; resume restores checkpoint widths.",
+      "Predicts multiple future RGB frames as an auxiliary task. Current training controls describe the future-frame preview as a 64×64 grid; verify exact tensor sizes from the active checkpoint.",
+      "Penalizes low average MAE between randomly paired predictions. Samples new RGB pixel positions each batch. Defaults: weight 0.5, threshold 0.2, 128 pixels. Validation loss is unchanged.",
+      "Six multi-scale frames · shared image encoder · 8192 recurrent features · 30 keyboard/button events + 30 mouse movements"
     ]
   },
   {
@@ -310,6 +355,9 @@
       "advanced",
       "tbptt",
       "fusion"
+    ],
+    "notes": [
+      "Limits the 8192 state values only when reused as input; the state output remains unrestricted."
     ]
   },
   {
@@ -347,6 +395,9 @@
       "encoder",
       "keyboard-classes",
       "bce"
+    ],
+    "notes": [
+      "Each screenshot predicts all held keyboard keys at the next screenshot. Vocabulary is extracted from training data."
     ]
   },
   {
@@ -383,6 +434,11 @@
       "confidence",
       "segmentation",
       "iou"
+    ],
+    "notes": [
+      "Parallel image decoding overlaps inference. Ultralytics detectors use batched inference; YOLOPv2 currently processes one image per model call.",
+      "15 boxes per frame, sorted by confidence; only classes actually observed in the dataset remain in the one-hot inputs. Each box has normalized center/size, confidence and presence. YOLOPv2 adds 5 road cross-sections (left/right edge + validity = 15 values). Missing boxes are zero. YOLO weights remain frozen.",
+      "YOLOPv2 converts the road mask to compact boundary samples and lane markings to approximate boxes. Other driving detectors identify traffic objects, not lane geometry. YOLOPv2 uses a dedicated TorchScript adapter and may fall back to CPU on macOS."
     ]
   },
   {
@@ -419,6 +475,9 @@
       "distribution",
       "balanced-accuracy",
       "f1"
+    ],
+    "notes": [
+      "Training frames are shuffled every epoch. Balancing randomly limits common held-key and no-key situations to the average frame count of the most common selected keys. Rare keys are preserved. Validation is balanced once and its selected frames remain fixed across epochs."
     ]
   },
   {
@@ -437,6 +496,10 @@
       "bce",
       "threshold",
       "recorded-controls"
+    ],
+    "notes": [
+      "Only selected keys observed in training targets become output classes.",
+      "For Advanced Vision, the existing checkpoint fixes the keyboard vocabulary when resuming or using full initialization. Start a new run with random, ImageNet or shared-core initialization to change it."
     ]
   },
   {
@@ -474,6 +537,10 @@
       "bce",
       "ce",
       "standardized-evaluation"
+    ],
+    "notes": [
+      "A loss function measures prediction error; optimization minimizes this value.",
+      "The shared action GRU predicts keyboard and mouse jointly. Default loss weights: keyboard 100×, mouse 500×. Requires fresh training; previous separate-decoder checkpoints cannot be resumed."
     ]
   },
   {
@@ -510,6 +577,10 @@
       "f1",
       "balanced-accuracy",
       "latency"
+    ],
+    "notes": [
+      "Common evaluation results are not available yet. No cross-model ranking is calculated from incompatible losses.",
+      "A shared validation dataset and evaluator are required to compare all three approaches using the same metrics."
     ]
   },
   {
@@ -653,6 +724,9 @@
       "latency",
       "resolution",
       "capture-source"
+    ],
+    "notes": [
+      "Process the next available frame immediately after prediction. Recording and correction recording retain their configured FPS."
     ]
   },
   {

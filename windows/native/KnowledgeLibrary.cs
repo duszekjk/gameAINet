@@ -37,11 +37,18 @@ internal sealed class KnowledgeLibrary : StackPanel
         }
         if(_topics.Length==0) _tiles.Children.Add(Ui.Text("Knowledge content unavailable."));
     }
-    private async Task ShowTopic(JsonObject initial)
+    internal async Task OpenTopic(string id, XamlRoot root)
     {
+        var topic = _topics.FirstOrDefault(t => Ui.Value(t["id"]) == id);
+        if (topic is not null) await ShowTopic(topic, root);
+    }
+    private async Task ShowTopic(JsonObject initial, XamlRoot? host = null)
+    {
+        var root = host ?? XamlRoot;
+        if (root is null) return;
         var panel=Ui.Stack(12);
-        var scroll=new ScrollViewer { Content=panel, Width=Math.Min(740,Math.Max(280,XamlRoot.Size.Width-100)), Height=Math.Min(650,Math.Max(240,XamlRoot.Size.Height-160)) };
-        var dialog=new ContentDialog { Title=Ui.Value(initial["title"]), Content=scroll, CloseButtonText="Done", XamlRoot=XamlRoot };
+        var scroll=new ScrollViewer { Content=panel, Width=Math.Min(740,Math.Max(280,root.Size.Width-100)), Height=Math.Min(650,Math.Max(240,root.Size.Height-160)) };
+        var dialog=new ContentDialog { Title=Ui.Value(initial["title"]), Content=scroll, CloseButtonText="Done", XamlRoot=root };
         void Render(JsonObject topic) {
             panel.Children.Clear(); dialog.Title=Ui.Value(topic["title"]);
             panel.Children.Add(Ui.Text(Ui.Value(topic["category"]),12));
@@ -50,6 +57,7 @@ internal sealed class KnowledgeLibrary : StackPanel
                 var text=Ui.Text(Ui.Value(topic[pair.Item2])); text.IsTextSelectionEnabled=true; panel.Children.Add(text);
                 if(pair.Item2=="example") AddExperiment(panel,Ui.Value(topic["id"]));
             }
+            if (topic["notes"] is JsonArray notes && notes.Count > 0) { panel.Children.Add(Ui.Text("Implementation notes",18,true)); foreach(var note in notes) panel.Children.Add(Ui.Text("• "+Ui.Value(note))); }
             panel.Children.Add(Ui.Text("Further reading",18,true));
             if(Uri.TryCreate(Ui.Value(topic["url"]),UriKind.Absolute,out var url)) panel.Children.Add(new HyperlinkButton { Content=Ui.Value(topic["reference"]), NavigateUri=url });
             panel.Children.Add(Ui.Text("Related topics",18,true));
