@@ -166,7 +166,7 @@ public sealed class MainWindow : Window
         var search = new TextBox { PlaceholderText = "Search current view", Width = 240, HorizontalAlignment = HorizontalAlignment.Right };
         void AddPage(string caption, string tag, string glyph) {
             var button = Ui.Button(caption, (_, _) => {
-                if (ActiveProject is null) { ShowWelcome(); return; }
+                if (ActiveProject is null && tag != "education") { ShowWelcome(); return; }
                 App.Log("Navigate: " + tag);
                 try {
                 if (tag == "training") { _training.RefreshProject(); _training.ChangeApproach(Approach); }
