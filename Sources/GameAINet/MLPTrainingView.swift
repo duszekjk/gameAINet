@@ -574,10 +574,13 @@ struct MLPTrainingView: View {
             }
             if !controller.lines.isEmpty {
                 WorkspacePanel(title: "Process output", icon: "slider.horizontal.3") {
-                    ForEach(controller.lines.indices, id: \.self) { index in
-                        Text(controller.lines[index]).font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
+                    Button("Copy all logs") {
+                        NSPasteboard.general.clearContents()
+                        NSPasteboard.general.setString(controller.lines.joined(separator: "\n"), forType: .string)
                     }
+                    Text(controller.lines.joined(separator: "\n"))
+                        .font(.system(.caption, design: .monospaced))
+                        .textSelection(.enabled)
                 }.workspaceCell(.large)
             }
         }

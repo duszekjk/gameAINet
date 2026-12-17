@@ -950,7 +950,6 @@ def build_mlp(feature_count: int, hidden: list[int], dropout: float, outputs=4):
 from epochsignal import add_monitor_arguments, monitored_classifier, report_classifier_epoch
 import time
 
-@monitored_classifier
 def mirror_training_batch(x, y, metadata, left, right, selected):
     """Mirror only selected training rows; never mutate the preprocessing cache."""
     if not selected.any():
@@ -980,6 +979,7 @@ def torch_where_valid(x, valid):
     return torch.where(valid > 0, 1-x, x)
 
 
+@monitored_classifier
 def train(args):
     import torch
     from torch import nn
