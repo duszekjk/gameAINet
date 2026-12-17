@@ -22,7 +22,7 @@ internal static class Ui
     {
         var card = new Border {
             Child = content, CornerRadius = new CornerRadius(18),
-            Padding = new Thickness(14), Margin = new Thickness(0),
+            Padding = new Thickness(12), Margin = new Thickness(0),
             BorderBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(210, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             Background = Glass(false)
@@ -51,7 +51,7 @@ internal static class Ui
 
     public static UIElement Section(string heading, params UIElement[] elements)
     {
-        var stack = Stack(6);
+        var stack = Stack(8);
         var headingRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         headingRow.Children.Add(new FontIcon { Glyph = SectionGlyph(heading), FontSize = 17, Foreground = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 35, 112, 205)) });
         headingRow.Children.Add(Text(heading, 15, true));
@@ -61,6 +61,7 @@ internal static class Ui
         card.Tag = heading switch {
             "Elapsed" or "Size" or "Keys" or "Mouse moves" or "Clicks" or "Scroll events" or "Actual FPS" => 0,
             "Capture source" or "Screenshots" or "Timestamped events" or "Optional detection during recording" or "Latest session" or "Speedometer OCR and dataset tools" or "Dataset and checkpoints" or "Additional options" or "Dataset keyboard vocabulary" or "Project and model" or "Inference and keyboard prediction" or "Human corrections" or "Driving assistance · YOLO + MLP" or "Keyboard and mouse actions" or "Scheduled actions" => 1,
+            "Model configuration" or "Preprocessing and training" or "Recorded dataset" or "Live playback telemetry" => 8,
             "Live recording preview" or "Training and validation loss" or "Prediction preview" or "Session length distribution (frames)" => 2,
             "Frames per minute" or "Input events per minute" or "Executed mouse movements · normalized dx / dy" => 4,
             _ => 8
@@ -76,6 +77,18 @@ internal static class Ui
             header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; chevron.Text = expanded ? "▸" : "▾"; };
         }
         return card;
+    }
+
+    public static UIElement Metric(string heading, TextBlock value)
+    {
+        value.FontSize = 23;
+        value.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        var tile = Card(Stack(4));
+        var content = (StackPanel)tile.Child;
+        content.Children.Add(Text(heading, 12));
+        content.Children.Add(value);
+        tile.Tag = 0;
+        return tile;
     }
 
     public static UIElement Row(params UIElement[] elements)
@@ -95,7 +108,7 @@ internal static class Ui
 
     public static ComboBox Choice(string[] choices, int selected = 0)
     {
-        var combo = new ComboBox { MinWidth = 100, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var combo = new ComboBox { MinWidth = 100, CornerRadius = new CornerRadius(8), HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var text in choices) combo.Items.Add(text);
         combo.SelectedIndex = selected;
         return combo;
@@ -104,7 +117,7 @@ internal static class Ui
     public static string Chosen(ComboBox combo) => combo.SelectedItem?.ToString() ?? "";
 
     public static TextBox Entry(string value = "", string placeholder = "")
-        => new() { Text = value, PlaceholderText = placeholder, MinWidth = 80 };
+        => new() { Text = value, PlaceholderText = placeholder, MinWidth = 80, CornerRadius = new CornerRadius(8) };
 
     public static Button Button(string label, RoutedEventHandler action)
     {
