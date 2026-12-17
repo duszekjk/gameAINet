@@ -83,12 +83,16 @@ public sealed class MainWindow : Window
         void AddPage(string caption, string tag) {
             var button = Ui.Button(caption, (_, _) => {
                 if (ActiveProject is null) { ShowWelcome(); return; }
+                App.Log("Navigate: " + tag);
+                try {
+                if (tag == "training") { _training.RefreshProject(); _training.ChangeApproach(Approach); }
                 _page.Content = tag switch {
                     "recording" => _recording, "training" => _training, "play" => _play, _ => _analysis
                 };
-                if (tag == "training") { _training.ChangeApproach(Approach); _training.RefreshProject(); }
                 if (tag == "play") { _play.ChangeApproach(Approach); _play.RefreshProject(); }
                 if (tag != "recording" && tag != "training" && tag != "play") _analysis.ChangeSection(tag);
+                App.Log("Navigation completed: " + tag);
+                } catch (Exception ex) { App.Log(ex.ToString()); Report(ex.Message, InfoBarSeverity.Error); }
             });
             button.HorizontalAlignment = HorizontalAlignment.Stretch;
             _navigation.Children.Add(button);
@@ -185,6 +189,7 @@ public sealed class MainWindow : Window
 
     public void Report(string message, InfoBarSeverity severity = InfoBarSeverity.Informational)
     {
+        App.Log(severity + ": " + message);
         _notice.Text = severity + ": " + message;
         _noticePanel.Visibility = Visibility.Visible;
     }
