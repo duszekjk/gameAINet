@@ -31,6 +31,24 @@ public sealed class MainWindow : Window
     private readonly AnalysisPage _analysis;
     private string? _initializationError;
     private bool _refreshingProjects;
+    private bool _refreshingWindows;
+    private string? _preferredWindowTitle;
+    private string? WindowPreferencePath => ActiveProject is { } p ? Path.Combine(p.Root, "windows-capture-target.json") : null;
+
+    private void LoadWindowPreference()
+    {
+        _preferredWindowTitle = null;
+        try { if (WindowPreferencePath is { } path && File.Exists(path)) _preferredWindowTitle = System.Text.Json.JsonSerializer.Deserialize<string>(File.ReadAllText(path)); }
+        catch (Exception ex) { App.Log("Window preference read: " + ex.Message); }
+    }
+
+    private void SaveWindowPreference()
+    {
+        if (_refreshingWindows || SelectedWindow is not { } selected || WindowPreferencePath is not { } path) return;
+        _preferredWindowTitle = selected.Title;
+        try { File.WriteAllText(path, System.Text.Json.JsonSerializer.Serialize(selected.Title)); }
+        catch (Exception ex) { App.Log("Window preference write: " + ex.Message); }
+    }
 
     public GameProject? ActiveProject => _projects.Active;
     private readonly List<GameWindow> _windows = new();
@@ -64,8 +82,7 @@ public sealed class MainWindow : Window
         RefreshProjects();
         if (_initializationError is not null)
             Report("Python bridge unavailable: " + _initializationError, InfoBarSeverity.Error);
-        else
-            _ = RefreshWindowsAsync();
+
     }
 
     private void BuildShell()
@@ -137,6 +154,7 @@ public sealed class MainWindow : Window
             if (_page.Content == _training) _training.ChangeApproach(Approach);
             if (_page.Content == _play) _play.ChangeApproach(Approach);
         };
+        _windowChoice.SelectionChanged += (_, _) => SaveWindowPreference();
         toolbar.Children.Add(model);
         Grid.SetRow(toolbar, 0);
         mainPanel.Children.Add(toolbar);
@@ -217,6 +235,7 @@ public sealed class MainWindow : Window
         {
             var response = await SendAsync("list_windows");
             long? selected = SelectedWindow?.Hwnd;
+            _refreshingWindows = true;
             _windowChoice.Items.Clear();
             _windows.Clear();
             if (response["windows"] is JsonArray windows)
@@ -227,10 +246,15 @@ public sealed class MainWindow : Window
                     _windows.Add(candidate);
                     _windowChoice.Items.Add(candidate.ToString());
                 }
-            if (selected is not null)
-                _windowChoice.SelectedIndex = _windows.FindIndex(w => w.Hwnd == selected);
+            int index = selected is not null ? _windows.FindIndex(w => w.Hwnd == selected && w.Title == _preferredWindowTitle) : -1;
+            if (index < 0 && _preferredWindowTitle is not null) {
+                var matches = _windows.Select((w, i) => (w, i)).Where(x => string.Equals(x.w.Title, _preferredWindowTitle, StringComparison.OrdinalIgnoreCase)).ToList();
+                if (matches.Count == 1) index = matches[0].i;
+            }
+            _windowChoice.SelectedIndex = index;
         }
         catch (Exception ex) { Report(ex.Message, InfoBarSeverity.Error); }
+        finally { _refreshingWindows = false; }
     }
 
     private void RefreshProjects()
@@ -246,6 +270,10 @@ public sealed class MainWindow : Window
 
     private void UpdateProject()
     {
+        LoadWindowPreference();
+        _refreshingWindows = true;
+        try { _windowChoice.SelectedIndex = -1; } finally { _refreshingWindows = false; }
+        if (_bridge is not null) _ = RefreshWindowsAsync();
         if (ActiveProject is null) { ShowWelcome(); }
         else {
             _page.Content = _recording;
