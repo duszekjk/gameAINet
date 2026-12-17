@@ -162,12 +162,16 @@ class PlayEngine:
             self._emit(status="Human takeover — AI inputs released.")
 
     def _key_down(self, key):
+        if getattr(key, "name", "") in ("f8", "f9", "f12") or key in (keyboard.Key.f8, keyboard.Key.f9, keyboard.Key.f12):
+            return
         code = keycode(key)
         if code is not None and code not in (119, 120, 123):
             self._human_input()
             self._correction_event("key_down", keycode=code)
 
     def _key_up(self, key):
+        if getattr(key, "name", "") in ("f8", "f9", "f12") or key in (keyboard.Key.f8, keyboard.Key.f9, keyboard.Key.f12):
+            return
         code = keycode(key)
         if code is not None and code not in (119, 120, 123):
             self._correction_event("key_up", keycode=code)
@@ -326,12 +330,14 @@ class PlayEngine:
                 env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"},
                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
             threading.Thread(target=self._stderr, args=(self.worker,), daemon=True).start()
-            self._listen()
             with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
                 path = Path(tmp.name)
             first = self._read_worker_message("ready")
             if first.get("kind") != "ready":
                 raise RuntimeError(str(first))
+            self.injected_until = time.monotonic() + 0.75
+            self.last_mouse = None
+            self._listen()
             self._emit(status="Model ready. Focus the selected game window.", stage="ready")
             count = 0
             next_frame = time.monotonic()
