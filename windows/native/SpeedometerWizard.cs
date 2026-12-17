@@ -47,6 +47,8 @@ public sealed class SpeedometerWizard : Window
     };
     private readonly TextBlock _toleranceValue = Ui.Text("60");
     private readonly TextBlock _ocrResult = Ui.Text("Test OCR to inspect the selected digits");
+    private readonly Image _cropPreview = new() { Width = 310, Height = 150, Stretch = Stretch.Uniform };
+    private int _cropVersion;
     private readonly Image _ocrInput = new() { Width = 310, Height = 150, Stretch = Stretch.Uniform };
     private int _index;
     private double[]? _box;
@@ -94,7 +96,8 @@ public sealed class SpeedometerWizard : Window
         config.Children.Add(Ui.Row(Ui.Field("Text color (#RRGGBB)", _colorHex), _colorSwatch));
         _colorHex.LostFocus += (_,_) => SetColor(_colorHex.Text.Trim());
         config.Children.Add(Ui.Button("Test OCR on current sample", async (_, _) => await TestOcrAsync()));
-        config.Children.Add(Ui.Row(_ocrInput, _ocrResult));
+        config.Children.Add(Ui.Row(Ui.Field("Selected region", _cropPreview), Ui.Field("OCR input (after preprocessing)", _ocrInput)));
+        config.Children.Add(_ocrResult);
         config.Children.Add(_status);
         body.Children.Add(Ui.Section("Recognition settings", config));
         Content = new ScrollViewer {
@@ -168,6 +171,7 @@ public sealed class SpeedometerWizard : Window
         if (_box is not { Length: 4 })
         {
             _selection.Visibility = Visibility.Collapsed;
+            _cropVersion++; _cropPreview.Source = null;
             return;
         }
         _selection.Visibility = Visibility.Visible;
@@ -175,6 +179,33 @@ public sealed class SpeedometerWizard : Window
         Canvas.SetTop(_selection, _box[1] * _canvas.Height);
         _selection.Width = _box[2] * _canvas.Width;
         _selection.Height = _box[3] * _canvas.Height;
+        _ = RefreshCropAsync();
+    }
+
+    private async Task RefreshCropAsync()
+    {
+        int version = ++_cropVersion;
+        if (_sessions.Count == 0 || _box is not { Length: 4 } box || box[2] < .003 || box[3] < .003) { _cropPreview.Source = null; return; }
+        var coords = box.ToArray();
+        var file = _sessions[_index].Image;
+        try {
+            await Task.Delay(80);
+            if (_closed || version != _cropVersion) return;
+            var storage = await global::Windows.Storage.StorageFile.GetFileFromPathAsync(Path.GetFullPath(file));
+            using var stream = await storage.OpenAsync(global::Windows.Storage.FileAccessMode.Read);
+            var decoder = await global::Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+            uint width = decoder.PixelWidth, height = decoder.PixelHeight;
+            uint x = (uint)Math.Clamp(Math.Floor(coords[0]*width),0,width-1);
+            uint y = (uint)Math.Clamp(Math.Floor(coords[1]*height),0,height-1);
+            uint right = (uint)Math.Clamp(Math.Ceiling((coords[0]+coords[2])*width),x+1,width);
+            uint bottom = (uint)Math.Clamp(Math.Ceiling((coords[1]+coords[3])*height),y+1,height);
+            var transform = new global::Windows.Graphics.Imaging.BitmapTransform { Bounds = new global::Windows.Graphics.Imaging.BitmapBounds { X=x,Y=y,Width=right-x,Height=bottom-y } };
+            using var bitmap = await decoder.GetSoftwareBitmapAsync(global::Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,global::Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied,transform,global::Windows.Graphics.Imaging.ExifOrientationMode.IgnoreExifOrientation,global::Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage);
+            if (_closed || version != _cropVersion) return;
+            var source = new SoftwareBitmapSource();
+            await source.SetBitmapAsync(bitmap);
+            if (!_closed && version == _cropVersion) _cropPreview.Source = source;
+        } catch (Exception ex) { if (!_closed && version == _cropVersion) { _cropPreview.Source = null; App.Log("Speedometer crop: " + ex); } }
     }
 
     private void CanvasPressed(object sender, PointerRoutedEventArgs e)
