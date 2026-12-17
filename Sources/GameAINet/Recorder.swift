@@ -128,8 +128,10 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         status = "Preparing…"
         do {
             let config = configuration
+            targetRefreshGeneration += 1
             var selectedID = selectedTargetID
-            let selectedName = availableTargets.first(where: { $0.id == selectedID })?.name
+            let selectedName = availableTargets.first(where: { $0.id == selectedID && $0.id.hasPrefix("window:") }).map(stableSourceName)
+                ?? UserDefaults.standard.string(forKey: "GameAINet.capture.windowName")
             let applicationName = selectedName?.components(separatedBy: " — ").first
                 ?? waitingApplicationName
             waitingApplicationName = applicationName
@@ -147,15 +149,24 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                         window.isOnScreen
                     }
                     let preferred = candidates.first(where: { "window:\($0.windowID)" == selectedID })
-                    let window = preferred ?? candidates.max(by: {
-                        $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height
-                    })
+                    let exact = candidates.filter {
+                        "\($0.owningApplication?.applicationName ?? "App") — \($0.title ?? "Window")" == selectedName
+                    }
+                    let window = preferred ?? (exact.count == 1 ? exact.first : nil)
                     if let window {
                         selectedSourceDimensions = "\(Int(window.frame.width))×\(Int(window.frame.height)) pt"
                         status = "Detected game: \(selectedSourceDimensions)"
                         if window.frame.width > 600 && window.frame.height > 600 {
                             selectedID = "window:\(window.windowID)"
+                            let resolved = CaptureTarget(kind: .window(window.windowID),
+                                name: "\(window.owningApplication?.applicationName ?? "App") — \(window.title ?? "Window") [\(Int(window.frame.width))×\(Int(window.frame.height)) pt]")
+                            if let index = availableTargets.firstIndex(where: { $0.id == resolved.id }) {
+                                availableTargets[index] = resolved
+                            } else {
+                                availableTargets.append(resolved)
+                            }
                             selectedTargetID = selectedID
+                            UserDefaults.standard.set(stableSourceName(resolved), forKey: sourceKey(resolved.id))
                             break
                         }
                         status = "Waiting for game window >600×600 pt; detected \(selectedSourceDimensions)"
