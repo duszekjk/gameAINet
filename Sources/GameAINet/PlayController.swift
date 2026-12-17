@@ -199,8 +199,8 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         speedKmh = nil
         speedStatus = "Waiting for OCR"
         workerError = ""
-        guard checkpoint.hasSuffix(".pt"), FileManager.default.fileExists(atPath: checkpoint) else {
-            status = "Select an existing .pt checkpoint."; return
+        guard (checkpoint.hasSuffix(".pt") || checkpoint.hasSuffix(".keras") || checkpoint.hasSuffix(".h5")), FileManager.default.fileExists(atPath: checkpoint) else {
+            status = "Select an existing .pt, .keras or .h5 model."; return
         }
         let settings = captureConfiguration
         unlockedPlayback = singleFramePlayback && unlimitedInferenceFPS

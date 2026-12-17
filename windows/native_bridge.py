@@ -432,7 +432,14 @@ class NativeBridge:
     def dispatch(self, command, args):
         if command == "checkpoint_keys":
             import torch
-            state = torch.load(args["checkpoint"], map_location="cpu", weights_only=True)
+            checkpoint = Path(args["checkpoint"])
+            if checkpoint.suffix.lower() in (".keras", ".h5"):
+                sidecar = checkpoint.with_suffix(".gameainet.json")
+                state = json.loads(sidecar.read_text(encoding="utf-8"))
+                if state.get("model_format") != "gameainet-keras-mlp-v1" or state.get("mode") != "mlp":
+                    raise ValueError("Not a GameAINet Keras MLP metadata file.")
+            else:
+                state = torch.load(checkpoint, map_location="cpu", weights_only=True)
             mode = state.get("mode", "advanced")
             keys = state["features"]["keys"] if mode == "mlp" else state["keys"] if mode == "simple" else [int(k[1:]) for k in state["vocab"] if k.startswith("k")]
             return {"mode": mode, "keys": [int(k) for k in keys], "platform": state.get("platform", "")}

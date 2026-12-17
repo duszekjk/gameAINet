@@ -359,7 +359,7 @@ public sealed class PlayPage : UserControl
         }
         if (!File.Exists(_checkpoint.Text))
         {
-            _shell.Report("Choose an existing .pt model checkpoint", InfoBarSeverity.Warning);
+            _shell.Report("Choose an existing .pt, .keras or .h5 model checkpoint", InfoBarSeverity.Warning);
             return;
         }
         if (!double.TryParse(_speedLimit.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double speedLimit) ||

@@ -219,8 +219,12 @@ public sealed class TrainingPage : UserControl
         var body = new WorkspaceMosaic();
         _workspace = body;
         body.Margin = new Thickness(18);
-        body.Children.Add(Ui.Heading("Training studio", "Configure and train gameplay models", "\uE9D9"));
-        body.Children.Add(_shell.CreateTrainingApproachPanel(_runMode));
+        var heading = Ui.Heading("Dataset preprocessing", "Generate YOLO, road and speed features for Google Colab", "\uE9D9");
+        if (heading is FrameworkElement headingElement) headingElement.Tag = "student-always";
+        body.Children.Add(heading);
+        var approachPanel = _shell.CreateTrainingApproachPanel(null);
+        if (approachPanel is FrameworkElement approachElement) approachElement.Tag = "student-always";
+        body.Children.Add(approachPanel);
         body.Children.Add(_shell.CreateCapturePanel());
         
         var compute = Ui.Text("Compute device not checked");
@@ -251,8 +255,10 @@ public sealed class TrainingPage : UserControl
         _statusPanel = (FrameworkElement)Ui.Sized(Ui.Section("Training status", controls), 2);
         body.Children.Add(_statusPanel);
 
-        body.Children.Add(Ui.Section("Dataset and checkpoints",
-            Ui.Field("Recording dataset", _dataset), Ui.Field("Checkpoint output", _output), computeControls));
+        var datasetPanel = Ui.Section("Dataset and feature output",
+            Ui.Field("Recording dataset", _dataset), Ui.Field("Preprocessed feature output", _output));
+        if (datasetPanel is FrameworkElement datasetElement) datasetElement.Tag = "student-preprocess";
+        body.Children.Add(datasetPanel);
 
         var preset = Ui.Row(
             Ui.Button("Arrow keys", (_, _) => SetKeys("38,40,37,39,32")),
@@ -285,13 +291,17 @@ public sealed class TrainingPage : UserControl
         Grid.SetRow(_chart,1); chartHost.Children.Add(_chart);
         if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CHART") != "1") body.Children.Add(Ui.FillPanel("Training and validation loss", chartHost,4));
         body.Children.Add(Ui.Sized(Ui.Section("Prediction preview", _preview), 4));
-        body.Children.Add(Ui.Section("YOLO detection examples", Ui.Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge."), _detectionPreviews));
-        body.Children.Add(Ui.FillPanel("Python process output", _logs, 4,
+        var detectionPanel = Ui.Section("YOLO and road-detection examples", Ui.Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge."), _detectionPreviews);
+        if (detectionPanel is FrameworkElement detectionElement) detectionElement.Tag = "student-result";
+        body.Children.Add(detectionPanel);
+        var logsPanel = Ui.FillPanel("Preprocessing process output", _logs, 4,
             Ui.Button("Copy all logs", (_, _) => {
                 var transfer = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
                 transfer.SetText(_logs.Text);
                 global::Windows.ApplicationModel.DataTransfer.Clipboard.SetContent(transfer);
-            })));
+            }));
+        if (logsPanel is FrameworkElement logsElement) logsElement.Tag = "student-result";
+        body.Children.Add(logsPanel);
 
         foreach (var panel in body.Children.Skip(dashboardStart).OfType<FrameworkElement>()) _dashboardPanels.Add(panel);
         Content = new ScrollViewer {
@@ -455,6 +465,7 @@ public sealed class TrainingPage : UserControl
                 panel = Ui.Stack(3);
                 groups[group] = panel;
                 var tile = Ui.Sized(Ui.Section(group, panel), group is "Image augmentation" or "Detection and preprocessing" ? 2 : 1);
+                if (tile is FrameworkElement studentElement && (group == "Detection and preprocessing" || group == "Input controls")) studentElement.Tag = "student-preprocess";
                 if (_workspace is not null && Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CONFIG") != "1") {
                     _workspace.Children.Insert(Math.Min(_configInsertion + _dynamicPanels.Count, _workspace.Children.Count), tile);
                     _dynamicPanels.Add(tile);
@@ -590,11 +601,15 @@ public sealed class TrainingPage : UserControl
 
     private void UpdateActions()
     {
-        foreach (var panel in _configurationPanels) panel.Visibility = _running ? Visibility.Collapsed : Visibility.Visible;
-        foreach (var panel in _dashboardPanels) panel.Visibility = _running || _points.Count > 0 || _logs.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var panel in _configurationPanels)
+            panel.Visibility = !_running && (Equals(panel.Tag, "student-always") || (_current == "mlp" && Equals(panel.Tag, "student-preprocess")))
+                ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var panel in _dashboardPanels)
+            panel.Visibility = Equals(panel.Tag, "student-result") && (_running || _logs.Text.Length > 0)
+                ? Visibility.Visible : Visibility.Collapsed;
         if (_statusPanel is not null) _statusPanel.Visibility = _running || _logs.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_presetsPanel is not null) _presetsPanel.Visibility = !_running && _current == "mlp" ? Visibility.Visible : Visibility.Collapsed;
-        if (_startButton is not null) _startButton.IsEnabled = !_running && (_current == "mlp" || _keyButtons.Count == 0 || _keyButtons.Any(x => x.button.IsChecked == true) || _runMode.SelectedIndex == 1);
+        if (_startButton is not null) { _startButton.IsEnabled = false; _startButton.Visibility = Visibility.Collapsed; }
         if (_prepareButton is not null) { _prepareButton.IsEnabled = !_running && _current == "mlp"; _prepareButton.Visibility = _current == "mlp" && !_running ? Visibility.Visible : Visibility.Collapsed; }
         if (_rebuildButton is not null) { _rebuildButton.IsEnabled = !_running && _current == "mlp"; _rebuildButton.Visibility = _rebuildButton.IsEnabled ? Visibility.Visible : Visibility.Collapsed; }
         if (_stopButton is not null) { _stopButton.IsEnabled = _running; _stopButton.Visibility = _running ? Visibility.Visible : Visibility.Collapsed; }

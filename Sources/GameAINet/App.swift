@@ -87,9 +87,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     Text("Simple Vision").tag("simple")
                     Text("YOLO + MLP").tag("mlp")
                 }.pickerStyle(.menu).disabled(busy)
-                    if selectedTab == 1 {
-                        TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: modelMode == "vision" ? "advanced" : modelMode)
-                    }
+                    // Training run settings are hidden in the student edition; only preprocessing is exposed.
                 }),
                 keyboard: selectedTab == 4 ? nil : AnyView(VStack(alignment: .leading, spacing: 6) {
                     Toggle("Allow simultaneous keys", isOn: $simultaneous)

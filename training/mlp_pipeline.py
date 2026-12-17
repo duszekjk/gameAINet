@@ -1178,7 +1178,16 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
     """
     import torch
     from PIL import Image
-    state = torch.load(checkpoint, map_location="cpu", weights_only=False)
+    keras_mode = Path(checkpoint).suffix.lower() in (".keras", ".h5")
+    if keras_mode:
+        sidecar = Path(checkpoint).with_suffix(".gameainet.json")
+        if not sidecar.is_file():
+            raise ValueError(f"Missing Keras model metadata: {sidecar}")
+        state = json.loads(sidecar.read_text(encoding="utf-8"))
+        if state.get("model_format") != "gameainet-keras-mlp-v1":
+            raise ValueError("Unsupported Keras model metadata format.")
+    else:
+        state = torch.load(checkpoint, map_location="cpu", weights_only=False)
     if state.get("mode") != "mlp" or state.get("schema") != SCHEMA:
         raise ValueError("Not a compatible MLP checkpoint.")
     metadata = state["features"]
@@ -1189,10 +1198,20 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
     key_count = len(metadata["keys"])
     single = state.get("single_action", False)
     offset = int(single and state.get("include_none", True))
-    model = build_mlp(metadata["feature_count"], state["hidden"], state["dropout"], key_count+offset)
-    model.load_state_dict(state["model"])
     device = choose_device()
-    model.to(device).eval()
+    if keras_mode:
+        import tensorflow as tf  # Optional runtime dependency, only needed for .keras/.h5.
+        model = tf.keras.models.load_model(checkpoint, compile=False)
+        if isinstance(model.input_shape, list) or model.input_shape[-1] != metadata["feature_count"]:
+            raise ValueError("Keras model input width does not match the preprocessed feature vector.")
+        if isinstance(model.output_shape, list) or model.output_shape[-1] != key_count + offset:
+            raise ValueError("Keras model output width does not match the recorded driving keys.")
+        if state.get("output_type", "logits") not in ("logits", "probabilities"):
+            raise ValueError("Keras output_type must be logits or probabilities.")
+    else:
+        model = build_mlp(metadata["feature_count"], state["hidden"], state["dropout"], key_count+offset)
+        model.load_state_dict(state["model"])
+        model.to(device).eval()
     if metadata["detector"] == "yolo26roadft" and metadata.get("semantic_sha256") != bundled_semantic_hash():
         raise ValueError("Bundled semantic weights changed since preprocessing; retrain the MLP.")
     detector, classes = load_detector(metadata["detector"], metadata["weights"])
@@ -1201,7 +1220,7 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
     calibrated=state.get("key_thresholds")
     key_thresholds=np.asarray(calibrated if calibrated is not None else [threshold]*key_count,dtype=np.float32)
     held = set()
-    announce("ready", mouse_mode="disabled", message="MLP + frozen YOLO ready")
+    announce("ready", mouse_mode="disabled", message=("Keras" if keras_mode else "PyTorch") + " MLP + frozen YOLO ready")
     from speed_ocr import load_region, read_speed, speed_features
     region_cache = {}
     from concurrent.futures import ThreadPoolExecutor
@@ -1239,17 +1258,35 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
             speed = speed_future.result() if speed_future is not None else None
             if metadata.get("speed_features", 0):
                 features = np.concatenate((features, speed_features(speed)))
-            with torch.no_grad():
-                tensor = torch.from_numpy(features).unsqueeze(0).to(device)
-                logits = model(tensor)[0]
-                probs = (logits.softmax(0)[offset:] if single else logits.sigmoid()).cpu().numpy()
-                states = np.arange(key_count)+offset == int(logits.argmax()) if single else probs >= key_thresholds
-                if exclusive and (force_key or not single):
-                    winner = int(probs.argmax())
-                    states = np.arange(len(probs)) == winner if force_key or probs[winner]>=key_thresholds[winner] else np.zeros(len(probs), dtype=bool)
-                for a, b in ((0, 1), (2, 3)):
-                    if states[a] and states[b]:
-                        states[b if probs[a] >= probs[b] else a] = False
+            if features.shape != (metadata["feature_count"],):
+                raise ValueError("Live feature vector differs from Keras/PyTorch training metadata.")
+            if keras_mode:
+                logits = np.asarray(model(features[None, :], training=False).numpy(), dtype=np.float32).reshape(-1)
+                if logits.shape != (key_count + offset,) or not np.isfinite(logits).all():
+                    raise ValueError("Invalid Keras output tensor.")
+                if state.get("output_type", "logits") == "probabilities":
+                    if (logits < 0).any() or (logits > 1).any():
+                        raise ValueError("Keras probabilities must be in [0,1].")
+                    probs = logits[offset:]
+                elif single:
+                    shifted = logits - np.max(logits)
+                    normalized = np.exp(shifted)
+                    probs = (normalized / normalized.sum())[offset:]
+                else:
+                    probs = 1.0 / (1.0 + np.exp(-np.clip(logits, -80.0, 80.0)))
+                states = np.arange(key_count) + offset == int(logits.argmax()) if single else probs >= key_thresholds
+            else:
+                with torch.no_grad():
+                    tensor = torch.from_numpy(features).unsqueeze(0).to(device)
+                    logits = model(tensor)[0]
+                    probs = (logits.softmax(0)[offset:] if single else logits.sigmoid()).cpu().numpy()
+                    states = np.arange(key_count)+offset == int(logits.argmax()) if single else probs >= key_thresholds
+            if exclusive and (force_key or not single):
+                winner = int(probs.argmax())
+                states = np.arange(len(probs)) == winner if force_key or probs[winner]>=key_thresholds[winner] else np.zeros(len(probs), dtype=bool)
+            for a, b in ((0, 1), (2, 3)):
+                if states[a] and states[b]:
+                    states[b if probs[a] >= probs[b] else a] = False
             now = time.monotonic()
             valid_speed = speed is not None and np.isfinite(speed) and speed >= 0
             if not valid_speed or (last_reading is not None and now-last_reading > 2.0):

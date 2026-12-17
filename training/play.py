@@ -32,6 +32,12 @@ def main():
     if not 0 <= args.key_threshold <= 1:
         parser.error("--key-threshold must be in [0,1]")
     device=torch.device("cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu")
+    if Path(args.checkpoint).suffix.lower() in (".keras", ".h5"):
+        from mlp_pipeline import worker as mlp_worker
+        mlp_worker(args.checkpoint, threshold=args.key_threshold, exclusive=args.exclusive_keys,
+                   force_key=args.force_key, speed_limit=args.speed_limit,
+                   recovery_wait=args.recovery_wait, recovery_pulse=args.recovery_pulse)
+        return
     checkpoint=torch.load(args.checkpoint,map_location="cpu",weights_only=False)
     if checkpoint.get("mode") == "simple":
         from simple_vision import worker as simple_worker

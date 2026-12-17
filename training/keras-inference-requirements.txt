@@ -1,0 +1,3 @@
+# Optional: native TensorFlow/Keras model inference for the student Play tab.
+# The standard PyTorch preprocessing and playback paths do not require TensorFlow.
+tensorflow>=2.16,<3

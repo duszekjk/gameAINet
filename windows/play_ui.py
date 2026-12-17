@@ -153,7 +153,7 @@ class PlayEngine:
         if self.thread and self.thread.is_alive():
             raise RuntimeError("Already running.")
         if not Path(checkpoint).is_file():
-            raise ValueError("Select an existing .pt checkpoint.")
+            raise ValueError("Select an existing .pt, .keras or .h5 model.")
         if speed_session and not (Path(speed_session) / "speed_region.json").is_file():
             raise ValueError("Selected speed session has no speed_region.json. Configure the speedometer first.")
         self.key_mapping = {int(k): int(v) for k,v in (key_mapping or {}).items()}

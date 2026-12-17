@@ -320,6 +320,8 @@ public sealed class MainWindow : Window
     {
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.DocumentsLibrary };
         picker.FileTypeFilter.Add(".pt");
+        picker.FileTypeFilter.Add(".keras");
+        picker.FileTypeFilter.Add(".h5");
         WinRT.Interop.InitializeWithWindow.Initialize(picker, WinRT.Interop.WindowNative.GetWindowHandle(this));
         return (await picker.PickSingleFileAsync())?.Path;
     }

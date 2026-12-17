@@ -130,7 +130,7 @@ struct PlayView: View {
                     Button("Latest") { chooseCheckpoint("latest.pt") }
                     Button("Browse…") {
                         let panel = NSOpenPanel()
-                        panel.allowedContentTypes = [UTType(filenameExtension: "pt") ?? .data]
+                        panel.allowedContentTypes = ["pt", "keras", "h5"].compactMap { UTType(filenameExtension: $0, conformingTo: .data) }
                         panel.canChooseDirectories = false
                         if panel.runModal() == .OK, let url = panel.url {
                             player.checkpoint = url.path

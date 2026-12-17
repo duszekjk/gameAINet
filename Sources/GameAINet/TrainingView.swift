@@ -27,21 +27,8 @@ struct TrainingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            Group {
-                if mlp.running && mlp.phase == "preprocess" {
-                    preprocessingDashboard
-                } else if isTraining || summaryMode != nil {
-                    trainingDashboard
-                } else if modelMode == "simple" {
-                    MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp, trainer: trainer, simple: true)
-                } else if modelMode == "mlp" {
-                    MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp, trainer: trainer)
-                } else if trainer.running {
-                    trainingDashboard
-                } else {
-                    configurationForm
-                }
-            }
+            // Student edition: keep existing training code intact, but expose preprocessing only.
+            StudentPreprocessingView(trainer: trainer, mlp: mlp)
         }
         .onChange(of: trainer.running) { _, running in
             if running { summaryMode = "vision" }

@@ -97,15 +97,32 @@ Run the following with the repository's Python executable (`.venv/bin/python` on
 
 Append each line separately to the Python executable. On Windows also check `import tkinter, pynput`.
 
-### First recording and training
+### Laboratory G student workflow — Record → Preprocess → Colab → Play
 
-1. Open a game in windowed or borderless mode.
-2. Launch GameAINet and select the game window and a writable dataset directory in Record.
-3. Record a short demonstration with keyboard inputs, then stop and check that screenshots and CSV files were saved.
-4. Choose the dataset and an output directory in Training. Choose advanced vision, simple vision or YOLO + MLP. Pretrained weights are downloaded on demand; YOLO and PIDNet require no manual weight installation when their download sources are available.
-5. In Play, select the trained checkpoint and game window. Use the shortcut displayed in the relevant app header. The legacy Windows Tkinter frontend has separate shortcuts.
+The **student edition on `master`** hides the Advanced Vision, Simple Vision and YOLO + MLP **training controls** on Windows and macOS. Their implementation remains in the source tree. Game capture, object detection, road segmentation, speed OCR, preprocessing preview images, feature export and Play remain available.
 
-Windows and macOS use different keyboard codes; train and play on the same platform unless codes are explicitly remapped. Do not assume all games accept synthetic input.
+1. Open **[Drive Your City](https://driveyourcity.com/)** in a suitable browser window.
+2. In **Record**, select the game window and recordings directory. Set **5 FPS**, record multiple sessions totaling approximately **one hour** (nominally **18,000 frames**) and verify `frames.csv`, `events.csv` and screenshots.
+3. Configure the speedometer OCR region in **Record** if a speedometer is displayed.
+4. In **Training**, select **YOLO + MLP** as the approach; the student interface exposes **preprocessing only**. Select the detector and recording/output directories, click **Preprocess**, and inspect the YOLO, road and speed visualizations. The exported `mlp/preprocessed/*.npz` and corresponding `*.json` contain numerical MLP features and action labels; do not upload screenshots to Colab.
+5. In the **Laboratory G Colab notebook**, combine your personal features with the provided numerical reference dataset, split approximately **90%/5%/5%** into training/validation/testing, design and train at least two MLP iterations using **PyTorch or TensorFlow**, and compare validation macro-F1.
+6. In **Play**, select your exported `.pt` or `.keras` model, match the detector/keyboard mapping and demonstrate autonomous gameplay. A `.keras` model requires its matching `<name>.gameainet.json` sidecar in the same folder.
+
+**Optional TensorFlow/Keras inference dependency (both platforms):** in the repository's existing Python virtual environment, run:
+
+Windows CMD:
+```bat
+.venv\Scripts\python.exe -m pip install -r training\keras-inference-requirements.txt
+```
+
+macOS Terminal:
+```bash
+.venv/bin/python -m pip install -r training/keras-inference-requirements.txt
+```
+
+The Python inference worker loads native Keras `.keras` (or legacy `.h5`) MLPs and their JSON metadata alongside existing PyTorch `.pt` files. Keras inference is optional: it is **not downloaded during the standard installation**. Use only a model and sidecar you trust. **The student notebook provides the exact export contract.** PyTorch `.pt` checkpoints must use the existing compatible MLP layer family.
+
+Windows virtual-key codes and macOS CGKeyCodes differ; map each exported action to the correct game control. Synthetic input may be restricted by some games.
 
 ### Updating and troubleshooting
 
@@ -140,7 +157,11 @@ session_.../
 
 The dataset input-distribution visualization in the app helps identify dominant and rare controls. **Time spent holding W is not the same as the number of W-down transitions**: the model predicts transitions, so this distinction matters when interpreting class imbalance.
 
-## 2. Train: recurrent imitation learning
+## 2. Reference training implementation (hidden in the student edition)
+
+The following documents the preserved training backend for instructor and other-class development. **The student application does not expose a Start training action**; Laboratory G students must train their own MLPs externally in Colab.
+
+### Advanced recurrent imitation learning
 
 The Python trainer is `training/train.py`. It reads recorded frames and events and learns to predict up to **30 future keyboard/mouse-button events** and **30 future mouse movements**, including action timing. Its architecture includes:
 
