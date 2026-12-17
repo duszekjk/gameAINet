@@ -69,8 +69,8 @@ class NativeBridge:
         self.hotkeys = keyboard.Listener(on_press=self._hotkey_down, on_release=self._hotkey_up)
         self.hotkeys.start()
 
-    def emit(self, kind, **data):
-        self.outgoing.put({"type": "event", "topic": kind, **data})
+    def emit(self, topic, **data):
+        self.outgoing.put({"type": "event", "topic": topic, **data})
 
     def _writer(self):
         while self.alive:
