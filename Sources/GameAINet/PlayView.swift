@@ -207,8 +207,20 @@ struct PlayView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Driving telemetry", systemImage: "speedometer").font(.headline)
                             Text(player.speedStatus).foregroundStyle(.secondary)
-                            Text(player.speedLimiterEnabled ? "Limit: \(player.speedLimit, specifier: "%.0f") km/h" : "Limiter off")
-                                .font(.title3.monospacedDigit())
+                            if player.speedLimiterEnabled && player.speedLimit > 0 {
+                                ZStack {
+                                    Circle().fill(Color.white)
+                                    Circle().strokeBorder(Color.red, lineWidth: 7)
+                                    Text(player.speedLimit, format: .number.precision(.fractionLength(0)))
+                                        .font(.system(size: 27, weight: .bold)).monospacedDigit()
+                                        .foregroundStyle(Color.black)
+                                }
+                                .frame(width: 68, height: 68)
+                                .accessibilityLabel("Speed limit")
+                                .accessibilityValue("\(player.speedLimit, specifier: "%.0f") kilometers per hour")
+                            } else {
+                                Text("Limiter off").foregroundStyle(.secondary)
+                            }
                         }
                         Spacer()
                     }

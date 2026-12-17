@@ -21,7 +21,10 @@ public sealed class PlayPage : UserControl
     private readonly TextBlock _frames = Ui.Text("0", 22, true);
     private readonly TextBlock _predictions = Ui.Text("0", 22, true);
     private readonly TextBlock _actions = Ui.Text("0", 22, true);
-    private readonly TextBlock _speed = Ui.Text("—", 22, true);
+    private readonly Canvas _speedDial = new() { Width = 240, Height = 240 };
+    private readonly TextBlock _speedStatus = Ui.Text("Waiting for OCR");
+    private FrameworkElement? _speedPanel;
+    private double? _liveLimit;
     private readonly TextBlock _latestLatency = Ui.Text("—", 22, true);
     private readonly TextBlock _meanLatency = Ui.Text("—", 22, true);
     private readonly TextBlock _maxLatency = Ui.Text("—", 22, true);
@@ -176,8 +179,10 @@ public sealed class PlayPage : UserControl
             ("Captured frames", _frames),
             ("Predictions", _predictions),
             ("Actions sent", _actions),
-            ("Last prediction", _predictionAge),
-            ("Driving speed", _speed));
+            ("Last prediction", _predictionAge));
+        _speedPanel = Ui.Section("Driving telemetry", _speedDial, _speedStatus);
+        body.Children.Add(_speedPanel);
+        DrawSpeed(null);
         AddMetrics(body,
             ("Latest latency", _latestLatency),
             ("Mean latency", _meanLatency),
@@ -369,8 +374,21 @@ public sealed class PlayPage : UserControl
             _shell.Report("Driving assistance parameters must be valid numbers", InfoBarSeverity.Warning);
             return;
         }
+        if (_current == "mlp" && (_limiter.IsChecked == true || _recovery.IsChecked == true) && string.IsNullOrWhiteSpace(_speedSession.Text))
+        {
+            _shell.Report("Select a configured speedometer session or disable driving assistance.", InfoBarSeverity.Warning);
+            return;
+        }
+        if (!double.IsFinite(speedLimit) || speedLimit < 0 || speedLimit > 400 || !double.IsFinite(recoveryWait) || recoveryWait < 0 || recoveryWait > 300 || !double.IsFinite(recoveryPulse) || recoveryPulse <= 0 || recoveryPulse > 5)
+        {
+            _shell.Report("Driving assistance parameters are outside the supported range.", InfoBarSeverity.Warning);
+            return;
+        }
         try
         {
+            _liveLimit = _current == "mlp" && _limiter.IsChecked == true && speedLimit > 0 ? speedLimit : null;
+            _speedStatus.Text = "Waiting for OCR";
+            DrawSpeed(null);
             SetState("starting");
             _lastPredictionAt = null; _predictionCount = 0;
             _frames.Text = _predictions.Text = _actions.Text = "0";
@@ -413,7 +431,12 @@ public sealed class PlayPage : UserControl
         if (eventObject["captured_frames"] is { } frames) _frames.Text = frames.ToString();
         if (eventObject["predictions"] is { } predictions) { _predictions.Text = predictions.ToString(); long predictionCount = (long)Ui.Number(predictions); if (predictionCount > _predictionCount) _lastPredictionAt = DateTimeOffset.UtcNow; _predictionCount = predictionCount; }
         if (eventObject["applied_actions"] is { } count) _actions.Text = count.ToString();
-        if (eventObject["speed_kmh"] is { } speed) _speed.Text = Ui.Number(speed).ToString("F0") + " km/h";
+        if (eventObject.ContainsKey("speed_kmh"))
+        {
+            double? speed = eventObject["speed_kmh"] is JsonValue v && v.TryGetValue<double>(out double n) && double.IsFinite(n) ? n : null;
+            DrawSpeed(speed);
+            _speedStatus.Text = Ui.Value(eventObject["speed_status"], "OCR not reported by this model");
+        }
         if (eventObject["last_action"] is { } last) _lastAction.Text = last.ToString();
         if (eventObject["held_keys"] is JsonArray keys)
         {
@@ -458,6 +481,8 @@ public sealed class PlayPage : UserControl
         _active = stage is not ("idle" or "stopped" or "error" or "exited" or "finished");
         foreach (var panel in _setupPanels) panel.Visibility = _active ? Visibility.Collapsed : Visibility.Visible;
         foreach (var panel in _livePanels) panel.Visibility = _active ? Visibility.Visible : Visibility.Collapsed;
+        if (_speedPanel is not null) _speedPanel.Visibility = _active && _current == "mlp" ? Visibility.Visible : Visibility.Collapsed;
+        if (!_active) { DrawSpeed(null); _speedStatus.Text = "Waiting for OCR"; }
         if (_drivingPanel is not null) _drivingPanel.Visibility = !_active && _current == "mlp" ? Visibility.Visible : Visibility.Collapsed;
         if (_ocrPanel is not null) _ocrPanel.Visibility = !_active && _current == "mlp" ? Visibility.Visible : Visibility.Collapsed;
         if (_startButton is not null) { _startButton.IsEnabled = !_active; _startButton.Visibility = _active ? Visibility.Collapsed : Visibility.Visible; }
@@ -470,6 +495,55 @@ public sealed class PlayPage : UserControl
         if (_keyTiles.ContainsKey(key)) return;
         var tile = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(10,6,10,6), Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(30,25,150,145)), Child = Ui.Text(KeyName(key),14,true) };
         _keyTiles[key] = tile; _keyboard.Children.Add(tile);
+    }
+
+    private void DrawSpeed(double? speed)
+    {
+        _speedDial.Children.Clear();
+        var foreground = new SolidColorBrush(Colors.Gray);
+        var red = new SolidColorBrush(Colors.Red);
+        var teal = new SolidColorBrush(Colors.Teal);
+        double maximum = Math.Max(160, Math.Ceiling(Math.Max(speed ?? 0, _liveLimit ?? 0) / 40) * 40);
+        double Angle(double value) => (-135 + 270 * Math.Clamp(value / maximum, 0, 1)) * Math.PI / 180;
+        void LineAt(double angle, double inner, double outer, Brush brush, double width)
+        {
+            _speedDial.Children.Add(new Line { X1 = 120 + Math.Sin(angle)*inner, Y1 = 120 - Math.Cos(angle)*inner,
+                X2 = 120 + Math.Sin(angle)*outer, Y2 = 120 - Math.Cos(angle)*outer, Stroke = brush, StrokeThickness = width });
+        }
+        void Place(UIElement element, double x, double y)
+        {
+            Canvas.SetLeft(element, x); Canvas.SetTop(element, y); _speedDial.Children.Add(element);
+        }
+        Place(new Ellipse { Width = 232, Height = 232, Stroke = foreground, StrokeThickness = 1 }, 4, 4);
+        for (int i = 0; i <= 40; i++)
+            LineAt(Angle(maximum*i/40), i%5 == 0 ? 91 : 98, 105, foreground, i%5 == 0 ? 2 : 1);
+        for (int i = 0; i <= 4; i++)
+        {
+            double a = Angle(maximum*i/4);
+            var label = Ui.Text((maximum*i/4).ToString("F0"), 11);
+            label.Width = 36; label.TextAlignment = TextAlignment.Center;
+            Place(label, 102 + Math.Sin(a)*76, 112 - Math.Cos(a)*76);
+        }
+        if (_liveLimit is double limit) LineAt(Angle(limit), 91, 109, red, 5);
+        if (speed is double value) LineAt(Angle(value), 0, 83, _liveLimit is double l && value > l ? red : teal, 4);
+        Place(new Ellipse { Width = 9, Height = 9, Fill = foreground }, 115.5, 115.5);
+        var reading = Ui.Text(speed is double s ? s.ToString("F0") : "—", 26, true);
+        reading.Width = 100; reading.TextAlignment = TextAlignment.Center;
+        Place(reading, 70, 145);
+        var unit = Ui.Text("km/h", 11); unit.Width = 60; unit.TextAlignment = TextAlignment.Center;
+        Place(unit, 90, 177);
+        if (_liveLimit is double signLimit)
+        {
+            Place(new Ellipse { Width = 52, Height = 52, Fill = new SolidColorBrush(Colors.White), Stroke = red, StrokeThickness = 5 }, 94, 187);
+            var sign = Ui.Text(signLimit.ToString("F0"), 20, true);
+            sign.Foreground = new SolidColorBrush(Colors.Black); sign.Width = 52; sign.TextAlignment = TextAlignment.Center;
+            Place(sign, 94, 199);
+        }
+        else
+        {
+            var off = Ui.Text("Limiter off", 11); off.Width = 100; off.TextAlignment = TextAlignment.Center;
+            Place(off, 70, 205);
+        }
     }
 
     private static void ShowMs(JsonObject message, string field, TextBlock output)

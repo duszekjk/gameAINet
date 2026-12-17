@@ -388,7 +388,6 @@ class PlayEngine:
             self._listen()
             self._emit(status="Model ready. Focus the selected game window.", stage="ready")
             count = 0
-            empty_since = None
             next_frame = time.monotonic()
             while not self.stop_event.is_set():
                 if self.worker.poll() is not None:
@@ -471,36 +470,11 @@ class PlayEngine:
                                max_latency_ms=max(self.latencies), p95_latency_ms=p95,
                                actual_fps=actual_fps,
                                speed_kmh=result.get("speed_kmh"),
+                               speed_status=result.get("speed_status", "OCR not reported by this model"),
                                held_keys=sorted(self.keys), held_buttons=sorted(self.buttons),
                                planned_actions=actions[:12], predicted_actions=len(actions), predicted_keys=len(keys),
                                applied_actions=self.actions_applied,
                                status="AI inference active; actions may be empty or filtered by confidence.")
-                    # Temporary Windows input-injection diagnostic: W for one second
-                    # after five seconds of consecutive empty predictions.
-                    if actions or self.takeover_event.is_set() or not focused(self.hwnd):
-                        empty_since = None
-                    elif empty_since is None:
-                        empty_since = completed
-                    elif completed - empty_since >= 5.0:
-                        if self._execute({"kind": "key", "code": 87, "down": True}, rect):
-                            self._emit(status="Diagnostic: SendInput accepted W down for one second",
-                                       last_action="Diagnostic W down", applied_actions=self.actions_applied,
-                                       held_keys=sorted(self.keys))
-                            try:
-                                deadline = time.monotonic() + 1.0
-                                while not self.takeover_event.is_set() and focused(self.hwnd):
-                                    remaining = deadline - time.monotonic()
-                                    if remaining <= 0 or self.stop_event.wait(min(.05, remaining)):
-                                        break
-                            finally:
-                                if 87 in self.keys:
-                                    self._send_key(87, False)
-                                    self.keys.discard(87)
-                                    self.actions_applied += 1
-                                    self.history.append(("k87", False, time.monotonic()))
-                                self._emit(last_action="Diagnostic W up", applied_actions=self.actions_applied,
-                                           held_keys=sorted(self.keys))
-                        empty_since = completed
                     for action in sorted(actions,key=lambda a:a.get("delay",0)):
                         if self.takeover_event.is_set() or self.stop_event.is_set():
                             break
