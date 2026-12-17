@@ -216,13 +216,13 @@ struct PlayView: View {
                 }.workspaceCell(.medium)
                 if player.captureConfiguration.captureKeyboard || player.captureConfiguration.captureMouseButtons { liveKeyboardPanel.workspaceCell(.medium) }
                 if player.captureConfiguration.captureMouseMovement { mouseTrajectoryPanel.workspaceCell(.large) }
-                if modelMode == "mlp" && !speedSessionPath.isEmpty && !player.humanTakeover {
+                if modelMode == "mlp" {
                     HStack(spacing: 24) {
                         DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
                             .frame(width: wide ? 300 : 220, height: wide ? 300 : 220)
                         VStack(alignment: .leading, spacing: 8) {
                             Label("Driving telemetry", systemImage: "speedometer").font(.headline)
-                            Text(player.speedStatus).foregroundStyle(.secondary)
+                            Text(speedSessionPath.isEmpty ? "No speedometer configured" : player.speedStatus).foregroundStyle(.secondary)
                             if player.speedLimiterEnabled && player.speedLimit > 0 {
                                 ZStack {
                                     Circle().fill(Color.white)
@@ -343,7 +343,6 @@ struct PlayView: View {
 
     private var diagnostics: some View {
         VStack(alignment: .leading, spacing: 9) {
-            Text("Live diagnostics").font(.headline)
             detail("Game focus", player.focusState)
             detail("Inference", player.inferenceState)
             detail("Stuck detection", player.stuckStatus)
@@ -363,14 +362,11 @@ struct PlayView: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(14)
-        .glassEffect(in: .rect(cornerRadius: 20))
     }
 
     private var scheduledActions: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Scheduled actions").font(.headline)
                 Spacer()
                 Text("\(player.plannedActions.count) pending").font(.caption).foregroundStyle(.secondary)
             }
@@ -400,7 +396,6 @@ struct PlayView: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .glassEffect(in: .rect(cornerRadius: 20))
     }
 
     private func restoreSpeedSession() {
