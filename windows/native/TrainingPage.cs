@@ -173,7 +173,7 @@ public sealed class TrainingPage : UserControl
     private readonly Dictionary<string, Dictionary<string, string>> _remembered = new();
     private readonly Dictionary<string, Dictionary<string, bool>> _rememberedFlags = new();
     private readonly List<(int epoch, double train, double val)> _points = new();
-    private string _current = "advanced";
+    private string _current = "mlp";
     private bool _formBuilt;
     private bool _restoring;
     private string? _settingsRoot;
@@ -223,7 +223,7 @@ public sealed class TrainingPage : UserControl
         if (heading is FrameworkElement headingElement) headingElement.Tag = "student-always";
         body.Children.Add(heading);
         var approachPanel = _shell.CreateTrainingApproachPanel(null);
-        if (approachPanel is FrameworkElement approachElement) approachElement.Tag = "student-always";
+        if (approachPanel is FrameworkElement approachElement) approachElement.Tag = -1;
         body.Children.Add(approachPanel);
         body.Children.Add(_shell.CreateCapturePanel());
         
@@ -602,7 +602,7 @@ public sealed class TrainingPage : UserControl
     private void UpdateActions()
     {
         foreach (var panel in _configurationPanels)
-            panel.Visibility = !_running && (Equals(panel.Tag, "student-always") || (_current == "mlp" && Equals(panel.Tag, "student-preprocess")))
+            panel.Visibility = !_running && (Equals(panel.Tag, "student-always") || Equals(panel.Tag, "student-preprocess"))
                 ? Visibility.Visible : Visibility.Collapsed;
         foreach (var panel in _dashboardPanels)
             panel.Visibility = Equals(panel.Tag, "student-result") && (_running || _logs.Text.Length > 0)
@@ -610,8 +610,8 @@ public sealed class TrainingPage : UserControl
         if (_statusPanel is not null) _statusPanel.Visibility = _running || _logs.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (_presetsPanel is not null) _presetsPanel.Visibility = !_running && _current == "mlp" ? Visibility.Visible : Visibility.Collapsed;
         if (_startButton is not null) { _startButton.IsEnabled = false; _startButton.Visibility = Visibility.Collapsed; }
-        if (_prepareButton is not null) { _prepareButton.IsEnabled = !_running && _current == "mlp"; _prepareButton.Visibility = _current == "mlp" && !_running ? Visibility.Visible : Visibility.Collapsed; }
-        if (_rebuildButton is not null) { _rebuildButton.IsEnabled = !_running && _current == "mlp"; _rebuildButton.Visibility = _rebuildButton.IsEnabled ? Visibility.Visible : Visibility.Collapsed; }
+        if (_prepareButton is not null) { _prepareButton.IsEnabled = !_running && _current != "advanced"; _prepareButton.Visibility = _current != "advanced" && !_running ? Visibility.Visible : Visibility.Collapsed; }
+        if (_rebuildButton is not null) { _rebuildButton.IsEnabled = !_running && _current != "advanced"; _rebuildButton.Visibility = _rebuildButton.IsEnabled ? Visibility.Visible : Visibility.Collapsed; }
         if (_stopButton is not null) { _stopButton.IsEnabled = _running; _stopButton.Visibility = _running ? Visibility.Visible : Visibility.Collapsed; }
     }
 
