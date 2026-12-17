@@ -30,7 +30,8 @@ internal static class KnowledgeSegmentation
         var legend=new StackPanel{Spacing=2};var resultPanel=Ui.Stack(6);resultPanel.Visibility=Visibility.Collapsed;
         var prev=new Button{Content="Previous"};var next=new Button{Content="Next"};var run=new Button{Content="Run inference"};
         var choose=new Button{Content="Choose frames…"};
-        var config=new Expander{Header="Model and Python configuration"};
+        var config=new StackPanel{Spacing=4};
+        config.Children.Add(Ui.Text("Model and Python configuration",13,true));
         var checkpointLabel=Ui.Text("");
         prev.Click+=async (_,_)=>await Run(index-1);
         next.Click+=async (_,_)=>await Run(index+1);
@@ -43,9 +44,9 @@ internal static class KnowledgeSegmentation
         };
         var browse=Ui.Button("Choose…",async (_,_)=>{try{var picker=new global::Windows.Storage.Pickers.FolderPicker();picker.FileTypeFilter.Add("*");var window=App.KnowledgePickerWindow;if(window==null)return;WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(window));var folder=await picker.PickSingleFolderAsync();if(folder!=null)checkpoint.Text=folder.Path;}catch(Exception ex){status.Text=ex.Message;}});
         panel.Children.Add(Ui.Text("Interactive semantic segmentation · YOLO26s fine-tuned",17,true));
-        panel.Children.Add(Ui.Row(choose,prev,next,run));var fields=Ui.Stack(4);fields.Children.Add(Ui.Field("Python executable",python));fields.Children.Add(Ui.Field("Fine-tuning directory",checkpoint));fields.Children.Add(browse);config.Content=fields;panel.Children.Add(config);panel.Children.Add(status);
+        panel.Children.Add(Ui.Row(choose,prev,next,run));var fields=Ui.Stack(4);fields.Children.Add(Ui.Field("Python executable",python));fields.Children.Add(Ui.Field("Fine-tuning directory",checkpoint));fields.Children.Add(browse);config.Children.Add(fields);panel.Children.Add(config);panel.Children.Add(status);
         resultPanel.Children.Add(images);resultPanel.Children.Add(Ui.Field("Overlay opacity",opacity));resultPanel.Children.Add(detail);resultPanel.Children.Add(pixel);resultPanel.Children.Add(Ui.Button("Show all classes",(_,_)=>{isolated=-1;Draw();}));resultPanel.Children.Add(legend);resultPanel.Children.Add(Ui.Text("Checkpoint:"));resultPanel.Children.Add(checkpointLabel);resultPanel.Children.Add(Ui.Text("Every pixel has a semantic class. Separate cars share the same class ID. Click either image to inspect the corresponding native mask pixel."));panel.Children.Add(resultPanel);
-        void Buttons(){choose.IsEnabled=!busy;prev.IsEnabled=!busy&&index>0;next.IsEnabled=!busy&&index+1<frames.Count;run.IsEnabled=!busy&&frames.Count>0;config.IsEnabled=!busy;}
+        void Buttons(){choose.IsEnabled=!busy;prev.IsEnabled=!busy&&index>0;next.IsEnabled=!busy&&index+1<frames.Count;run.IsEnabled=!busy&&frames.Count>0;python.IsEnabled=!busy;checkpoint.IsEnabled=!busy;browse.IsEnabled=!busy;}
         void Draw(){
             if(labels.Length==0)return;var full=new byte[labels.Length*4];var transparent=new byte[full.Length];
             for(int i=0;i<labels.Length;i++){int k=labels[i],j=i*4;var c=colors[k];bool show=isolated<0||isolated==k;full[j]=transparent[j]=show?(byte)c[2]:(byte)0;full[j+1]=transparent[j+1]=show?(byte)c[1]:(byte)0;full[j+2]=transparent[j+2]=show?(byte)c[0]:(byte)0;full[j+3]=255;transparent[j+3]=show?(byte)255:(byte)0;}
@@ -78,8 +79,10 @@ internal static class KnowledgeSegmentation
         left.SizeChanged+=(_,_)=>{if(original.Source is BitmapImage b&&b.PixelWidth>0)left.Height=Math.Min(240,Math.Max(1,left.ActualWidth)*b.PixelHeight/b.PixelWidth);};
         right.SizeChanged+=(_,_)=>{if(original.Source is BitmapImage b&&b.PixelWidth>0)right.Height=Math.Min(240,Math.Max(1,right.ActualWidth)*b.PixelHeight/b.PixelWidth);};
         Buttons();
-        if(project!=null&&Directory.Exists(project.Recordings)){
-            try{frames.AddRange(Directory.EnumerateFiles(project.Recordings,"*",SearchOption.AllDirectories).Where(f=>new[]{".jpg",".jpeg",".png"}.Contains(Path.GetExtension(f),StringComparer.OrdinalIgnoreCase)).Take(100).OrderBy(f=>f));if(frames.Count>0)status.Text=$"{frames.Count} recorded frames available. Run inference to begin.";}catch(Exception ex){status.Text=ex.Message;}
+        panel.Loaded+=async (_,_)=>{
+        if(project!=null&&Directory.Exists(project.Recordings)&&frames.Count==0){
+            try{var found=await Task.Run(()=>Directory.EnumerateFiles(project.Recordings,"*",SearchOption.AllDirectories).Where(f=>new[]{".jpg",".jpeg",".png"}.Contains(Path.GetExtension(f),StringComparer.OrdinalIgnoreCase)).Take(100).OrderBy(f=>f).ToArray());if(frames.Count==0)frames.AddRange(found);if(frames.Count>0)status.Text=$"{frames.Count} recorded frames available. Run inference to begin.";}catch(Exception ex){status.Text=ex.Message;}
         }Buttons();
+        };
     }
 }

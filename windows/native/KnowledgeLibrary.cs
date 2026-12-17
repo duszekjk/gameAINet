@@ -55,7 +55,10 @@ internal sealed class KnowledgeLibrary : UserControl
             foreach(var pair in new[]{("Definition","definition"),("Mathematical formulation","equation"),("Symbols and assumptions","symbols"),("Worked example","example"),("Tradeoffs and limitations","tradeoffs"),("GameAINet implementation","app")}) {
                 panel.Children.Add(Ui.Text(pair.Item1,18,true));
                 var text=Ui.Text(Ui.Value(topic[pair.Item2])); text.IsTextSelectionEnabled=true; panel.Children.Add(text);
-                if(pair.Item2=="example") AddExperiment(panel,Ui.Value(topic["id"]));
+                if(pair.Item2=="example") {
+                    try { AddExperiment(panel,Ui.Value(topic["id"])); }
+                    catch(Exception ex) { App.Log("Knowledge experiment: "+ex); panel.Children.Add(Ui.Text("Interactive example could not initialize: "+ex.Message)); }
+                }
             }
             if (topic["notes"] is JsonArray notes && notes.Count > 0) { panel.Children.Add(Ui.Text("Implementation notes",18,true)); foreach(var note in notes) panel.Children.Add(Ui.Text("• "+Ui.Value(note))); }
             panel.Children.Add(Ui.Text("Further reading",18,true));
@@ -66,7 +69,8 @@ internal sealed class KnowledgeLibrary : UserControl
                 if(next is not null) panel.Children.Add(Ui.Button(Ui.Value(next["title"]),(_,_)=>{Render(next);scroll.ChangeView(null,0,null);}));
             }
         }
-        Render(initial); await dialog.ShowAsync();
+        try { Render(initial); await dialog.ShowAsync(); }
+        catch(Exception ex) { App.Log("Knowledge dialog: "+ex); }
     }
     private static void AddExperiment(StackPanel panel,string id)
     {
