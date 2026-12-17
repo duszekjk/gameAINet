@@ -396,7 +396,10 @@ public sealed class RecordingPage : UserControl
         var counts = Regex.Match(line, @"Frames:\s*(\d+)\s*\|\s*Events:\s*(\d+)");
         if (counts.Success)
         {
-            _status.Text = "Recording";
+            if (int.TryParse(counts.Groups[1].Value, out int captured) && captured > 0) {
+                _status.Text = "Recording";
+                if (!_previewTimer.IsEnabled) { _liveRoot = _shell.ActiveProject?.Recordings; _previewTimer.Start(); }
+            }
             _frames.Text = "Frames: " + counts.Groups[1].Value;
             _events.Text = "Events: " + counts.Groups[2].Value;
         }
