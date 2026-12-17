@@ -356,6 +356,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             self.lastSessionURL = session
             self.isRecording = true
             self.status = "Recording…"
+            self.playRecordingCue("Glass")
         } catch {
             guard generation == startGeneration else { return }
             isWaiting = false
@@ -365,10 +366,16 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     }
 
     func stop() async {
+        await finishRecording(interrupted: false)
+    }
+
+    private func finishRecording(interrupted: Bool) async {
         reconnectGeneration += 1
         guard isRecording else { return }
+        guard !intentionalStop else { return }
         intentionalStop = true
         status = "Stopping…"
+        if interrupted { playRecordingCue("Basso") }
         let recordedDuration = metrics.snapshot().elapsed
         let minimumDuration = Double(activeConfiguration.minimumRecordingSeconds ?? 10)
         let sessionFolders = streamFrameDirectories.map { $0.deletingLastPathComponent() }
@@ -403,6 +410,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         metrics.finish()
         statistics = metrics.snapshot()
         isRecording = false
+        if !interrupted { playRecordingCue("Pop") }
         status = "Stopped — \(frameIndex) frames"
         if minimumDuration > 0 && recordedDuration < minimumDuration {
             var failures: [String] = []
@@ -419,6 +427,14 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         }
     }
 
+    private func playRecordingCue(_ name: String) {
+        if let sound = NSSound(named: NSSound.Name(name)) {
+            sound.play()
+        } else {
+            NSSound.beep()
+        }
+    }
+
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
         Task { @MainActor in
             guard self.stream === stream, self.isRecording, !self.intentionalStop,
@@ -427,7 +443,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 await self.recoverWindowCapture(reason: error.localizedDescription)
             } else {
                 self.errorText = "Capture stopped: \(error.localizedDescription)"
-                await self.stop()
+                await self.finishRecording(interrupted: true)
             }
         }
     }
@@ -441,7 +457,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         let savedName = UserDefaults.standard.string(forKey: "GameAINet.capture.windowName")
             ?? availableTargets.first(where: { $0.id == selectedTargetID }).map(stableSourceName)
         let savedApplication = waitingApplicationName
-        await stop() // Finalize the interrupted session before opening another.
+        await finishRecording(interrupted: true) // Finalize the interrupted session before opening another.
         let generation = reconnectGeneration
         intentionalStop = false
         waitingApplicationName = savedApplication
