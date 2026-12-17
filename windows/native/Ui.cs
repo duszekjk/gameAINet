@@ -70,8 +70,8 @@ internal static class Ui
         if (heading is "Capture source" or "Screenshots" or "Timestamped events" or "Optional detection during recording" or "Additional options" or "Human corrections" or "Driving assistance · YOLO + MLP") {
             var chevron = Text("▾", 13);
             headingRow.Children.Add(chevron);
-            var header = new Button { Content = headingRow, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
             stack.Children.RemoveAt(0);
+            var header = new Button { Content = headingRow, Background = new SolidColorBrush(Colors.Transparent), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
             var inner = Stack(6);
             while (stack.Children.Count > 0) { var child = stack.Children[0]; stack.Children.RemoveAt(0); inner.Children.Add(child); }
             stack.Children.Add(header); stack.Children.Add(inner);
