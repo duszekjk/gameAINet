@@ -107,6 +107,7 @@ struct RecorderConfiguration: Codable, Equatable {
     var resolutionPreset: ResolutionPreset = .game960
     var framesPerSecond: Double = 5
     var parallelRecordingStreams: Int? = 1
+    var minimumRecordingSeconds: Int? = 10
     var imageEncoding: ImageEncoding = .jpeg
     var jpegQuality: Double = 0.85
     var captureKeyboard: Bool = true
