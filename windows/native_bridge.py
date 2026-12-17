@@ -314,7 +314,7 @@ class NativeBridge:
                           unlimited=bool(args.get("unlimited", False)),
                           speed_limit=float(args.get("speed_limit", 0)),
                           recovery_wait=float(args.get("recovery_wait", 0)),
-                          recovery_pulse=float(args.get("recovery_pulse", .5)))
+                          recovery_pulse=float(args.get("recovery_pulse", .5)), key_mapping=args.get("key_mapping"))
         self.emit("play", stage="starting", status="Starting AI controller")
         return {"status": "starting"}
 
@@ -425,6 +425,12 @@ class NativeBridge:
         return {"pid": self.utility.pid}
 
     def dispatch(self, command, args):
+        if command == "checkpoint_keys":
+            import torch
+            state = torch.load(args["checkpoint"], map_location="cpu", weights_only=True)
+            mode = state.get("mode", "advanced")
+            keys = state["features"]["keys"] if mode == "mlp" else state["keys"] if mode == "simple" else [int(k[1:]) for k in state["vocab"] if k.startswith("k")]
+            return {"mode": mode, "keys": [int(k) for k in keys], "platform": state.get("platform", "")}
         if command == "dataset_keys":
             from collections import Counter
             root = Path(args["dataset"]).resolve()
