@@ -39,6 +39,10 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     @Published var isWaiting = false
     private var startGeneration = 0
     private var waitingApplicationName: String?
+    private var recordingDestination: URL?
+    private var reconnecting = false
+    private var reconnectGeneration = 0
+    private var intentionalStop = false
     @Published var status = "Ready"
     @Published var errorText: String?
     @Published var lastSessionURL: URL?
@@ -107,6 +111,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
 
     func cancelWaiting() {
         guard isWaiting else { return }
+        reconnectGeneration += 1
         startGeneration += 1
         isWaiting = false
         status = "Ready"
@@ -115,6 +120,8 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
 
     func start(destination: URL) async {
         guard !isRecording && !isWaiting else { return }
+        intentionalStop = false
+        recordingDestination = destination
         startGeneration += 1
         let generation = startGeneration
         errorText = nil
@@ -124,8 +131,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             var selectedID = selectedTargetID
             let selectedName = availableTargets.first(where: { $0.id == selectedID })?.name
             let applicationName = selectedName?.components(separatedBy: " — ").first
+                ?? waitingApplicationName
             waitingApplicationName = applicationName
-            if config.area == .window && (selectedID.isEmpty || applicationName == nil) {
+            if config.area == .window && applicationName == nil {
                 throw RecorderError.configuration("Select a game window before starting recording; the selected source is no longer available.")
             }
             var content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: config.area == .window)
@@ -346,7 +354,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
     }
 
     func stop() async {
+        reconnectGeneration += 1
         guard isRecording else { return }
+        intentionalStop = true
         status = "Stopping…"
         input?.stop()
         input = nil
@@ -384,10 +394,69 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
         Task { @MainActor in
-            guard self.stream === stream, self.isRecording else { return }
-            self.errorText = "Capture stopped: \(error.localizedDescription)"
-            await self.stop()
+            guard self.stream === stream, self.isRecording, !self.intentionalStop,
+                  !self.reconnecting else { return }
+            if self.activeConfiguration.area == .window {
+                await self.recoverWindowCapture(reason: error.localizedDescription)
+            } else {
+                self.errorText = "Capture stopped: \(error.localizedDescription)"
+                await self.stop()
+            }
         }
+    }
+
+    private func recoverWindowCapture(reason: String) async {
+        guard !reconnecting, isRecording, !intentionalStop,
+              let destination = recordingDestination else { return }
+        reconnecting = true
+        // Window IDs can change when a game recreates its renderer. Preserve the
+        // selected title, not just its ephemeral ScreenCaptureKit window ID.
+        let savedName = UserDefaults.standard.string(forKey: "GameAINet.capture.windowName")
+            ?? availableTargets.first(where: { $0.id == selectedTargetID }).map(stableSourceName)
+        let savedApplication = waitingApplicationName
+        await stop() // Finalize the interrupted session before opening another.
+        let generation = reconnectGeneration
+        intentionalStop = false
+        waitingApplicationName = savedApplication
+        errorText = "Capture interrupted: \(reason). Reconnecting automatically."
+        isWaiting = true
+        while generation == reconnectGeneration && !Task.isCancelled {
+            do {
+                let content = try await SCShareableContent.excludingDesktopWindows(
+                    false, onScreenWindowsOnly: false)
+                guard generation == reconnectGeneration else { break }
+                let targets = content.windows.filter { $0.frame.width > 100 && $0.frame.height > 100 }
+                    .sorted { $0.frame.width * $0.frame.height > $1.frame.width * $1.frame.height }
+                    .map { CaptureTarget(kind: .window($0.windowID),
+                        name: "\($0.owningApplication?.applicationName ?? "App") — \($0.title ?? "Window") [\(Int($0.frame.width))×\(Int($0.frame.height)) pt]") }
+                restoringTarget = true
+                availableTargets = targets
+                let matches = targets.filter {
+                    (savedName != nil && stableSourceName($0) == savedName) ||
+                    (savedName == nil && $0.name.components(separatedBy: " — ").first == savedApplication)
+                }
+                let candidate = matches.count == 1 ? matches.first : nil
+                selectedTargetID = candidate?.id ?? ""
+                selectedSourceDimensions = candidate?.name ?? "Waiting for \(savedName ?? savedApplication ?? "game window")"
+                restoringTarget = false
+                if let candidate,
+                   let window = content.windows.first(where: { candidate.id == "window:\($0.windowID)" }),
+                   window.isOnScreen && window.frame.width > 600 && window.frame.height > 600 {
+                    isWaiting = false
+                    reconnecting = false
+                    errorText = nil
+                    status = "Game window reconnected; restarting capture…"
+                    await start(destination: destination)
+                    return
+                }
+                status = "Waiting to reconnect to game window…"
+            } catch {
+                status = "Window refresh failed; retrying…"
+            }
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+        }
+        isWaiting = false
+        reconnecting = false
     }
 
     nonisolated func stream(_ stream: SCStream, didOutputSampleBuffer sampleBuffer: CMSampleBuffer, of type: SCStreamOutputType) {
