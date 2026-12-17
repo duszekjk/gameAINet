@@ -34,9 +34,13 @@ def window_source(hwnd):
         raise RuntimeError("Selected game window is too small.")
     return {"left":rect.left, "top":rect.top, "width":width, "height":height}
 
+print("Recorder boot: importing MSS", flush=True)
 from mss import mss
+print("Recorder boot: importing Pillow", flush=True)
 from PIL import Image
+print("Recorder boot: importing pynput", flush=True)
 from pynput import keyboard, mouse
+print("Recorder boot: imports completed", flush=True)
 
 EVENT_COLUMNS = (
     "t", "type", "keycode", "autorepeat", "flags", "x", "y",
@@ -349,11 +353,14 @@ def center_region(source, fraction, ratio):
 
 
 def record(args):
+    print("Initializing screen capture", flush=True)
     with mss() as screen:
+        print("Screen capture initialized", flush=True)
         if args.list_sources:
             for index, source in enumerate(screen.monitors[1:], 1):
                 print(f"{index}: {source['width']}x{source['height']} at ({source['left']}, {source['top']})")
             return
+        print("Resolving capture source", flush=True)
         source = window_source(args.window) if args.window else source_at(screen.monitors, args.source)
         if args.center_fraction:
             source = center_region(source, args.center_fraction, args.center_ratio)
@@ -361,6 +368,7 @@ def record(args):
         root = Path(args.output).expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
         session_name = "session_" + datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%SZ") + "_" + uuid.uuid4().hex[:6]
+        print("Preparing recording session", flush=True)
         detector = DetectionModel(args.yolo, args.confidence) if args.mode in ("yolo", "both") else None
         session = Session(root / session_name, source, args.fps, output_size, args.format,
                           args.quality, not args.no_keyboard, not args.no_mouse,
