@@ -284,6 +284,7 @@ class Session:
                 "held_keys": ";".join(map(str, sorted(self.held_keys))),
                 "held_mouse_buttons": ";".join(map(str, sorted(self.held_buttons))),
             })
+            self.frame_file.flush()
             self.frames_count += 1
             return self.frames_count - 1
 
@@ -368,10 +369,13 @@ def record(args):
                           mouse_movement_enabled=not args.no_mouse_movement,
                           mouse_buttons_enabled=not args.no_mouse_buttons,
                           scroll_enabled=not args.no_scroll)
+        print(f"Capture bounds: {source}", flush=True)
         print(f"Recording display {args.source} into {session.base}; Ctrl+C to stop.")
         next_frame = time.monotonic()
         try:
+            print("Starting input listeners", flush=True)
             session.start_input()
+            print("Input listeners started; capturing first frame", flush=True)
             while args.seconds == 0 or time.monotonic() - session.start < args.seconds:
                 if args.stop_file and Path(args.stop_file).is_file():
                     break
@@ -393,7 +397,7 @@ def record(args):
                     session.save_detections(index, detector.detect(inference_frame), timestamp,
                                             inference_frame.width, inference_frame.height)
                 next_frame = max(next_frame + 1.0 / args.fps, time.monotonic())
-                if session.frames_count % max(1, round(args.fps * 10)) == 0:
+                if session.frames_count == 1 or session.frames_count % max(1, round(args.fps)) == 0:
                     print(f"Frames: {session.frames_count} | Events: {session.events_count}", flush=True)
         except KeyboardInterrupt:
             print("Stopping...")
