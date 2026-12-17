@@ -96,7 +96,7 @@ def main():
     from epochsignal import add_monitor_arguments, open_monitor
     add_monitor_arguments(p)
     args=p.parse_args()
-    if not 200<=args.count<=2000: p.error("count must be 200–2000")
+    if not 500<=args.count<=10000: p.error("count must be 500–10000")
     try:
         import transformers
     except ImportError:
