@@ -45,3 +45,33 @@ internal sealed class WorkspaceMosaic : Panel
         return final;
     }
 }
+
+internal sealed class WorkspaceFlow : Panel
+{
+    public double Gap { get; set; } = 8;
+    protected override global::Windows.Foundation.Size MeasureOverride(global::Windows.Foundation.Size available)
+    {
+        double width = double.IsFinite(available.Width) ? Math.Max(1, available.Width) : 1000;
+        double x = 0, y = 0, row = 0;
+        foreach (var child in Children) {
+            if (child.Visibility == Visibility.Collapsed) continue;
+            child.Measure(new global::Windows.Foundation.Size(width, double.PositiveInfinity));
+            double w = Math.Min(width, child.DesiredSize.Width);
+            if (x > 0 && x + w > width) { y += row + Gap; x = 0; row = 0; }
+            x += w + Gap; row = Math.Max(row, child.DesiredSize.Height);
+        }
+        return new global::Windows.Foundation.Size(width, y + row);
+    }
+    protected override global::Windows.Foundation.Size ArrangeOverride(global::Windows.Foundation.Size final)
+    {
+        double x = 0, y = 0, row = 0;
+        foreach (var child in Children) {
+            if (child.Visibility == Visibility.Collapsed) continue;
+            double w = Math.Min(final.Width, child.DesiredSize.Width);
+            if (x > 0 && x + w > final.Width) { y += row + Gap; x = 0; row = 0; }
+            child.Arrange(new global::Windows.Foundation.Rect(x, y, w, child.DesiredSize.Height));
+            x += w + Gap; row = Math.Max(row, child.DesiredSize.Height);
+        }
+        return final;
+    }
+}
