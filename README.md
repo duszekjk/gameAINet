@@ -70,6 +70,40 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1 
 start "" "%LOCALAPPDATA%\gameAINet\windows\native\installed\GameAINet.Windows.exe"
 ```
 
+**Alternative: install and run from Downloads or another directory**
+
+After installing the prerequisites in step 1, use normal CMD. For a new checkout:
+
+```bat
+mkdir "%USERPROFILE%\Downloads\driving\gameai"
+cd /d "%USERPROFILE%\Downloads\driving\gameai"
+git clone --branch master https://github.com/duszekjk/gameAINet.git
+```
+
+If the repository is already downloaded or cloned there, skip cloning. Install from the repository root:
+
+```bat
+cd /d "%USERPROFILE%\Downloads\driving\gameai\gameAINet"
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+```
+
+The installer creates or reuses `%USERPROFILE%\Downloads\driving\gameai\gameAINet\.venv` and launches the native app. For CPU-only installation append `-Compute cpu` to the installer command. To launch again:
+
+```bat
+cd /d "%USERPROFILE%\Downloads\driving\gameai\gameAINet"
+start "" "windows\native\installed\GameAINet.Windows.exe"
+```
+
+To install optional Keras inference dependencies or check the local Python environment:
+
+```bat
+cd /d "%USERPROFILE%\Downloads\driving\gameai\gameAINet"
+.venv\Scripts\python.exe -m pip install -r training\keras-inference-requirements.txt
+.venv\Scripts\python.exe -m pip check
+```
+
+To update a Git checkout, close the application, run `git pull --ff-only` from that same directory and repeat the installer. Keep the checkout in place; shortcuts and the virtual environment depend on its location. If you move the checkout, recreate the virtual environment and rerun the installer. Substitute your actual repository path if different.
+
 **5. Update (close GameAINet first):**
 
 ```bat
