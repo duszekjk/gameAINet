@@ -32,7 +32,7 @@ struct ArchitectureComparisonView: View {
                     }.frame(maxHeight: .infinity)
                 }.workspaceCell(.large)
             } else if let documentURL {
-                ForEach(["mlp", "simple", "advanced", "alexnet"], id: \.self) { name in
+                ForEach(["mlp", "simple", "advanced", "alexnet"].filter { FileManager.default.fileExists(atPath: documentURL.appendingPathComponent($0 + ".svg").path) }, id: \.self) { name in
                     WorkspacePanel(title: ["mlp": "MLP", "simple": "Simple Vision", "advanced": "Advanced Vision", "alexnet": "AlexNet · torchvision"][name] ?? name, icon: "point.3.connected.trianglepath.dotted", kind: .chart) {
                         ArchitectureWebView(url: documentURL.appendingPathComponent(name + ".html"))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -88,7 +88,7 @@ struct ArchitectureComparisonView: View {
                     throw NSError(domain: "Architecture", code: Int(process.terminationStatus),
                                   userInfo: [NSLocalizedDescriptionKey: message])
                 }
-                for name in ["mlp", "simple", "advanced", "alexnet"] {
+                for name in ["mlp", "simple", "advanced", "alexnet"] where FileManager.default.fileExists(atPath: output.appendingPathComponent(name + ".svg").path) {
                     let html = Self.comparisonHTML.replacingOccurrences(of: "GRAPH.svg", with: name + ".svg")
                     try html.write(to: output.appendingPathComponent(name + ".html"), atomically: true, encoding: .utf8)
                 }

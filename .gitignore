@@ -20,3 +20,6 @@ __pycache__/
 
 # Generated benchmark results
 /optimizer_benchmark.json
+
+# AppleDouble metadata on shared Windows volumes
+._*

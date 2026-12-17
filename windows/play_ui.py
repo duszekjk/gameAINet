@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+import statistics
 import tkinter as tk
 from collections import deque
 from pathlib import Path
@@ -27,6 +28,31 @@ if user32 is not None:
     user32.IsWindow.restype = wt.BOOL
     user32.GetWindowRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
     user32.GetWindowRect.restype = wt.BOOL
+# INPUT must include the complete union for correct x64/ARM64 ABI size.
+class _MouseInput(ctypes.Structure):
+    _fields_ = [("dx", wt.LONG), ("dy", wt.LONG), ("mouseData", wt.DWORD),
+                ("dwFlags", wt.DWORD), ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+class _KeyboardInput(ctypes.Structure):
+    _fields_ = [("wVk", wt.WORD), ("wScan", wt.WORD), ("dwFlags", wt.DWORD),
+                ("time", wt.DWORD), ("dwExtraInfo", ctypes.c_size_t)]
+
+class _HardwareInput(ctypes.Structure):
+    _fields_ = [("uMsg", wt.DWORD), ("wParamL", wt.WORD), ("wParamH", wt.WORD)]
+
+class _InputUnion(ctypes.Union):
+    _fields_ = [("mi", _MouseInput), ("ki", _KeyboardInput), ("hi", _HardwareInput)]
+
+class _Input(ctypes.Structure):
+    _fields_ = [("type", wt.DWORD), ("value", _InputUnion)]
+
+if user32 is not None:
+    _input_api = ctypes.WinDLL("user32", use_last_error=True)
+    _input_api.SendInput.argtypes = [wt.UINT, ctypes.POINTER(_Input), ctypes.c_int]
+    _input_api.SendInput.restype = wt.UINT
+    _input_api.MapVirtualKeyW.argtypes = [wt.UINT, wt.UINT]
+    _input_api.MapVirtualKeyW.restype = wt.UINT
+
 KEYEVENTF_KEYUP = 0x0002
 MOUSE_FLAGS = {0: (0x0002, 0x0004), 1: (0x0008, 0x0010), 2: (0x0020, 0x0040)}
 BUTTON_CODES = {"left": 0, "right": 1, "middle": 2}
@@ -61,9 +87,14 @@ def windows_list():
 def rect_for(hwnd):
     windows()
     rect = wt.RECT()
-    if not user32.IsWindow(hwnd) or not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-        raise RuntimeError("Game window closed.")
-    return (rect.left, rect.top, rect.right, rect.bottom)
+    user32.GetClientRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+    user32.ClientToScreen.argtypes = [wt.HWND, ctypes.POINTER(wt.POINT)]
+    if not user32.IsWindow(hwnd) or user32.IsIconic(hwnd) or not user32.GetClientRect(hwnd, ctypes.byref(rect)):
+        raise RuntimeError("Game window closed or minimized.")
+    origin = wt.POINT(rect.left, rect.top)
+    if not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
+        raise RuntimeError("Cannot locate game client area.")
+    return (origin.x, origin.y, origin.x + rect.right - rect.left, origin.y + rect.bottom - rect.top)
 
 
 def focused(hwnd):
@@ -112,8 +143,12 @@ class PlayEngine:
         self.hwnd = None
         self.correction_root = None
         self.speed_session = None
+        self.unlimited = False
+        self.latencies = deque(maxlen=200)
+        self.prediction_times = deque(maxlen=100)
 
-    def start(self, hwnd, checkpoint, threshold, correction_root=None, speed_session=None):
+    def start(self, hwnd, checkpoint, threshold, correction_root=None, speed_session=None, unlimited=False,
+              speed_limit=0.0, recovery_wait=0.0, recovery_pulse=.5, key_mapping=None):
         windows()
         if self.thread and self.thread.is_alive():
             raise RuntimeError("Already running.")
@@ -121,10 +156,17 @@ class PlayEngine:
             raise ValueError("Select an existing .pt checkpoint.")
         if speed_session and not (Path(speed_session) / "speed_region.json").is_file():
             raise ValueError("Selected speed session has no speed_region.json. Configure the speedometer first.")
+        self.key_mapping = {int(k): int(v) for k,v in (key_mapping or {}).items()}
         self.hwnd = int(hwnd)
         rect_for(self.hwnd)
         self.correction_root = Path(correction_root) if correction_root else None
         self.speed_session = Path(speed_session) if speed_session else None
+        self.unlimited = bool(unlimited)
+        self.speed_limit = float(speed_limit)
+        self.recovery_wait = float(recovery_wait)
+        self.recovery_pulse = float(recovery_pulse)
+        self.latencies.clear()
+        self.prediction_times.clear()
         self.stop_event.clear()
         self.takeover_event.clear()
         self.keys.clear()
@@ -145,20 +187,24 @@ class PlayEngine:
     def _emit(self, **data):
         self.events.put(data)
 
-    def _human_input(self):
+    def _human_input(self, source="unknown"):
         if not self.takeover_event.is_set() and time.monotonic() >= self.injected_until and focused(self.hwnd):
             self.takeover_event.set()
-            self._emit(status="Human takeover — AI inputs released.")
+            self._emit(status=f"Human takeover ({source}) — AI inputs released.", stage="takeover")
 
     def _key_down(self, key):
+        if getattr(key, "name", "") in ("f8", "f9", "f12") or key in (keyboard.Key.f8, keyboard.Key.f9, keyboard.Key.f12):
+            return
         code = keycode(key)
-        if code is not None and code not in (120, 123):
-            self._human_input()
+        if code is not None and code not in (119, 120, 123):
+            self._human_input(f"keyboard VK {code}")
             self._correction_event("key_down", keycode=code)
 
     def _key_up(self, key):
+        if getattr(key, "name", "") in ("f8", "f9", "f12") or key in (keyboard.Key.f8, keyboard.Key.f9, keyboard.Key.f12):
+            return
         code = keycode(key)
-        if code is not None and code not in (120, 123):
+        if code is not None and code not in (119, 120, 123):
             self._correction_event("key_up", keycode=code)
 
     def _mouse_move(self, x, y):
@@ -168,12 +214,12 @@ class PlayEngine:
         if old is not None and now >= max(self.suppress_mouse_until, self.injected_until):
             dx, dy = x-old[0], y-old[1]
             if abs(dx)+abs(dy) >= 3:
-                self._human_input()
+                self._human_input(f"mouse movement {dx},{dy}")
                 self._correction_event("mouse_move", x=x, y=y, raw_dx=dx, raw_dy=dy)
 
     def _mouse_click(self, x, y, button, pressed):
         if pressed:
-            self._human_input()
+            self._human_input(f"mouse button {button}")
         code = BUTTON_CODES.get(getattr(button, "name", ""))
         if code is not None:
             self._correction_event("mouse_down" if pressed else "mouse_up", button=code, x=x, y=y)
@@ -189,15 +235,31 @@ class PlayEngine:
 
     def _listen(self):
         self.listeners = [
-            keyboard.Listener(on_press=self._key_down, on_release=self._key_up),
-            mouse.Listener(on_move=self._mouse_move, on_click=self._mouse_click)]
+            keyboard.Listener(on_press=self._key_down, on_release=self._key_up,
+                              win32_event_filter=lambda msg, data: not bool(data.flags & 0x10)),
+            mouse.Listener(on_move=self._mouse_move, on_click=self._mouse_click,
+                           win32_event_filter=lambda msg, data: not bool(data.flags & 0x01))]
         for listener in self.listeners:
             listener.start()
 
     def _send_key(self, code, down):
         if not 0 <= code <= 255:
             return
-        user32.keybd_event(code, 0, 0 if down else KEYEVENTF_KEYUP, 0)
+        scan = _input_api.MapVirtualKeyW(code, 4)
+        flags = 0 if down else KEYEVENTF_KEYUP
+        if scan:
+            flags |= 0x0008
+            if scan & 0xFF00 == 0xE000:
+                flags |= 0x0001
+        event = _Input()
+        event.type = 1
+        event.value.ki = _KeyboardInput(0 if scan else code, scan & 0xFF, flags, 0, 0)
+        ctypes.set_last_error(0)
+        accepted = _input_api.SendInput(1, ctypes.byref(event), ctypes.sizeof(event))
+        if accepted != 1:
+            self._emit(error=f"SendInput rejected VK {code}, scan {scan:#x}, error {ctypes.get_last_error()}")
+            return False
+        return True
 
     def _send_button(self, code, down):
         if code not in MOUSE_FLAGS:
@@ -224,7 +286,8 @@ class PlayEngine:
             if (code in held) == down:
                 return False
             if kind == "key":
-                self._send_key(code, down)
+                if not self._send_key(code, down):
+                    return False
             else:
                 self._send_button(code, down)
             if down:
@@ -306,22 +369,26 @@ class PlayEngine:
         try:
             self.worker = subprocess.Popen(
                 [sys.executable, "-u", str(WORKER), "--checkpoint", str(checkpoint),
-                 "--key-threshold", str(threshold)],
+                 "--key-threshold", str(threshold),
+                 "--speed-limit", str(self.speed_limit),
+                 "--recovery-wait", str(self.recovery_wait),
+                 "--recovery-pulse", str(self.recovery_pulse)],
                 cwd=str(ROOT/"training"), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE, text=True, bufsize=1,
+                stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1,
+                env={**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "PYTHONUNBUFFERED": "1"},
                 creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
             threading.Thread(target=self._stderr, args=(self.worker,), daemon=True).start()
-            self._listen()
             with tempfile.NamedTemporaryFile(suffix=".jpg", delete=False) as tmp:
                 path = Path(tmp.name)
-            response = self.worker.stdout.readline()
-            if not response:
-                raise RuntimeError("Inference worker exited before ready.")
-            first = json.loads(response)
+            first = self._read_worker_message("ready")
             if first.get("kind") != "ready":
                 raise RuntimeError(str(first))
+            self.injected_until = time.monotonic() + 2.0
+            self.last_mouse = None
+            self._listen()
             self._emit(status="Model ready. Focus the selected game window.", stage="ready")
             count = 0
+            empty_since = None
             next_frame = time.monotonic()
             while not self.stop_event.is_set():
                 if self.worker.poll() is not None:
@@ -330,13 +397,14 @@ class PlayEngine:
                 if now < next_frame:
                     self.stop_event.wait(min(.03, next_frame-now))
                     continue
-                next_frame = now + .2
+                next_frame = now + (.2 if self.takeover_event.is_set() or not self.unlimited else 0)
                 rect = rect_for(self.hwnd)
                 if self.takeover_event.is_set():
                     self._release()
                     if self.correction is None and not self._correction_started:
                         self._correction_started = True
                         self._start_correction()
+                capture_started = time.monotonic()
                 # Capture even when AI is paused to preserve the human correction recording.
                 try:
                     image = ImageGrab.grab(bbox=rect, all_screens=True).convert("RGB")
@@ -368,7 +436,7 @@ class PlayEngine:
                 x = (point.x-rect[0])/max(1,rect[2]-rect[0])
                 y = (point.y-rect[1])/max(1,rect[3]-rect[1])
                 request = {"speed_session":str(self.speed_session) if self.speed_session else "",
-                    "image":str(path),"held_keys":sorted(self.keys),
+                    "image":str(path),"held_keys":sorted({next((src for src,dst in self.key_mapping.items() if dst == k), k) for k in self.keys}),
                     "held_buttons":sorted(self.buttons),"cursor":[x,y],
                     "history":[{"code":code,"down":down,"age":now-t}
                                for code,down,t in list(self.history)[-20:]],
@@ -379,23 +447,61 @@ class PlayEngine:
                     self._emit(status="Sending first frame to inference worker.", stage="inference")
                 self.worker.stdin.write(json.dumps(request)+"\n")
                 self.worker.stdin.flush()
-                response = self.worker.stdout.readline()
-                if not response:
-                    raise RuntimeError("Inference worker stopped responding.")
-                result = json.loads(response)
+                result = self._read_worker_message("prediction")
                 if result.get("kind") == "error":
                     raise RuntimeError(result.get("message","Inference error"))
                 if result.get("kind") == "prediction":
+                    completed = time.monotonic()
+                    latency = (completed - capture_started) * 1000
+                    self.latencies.append(latency)
+                    self.prediction_times.append(completed)
+                    sample = sorted(self.latencies)
+                    p95 = sample[min(len(sample)-1, int((len(sample)-1)*.95))]
+                    recent = [t for t in self.prediction_times if completed-t <= 5]
+                    actual_fps = (len(recent)-1) / max(.001, recent[-1]-recent[0]) if len(recent) > 1 else 0
                     count += 1
                     actions = result.get("actions", [])
+                    for action in actions:
+                        if action.get("kind") == "key":
+                            action["code"] = self.key_mapping.get(int(action["code"]), int(action["code"]))
+                    actions = [a for a in actions if a.get("kind") != "key" or int(a["code"]) >= 0]
                     keys = [a for a in actions if a.get("kind") in ("key", "button")]
                     self._emit(predictions=count, captured_frames=self.captured_frames,
+                               latest_latency_ms=latency, mean_latency_ms=statistics.mean(self.latencies),
+                               max_latency_ms=max(self.latencies), p95_latency_ms=p95,
+                               actual_fps=actual_fps,
                                speed_kmh=result.get("speed_kmh"),
                                held_keys=sorted(self.keys), held_buttons=sorted(self.buttons),
                                planned_actions=actions[:12], predicted_actions=len(actions), predicted_keys=len(keys),
                                applied_actions=self.actions_applied,
                                status="AI inference active; actions may be empty or filtered by confidence.")
-                    for action in sorted(result.get("actions",[]),key=lambda a:a.get("delay",0)):
+                    # Temporary Windows input-injection diagnostic: W for one second
+                    # after five seconds of consecutive empty predictions.
+                    if actions or self.takeover_event.is_set() or not focused(self.hwnd):
+                        empty_since = None
+                    elif empty_since is None:
+                        empty_since = completed
+                    elif completed - empty_since >= 5.0:
+                        if self._execute({"kind": "key", "code": 87, "down": True}, rect):
+                            self._emit(status="Diagnostic: SendInput accepted W down for one second",
+                                       last_action="Diagnostic W down", applied_actions=self.actions_applied,
+                                       held_keys=sorted(self.keys))
+                            try:
+                                deadline = time.monotonic() + 1.0
+                                while not self.takeover_event.is_set() and focused(self.hwnd):
+                                    remaining = deadline - time.monotonic()
+                                    if remaining <= 0 or self.stop_event.wait(min(.05, remaining)):
+                                        break
+                            finally:
+                                if 87 in self.keys:
+                                    self._send_key(87, False)
+                                    self.keys.discard(87)
+                                    self.actions_applied += 1
+                                    self.history.append(("k87", False, time.monotonic()))
+                                self._emit(last_action="Diagnostic W up", applied_actions=self.actions_applied,
+                                           held_keys=sorted(self.keys))
+                        empty_since = completed
+                    for action in sorted(actions,key=lambda a:a.get("delay",0)):
                         if self.takeover_event.is_set() or self.stop_event.is_set():
                             break
                         delay = max(0.,min(.2,float(action.get("delay",0))))
@@ -427,14 +533,52 @@ class PlayEngine:
                 path.unlink(missing_ok=True)
             self._emit(stopped=True, stage="stopped")
 
+    def _read_worker_message(self, expected):
+        while not self.stop_event.is_set():
+            line = self.worker.stdout.readline()
+            if not line:
+                raise RuntimeError(f"Inference worker closed stdout while waiting for {expected}; exit code: {self.worker.poll()}")
+            try:
+                message = json.loads(line)
+            except ValueError:
+                if line.strip():
+                    self._emit(error="Inference stdout: " + line.rstrip())
+                continue
+            if not isinstance(message, dict):
+                self._emit(error="Unexpected inference message: " + line.rstrip())
+                continue
+            if message.get("kind") in (expected, "error"):
+                return message
+            self._emit(error="Inference diagnostic: " + line.rstrip())
+        raise RuntimeError("Inference stopped")
+
     def _stderr(self, proc):
         for line in proc.stderr:
             self._emit(error=line.rstrip())
+
+    def resume(self):
+        if not self.thread or not self.thread.is_alive():
+            raise RuntimeError("AI controller is not running")
+        if not self.takeover_event.is_set():
+            return
+        self._release()
+        if self.correction is not None:
+            with self.correction["lock"]:
+                self.correction["eventfile"].close()
+                self.correction["framefile"].close()
+            self.correction = None
+        self._correction_started = False
+        self.last_mouse = None
+        self.injected_until = time.monotonic() + 2.0
+        self.takeover_event.clear()
+        self._emit(status="AI resumed after human correction", stage="playing")
 
     def stop(self):
         self.stop_event.set()
         self.takeover_event.set()
         self._release()
+        if self.worker and self.worker.poll() is None:
+            self.worker.terminate()
 
 
 class PlayApp(ttk.Frame):

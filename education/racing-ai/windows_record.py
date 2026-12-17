@@ -27,16 +27,28 @@ def window_source(hwnd):
     if not user32.IsWindow(hwnd) or user32.IsIconic(hwnd):
         raise RuntimeError("Selected game window is unavailable or minimized.")
     rect = wt.RECT()
-    if not user32.GetWindowRect(hwnd, ctypes.byref(rect)):
-        raise RuntimeError("Cannot read selected window bounds.")
+    user32.GetClientRect.argtypes = [wt.HWND, ctypes.POINTER(wt.RECT)]
+    user32.ClientToScreen.argtypes = [wt.HWND, ctypes.POINTER(wt.POINT)]
+    if not user32.GetClientRect(hwnd, ctypes.byref(rect)):
+        raise RuntimeError("Cannot read selected window client bounds.")
+    origin = wt.POINT(rect.left, rect.top)
+    if not user32.ClientToScreen(hwnd, ctypes.byref(origin)):
+        raise RuntimeError("Cannot locate selected window client area.")
+    rect.right += origin.x - rect.left
+    rect.bottom += origin.y - rect.top
+    rect.left, rect.top = origin.x, origin.y
     width, height = rect.right - rect.left, rect.bottom - rect.top
     if width < 16 or height < 16:
         raise RuntimeError("Selected game window is too small.")
     return {"left":rect.left, "top":rect.top, "width":width, "height":height}
 
+print("Recorder boot: importing MSS", flush=True)
 from mss import mss
+print("Recorder boot: importing Pillow", flush=True)
 from PIL import Image
+print("Recorder boot: importing pynput", flush=True)
 from pynput import keyboard, mouse
+print("Recorder boot: imports completed", flush=True)
 
 EVENT_COLUMNS = (
     "t", "type", "keycode", "autorepeat", "flags", "x", "y",
@@ -94,7 +106,10 @@ class Session:
                  quality: int, keyboard_enabled: bool, mouse_enabled: bool,
                  mode: str = "screenshots", yolo_weights: str = "yolo11n.pt",
                  capture_area: str = "display",
-                 confidence: float = 0.25):
+                 confidence: float = 0.25,
+                 mouse_movement_enabled: bool = True,
+                 mouse_buttons_enabled: bool = True,
+                 scroll_enabled: bool = True):
         self.base = base
         self.source = dict(source)
         self.fps = fps
@@ -103,6 +118,9 @@ class Session:
         self.quality = quality
         self.keyboard_enabled = keyboard_enabled
         self.mouse_enabled = mouse_enabled
+        self.mouse_movement_enabled = mouse_movement_enabled
+        self.mouse_buttons_enabled = mouse_buttons_enabled
+        self.scroll_enabled = scroll_enabled
         self.start = time.monotonic()
         self.lock = threading.RLock()
         self.held_keys: set[int] = set()
@@ -112,6 +130,8 @@ class Session:
         self.last_mouse_event = self.start
         self.frames_count = 0
         self.events_count = 0
+        self.event_counts = {}
+        self.image_bytes = 0
         self.closed = False
         self.mode = mode
         self.yolo_weights = yolo_weights
@@ -142,8 +162,9 @@ class Session:
                            "weights": yolo_weights if mode in ("yolo", "both") else None,
                            "confidence": confidence},
             "recording_configuration": {
-                "keyboard": keyboard_enabled, "mouse_movement": mouse_enabled,
-                "mouse_buttons": mouse_enabled, "scroll": mouse_enabled},
+                "keyboard": keyboard_enabled, "mouse_movement": mouse_enabled and mouse_movement_enabled,
+                "mouse_buttons": mouse_enabled and mouse_buttons_enabled,
+                "scroll": mouse_enabled and scroll_enabled},
         }
         (self.base / "metadata.json").write_text(json.dumps(metadata, indent=2), encoding="utf-8")
         self.event_file = (self.base / "events.csv").open("w", newline="", encoding="utf-8")
@@ -170,10 +191,11 @@ class Session:
             self.event_writer.writerow({"t": relative(time.monotonic() if timestamp is None else timestamp, self.start),
                                         "type": kind, **fields})
             self.events_count += 1
+            self.event_counts[kind] = self.event_counts.get(kind, 0) + 1
 
     def on_press(self, key):
         code = keycode(key)
-        if code is None:
+        if code is None or code in (119, 120, 123):
             return
         with self.lock:
             if code in self.held_keys:
@@ -183,13 +205,15 @@ class Session:
 
     def on_release(self, key):
         code = keycode(key)
-        if code is None:
+        if code is None or code in (119, 120, 123):
             return
         with self.lock:
             self.held_keys.discard(code)
             self.event("key_up", keycode=code, autorepeat=0)
 
     def on_move(self, x, y):
+        if not self.mouse_movement_enabled:
+            return
         now = time.monotonic()
         with self.lock:
             if self.last_mouse is not None:
@@ -217,6 +241,8 @@ class Session:
             self.last_mouse_event = now
 
     def on_click(self, x, y, button, pressed):
+        if not self.mouse_buttons_enabled:
+            return
         index = BUTTONS.get(getattr(button, "name", ""))
         if index is None:
             return
@@ -229,6 +255,8 @@ class Session:
                        button=index, click_count=1, **self.point(x, y))
 
     def on_scroll(self, x, y, dx, dy):
+        if not self.scroll_enabled:
+            return
         self.event("scroll", scroll_x=dx, scroll_y=dy, **self.point(x, y))
 
     def start_input(self):
@@ -261,6 +289,7 @@ class Session:
             if self.mode != "yolo":
                 target = self.base / "frames" / filename
                 frame.save(target, format="JPEG" if self.encoding == "jpeg" else "PNG", **params)
+                self.image_bytes += target.stat().st_size
             self.frame_writer.writerow({
                 "t": relative(captured_at, self.start),
                 "index": self.frames_count,
@@ -271,6 +300,7 @@ class Session:
                 "held_keys": ";".join(map(str, sorted(self.held_keys))),
                 "held_mouse_buttons": ";".join(map(str, sorted(self.held_buttons))),
             })
+            self.frame_file.flush()
             self.frames_count += 1
             return self.frames_count - 1
 
@@ -319,27 +349,61 @@ class DetectionModel:
         return rows
 
 
+def center_region(source, fraction, ratio):
+    fraction = min(1., max(.1, fraction))
+    try:
+        numerator, denominator = map(float, ratio.split(":"))
+        aspect = numerator / denominator
+    except (ValueError, ZeroDivisionError):
+        aspect = 16 / 9
+    width = min(source["width"], source["height"] * aspect) * fraction
+    height = width / aspect
+    width, height = max(1, round(width)), max(1, round(height))
+    return {"left": source["left"] + (source["width"] - width) // 2,
+            "top": source["top"] + (source["height"] - height) // 2,
+            "width": width, "height": height}
+
+
 def record(args):
+    print("Initializing screen capture", flush=True)
     with mss() as screen:
+        print("Screen capture initialized", flush=True)
         if args.list_sources:
             for index, source in enumerate(screen.monitors[1:], 1):
                 print(f"{index}: {source['width']}x{source['height']} at ({source['left']}, {source['top']})")
             return
+        print("Resolving capture source", flush=True)
         source = window_source(args.window) if args.window else source_at(screen.monitors, args.source)
+        if args.center_fraction:
+            source = center_region(source, args.center_fraction, args.center_ratio)
         output_size = tuple(args.size) if args.size else None
         root = Path(args.output).expanduser().resolve()
         root.mkdir(parents=True, exist_ok=True)
         session_name = "session_" + datetime.now(timezone.utc).strftime("%Y-%m-%dT%H-%M-%SZ") + "_" + uuid.uuid4().hex[:6]
+        print("Preparing recording session", flush=True)
         detector = DetectionModel(args.yolo, args.confidence) if args.mode in ("yolo", "both") else None
         session = Session(root / session_name, source, args.fps, output_size, args.format,
                           args.quality, not args.no_keyboard, not args.no_mouse,
                           mode=args.mode, yolo_weights=args.yolo, confidence=args.confidence,
-                          capture_area="window" if args.window else "display")
+                          capture_area="center" if args.center_fraction else ("window" if args.window else "display"),
+                          mouse_movement_enabled=not args.no_mouse_movement,
+                          mouse_buttons_enabled=not args.no_mouse_buttons,
+                          scroll_enabled=not args.no_scroll)
+        print(f"Capture bounds: {source}", flush=True)
         print(f"Recording display {args.source} into {session.base}; Ctrl+C to stop.")
+        audio = None
         next_frame = time.monotonic()
         try:
+            if args.audio:
+                from windows_audio import LoopbackRecorder
+                audio = LoopbackRecorder(session.base, session.start)
+                audio.start()
+            print("Starting input listeners", flush=True)
             session.start_input()
+            print("Input listeners started; capturing first frame", flush=True)
             while args.seconds == 0 or time.monotonic() - session.start < args.seconds:
+                if args.stop_file and Path(args.stop_file).is_file():
+                    break
                 wait = next_frame - time.monotonic()
                 if wait > 0:
                     time.sleep(min(wait, 0.02))
@@ -358,12 +422,19 @@ def record(args):
                     session.save_detections(index, detector.detect(inference_frame), timestamp,
                                             inference_frame.width, inference_frame.height)
                 next_frame = max(next_frame + 1.0 / args.fps, time.monotonic())
-                if session.frames_count % max(1, round(args.fps * 10)) == 0:
+                if session.frames_count == 1 or session.frames_count % max(1, round(args.fps)) == 0:
                     print(f"Frames: {session.frames_count} | Events: {session.events_count}", flush=True)
+                    with session.lock:
+                        stats = {"kind": "recording_stats", "frames": session.frames_count, "events": session.events_count, "elapsed": time.monotonic() - session.start, "bytes": session.image_bytes, "counts": dict(session.event_counts)}
+                    print(json.dumps(stats), flush=True)
         except KeyboardInterrupt:
             print("Stopping...")
         finally:
-            session.close()
+            try:
+                if audio is not None:
+                    audio.close()
+            finally:
+                session.close()
         print(f"Saved {session.frames_count} frames and {session.events_count} events to {session.base}")
 
 
@@ -384,7 +455,16 @@ def main(argv=None):
     parser.add_argument("--quality", type=int, default=85)
     parser.add_argument("--no-keyboard", action="store_true")
     parser.add_argument("--no-mouse", action="store_true")
+    parser.add_argument("--no-mouse-movement", action="store_true")
+    parser.add_argument("--no-mouse-buttons", action="store_true")
+    parser.add_argument("--no-scroll", action="store_true")
+    parser.add_argument("--center-fraction", type=float, default=0.0)
+    parser.add_argument("--center-ratio", default="16:9")
+    parser.add_argument("--stop-file", default="")
+    parser.add_argument("--audio", action="store_true", help="Record default Windows output via WASAPI loopback")
     args = parser.parse_args(argv)
+    if not math.isfinite(args.center_fraction) or not 0 <= args.center_fraction <= 1:
+        parser.error("--center-fraction must be between 0 and 1")
     if args.fps <= 0 or not math.isfinite(args.fps) or args.fps > 120:
         parser.error("--fps must be between 0 and 120")
     if args.seconds < 0 or not math.isfinite(args.seconds):

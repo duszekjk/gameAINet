@@ -93,9 +93,11 @@ def split(folder, fields, rows, count, backup):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", required=True)
-    root = Path(parser.parse_args().dataset).expanduser().resolve()
-    ui = Tk()
-    ui.withdraw()
+    parser.add_argument("--yes", action="store_true", help="Run without tkinter confirmation (native UI confirms)")
+    args = parser.parse_args()
+    root = Path(args.dataset).expanduser().resolve()
+    ui = None if args.yes else Tk()
+    if ui is not None: ui.withdraw()
     try:
         if not root.is_dir():
             raise ValueError(f"Dataset not found: {root}")
@@ -103,9 +105,10 @@ def main():
             raise ValueError("Select the dataset folder, not an individual session.")
         jobs = plan(root)
         if not jobs:
-            messagebox.showinfo("Equalize dataset", "No sessions require splitting.")
+            if args.yes: print("No sessions require splitting.", flush=True)
+            else: messagebox.showinfo("Equalize dataset", "No sessions require splitting.")
             return
-        if not messagebox.askyesno("Equalize dataset",
+        if not args.yes and not messagebox.askyesno("Equalize dataset",
             f"Split {len(jobs)} recordings into {sum(j[3] for j in jobs)} sessions? "
             "Stop recording and training first. Originals will be backed up beside the dataset. "
             "Start a new training run after splitting."):
@@ -115,11 +118,15 @@ def main():
             destination = backup / folder.parent.relative_to(root)
             destination.mkdir(parents=True, exist_ok=True)
             split(folder, fields, rows, count, destination)
-        messagebox.showinfo("Equalize dataset", f"Completed. Originals: {backup}")
+        if args.yes: print(f"Completed. Originals: {backup}", flush=True)
+        else: messagebox.showinfo("Equalize dataset", f"Completed. Originals: {backup}")
     except Exception as exc:
-        messagebox.showerror("Equalize dataset", str(exc))
+        if args.yes:
+            print("ERROR: " + str(exc), flush=True)
+            raise
+        else: messagebox.showerror("Equalize dataset", str(exc))
     finally:
-        ui.destroy()
+        if ui is not None: ui.destroy()
 
 
 if __name__ == "__main__":

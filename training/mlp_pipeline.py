@@ -194,6 +194,8 @@ class YOLOPv2Adapter:
             lane_prob = lane_prob.sigmoid()
         lines = lane_prob.cpu().numpy() >= .5
         self.last_mask = cv2.resize(area.astype("uint8"), (width, height), interpolation=cv2.INTER_NEAREST)
+        if getattr(self,"preview_masks",None) is not None:
+            self.preview_masks.append(self.last_mask)
         road_features = road_boundaries(self.last_mask, detections)
         for class_id, mask in ((80, lines),):
             full = cv2.resize(mask.astype("uint8"), (width, height),
@@ -292,6 +294,8 @@ class PIDNetAdapter:
         boxes = objects.result()
         resolved = masks.result()
         self.last_mask = resolved[-1]
+        if getattr(self,"preview_masks",None) is not None:
+            self.preview_masks.extend(resolved)
         return [(b, road_boundaries(m, b)) for b,m in zip(boxes,resolved)]
 
     def detect(self, frame, conf, device):
@@ -354,6 +358,8 @@ class YOLO26RoadAdapter:
                 boxes = future.result()
             if len(masks)!=len(chunk) or len(boxes)!=len(chunk):
                 raise RuntimeError("Incomplete YOLO26 batch")
+            if getattr(self,"preview_masks",None) is not None:
+                self.preview_masks.extend(masks)
             output.extend((b,road_boundaries(m,b)) for m,b in zip(masks,boxes))
         return output
 
@@ -596,9 +602,12 @@ def choose_device():
     return "cuda" if torch.cuda.is_available() else ("mps" if torch.backends.mps.is_available() else "cpu")
 
 
-def save_detection_preview(frame, vector, classes, path, speed_pair=None, show_speed=False):
+def save_detection_preview(frame, vector, classes, path, speed_pair=None, show_speed=False, road_mask=None, road_label="Road mask"):
     from PIL import Image, ImageDraw, ImageFont
     image = Image.fromarray(frame)
+    if road_mask is not None:
+        mask = Image.fromarray(np.asarray(road_mask, dtype=np.uint8)*255).resize(image.size, Image.Resampling.NEAREST)
+        image = Image.composite(Image.blend(image, Image.new("RGB", image.size, (35,105,255)), .30), image, mask)
     draw = ImageDraw.Draw(image)
     width, height = image.size
     try:
@@ -633,6 +642,12 @@ def save_detection_preview(frame, vector, classes, path, speed_pair=None, show_s
         bounds = draw.textbbox((8, 8), label, font=font)
         draw.rectangle((4, 4, bounds[2]+5, bounds[3]+5), fill="black")
         draw.text((8, 8), label, fill="white", font=font)
+    if road_mask is not None:
+        legend = road_label + " (blue) | Objects (green) | Road samples (cyan)"
+        bounds = draw.textbbox((8, 0), legend, font=font)
+        y = max(0, height - (bounds[3]-bounds[1]) - 14)
+        draw.rectangle((4,y,width-4,height),fill="black")
+        draw.text((8,y),legend,fill="white",font=font)
     path.parent.mkdir(parents=True,exist_ok=True)
     image.thumbnail((1920,1920))
     image.save(path,quality=90)
@@ -742,7 +757,7 @@ def prepare(args):
     from speed_ocr import load_region, read_speed, speed_features
     regions = {p.parent.parent: load_region(p.parent.parent) for _, _, p, _ in frames}
     uses_speed = any(region is not None for region in regions.values())
-    preview_dir = cache_file.parent / (signature + "_previews_speed_v1")
+    preview_dir = cache_file.parent / (signature + "_previews_road_v2")
     preview_indices = set(np.linspace(0, len(frames)-1, min(24,len(frames)), dtype=int).tolist())
     if cache_file.is_file() and meta_file.is_file() and not args.force:
         metadata = json.loads(meta_file.read_text())
@@ -757,6 +772,9 @@ def prepare(args):
                     stale.unlink()
             from PIL import Image
             classes = metadata["classes"]
+            road_model = None
+            if args.detector in ("yolopv2","pidnet","yolo26road","yolo26roadft"):
+                road_model, _ = load_detector(args.detector,args.weights)
             active = metadata["active_class_ids"]
             count = len(classes)
             with np.load(cache_file, allow_pickle=False) as data:
@@ -771,7 +789,14 @@ def prepare(args):
                     full[:,count:] = slots[:,n:]
                     vector = np.concatenate((full.reshape(-1),compact[SLOTS*(n+6):]))
                     with Image.open(frames[index][2]) as image:
-                        save_detection_preview(np.array(image.convert("RGB")),vector,classes,preview_dir/f"{index:08d}.jpg",speed_pair=speed_pair,show_speed=True)
+                        rgb = np.array(image.convert("RGB"))
+                        mask = None
+                        if road_model is not None:
+                            road_model.preview_masks = []
+                            road_model.detect_batch([rgb],args.confidence,choose_device())
+                            mask = road_model.preview_masks[0]
+                            road_model.preview_masks = None
+                        save_detection_preview(rgb,vector,classes,preview_dir/f"{index:08d}.jpg",speed_pair=speed_pair,show_speed=True,road_mask=mask,road_label="Road + car mask" if args.detector in ("yolo26road","yolo26roadft") else "Road mask")
         for path in sorted(preview_dir.glob("*.jpg")):
             announce("preview", path=str(path.resolve()))
         announce("prepared", cache=str(cache_file), metadata=str(meta_file),
@@ -801,8 +826,12 @@ def prepare(args):
             images = [f.result() for f in pending]
             pending = [pool.submit(decode, item) for item in frames[offset + batch_size:offset + 2 * batch_size]]
             speed_future = ocr_pool.submit(read_batch_speed, chunk, images) if uses_speed else None
+            masks = None
             if isinstance(model, (YOLOPv2Adapter, PIDNetAdapter, YOLO26RoadAdapter)):
+                model.preview_masks = [] if any(offset+j in preview_indices for j in range(len(images))) else None
                 results = model.detect_batch(images, args.confidence, device)
+                masks = model.preview_masks
+                model.preview_masks = None
                 vectors = [np.concatenate((encode_boxes(boxes, image.shape[1], image.shape[0], len(classes)), road))
                            for image, (boxes, road) in zip(images, results)]
             else:
@@ -826,7 +855,7 @@ def prepare(args):
                 index = offset+j
                 if index in preview_indices:
                     path = preview_dir / f"{index:08d}.jpg"
-                    save_detection_preview(image,vector,classes,path,speed_pair=batch_speeds[j],show_speed=True)
+                    save_detection_preview(image,vector,classes,path,speed_pair=batch_speeds[j],show_speed=True,road_mask=masks[j] if masks is not None else None,road_label="Road + car mask" if args.detector in ("yolo26road","yolo26roadft") else "Road mask")
                     announce("preview",path=str(path.resolve()))
             feature_vectors.extend(vectors)
             if speed_future is not None:
