@@ -163,13 +163,13 @@ class PlayEngine:
 
     def _key_down(self, key):
         code = keycode(key)
-        if code is not None and code not in (120, 123):
+        if code is not None and code not in (119, 120, 123):
             self._human_input()
             self._correction_event("key_down", keycode=code)
 
     def _key_up(self, key):
         code = keycode(key)
-        if code is not None and code not in (120, 123):
+        if code is not None and code not in (119, 120, 123):
             self._correction_event("key_up", keycode=code)
 
     def _mouse_move(self, x, y):
