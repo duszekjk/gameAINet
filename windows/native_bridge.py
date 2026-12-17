@@ -77,7 +77,7 @@ class NativeBridge:
             value = self.outgoing.get()
             if value is None:
                 break
-            print(json.dumps(value, ensure_ascii=False, default=str), flush=True)
+            print(json.dumps(value, ensure_ascii=True, default=str), flush=True)
 
     def _play_events(self):
         while self.alive:
