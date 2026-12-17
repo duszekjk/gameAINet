@@ -38,12 +38,20 @@ internal static class Ui
             "Live recording preview" or "Training and validation loss" or "Prediction preview" or "Session length distribution (frames)" => 2,
             _ => 4
         };
+        if (heading is "Capture source" or "Screenshots" or "Timestamped events" or "Optional detection during recording" or "Additional options" or "Human corrections" or "Driving assistance · YOLO + MLP") {
+            var header = new Button { Content = heading + "  ▾", HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Left };
+            stack.Children.RemoveAt(0);
+            var inner = Stack(6);
+            while (stack.Children.Count > 0) { var child = stack.Children[0]; stack.Children.RemoveAt(0); inner.Children.Add(child); }
+            stack.Children.Add(header); stack.Children.Add(inner);
+            header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; header.Content = heading + (expanded ? "  ▸" : "  ▾"); };
+        }
         return card;
     }
 
     public static UIElement Row(params UIElement[] elements)
     {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12 };
+        var panel = new WorkspaceFlow { Gap = 8 };
         foreach (var element in elements) panel.Children.Add(element);
         return panel;
     }
@@ -58,7 +66,7 @@ internal static class Ui
 
     public static ComboBox Choice(string[] choices, int selected = 0)
     {
-        var combo = new ComboBox { MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Stretch };
+        var combo = new ComboBox { MinWidth = 100, HorizontalAlignment = HorizontalAlignment.Stretch };
         foreach (var text in choices) combo.Items.Add(text);
         combo.SelectedIndex = selected;
         return combo;
@@ -67,11 +75,11 @@ internal static class Ui
     public static string Chosen(ComboBox combo) => combo.SelectedItem?.ToString() ?? "";
 
     public static TextBox Entry(string value = "", string placeholder = "")
-        => new() { Text = value, PlaceholderText = placeholder, MinWidth = 140 };
+        => new() { Text = value, PlaceholderText = placeholder, MinWidth = 80 };
 
     public static Button Button(string label, RoutedEventHandler action)
     {
-        var result = new Button { Content = label, Padding = new Thickness(14, 8, 14, 8) };
+        var result = new Button { Content = label, Padding = new Thickness(10, 6, 10, 6) };
         result.Click += action;
         return result;
     }
