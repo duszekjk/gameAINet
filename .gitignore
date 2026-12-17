@@ -5,3 +5,7 @@ DerivedData/
 *.xcuserstate
 recordings/
 session_*/
+
+# macOS metadata
+._*
+.DS_Store
