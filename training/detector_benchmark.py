@@ -245,7 +245,10 @@ def education_segment():
     p.add_argument("--fine-tuned-root", required=True, type=Path)
     args=p.parse_args()
     checkpoints=sorted(args.fine_tuned_root.glob("*/student/weights/best.pt"),reverse=True)
-    if not checkpoints: raise RuntimeError("No fine-tuned checkpoint found; fine-tune in Benchmark first.")
+    if not checkpoints:
+        bundled = Path(__file__).resolve().parents[1] / "models" / "yolo26s-sem-driving-v1.pt"
+        if bundled.is_file(): checkpoints = [bundled]
+        else: raise RuntimeError("No fine-tuned checkpoint found; fine-tune in Benchmark first.")
     model=YOLO(str(checkpoints[0]),task="semantic")
     device=choose_device()
     with Image.open(args.education_frame) as im:
