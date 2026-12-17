@@ -1,6 +1,6 @@
 # GameAINet
 
-**GameAINet** is an experimental macOS and Windows application for learning to play games from recorded human gameplay. It combines a native **SwiftUI** interface with **ScreenCaptureKit**, system input-event capture, and a **PyTorch** recurrent imitation-learning model. Its workflow is **Record → Train → Play**.
+**GameAINet** is an experimental macOS and Windows application for learning to play games from recorded human gameplay. It combines native **SwiftUI / ScreenCaptureKit** on macOS and **C# / WinUI 3** on Windows with shared **PyTorch** training and inference. Its workflow is **Record → Train → Play**.
 
 This is a research prototype, not a general-purpose game-playing agent. Successful autonomous gameplay is not guaranteed; behavior depends heavily on recording quality, action distribution, model training and the game's input handling.
 
@@ -10,17 +10,19 @@ Install once, then launch GameAINet from Applications (Mac) or the desktop / Sta
 
 ### macOS (26 or later)
 
-One-time prerequisites: [Xcode](https://developer.apple.com/xcode/) with Swift 6.2 or newer (open it once to finish setup), Git, and [Python 3.11](https://www.python.org/downloads/). Open Terminal and paste the entire block:
+Install [Homebrew](https://brew.sh) if Graphviz is missing; the shared setup script installs and verifies Graphviz. One-time prerequisites: [Xcode](https://developer.apple.com/xcode/) with Swift 6.2 or newer (open it once to finish setup), Git, and [Python 3.11](https://www.python.org/downloads/). Open Terminal and paste the entire block:
 
 ```bash
 mkdir -p "$HOME/Library/Application Support"
 cd "$HOME/Library/Application Support"
-git clone --branch feature/native-windows-winui https://github.com/duszekjk/gameAINet.git
+git clone --branch master https://github.com/duszekjk/gameAINet.git
 cd gameAINet
 bash scripts/install-macos.sh
 ```
 
 The installer builds and signs `~/Applications/GameAINet.app` locally and opens it. Find it in Finder → Home → Applications or Spotlight. Grant Screen Recording, Accessibility and Input Monitoring when requested; restart the app after granting permissions. Keep the checkout in place because the Swift backend paths reference it.
+
+For development, run `bash training/setup.sh`, then `.venv/bin/python -m pip install -r training/mlp-requirements.txt` and `swift run GameAINet` from the checkout, or open Package.swift in Xcode. Apple Silicon uses MPS for supported PyTorch operations.
 
 ### Windows (10/11 x64; Windows 11 ARM via x64 emulation, experimental)
 
@@ -46,7 +48,7 @@ dotnet --list-sdks
 **2. Download the source (normal CMD):**
 
 ```bat
-git clone --branch feature/native-windows-winui https://github.com/duszekjk/gameAINet.git "%LOCALAPPDATA%\gameAINet"
+git clone --branch master https://github.com/duszekjk/gameAINet.git "%LOCALAPPDATA%\gameAINet"
 ```
 
 **3. Install Python requirements, publish and launch:**
@@ -82,7 +84,7 @@ The installer publishes the native C# / WinUI application, creates desktop and S
 
 ### Updating
 
-Close GameAINet, open the same checkout, run `git pull --ff-only`, and repeat the corresponding installer script. Do not clone again. Recordings and checkpoints are not removed by the installers. The native Windows branch is currently a draft; these instructions target that branch until it is merged. Installation and launch have not yet been tested on physical machines.
+Close GameAINet, open the same checkout, run `git pull --ff-only`, and repeat the corresponding installer script. Do not clone again. Recordings and checkpoints are not removed by the installers. These instructions target the integrated master branch. Clean-machine installation has not been independently verified.
 
 ### Check the installation
 
@@ -100,14 +102,14 @@ Append each line separately to the Python executable. On Windows also check `imp
 1. Open a game in windowed or borderless mode.
 2. Launch GameAINet and select the game window and a writable dataset directory in Record.
 3. Record a short demonstration with keyboard inputs, then stop and check that screenshots and CSV files were saved.
-4. Choose the dataset and an output directory in Training. On macOS, choose advanced vision, simple vision or YOLO + MLP. Pretrained weights are downloaded on demand; YOLO and PIDNet require no manual weight installation when their download sources are available.
-5. In Play, select the trained checkpoint and game window. On macOS F1 starts play; on Windows F9 is the start control and F8 toggles recording. F12 is the emergency stop on both.
+4. Choose the dataset and an output directory in Training. Choose advanced vision, simple vision or YOLO + MLP. Pretrained weights are downloaded on demand; YOLO and PIDNet require no manual weight installation when their download sources are available.
+5. In Play, select the trained checkpoint and game window. Use the shortcut displayed in the relevant app header. The legacy Windows Tkinter frontend has separate shortcuts.
 
 Windows and macOS use different keyboard codes; train and play on the same platform unless codes are explicitly remapped. Do not assume all games accept synthetic input.
 
 ### Updating and troubleshooting
 
-Run `git pull` from the repository root, repeat the platform's dependency installation commands, and relaunch. If an import fails, check that pip and the application use the same local Python environment. If a pretrained download fails, check internet access and the model provider; use another detector if necessary. Optional MP4 import requires FFmpeg (macOS: `brew install ffmpeg`; Windows: install FFmpeg and add it to PATH). Graph rendering may require the Graphviz system executable in addition to the Python package.
+Run `git pull` from the repository root, repeat the platform's dependency installation commands, and relaunch. If an import fails, check that pip and the application use the same local Python environment. If a pretrained download fails, check internet access and the model provider; use another detector if necessary. Optional MP4 import requires FFmpeg (macOS: `brew install ffmpeg`; Windows: install FFmpeg and add it to PATH). Network architecture requires native Graphviz `dot` as well as the Python package. On macOS rerun `bash training/setup.sh`; on Windows the installer attempts to install Graphviz, or run `winget install --id Graphviz.Graphviz -e` if needed.
 
 ## Speedometer OCR for YOLO + MLP
 
@@ -248,7 +250,7 @@ In the **Play** tab, choose the shared project, select `best.pt` or `latest.pt` 
 
 Predicted keyboard/button transitions and mouse movements are scheduled with delays. **Each new prediction replaces pending actions**; already executed actions remain in effect. Repeated key-down commands for keys already held are ignored. Game focus is checked before sending an action; actions are blocked when another application is in front. Stop releases all AI-held keys and mouse buttons.
 
-**Shortcuts:** **F1** starts AI control; **F12** is the emergency stop. On some keyboards the Fn/Globe modifier is necessary, and macOS may reserve function keys.
+**Shortcuts:** use the controls shown in the active frontend. On some keyboards the Fn/Globe modifier is necessary, and macOS may reserve function keys.
 
 ### Stuck-prediction recovery
 
@@ -267,13 +269,17 @@ The Play tab shows captured frames, prediction count and age, model state, game 
 - The controller checks **frontmost application identity**, not a guarantee that every input reaches only the intended window.
 - Recovery is based on repeated **predictions**, not screen-motion analysis.
 - Class weighting reduces frequency bias but does not ensure calibration, diverse predictions or good decisions. The default objective remains MSE-based.
-- Training and inference require native macOS testing for the particular game, hardware and permissions. This README describes the current implementation; it does not claim successful end-to-end gameplay validation.
+- Training and inference require platform-specific testing for the particular game, hardware and permissions. This README describes the current implementation; it does not claim successful end-to-end gameplay validation.
 
 ## Repository layout
 
 | Path | Purpose |
 | --- | --- |
 | `Sources/GameAINet/` | SwiftUI application, recorder, project state, training and Play controllers |
+| `windows/native/` | Native Windows WinUI 3 frontend |
+| `windows/native_bridge.py` | Windows Python worker bridge |
+| `scripts/install-macos.sh`, `scripts/install-windows.ps1` | Per-user installers |
+| `windows/app.py` | Legacy Tkinter frontend; see [Windows notes](windows/README.md) |
 | `training/train.py` | Dataset construction, model, loss functions, recurrent training and metrics |
 | `training/play.py` | Persistent PyTorch inference worker and action decoding |
 | `training/import_video.py` | Gameplay MP4 import |

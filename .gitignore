@@ -6,6 +6,20 @@ DerivedData/
 recordings/
 session_*/
 
-# macOS metadata
+# Python virtual environments
+.venv/
+venv/
+virtualenv/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Downloaded model weights
+/yolo*.pt
+
+# Generated benchmark results
+/optimizer_benchmark.json
+
+# AppleDouble metadata on shared Windows volumes
 ._*
-.DS_Store
