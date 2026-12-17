@@ -179,7 +179,7 @@ public sealed class TrainingPage : UserControl
     public TrainingPage(MainWindow shell)
     {
         _shell = shell;
-        var body = Ui.Stack(10);
+        var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
         body.Children.Add(Ui.Text("Training", 28, true));
         body.Children.Add(_approachTitle);
