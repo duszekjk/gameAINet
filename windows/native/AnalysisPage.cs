@@ -296,6 +296,44 @@ public sealed class AnalysisPage : UserControl
 
     private static void Plot(Canvas canvas, List<(int epoch, double train, double val)> points) => WorkspaceCharts.Loss(canvas,points);
 
+    private readonly List<Window> _graphWindows = new();
+    private void OpenGraph(string svg, string title)
+    {
+        var window = new Window { Title=title };
+        var web = new WebView2 { Source=new Uri(Path.GetFullPath(svg)) };
+        var grid=new Grid();
+        grid.RowDefinitions.Add(new RowDefinition { Height=GridLength.Auto });
+        grid.RowDefinitions.Add(new RowDefinition { Height=new GridLength(1,GridUnitType.Star) });
+        var toolbar=new StackPanel { Orientation=Orientation.Horizontal, Spacing=4, HorizontalAlignment=HorizontalAlignment.Right };
+        double zoom=1;
+        toolbar.Children.Add(Ui.Button("−",(_,_)=>{zoom=Math.Max(.25,zoom/1.25);if(web.CoreWebView2!=null)web.ZoomFactor=zoom;}));
+        toolbar.Children.Add(Ui.Button("+",(_,_)=>{zoom=Math.Min(8,zoom*1.25);if(web.CoreWebView2!=null)web.ZoomFactor=zoom;}));
+        toolbar.Children.Add(Ui.Button("Fit",(_,_)=>{zoom=1;if(web.CoreWebView2!=null)web.ZoomFactor=1;}));
+        toolbar.Children.Add(Ui.Button("Share / save SVG",async (_,_)=>await SaveGraphAsync(svg,window)));
+        toolbar.Children.Add(Ui.Button("Close",(_,_)=>window.Close()));
+        grid.Children.Add(toolbar);Grid.SetRow(web,1);grid.Children.Add(web);
+        window.Content=grid;
+        _graphWindows.Add(window);
+        window.Closed+=(_,_)=>{web.Close();_graphWindows.Remove(window);};
+        window.AppWindow.SetPresenter(Microsoft.UI.Windowing.AppWindowPresenterKind.FullScreen);
+        window.Activate();
+    }
+
+    private async Task SaveGraphAsync(string svg, Window? owner=null)
+    {
+        try {
+            var picker=new global::Windows.Storage.Pickers.FileSavePicker();
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(owner??_shell));
+            picker.SuggestedFileName=Path.GetFileNameWithoutExtension(svg);
+            picker.FileTypeChoices.Add("SVG vector image",new List<string>{".svg"});
+            var target=await picker.PickSaveFileAsync();
+            if(target!=null) {
+                var source=await global::Windows.Storage.StorageFile.GetFileFromPathAsync(Path.GetFullPath(svg));
+                if(!string.Equals(source.Path,target.Path,StringComparison.OrdinalIgnoreCase))await source.CopyAndReplaceAsync(target);
+            }
+        } catch(Exception ex) { _shell.Report(ex.Message,InfoBarSeverity.Error); }
+    }
+
     private void ShowArchitecture()
     {
         while(_content.Children.Count>2) _content.Children.RemoveAt(2);
@@ -305,7 +343,8 @@ public sealed class AnalysisPage : UserControl
             if(!File.Exists(svg))continue;
             try {
                 var web=new WebView2 { Source=new Uri(Path.GetFullPath(svg)), HorizontalAlignment=HorizontalAlignment.Stretch, VerticalAlignment=VerticalAlignment.Stretch };
-                _content.Children.Add(Ui.FillPanel(model switch { "advanced"=>"Advanced Vision", "simple"=>"Simple Vision", "mlp"=>"YOLO + MLP", _=>"AlexNet" },web,4));
+                string title=model switch { "advanced"=>"Advanced Vision", "simple"=>"Simple Vision", "mlp"=>"YOLO + MLP", _=>"AlexNet" };
+                _content.Children.Add(Ui.FillPanel(title,web,4,Ui.Row(Ui.Button("Full screen",(_,_)=>OpenGraph(svg,title)),Ui.Button("Share / save SVG",async (_,_)=>await SaveGraphAsync(svg)))));
             } catch(Exception ex) { _architectureStatus.Text=ex.Message; }
         }
         if(!string.IsNullOrWhiteSpace(_architectureLog.Text))
