@@ -335,7 +335,7 @@ class PlayEngine:
             first = self._read_worker_message("ready")
             if first.get("kind") != "ready":
                 raise RuntimeError(str(first))
-            self.injected_until = time.monotonic() + 0.75
+            self.injected_until = time.monotonic() + 2.0
             self.last_mouse = None
             self._listen()
             self._emit(status="Model ready. Focus the selected game window.", stage="ready")
