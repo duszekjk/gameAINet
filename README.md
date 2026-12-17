@@ -125,8 +125,20 @@ Windows virtual-key codes and macOS CGKeyCodes differ; map each exported action 
 
 ### Updating and troubleshooting
 
-Run `git pull` from the repository root, repeat the platform's dependency installation commands, and relaunch. If an import fails, check that pip and the application use the same local Python environment. If a pretrained download fails, check internet access and the model provider; use another detector if necessary. Optional MP4 import requires FFmpeg (macOS: `brew install ffmpeg`; Windows: install FFmpeg and add it to PATH). Network architecture requires native Graphviz `dot` as well as the Python package. On macOS rerun `bash training/setup.sh`; on Windows the installer attempts to install Graphviz, or run `winget install --id Graphviz.Graphviz -e` if needed.
+For normal Windows updates, use the rebuild-only procedure below. Reinstall dependencies only when required. On macOS, pull from the repository root and rebuild. If an import fails, check that pip and the application use the same local Python environment. If a pretrained download fails, check internet access and the model provider; use another detector if necessary. Optional MP4 import requires FFmpeg (macOS: `brew install ffmpeg`; Windows: install FFmpeg and add it to PATH). Network architecture requires native Graphviz `dot` as well as the Python package. On macOS rerun `bash training/setup.sh`; on Windows the installer attempts to install Graphviz, or run `winget install --id Graphviz.Graphviz -e` if needed.
 
+
+#### Windows update without reinstalling dependencies (PowerShell)
+
+Close GameAINet, then run:
+
+```powershell
+Set-Location "$env:USERPROFILE\Downloads\driving\gameai\gameAINet"
+git pull --ff-only
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\update-windows.ps1
+```
+
+The update script pulls the current branch, publishes the native Windows application and launches it. It preserves the existing Python environment, PyTorch/CUDA installation, recordings and projects. The first pull makes the new script available; on subsequent updates it can be omitted. .NET may restore required NuGet packages during compilation. If Python dependencies have changed, run the full installer separately.
 
 #### Windows laboratory troubleshooting (PowerShell)
 
