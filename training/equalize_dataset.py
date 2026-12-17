@@ -23,7 +23,19 @@ def write_rows(path, fields, rows):
         writer.writerows(rows)
 
 
-def plan(root):
+MINIMUM_SEGMENT_SECONDS = 25.0
+
+
+def segment_duration(rows):
+    # Use actual recorded timestamps, not frame counts or nominal FPS.
+    try:
+        start, end = float(rows[0]["t"]), float(rows[-1]["t"])
+        return end - start if math.isfinite(start) and math.isfinite(end) else 0
+    except (KeyError, ValueError, TypeError, IndexError):
+        return 0
+
+
+def plan(root, minimum_seconds=MINIMUM_SEGMENT_SECONDS):
     groups = {}
     for p in sorted(root.rglob("frames.csv")):
         fields, rows = read_rows(p)
@@ -34,12 +46,21 @@ def plan(root):
         median = statistics.median(len(rows) for _, _, rows in sessions)
         for folder, fields, rows in sessions:
             count = min(len(rows), math.floor(len(rows)/median + .5))
+            count = min(count, max(1, int(segment_duration(rows) / minimum_seconds)))
+            while count > 1:
+                if all(segment_duration(rows[i*len(rows)//count:(i+1)*len(rows)//count])
+                       >= minimum_seconds for i in range(count)):
+                    break
+                count -= 1
             if count > 1:
                 result.append((folder, fields, rows, count))
     return result
 
 
-def split(folder, fields, rows, count, backup):
+def split(folder, fields, rows, count, backup, minimum_seconds=MINIMUM_SEGMENT_SECONDS):
+    if any(segment_duration(rows[i*len(rows)//count:(i+1)*len(rows)//count])
+           < minimum_seconds for i in range(count)):
+        raise ValueError("Equalization would create a session shorter than the minimum duration.")
     # Preserve absolute session-relative timestamps and event history:
     # input state at a split boundary may depend on earlier events.
     targets = [folder.with_name(folder.name + f"_part{i+1:03d}") for i in range(count)]
@@ -94,7 +115,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--dataset", required=True)
     parser.add_argument("--yes", action="store_true", help="Run without tkinter confirmation (native UI confirms)")
+    parser.add_argument("--minimum-seconds", type=float, default=MINIMUM_SEGMENT_SECONDS)
     args = parser.parse_args()
+    if not math.isfinite(args.minimum_seconds) or args.minimum_seconds < MINIMUM_SEGMENT_SECONDS:
+        parser.error("--minimum-seconds must be at least 25")
     root = Path(args.dataset).expanduser().resolve()
     ui = None if args.yes else Tk()
     if ui is not None: ui.withdraw()
@@ -103,7 +127,7 @@ def main():
             raise ValueError(f"Dataset not found: {root}")
         if (root/"frames.csv").exists():
             raise ValueError("Select the dataset folder, not an individual session.")
-        jobs = plan(root)
+        jobs = plan(root, args.minimum_seconds)
         if not jobs:
             if args.yes: print("No sessions require splitting.", flush=True)
             else: messagebox.showinfo("Equalize dataset", "No sessions require splitting.")
@@ -117,7 +141,7 @@ def main():
         for folder, fields, rows, count in jobs:
             destination = backup / folder.parent.relative_to(root)
             destination.mkdir(parents=True, exist_ok=True)
-            split(folder, fields, rows, count, destination)
+            split(folder, fields, rows, count, destination, args.minimum_seconds)
         if args.yes: print(f"Completed. Originals: {backup}", flush=True)
         else: messagebox.showinfo("Equalize dataset", f"Completed. Originals: {backup}")
     except Exception as exc:
