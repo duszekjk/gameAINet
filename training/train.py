@@ -765,6 +765,9 @@ def main():
     p.add_argument("--future-diversity-pixels",type=int,default=128)
     p.add_argument("--current-frame-dropout",type=float,default=0.005,help="Training-only probability of masking the current frame features (default 0.5%%)")
     p.add_argument("--control-history-dropout",type=float,default=0.005,help="Training-only probability of jointly masking keyboard and mouse history (default 0.5%%)")
+    p.add_argument("--horizontal-flip",type=float,default=0)
+    p.add_argument("--flip-left",type=int)
+    p.add_argument("--flip-right",type=int)
     p.add_argument("--color-augmentation",action="store_true",
                    help="Apply consistent brightness, contrast and saturation jitter to every frame in each training stream")
     p.add_argument("--brightness",type=float,default=0.2)
@@ -1169,6 +1172,39 @@ def main():
             result=result+sharpness*(result-blurred)
         return result.clamp(0,1).reshape(original_shape)
 
+    if not 0 <= args.horizontal_flip <= 1:
+        raise ValueError("Invalid horizontal flip probability")
+    flip_pair = None
+    if args.horizontal_flip:
+        left,right = "k"+str(args.flip_left),"k"+str(args.flip_right)
+        if left == right or left not in vocab or right not in vocab:
+            raise ValueError("Horizontal flip requires two distinct selected directional keys")
+        flip_pair = (vocab.index(left),vocab.index(right))
+    flipped_streams=set()
+    def mirror_row(row):
+        row=list(row)
+        a,b=flip_pair
+        row[1]=row[1].flip(-1)
+        history=row[5].clone().reshape(-1,4)
+        ids=(history[:,0]*len(vocab)).round().long()
+        valid=history[:,3]>0
+        history[valid & (ids==a),0]=b/len(vocab)
+        history[valid & (ids==b),0]=a/len(vocab)
+        row[5]=history.flatten()
+        held=row[6].clone()
+        held[a],held[b]=held[b].clone(),held[a].clone()
+        row[6]=held
+        row[7]=row[7].clone()
+        row[7][0]=1-row[7][0]
+        ids=row[9]
+        row[9]=torch.where(ids==a,b,torch.where(ids==b,a,ids))
+        row[13]=row[13].clone()
+        row[13][...,1].neg_()
+        mouse=row[15].clone().reshape(-1,4)
+        mouse[:,0].neg_()
+        row[15]=mouse.flatten()
+        return tuple(row)
+
     augmentation_for_phase={}
     def load_historical_features(keys, target_device):
         # Cold-start context may precede the first current frame of a session.
@@ -1179,6 +1215,8 @@ def main():
             if stream_id in augmentation_for_phase:
                 image=apply_color_jitter(image.unsqueeze(0),
                     augmentation_for_phase[stream_id].unsqueeze(0)).squeeze(0)
+            if stream_id in flipped_streams:
+                image=image.flip(-1)
             images.append(image)
         return torch.stack(images).to(target_device)
 
@@ -1271,6 +1309,9 @@ def main():
                     random.uniform(0,args.sharpness),
                     random.uniform(-args.hue,args.hue)*2*math.pi
                 ],device="cpu",dtype=torch.float32)
+        flipped_streams.clear()
+        if training and flip_pair is not None:
+            flipped_streams.update(i for i in range(len(streams)) if random.random()<args.horizontal_flip)
         augmentation_for_phase.clear()
         augmentation_for_phase.update(augmentation)
         max_streams=max(1,min(args.batch,len(streams)))
@@ -1303,6 +1344,13 @@ def main():
                         rows[j]=tuple(row)
                         if args.future_frames and targets[j] is not None:
                             targets[j]=apply_color_jitter(targets[j].unsqueeze(0),factor).squeeze(0)
+                for j,(slot,index) in enumerate(usable):
+                    if offset+slot in flipped_streams:
+                        rows[j]=mirror_row(rows[j])
+                        if targets[j] is not None:
+                            # Four chronological 32px tiles: mirror each tile, not their order.
+                            t=targets[j]
+                            targets[j]=torch.cat([part.flip(-1) for part in t.split(32,dim=-1)],dim=-1)
                 return (rows,targets,usable,errors),time.perf_counter()-start
             with ThreadPoolExecutor(max_workers=args.prefetch_workers,thread_name_prefix="gameainet-prefetch") as executor:
                 futures={}
@@ -1436,7 +1484,7 @@ def main():
                                 identities = key_rows[:,:,3:3+len(vocab)].argmax(-1)
                                 delays = torch.sigmoid(key_rows[:,:,3+len(vocab)])*10
                                 downs = torch.sigmoid(key_rows[:,:,4+len(vocab)])>=.5
-                                for j,(_,index) in enumerate(usable):
+                                for j,(slot,index) in enumerate(usable):
                                     nxt = next_indices.get(index)
                                     if nxt is None or not ds.has_controls[index] or not ds.has_controls[nxt]:
                                         continue
@@ -1446,6 +1494,10 @@ def main():
                                         return {int(code) for code in (frame.get("held_keys") or "").replace("|",";").split(";") if code.strip()}
                                     actual = held_codes(next_frame)
                                     predicted = held_codes(current_frame)
+                                    if offset+slot in flipped_streams:
+                                        mapping={args.flip_left:args.flip_right,args.flip_right:args.flip_left}
+                                        actual={mapping.get(code,code) for code in actual}
+                                        predicted={mapping.get(code,code) for code in predicted}
                                     interval = num(next_frame,"t")-num(current_frame,"t")
                                     elapsed = 0.
                                     accepted = 0
@@ -1665,7 +1717,7 @@ def main():
             ds.clear_image_cache()
             model.feature_cache.clear()
             memory_probe(f"epoch {epoch} after validation cache clear",collect=True,release_mps=True)
-            val_result,_,preview=run_phase("val",training_states)
+            val_result,_,preview=run_phase("val",{i:state for i,state in training_states.items() if i not in flipped_streams})
         # Never publish an invalid epoch or overwrite the last good checkpoint.
         if key_distribution:
             emit(kind="distribution",keys=distribution_keys,series=key_distribution)

@@ -278,6 +278,12 @@ struct TrainingView: View {
                         }.help("Enable image augmentation")
                     }
                 }.workspaceCell(trainer.colorAugmentation ? .medium : .tiny)
+                WorkspacePanel(title: "Horizontal flip", icon: "arrow.left.and.right", settingsColumns: true) {
+                    Text("Probability: \(trainer.flipProbability, format: .percent)")
+                    Slider(value: $trainer.flipProbability, in: 0...1, step: 0.05)
+                    TextField("Left key code", text: $trainer.flipLeft)
+                    TextField("Right key code", text: $trainer.flipRight)
+                }.workspaceCell(.medium)
                 WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
                     Picker("Metric", selection: $trainer.qualityMetric) {
                         Text("Unweighted MSE").tag("mse")

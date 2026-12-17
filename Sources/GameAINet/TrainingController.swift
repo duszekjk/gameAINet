@@ -112,6 +112,9 @@ struct TrainingPreview: Identifiable {
 
 @MainActor
 final class TrainingController: ObservableObject {
+    @Published var flipProbability = UserDefaults.standard.double(forKey: "GameAINet.advanced.flipProbability") { didSet { UserDefaults.standard.set(flipProbability, forKey: "GameAINet.advanced.flipProbability") } }
+    @Published var flipLeft = UserDefaults.standard.string(forKey: "GameAINet.advanced.flipLeft") ?? "123" { didSet { UserDefaults.standard.set(flipLeft, forKey: "GameAINet.advanced.flipLeft") } }
+    @Published var flipRight = UserDefaults.standard.string(forKey: "GameAINet.advanced.flipRight") ?? "124" { didSet { UserDefaults.standard.set(flipRight, forKey: "GameAINet.advanced.flipRight") } }
     @Published var dataset = UserDefaults.standard.string(forKey: "GameAINet.training.dataset") ?? ""
     @Published var output = UserDefaults.standard.string(forKey: "GameAINet.training.output") ?? ""
     @Published var python = UserDefaults.standard.string(forKey: "GameAINet.training.python") ?? ".venv/bin/python"
@@ -467,6 +470,9 @@ final class TrainingController: ObservableObject {
             if initializationMode == "core" || initializationMode == "full" {
                 process.arguments?.append(contentsOf: ["--init-checkpoint", initializationCheckpoint])
             }
+        }
+        if flipProbability > 0 {
+            process.arguments?.append(contentsOf: ["--horizontal-flip", String(flipProbability), "--flip-left", flipLeft, "--flip-right", flipRight])
         }
         if colorAugmentation {
             process.arguments?.append(contentsOf: ["--color-augmentation",
