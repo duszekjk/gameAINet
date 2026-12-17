@@ -481,7 +481,8 @@ public sealed class PlayPage : UserControl
     private void DrawMouse()
     {
         _mouseChart.Children.Clear();
-        double width = Math.Max(350, _mouseChart.ActualWidth);
+        double width = _mouseChart.ActualWidth;
+        if (width <= 0) return;
         double mid = _mouseChart.Height / 2;
         _mouseChart.Children.Add(new Line {
             X1 = 0, X2 = width, Y1 = mid, Y2 = mid, StrokeThickness = 1,

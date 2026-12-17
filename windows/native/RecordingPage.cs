@@ -231,7 +231,7 @@ public sealed class RecordingPage : UserControl
         body.Children.Add(Ui.Section("Latest session", _lastSession,
             Ui.Text("Recordings are saved directly to the selected project's recordings folder.")));
         int liveStart = body.Children.Count;
-        body.Children.Add(Ui.Section("Live recording preview", _liveInfo, _livePreview));
+        body.Children.Add(Ui.Section("Live recording preview", _liveInfo, Ui.ImagePreview(_livePreview, "Live recording frame")));
         body.Children.Add(Ui.Metric("Elapsed", _elapsed));
         body.Children.Add(Ui.Metric("Size", _bytes));
         body.Children.Add(Ui.Metric("Keys", _keys));
@@ -245,7 +245,7 @@ public sealed class RecordingPage : UserControl
         _sessions.SelectionChanged += (_,_) => PreviewSession();
         body.Children.Add(Ui.Sized(Ui.Section("Recorded dataset", _datasetSummary,
             Ui.Button("Refresh sessions", async (_,_) => await ScanSessionsAsync()),
-            _sessions, _sessionDetails, _sessionPreview), 4));
+            _sessions, _sessionDetails, Ui.ImagePreview(_sessionPreview, "Recorded session frame")), 4));
         body.Children.Add(Ui.Section("Session length distribution (frames)", _distribution));
         body.Children.Add(Ui.Section("Process output", _log));
         Content = new ScrollViewer {

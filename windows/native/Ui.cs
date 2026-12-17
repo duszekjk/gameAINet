@@ -117,6 +117,22 @@ internal static class Ui
         return button;
     }
 
+    public static UIElement ImagePreview(Image image, string title)
+    {
+        var button = new Button { Content = image, Padding = new Thickness(0), HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch, Background = new SolidColorBrush(Colors.Transparent) };
+        button.Click += async (_,_) => {
+            if (image.Source is null || button.XamlRoot is null) return;
+            var preview = new Image { Source = image.Source, Stretch = Stretch.Uniform };
+            var scroll = new ScrollViewer { Content = preview, ZoomMode = ZoomMode.Enabled, MinZoomFactor = 1, MaxZoomFactor = 8, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Width = Math.Max(240,button.XamlRoot.Size.Width - 120), Height = Math.Max(180,button.XamlRoot.Size.Height - 180) };
+            var fit = Button("Fit", (_,_) => scroll.ChangeView(0,0,1));
+            var plus = Button("+", (_,_) => scroll.ChangeView(null,null,Math.Min(8,scroll.ZoomFactor*1.25f)));
+            var minus = Button("−", (_,_) => scroll.ChangeView(null,null,Math.Max(1,scroll.ZoomFactor/1.25f)));
+            var panel = Stack(4); panel.Children.Add(Row(minus,plus,fit)); panel.Children.Add(scroll);
+            await new ContentDialog { Title = title, Content = panel, CloseButtonText = "Close", XamlRoot = button.XamlRoot }.ShowAsync();
+        };
+        return button;
+    }
+
     public static UIElement Metric(string heading, TextBlock value)
     {
         value.FontSize = 23;
