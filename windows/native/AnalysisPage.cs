@@ -19,6 +19,7 @@ public sealed class AnalysisPage : UserControl
     private readonly Dictionary<string,WorkspaceMosaic> _sections = new();
     private string _section = "benchmark";
     private readonly TextBlock _benchmarkStatus = Ui.Text("Ready to benchmark pretrained detectors");
+    private readonly TextBox _benchmarkDataset = Ui.Entry("");
     private readonly TextBox _benchmarkCount = Ui.Entry("200");
     private readonly TextBox _benchmarkConfidence = Ui.Entry("0.25");
     private readonly WorkspaceMosaic _benchmarkOutput = new();
@@ -44,7 +45,7 @@ public sealed class AnalysisPage : UserControl
     public void RefreshProject()
     {
         if (_section == "experiments") ShowExperiments();
-        if (_section == "benchmark") ShowBenchmarkReport();
+        if (_section == "benchmark") { if (string.IsNullOrWhiteSpace(_benchmarkDataset.Text)) _benchmarkDataset.Text = _shell.ActiveProject?.Recordings ?? ""; ShowBenchmarkReport(); }
         if (_section == "architecture") ShowArchitecture();
     }
 
@@ -63,7 +64,8 @@ public sealed class AnalysisPage : UserControl
                 _content.Children.Add(Ui.Heading("Benchmark", "Evaluate frozen driving detectors on sampled recording frames.", "\uE9D9"));
                 var controls = Ui.Stack();
                 controls.Children.Add(Ui.Row(
-                    Ui.Field("Sampled frames", _benchmarkCount),
+                    Ui.Field("Dataset folder", _benchmarkDataset),
+                     Ui.Field("Sampled frames", _benchmarkCount),
                     Ui.Field("Detection confidence", _benchmarkConfidence)));
                 _benchmarkStart = Ui.Button("Start detector benchmark", async (_, _) => await BenchmarkAsync());
                 _benchmarkStop = Ui.Button("Stop", async (_, _) => await StopAnalysisAsync());
@@ -116,13 +118,15 @@ public sealed class AnalysisPage : UserControl
         }
         try
         {
-            SetAnalysisState(true); _analysisLog.Text = ""; _benchmarkStatus.Text = "Launching benchmark";
+            string dataset=string.IsNullOrWhiteSpace(_benchmarkDataset.Text)?project.Recordings:_benchmarkDataset.Text.Trim();
+            if(!Directory.Exists(dataset))throw new DirectoryNotFoundException("Dataset folder not found: "+dataset);
+            SetAnalysisState(true); _analysisLog.Text = ""; _benchmarkStatus.Text = "Scanning dataset"; _benchmarkProgress.Text="Discovering images…";
             await _shell.SendAsync("analysis_start", new {
-                kind = "benchmark", dataset = project.Recordings,
+                kind = "benchmark", dataset,
                 output = Path.Combine(project.Checkpoints, "benchmark"),
                 count, confidence
             });
-            _benchmarkStatus.Text = "Benchmark running";
+
         }
         catch (Exception ex) { SetAnalysisState(false); _shell.Report(ex.Message, InfoBarSeverity.Error); }
     }
@@ -156,7 +160,12 @@ public sealed class AnalysisPage : UserControl
         if (message["line"] is { } line) { _analysisLog.Text += line.ToString() + Environment.NewLine; if (_analysisLog.Text.Length > 8000) _analysisLog.Text = _analysisLog.Text[^8000..]; }
         string stage = Ui.Value(message["stage"], "");
         if (stage is "exited" or "error") SetAnalysisState(false);
-        if (message["data"] is JsonObject d && Ui.Value(message["kind"], "") == "frame") _benchmarkProgress.Text = $"{Ui.Value(d["index"])} / {Ui.Value(d["total"])}";
+        if(message["data"] is JsonObject d) {
+            string kind=Ui.Value(message["kind"],"");
+            if(kind=="benchmark_ready") { _benchmarkProgress.Text=$"0 / {Ui.Value(d["total"])}"; _benchmarkStatus.Text=Ui.Value(d["message"]); }
+            if(kind=="frame") _benchmarkProgress.Text=$"{Ui.Value(d["index"])} / {Ui.Value(d["total"])}";
+            if(kind is "info" or "error") _benchmarkStatus.Text=Ui.Value(d["message"]);
+        }
         if ((Ui.Value(message["kind"], "") == "frame" && (DateTimeOffset.UtcNow - _lastReport).TotalSeconds > 1) || stage == "exited")
         {
             _lastReport = DateTimeOffset.UtcNow;

@@ -336,6 +336,9 @@ class NativeBridge:
                        "--dataset", str(dataset), "--output", str(output),
                        "--count", str(int(args.get("count", 200))),
                        "--confidence", str(float(args.get("confidence", .25)))]
+            bundled = ROOT / "models" / "yolo26s-sem-driving-v1.pt"
+            if bundled.is_file():
+                command.extend(["--fine-tuned-weights", str(bundled)])
         elif kind == "architecture":
             command = [sys.executable, "-u", str(ROOT / "training" / "architecture_graph.py"),
                        "--output", str(output)]

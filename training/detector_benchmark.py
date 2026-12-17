@@ -137,15 +137,29 @@ def main():
     p.add_argument("--confidence",type=float,default=.25)
     p.add_argument("--count",type=int,default=200); p.add_argument("--seed",type=int,default=42)
     p.add_argument("--fine-tuned-root",type=Path)
+    p.add_argument("--fine-tuned-weights",type=Path)
     args=p.parse_args()
     out=Path(args.output);out.mkdir(parents=True,exist_ok=True)
     files=[]
-    for session in sessions_under(Path(args.dataset)):
+    root=Path(args.dataset).expanduser().resolve()
+    sessions=sessions_under(root)
+    announce("info",message=f"Scanning {root}: {len(sessions)} session manifests")
+    missing=0
+    for session in sessions:
         with (session/"frames.csv").open(newline="",encoding="utf-8-sig") as f:
-            files.extend(session/r["file"] for r in csv.DictReader(f) if r.get("file") and (session/r["file"]).is_file())
+            for row in csv.DictReader(f):
+                name=row.get("file","")
+                if not name: continue
+                path=session/name.replace("\\","/")
+                if path.is_file(): files.append(path)
+                else: missing+=1
     files=sorted(set(files))
-    if not files: raise RuntimeError("No recorded frames found")
+    if not files:
+        message=f"No recorded images found in {root}; {len(sessions)} manifests, {missing} missing image paths"
+        announce("error",message=message)
+        raise RuntimeError(message)
     files=random.Random(args.seed).sample(files,min(args.count,len(files)))
+    announce("benchmark_ready",total=len(files),sessions=len(sessions),missing=missing,message=f"Found {len(files)} sampled images; loading detectors")
     (out/"sample.json").write_text(json.dumps([str(f) for f in files],indent=2))
     device=choose_device(); models={}; failures={}; timings={}; resolutions={}
     def decode(path):
@@ -164,7 +178,7 @@ def main():
     except Exception as e:
         detector_error = str(e)
     checkpoints=sorted(args.fine_tuned_root.glob("*/student/weights/best.pt"),reverse=True) if args.fine_tuned_root else []
-    fine_tuned=checkpoints[0] if checkpoints else None
+    fine_tuned=args.fine_tuned_weights or (checkpoints[0] if checkpoints else None)
     if fine_tuned:
         announce("info",message=f"Benchmarking fine-tuned checkpoint: {fine_tuned}")
     for variant in ("s","ft"):
@@ -187,6 +201,10 @@ def main():
                 models[name]=model;timings[name]=[]
             except Exception as e:
                 failures[name]=str(e)
+    if not models:
+        message="No detector initialized: "+json.dumps(failures)
+        announce("error",message=message)
+        raise RuntimeError(message)
     for i,path in enumerate(files):
         frame=decode(path); folder=out/f"{i:04d}";folder.mkdir(exist_ok=True)
         Image.fromarray(frame).save(folder/"original.jpg")
@@ -212,7 +230,7 @@ def main():
             except Exception as e:
                 failures[name]=str(e);del models[name];announce("info",message=name+": "+str(e))
         stats={n:{"mean_ms":float(np.mean(t)),"p95_ms":float(np.percentile(t,95)),"fps":1000/float(np.mean(t)),"count":len(t)} for n,t in timings.items() if t}
-        report={"index":i,"total":len(files),"resolutions":resolutions,"stats":stats,"errors":failures,"folder":str(folder)}
+        report={"index":i+1,"total":len(files),"resolutions":resolutions,"stats":stats,"errors":failures,"folder":str(folder)}
         (out/"report.json").write_text(json.dumps(report,indent=2))
         announce("frame",**report)
     pool.shutdown(wait=True)
