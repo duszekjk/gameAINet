@@ -315,8 +315,12 @@ public sealed class RecordingPage : UserControl
             _shell.Report("Select a project first", InfoBarSeverity.Warning);
             return;
         }
-        _wizard = new SpeedometerWizard(_shell);
-        _wizard.Activate();
+        try {
+            if (_wizard is not null) { _wizard.Activate(); return; }
+            _wizard = new SpeedometerWizard(_shell);
+            _wizard.Closed += (_,_) => _wizard = null;
+            _wizard.Activate();
+        } catch (Exception ex) { _wizard = null; App.Log(ex.ToString()); _shell.Report("Cannot open speedometer wizard: " + ex.Message, InfoBarSeverity.Error); }
     }
 
     private async Task EqualizeAsync()

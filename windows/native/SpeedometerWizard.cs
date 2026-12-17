@@ -33,11 +33,15 @@ public sealed class SpeedometerWizard : Window
     };
     private readonly ComboBox _unit = Ui.Choice(new[] { "km/h", "mph" });
     private readonly CheckBox _filterColor = new() { Content = "Filter text color" };
-    private readonly ColorPicker _color = new() {
-        Color = global::Windows.UI.Color.FromArgb(255, 255, 255, 255),
-        IsAlphaEnabled = false, IsAlphaSliderVisible = false,
-        IsAlphaTextInputVisible = false
-    };
+    private readonly TextBox _colorHex = Ui.Entry("#FFFFFF");
+    private readonly Border _colorSwatch = new() { Width = 32, Height = 26, CornerRadius = new CornerRadius(4), Background = new SolidColorBrush(Colors.White) };
+    private bool _loaded, _closed;
+    private void SetColor(string hex)
+    {
+        if (hex.Length != 7 || hex[0] != '#' || !uint.TryParse(hex.AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out uint rgb)) return;
+        _colorHex.Text = hex.ToUpperInvariant();
+        _colorSwatch.Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255,(byte)(rgb>>16),(byte)(rgb>>8),(byte)rgb));
+    }
     private readonly Slider _tolerance = new() {
         Minimum = 0, Maximum = 255, StepFrequency = 1, Value = 60
     };
@@ -53,7 +57,7 @@ public sealed class SpeedometerWizard : Window
     {
         _shell = shell;
         Title = "GameAINet — Speedometer OCR";
-        AppWindow.Resize(new SizeInt32(1190, 900));
+        App.Log("Speedometer wizard constructing");
         _canvas.Children.Add(_screenshot);
         _canvas.Children.Add(_selection);
         _canvas.PointerPressed += CanvasPressed;
@@ -87,8 +91,8 @@ public sealed class SpeedometerWizard : Window
                 _status.Text = "Click a pixel containing the speed text";
             }), _filterColor));
         config.Children.Add(Ui.Row(Ui.Field("Color tolerance", _tolerance), _toleranceValue));
-        var expander = new Expander { Header = "Text color picker", Content = _color };
-        config.Children.Add(expander);
+        config.Children.Add(Ui.Row(Ui.Field("Text color (#RRGGBB)", _colorHex), _colorSwatch));
+        _colorHex.LostFocus += (_,_) => SetColor(_colorHex.Text.Trim());
         config.Children.Add(Ui.Button("Test OCR on current sample", async (_, _) => await TestOcrAsync()));
         config.Children.Add(Ui.Row(_ocrInput, _ocrResult));
         config.Children.Add(_status);
@@ -96,7 +100,9 @@ public sealed class SpeedometerWizard : Window
         Content = new ScrollViewer {
             Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
         };
-        _ = LoadAsync();
+        Closed += (_,_) => _closed = true;
+        body.Loaded += async (_,_) => { if (_loaded) return; _loaded = true; try { AppWindow.Resize(new SizeInt32(1190,900)); } catch (Exception ex) { App.Log(ex.ToString()); } await LoadAsync(); };
+        App.Log("Speedometer wizard content ready");
     }
 
     private async Task LoadAsync()
@@ -106,6 +112,7 @@ public sealed class SpeedometerWizard : Window
             if (_shell.ActiveProject is not { } project)
                 throw new InvalidOperationException("Choose a project first");
             var response = await _shell.SendAsync("speed_sessions", new { dataset = project.Recordings });
+            if (_closed) return;
             if (response["sessions"] is JsonArray sessions)
                 foreach (var item in sessions.OfType<JsonObject>())
                 {
@@ -130,7 +137,7 @@ public sealed class SpeedometerWizard : Window
         var session = _sessions[_index];
         _title.Text = "Session " + (_index + 1) + " / " + _sessions.Count + " · " +
                       Path.GetFileName(session.Folder);
-        _screenshot.Source = new BitmapImage(new Uri(Path.GetFullPath(session.Image)));
+        try { _screenshot.Source = new BitmapImage(new Uri(Path.GetFullPath(session.Image))); } catch (Exception ex) { _status.Text = ex.Message; App.Log(ex.ToString()); return; }
         _canvas.Width = 850;
         _canvas.Height = Math.Clamp(850.0 * session.Height / Math.Max(1, session.Width), 150, 750);
         _screenshot.Width = _canvas.Width;
@@ -145,17 +152,7 @@ public sealed class SpeedometerWizard : Window
             _filterColor.IsChecked = saved["color"] is not null;
             _tolerance.Value = Ui.Number(saved["tolerance"], 60);
             string hex = Ui.Value(saved["color"], "#FFFFFF");
-            if (hex.Length == 7)
-            {
-                try
-                {
-                    _color.Color = global::Windows.UI.Color.FromArgb(255,
-                        Convert.ToByte(hex.Substring(1, 2), 16),
-                        Convert.ToByte(hex.Substring(3, 2), 16),
-                        Convert.ToByte(hex.Substring(5, 2), 16));
-                }
-                catch (FormatException) { }
-            }
+            SetColor(hex);
         }
         DrawBox();
     }
@@ -227,14 +224,14 @@ public sealed class SpeedometerWizard : Window
 
     private string ColorHex()
     {
-        var c = _color.Color;
-        return "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2");
+        return _colorHex.Text.Trim().ToUpperInvariant();
     }
 
     private JsonObject? Region()
     {
-        if (_box is not { Length: 4 } ||
+        if (_sessions.Count == 0 || _box is not { Length: 4 } ||
             _box[2] < .003 || _box[3] < .003) return null;
+        if (_filterColor.IsChecked == true && (ColorHex().Length != 7 || !ColorHex().StartsWith("#") || !uint.TryParse(ColorHex().AsSpan(1), System.Globalization.NumberStyles.HexNumber, null, out _))) { _status.Text = "Enter a valid #RRGGBB color"; return null; }
         return new JsonObject {
             ["box"] = new JsonArray(_box.Select(x => JsonValue.Create(x)).ToArray()),
             ["unit"] = Ui.Chosen(_unit),
@@ -311,10 +308,8 @@ public sealed class SpeedometerWizard : Window
                 y = Math.Clamp(point.Y / _canvas.Height, 0, .99999)
             });
             string hex = Ui.Value(response["color"], "#FFFFFF");
-            _color.Color = global::Windows.UI.Color.FromArgb(255,
-                Convert.ToByte(hex.Substring(1, 2), 16),
-                Convert.ToByte(hex.Substring(3, 2), 16),
-                Convert.ToByte(hex.Substring(5, 2), 16));
+            if (_closed) return;
+            SetColor(hex);
             _filterColor.IsChecked = true;
             _status.Text = "Picked color: " + hex;
         }
