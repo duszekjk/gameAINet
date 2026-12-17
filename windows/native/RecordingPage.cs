@@ -161,7 +161,7 @@ public sealed class RecordingPage : UserControl
     private readonly CheckBox _movement = new() { Content = "Mouse movement", IsChecked = true };
     private readonly CheckBox _buttons = new() { Content = "Mouse buttons", IsChecked = true };
     private readonly CheckBox _scroll = new() { Content = "Scrolling", IsChecked = true };
-    private readonly CheckBox _audio = new() { Content = "Game audio (Windows capture not implemented)", IsEnabled = false };
+    private readonly CheckBox _audio = new() { Content = "Game audio (system output)", IsChecked = false };
     private readonly ComboBox _ratio = Ui.Choice(new[] { "16:9", "16:10", "4:3", "5:4", "3:2", "1:1" });
     private readonly Slider _centerFraction = new() {
         Minimum = .1, Maximum = 1, StepFrequency = .05, Value = .5
@@ -255,7 +255,7 @@ public sealed class RecordingPage : UserControl
         SetRecording(false);
         foreach (var combo in new[] { _area,_display,_fps,_resolution,_format,_mode,_ratio }) combo.SelectionChanged += (_,_) => SaveSettings();
         foreach (var slider in new[] { _quality,_confidence,_centerFraction }) slider.ValueChanged += (_,_) => SaveSettings();
-        foreach (var check in new[] { _keyboard,_movement,_buttons,_scroll }) { check.Checked += (_,_) => SaveSettings(); check.Unchecked += (_,_) => SaveSettings(); }
+        foreach (var check in new[] { _keyboard,_movement,_buttons,_scroll,_audio }) { check.Checked += (_,_) => SaveSettings(); check.Unchecked += (_,_) => SaveSettings(); }
         _yolo.TextChanged += (_,_) => SaveSettings();
     }
 
@@ -273,7 +273,7 @@ public sealed class RecordingPage : UserControl
                 ["mode"] = _mode.SelectedIndex, ["weights"] = _yolo.Text,
                 ["confidence"] = _confidence.Value, ["keyboard"] = _keyboard.IsChecked == true,
                 ["movement"] = _movement.IsChecked == true, ["buttons"] = _buttons.IsChecked == true,
-                ["scroll"] = _scroll.IsChecked == true, ["ratio"] = _ratio.SelectedIndex,
+                ["audio"] = _audio.IsChecked == true, ["scroll"] = _scroll.IsChecked == true, ["ratio"] = _ratio.SelectedIndex,
                 ["fraction"] = _centerFraction.Value
             };
             string file = SettingsPath(_settingsRoot);
@@ -302,6 +302,7 @@ public sealed class RecordingPage : UserControl
             _movement.IsChecked = d?["movement"]?.GetValue<bool>() ?? true;
             _buttons.IsChecked = d?["buttons"]?.GetValue<bool>() ?? true;
             _scroll.IsChecked = d?["scroll"]?.GetValue<bool>() ?? true;
+            _audio.IsChecked = d?["audio"]?.GetValue<bool>() ?? false;
         } catch (Exception ex) { _shell.Report("Cannot load recording settings: " + ex.Message); }
         finally { _loadingSettings = false; }
     }
@@ -428,6 +429,7 @@ public sealed class RecordingPage : UserControl
                 mouse_movement = _movement.IsChecked == true,
                 mouse_buttons = _buttons.IsChecked == true,
                 scroll = _scroll.IsChecked == true,
+                audio = _audio.IsChecked == true,
                 center_fraction = _centerFraction.Value,
                 center_ratio = Ui.Chosen(_ratio)
             });

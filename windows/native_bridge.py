@@ -231,6 +231,8 @@ class NativeBridge:
             argv.append("--no-mouse-buttons")
         if not args.get("scroll", True):
             argv.append("--no-scroll")
+        if args.get("audio", False):
+            argv.append("--audio")
         self.record_stop_file = Path(tempfile.gettempdir()) / ("gameainet-stop-" + uuid4().hex)
         argv.extend(["--stop-file", str(self.record_stop_file)])
         self.last_record = dict(args)

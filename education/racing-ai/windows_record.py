@@ -383,8 +383,13 @@ def record(args):
                           scroll_enabled=not args.no_scroll)
         print(f"Capture bounds: {source}", flush=True)
         print(f"Recording display {args.source} into {session.base}; Ctrl+C to stop.")
+        audio = None
         next_frame = time.monotonic()
         try:
+            if args.audio:
+                from windows_audio import LoopbackRecorder
+                audio = LoopbackRecorder(session.base, session.start)
+                audio.start()
             print("Starting input listeners", flush=True)
             session.start_input()
             print("Input listeners started; capturing first frame", flush=True)
@@ -417,7 +422,11 @@ def record(args):
         except KeyboardInterrupt:
             print("Stopping...")
         finally:
-            session.close()
+            try:
+                if audio is not None:
+                    audio.close()
+            finally:
+                session.close()
         print(f"Saved {session.frames_count} frames and {session.events_count} events to {session.base}")
 
 
@@ -444,6 +453,7 @@ def main(argv=None):
     parser.add_argument("--center-fraction", type=float, default=0.0)
     parser.add_argument("--center-ratio", default="16:9")
     parser.add_argument("--stop-file", default="")
+    parser.add_argument("--audio", action="store_true", help="Record default Windows output via WASAPI loopback")
     args = parser.parse_args(argv)
     if not math.isfinite(args.center_fraction) or not 0 <= args.center_fraction <= 1:
         parser.error("--center-fraction must be between 0 and 1")
