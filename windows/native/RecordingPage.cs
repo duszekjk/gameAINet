@@ -50,29 +50,32 @@ public sealed class RecordingPage : UserControl
     }
     private readonly TextBlock _lastSession = Ui.PathText("");
     private readonly TextBlock _datasetSummary = Ui.Text("No dataset");
-    private readonly ListView _sessions = new() { MaxHeight = 260 };
-    private readonly Image _sessionPreview = new() { Height = 220, Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform };
+    private readonly ListView _sessions = new() { HorizontalAlignment=HorizontalAlignment.Stretch, VerticalAlignment=VerticalAlignment.Stretch };
+    private readonly Image _sessionPreview = new() { HorizontalAlignment=HorizontalAlignment.Stretch, VerticalAlignment=VerticalAlignment.Stretch, Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform };
     private readonly TextBlock _sessionDetails = Ui.Text("");
     private sealed record SessionItem(string Folder, string Label) { public override string ToString() => Label; }
     private int _scanVersion;
     private readonly List<SessionItem> _sessionRows = new();
-    private readonly StackPanel _distribution = Ui.Stack(4);
+    private readonly Canvas _distribution = new();
+    private List<(string name,double count)> _sessionLengths = new();
     private void DrawDistribution(IEnumerable<(string label, int count)> rows)
     {
-        _distribution.Children.Clear();
-        var values = rows.ToArray();
-        int max = Math.Max(1, values.Select(x => x.count).DefaultIfEmpty(0).Max());
-        foreach (var row in values.Take(30)) {
-            var line = new Grid { ColumnSpacing = 6 };
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(110) });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-            line.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-            var label = Ui.Text(row.label, 10); line.Children.Add(label);
-            var bar = new Grid { Height = 14 }; bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001,(double)row.count/max), GridUnitType.Star) }); bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0.001,1-(double)row.count/max), GridUnitType.Star) });
-            bar.Children.Add(new Border { Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.DodgerBlue), CornerRadius = new CornerRadius(3) }); Grid.SetColumn(bar,1); line.Children.Add(bar);
-            var count = Ui.Text(row.count.ToString("N0"),10); Grid.SetColumn(count,2); line.Children.Add(count); _distribution.Children.Add(line);
-        }
-        if (values.Length > 30) _distribution.Children.Add(Ui.Text("Showing 30 longest sessions of " + values.Length));
+        _sessionLengths=rows.Select(x=>(x.label,(double)x.count)).ToList();
+        RedrawDistribution();
+    }
+    private void RedrawDistribution() => WorkspaceCharts.Bars(_distribution,_sessionLengths,"Session","Frames");
+    private readonly DispatcherTimer _sessionTimer=new() { Interval=TimeSpan.FromSeconds(1) };
+    private string[] _sessionImages=Array.Empty<string>();
+    private int _sessionFrame, _sessionVersion;
+    private Button? _sessionPlay;
+    private readonly TextBlock _framePosition=Ui.Text("No frame selected",12);
+    private void StopSessionPlayback() { _sessionTimer.Stop(); if(_sessionPlay is not null)_sessionPlay.Content="Play"; }
+    private void ShowSessionFrame()
+    {
+        if(_sessionImages.Length==0)return;
+        _sessionFrame=Math.Clamp(_sessionFrame,0,_sessionImages.Length-1);
+        _sessionPreview.Source=new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.GetFullPath(_sessionImages[_sessionFrame])));
+        _framePosition.Text=$"Frame {_sessionFrame+1:N0} / {_sessionImages.Length:N0}";
     }
     private readonly Image _livePreview = new() { Height = 240, Stretch = Microsoft.UI.Xaml.Media.Stretch.Uniform };
     private readonly TextBlock _liveInfo = Ui.Text("Waiting for recorded frames");
@@ -111,7 +114,8 @@ public sealed class RecordingPage : UserControl
         string? root = _shell.ActiveProject?.Recordings;
         _sessions.Items.Clear();
         _sessionRows.Clear();
-        _distribution.Children.Clear();
+        _sessionLengths.Clear(); _distribution.Children.Clear();
+        StopSessionPlayback(); ++_sessionVersion; _sessionImages=Array.Empty<string>();
         _sessionPreview.Source = null;
         _sessionDetails.Text = "";
         if (root is null) { _datasetSummary.Text = "No dataset"; return; }
@@ -124,22 +128,29 @@ public sealed class RecordingPage : UserControl
                 }).OrderByDescending(x => x.item.Folder).ToList());
             if (version != _scanVersion) return;
             foreach (var row in rows) { _sessionRows.Add(row.item); _sessions.Items.Add(row.item.Label); }
-            DrawDistribution(rows.OrderByDescending(x => x.count).Select(x => (x.item.Label, x.count)));
+            DrawDistribution(rows.Select((x,index) => ((index+1).ToString(),x.count)));
+            if(_sessions.Items.Count>0)_sessions.SelectedIndex=0;
             _datasetSummary.Text = rows.Count + " sessions · " + rows.Sum(x => (long)x.count) + " frames";
         } catch (Exception ex) { if (version == _scanVersion) _datasetSummary.Text = ex.Message; }
     }
-    private void PreviewSession()
+    private async void PreviewSession()
     {
-        _sessionPreview.Source = null;
+        StopSessionPlayback(); int version=++_sessionVersion;
+        _sessionImages=Array.Empty<string>(); _sessionPreview.Source=null; _framePosition.Text="No frame selected";
         if (_sessions.SelectedIndex < 0 || _sessions.SelectedIndex >= _sessionRows.Count) return;
         var item = _sessionRows[_sessions.SelectedIndex];
-        _sessionDetails.Text = item.Folder;
+        _sessionDetails.Text=item.Label;
         try {
-            var images = Directory.EnumerateFiles(item.Folder, "*", SearchOption.AllDirectories)
-                .Where(f => new[] { ".jpg", ".jpeg", ".png" }.Contains(Path.GetExtension(f).ToLowerInvariant()))
-                .OrderBy(f => f).ToArray();
-            if (images.Length > 0) _sessionPreview.Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(images[images.Length / 2]));
-        } catch (Exception ex) { _sessionDetails.Text = ex.Message; }
+            var images=await Task.Run(()=> {
+                string folder=Path.Combine(item.Folder,"frames");
+                return Directory.EnumerateFiles(Directory.Exists(folder)?folder:item.Folder)
+                    .Where(f=>new[]{".jpg",".jpeg",".png"}.Contains(Path.GetExtension(f),StringComparer.OrdinalIgnoreCase))
+                    .OrderBy(f=>f,StringComparer.OrdinalIgnoreCase).ToArray();
+            });
+            if(version!=_sessionVersion)return;
+            _sessionImages=images;_sessionFrame=0;
+            if(images.Length>0)ShowSessionFrame();else _framePosition.Text="No saved images in this session";
+        }catch(Exception ex){if(version==_sessionVersion)_framePosition.Text=ex.Message;}
     }
     private readonly ComboBox _area = Ui.Choice(new[] {
         "Selected window", "Entire display", "Center of display" });
@@ -243,10 +254,30 @@ public sealed class RecordingPage : UserControl
         body.Children.Add(Ui.Section("Input events per minute", _eventHistory));
         _livePanels.AddRange(body.Children.Skip(liveStart).OfType<FrameworkElement>());
         _sessions.SelectionChanged += (_,_) => PreviewSession();
-        body.Children.Add(Ui.Sized(Ui.Section("Recorded dataset", _datasetSummary,
-            Ui.Button("Refresh sessions", async (_,_) => await ScanSessionsAsync()),
-            _sessions, _sessionDetails, Ui.ImagePreview(_sessionPreview, "Recorded session frame")), 4));
-        body.Children.Add(Ui.Section("Session length distribution (frames)", _distribution));
+        var browser=new Grid { ColumnSpacing=8 };
+        browser.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(1,GridUnitType.Star) });
+        browser.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(2,GridUnitType.Star) });
+        browser.Children.Add(_sessions);
+        var preview=new Grid { RowSpacing=4 };
+        preview.RowDefinitions.Add(new RowDefinition { Height=new GridLength(1,GridUnitType.Star) });
+        preview.RowDefinitions.Add(new RowDefinition { Height=GridLength.Auto });
+        preview.RowDefinitions.Add(new RowDefinition { Height=GridLength.Auto });
+        preview.Children.Add(_sessionPreview);
+        _sessionPlay=Ui.Button("Play",(_,_)=>{
+            if(_sessionTimer.IsEnabled){StopSessionPlayback();return;}
+            if(_sessionImages.Length==0)return;
+            if(_sessionFrame>=_sessionImages.Length-1){_sessionFrame=0;ShowSessionFrame();}
+            _sessionPlay!.Content="Pause";_sessionTimer.Start();
+        });
+        var playback=Ui.Row(Ui.Button("Previous",(_,_)=>{StopSessionPlayback();_sessionFrame--;ShowSessionFrame();}),_sessionPlay,Ui.Button("Next",(_,_)=>{StopSessionPlayback();_sessionFrame++;ShowSessionFrame();}),_framePosition);
+        Grid.SetRow(playback,1);preview.Children.Add(playback);
+        Grid.SetRow(_sessionDetails,2);preview.Children.Add(_sessionDetails);
+        Grid.SetColumn(preview,1);browser.Children.Add(preview);
+        _sessionTimer.Tick+=(_,_)=>{if(_sessionFrame+1>=_sessionImages.Length){StopSessionPlayback();return;}_sessionFrame++;ShowSessionFrame();};
+        browser.Unloaded+=(_,_)=>StopSessionPlayback();
+        _distribution.SizeChanged+=(_,_)=>RedrawDistribution();
+        body.Children.Add(Ui.FillPanel("Recorded dataset",browser,4,Ui.Row(_datasetSummary,Ui.Button("Refresh sessions",async (_,_)=>await ScanSessionsAsync()))));
+        body.Children.Add(Ui.FillPanel("Session length distribution (frames)",_distribution,4));
         body.Children.Add(Ui.Section("Process output", _log));
         Content = new ScrollViewer {
             Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
