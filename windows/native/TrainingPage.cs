@@ -120,6 +120,14 @@ public sealed class TrainingPage : UserControl
     private readonly TextBlock _phase = Ui.Text("Ready to start");
     private readonly TextBlock _approachTitle = Ui.Text("Advanced vision", 22, true);
     private Button? _prepareButton;
+    private Button? _rebuildButton;
+    private Button? _startButton;
+    private Button? _stopButton;
+    private bool _running;
+    private readonly HashSet<string> _previewPaths = new();
+    private readonly WorkspaceFlow _detectionPreviews = new();
+    private readonly TextBlock _accuracy = Ui.Text("Validation accuracy: —");
+    private readonly TextBlock _elapsed = Ui.Text("Elapsed: —");
     private readonly TextBlock _latest = Ui.Text("No completed epochs");
     private readonly TextBlock _progress = Ui.Text("0%");
     private readonly ComboBox _runMode = Ui.Choice(new[] {
@@ -195,13 +203,15 @@ public sealed class TrainingPage : UserControl
 
         var controls = Ui.Stack(10);
         _prepareButton = Ui.Button("Preprocess dataset", async (_, _) => await StartAsync("prepare"));
-        controls.Children.Add(Ui.Row(Ui.Button("Start training", async (_, _) => await StartAsync("train")),
-            _prepareButton,
-            Ui.Button("Stop", async (_, _) => await StopAsync()),
-            _status));
+        _startButton = Ui.Button("Start training", async (_, _) => await StartAsync("train"));
+        _rebuildButton = Ui.Button("Rebuild preprocessing", async (_, _) => await StartAsync("prepare", true));
+        _stopButton = Ui.Button("Stop preprocessing/training", async (_, _) => await StopAsync());
+        controls.Children.Add(Ui.Row(_startButton, _prepareButton, _rebuildButton, _stopButton));
+        controls.Children.Add(_status);
         controls.Children.Add(_phase);
         if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_PROGRESS") != "1") controls.Children.Add(_progress);
-        body.Children.Add(Ui.Card(controls));
+        controls.Children.Add(Ui.Row(_accuracy, _elapsed));
+        body.Children.Add(Ui.Section("Preprocessing and training", controls));
 
         body.Children.Add(Ui.Section("Dataset and checkpoints",
             Ui.Field("Recording dataset", _dataset), Ui.Field("Checkpoint output", _output),
@@ -230,6 +240,7 @@ public sealed class TrainingPage : UserControl
         chartHost.Children.Add(_chart);
         if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CHART") != "1") body.Children.Add(Ui.Section("Training and validation loss", chartHost));
         body.Children.Add(Ui.Section("Prediction preview", _preview));
+        body.Children.Add(Ui.Section("YOLO detection examples", Ui.Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge."), _detectionPreviews));
         body.Children.Add(Ui.Section("Python process output",
             Ui.Button("Copy all logs", (_, _) => {
                 var transfer = new global::Windows.ApplicationModel.DataTransfer.DataPackage();
@@ -240,6 +251,7 @@ public sealed class TrainingPage : UserControl
         Content = new ScrollViewer {
             Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
         };
+        UpdateActions();
         App.Log("Training page shell constructed");
     }
     private readonly UIElement _keyPresets;
@@ -294,7 +306,7 @@ public sealed class TrainingPage : UserControl
         _formBuilt = false;
         _current = approach;
         _approachTitle.Text = approach switch { "mlp" => "YOLO detections → MLP", "simple" => "Single-frame vision", _ => "Advanced vision + controls" };
-        if (_prepareButton is not null) _prepareButton.IsEnabled = approach != "advanced";
+        UpdateActions();
         _output.Text = _shell.ActiveProject?.Output(approach) ?? "No project";
         _config.Children.Clear();
         _flagArea.Children.Clear();
@@ -369,8 +381,9 @@ public sealed class TrainingPage : UserControl
         _rememberedFlags[_current] = _switches.ToDictionary(x => x.Key, x => x.Value.IsChecked == true);
     }
 
-    private async Task StartAsync(string operation)
+    private async Task StartAsync(string operation, bool rebuild = false)
     {
+        if (_running) return;
         if (_shell.ActiveProject is not { } project)
         {
             _shell.Report("Select or create a project first", InfoBarSeverity.Warning);
@@ -414,9 +427,14 @@ public sealed class TrainingPage : UserControl
         if (resume && operation == "train") activeFlags.Add("resume");
         if (operation != "train") activeFlags.Remove("resume");
         if (_current == "advanced" && resume) activeFlags.Remove("pretrained");
-        if (_current == "mlp" && operation == "train") activeFlags.Remove("force");
+        if (_current == "mlp") {
+            activeFlags.Remove("force");
+            if (operation == "prepare" && rebuild) activeFlags.Add("force");
+        }
         try
         {
+            _running = true; UpdateActions();
+            _previewPaths.Clear(); _detectionPreviews.Children.Clear();
             _status.Text = "Launching";
             _phase.Text = operation == "prepare" ? "Initializing preprocessing…" : "Initializing training…";
             _progress.Text = "Waiting for progress";
@@ -428,7 +446,15 @@ public sealed class TrainingPage : UserControl
             });
             _latest.Text = operation == "prepare" ? "Preprocessing requested" : "Training requested";
         }
-        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+        catch (Exception ex) { _running = false; UpdateActions(); _status.Text = "Failed to launch"; _phase.Text = ex.Message; _shell.Report(ex.Message, InfoBarSeverity.Error); }
+    }
+
+    private void UpdateActions()
+    {
+        if (_startButton is not null) _startButton.IsEnabled = !_running;
+        if (_prepareButton is not null) _prepareButton.IsEnabled = !_running && _current != "advanced";
+        if (_rebuildButton is not null) _rebuildButton.IsEnabled = !_running && _current == "mlp";
+        if (_stopButton is not null) _stopButton.IsEnabled = _running;
     }
 
     private async Task StopAsync()
@@ -440,7 +466,7 @@ public sealed class TrainingPage : UserControl
     public void Receive(JsonObject message)
     {
         if (message["status"] is { } text) _status.Text = text.ToString();
-        if (Ui.Value(message["stage"], "") is "exited" or "error") _phase.Text = _status.Text;
+        if (Ui.Value(message["stage"], "") is "exited" or "error") { _running = false; UpdateActions(); _phase.Text = _status.Text; }
         if (message["line"] is { } line)
         {
             _logs.Text += line + Environment.NewLine;
@@ -453,6 +479,7 @@ public sealed class TrainingPage : UserControl
             if (data["completed"] is not null && data["total"] is not null) {
                 double completed = Ui.Number(data["completed"]), total = Ui.Number(data["total"]);
                 _status.Text = "Preprocessing";
+                _elapsed.Text = $"Elapsed: {Ui.Number(data["elapsed"]):F1} s";
                 _phase.Text = $"{completed:0} / {total:0} frames · {Ui.Number(data["fps"]):F1} FPS";
                 _progress.Text = total > 0 ? $"{100 * completed / total:F1}%" : "Preparing";
                 return;
@@ -464,6 +491,7 @@ public sealed class TrainingPage : UserControl
         }
         else if (kind == "epoch")
         {
+            if (data["accuracy"] is not null) _accuracy.Text = $"Validation accuracy: {100 * Ui.Number(data["accuracy"]):F1}%";
             int epoch = Ui.Integer(data["epoch"]);
             double train = Ui.Number(data["train_loss"], double.NaN);
             double validation = Ui.Number(data["val_loss"], double.NaN);
@@ -478,8 +506,27 @@ public sealed class TrainingPage : UserControl
             }
             _phase.Text = "Epoch " + epoch + " completed";
         }
-        else if (kind == "preview")
-            SetPreview(data);
+        else if (kind is "preview" or "prediction_preview") {
+            string path = Ui.Value(data["path"], "");
+            if (path.Length > 0) AddImagePreview(path, kind == "preview");
+            else SetPreview(data);
+        }
+    }
+
+    private void AddImagePreview(string path, bool detection)
+    {
+        if (!File.Exists(path) || !_previewPaths.Add(path)) return;
+        try {
+            var image = new Image { Width = 180, Height = 110, Stretch = Stretch.Uniform, Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.GetFullPath(path))) };
+            var button = new Button { Content = image, Padding = new Thickness(0) };
+            button.Click += async (_, _) => {
+                var full = new Image { Source = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage(new Uri(Path.GetFullPath(path))), Stretch = Stretch.Uniform, MaxHeight = 650 };
+                var dialog = new ContentDialog { Title = "Prediction preview", Content = full, CloseButtonText = "Close", XamlRoot = XamlRoot };
+                await dialog.ShowAsync();
+            };
+            if (detection) _detectionPreviews.Children.Add(button);
+            else { _preview.Children.Clear(); _preview.Children.Add(button); }
+        } catch (Exception ex) { App.Log("Preview: " + ex.Message); }
     }
 
     private void SetPreview(JsonObject obj)
