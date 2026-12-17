@@ -134,7 +134,10 @@ public sealed class TrainingPage : UserControl
         "Start new training", "Resume from latest checkpoint" });
     private readonly StackPanel _config = Ui.Stack();
     private readonly StackPanel _flagArea = Ui.Stack(4);
-    private readonly StackPanel _preview = new() { Orientation = Orientation.Horizontal, Spacing = 12 };
+    private readonly WorkspaceFlow _preview = new() { Gap = 12 };
+    private readonly TextBlock _cache = Ui.Text("Preprocessing cache: not inspected");
+    private readonly TextBlock _epochSummary = Ui.Text("No epoch completed");
+    private readonly TextBlock _workerInfo = Ui.Text("");
     private readonly TextBox _logs = new() {
         IsReadOnly = true, AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap,
         MinHeight = 160, MaxHeight = 260,
@@ -211,6 +214,9 @@ public sealed class TrainingPage : UserControl
         controls.Children.Add(_phase);
         if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_PROGRESS") != "1") controls.Children.Add(_progress);
         controls.Children.Add(Ui.Row(_accuracy, _elapsed));
+        controls.Children.Add(_cache);
+        controls.Children.Add(_workerInfo);
+        controls.Children.Add(_epochSummary);
         body.Children.Add(Ui.Section("Preprocessing and training", controls));
 
         body.Children.Add(Ui.Section("Dataset and checkpoints",
@@ -262,6 +268,7 @@ public sealed class TrainingPage : UserControl
         if (!_restoring && (project?.Root != _settingsRoot || !_formBuilt)) RestoreProject(project?.Root);
         _dataset.Text = project?.Recordings ?? "Create or open a project first";
         _output.Text = project?.Output(_current) ?? "No project";
+        if (!_running && project is not null) LoadHistory(project.Output(_current));
     }
 
     private async Task SelectKeysAsync()
@@ -305,6 +312,7 @@ public sealed class TrainingPage : UserControl
         if (_formBuilt) Persist();
         _formBuilt = false;
         _current = approach;
+        _cache.Text = "Preprocessing cache: not inspected";
         _approachTitle.Text = approach switch { "mlp" => "YOLO detections → MLP", "simple" => "Single-frame vision", _ => "Advanced vision + controls" };
         UpdateActions();
         _output.Text = _shell.ActiveProject?.Output(approach) ?? "No project";
@@ -372,6 +380,29 @@ public sealed class TrainingPage : UserControl
         App.Log("Training form built: " + approach);
     }
 
+    private void LoadHistory(string output)
+    {
+        _points.Clear();
+        try {
+            var file = new[] { Path.Combine(output, _current, "metrics.csv"), Path.Combine(output, "metrics.csv") }.FirstOrDefault(File.Exists);
+            if (file is not null) {
+                var lines = File.ReadAllLines(file);
+                if (lines.Length > 0) {
+                    var headers = lines[0].Split(',');
+                    int e = Array.IndexOf(headers, "epoch"), t = Array.IndexOf(headers, "train_loss"), v = Array.IndexOf(headers, "val_loss");
+                    if (e >= 0 && t >= 0 && v >= 0) foreach (var line in lines.Skip(1)) {
+                        var cols = line.Split(',');
+                        if (cols.Length <= Math.Max(e, Math.Max(t,v))) continue;
+                        if (int.TryParse(cols[e], out int epoch) && double.TryParse(cols[t], NumberStyles.Float, CultureInfo.InvariantCulture, out double train) && double.TryParse(cols[v], NumberStyles.Float, CultureInfo.InvariantCulture, out double val)) _points.Add((epoch,train,val));
+                    }
+                }
+            }
+            if (_points.Count > 0) { var last = _points[^1]; _latest.Text = $"Epoch {last.epoch} · Train {last.train:G5} · Validation {last.val:G5}"; }
+            else _latest.Text = "No completed epochs";
+            DrawChart();
+        } catch (Exception ex) { App.Log("Training history: " + ex.Message); }
+    }
+
     private void StoreForm()
     {
         _remembered[_current] = _editors.ToDictionary(
@@ -384,6 +415,7 @@ public sealed class TrainingPage : UserControl
     private async Task StartAsync(string operation, bool rebuild = false)
     {
         if (_running) return;
+        if (!_formBuilt) ChangeApproach(_shell.Approach);
         if (_shell.ActiveProject is not { } project)
         {
             _shell.Report("Select or create a project first", InfoBarSeverity.Warning);
@@ -434,7 +466,8 @@ public sealed class TrainingPage : UserControl
         try
         {
             _running = true; UpdateActions();
-            _previewPaths.Clear(); _detectionPreviews.Children.Clear();
+            _previewPaths.Clear(); _detectionPreviews.Children.Clear(); _preview.Children.Clear();
+            _logs.Text = ""; _accuracy.Text = "Validation accuracy: —"; _elapsed.Text = "Elapsed: —"; _epochSummary.Text = "No epoch completed";
             _status.Text = "Launching";
             _phase.Text = operation == "prepare" ? "Initializing preprocessing…" : "Initializing training…";
             _progress.Text = "Waiting for progress";
@@ -467,6 +500,7 @@ public sealed class TrainingPage : UserControl
     {
         if (message["status"] is { } text) _status.Text = text.ToString();
         if (Ui.Value(message["stage"], "") is "exited" or "error") { _running = false; UpdateActions(); _phase.Text = _status.Text; }
+        if (message["pid"] is not null) _workerInfo.Text = "Worker PID: " + Ui.Value(message["pid"]);
         if (message["line"] is { } line)
         {
             _logs.Text += line + Environment.NewLine;
@@ -474,7 +508,14 @@ public sealed class TrainingPage : UserControl
         }
         string kind = Ui.Value(message["kind"], "");
         if (message["data"] is not JsonObject data) return;
-        if (kind == "progress")
+        if (kind == "prepared") {
+            _cache.Text = $"Cache ready: {Ui.Value(data["frames"])} frames · {Ui.Value(data["features"])} features";
+            _progress.Text = "100%"; _phase.Text = "Preprocessing completed";
+        }
+        else if (kind == "info" || kind == "done") {
+            _phase.Text = Ui.Value(data["message"], _phase.Text);
+        }
+        else if (kind == "progress")
         {
             if (data["completed"] is not null && data["total"] is not null) {
                 double completed = Ui.Number(data["completed"]), total = Ui.Number(data["total"]);
@@ -505,6 +546,7 @@ public sealed class TrainingPage : UserControl
                                " · Validation " + validation.ToString("G5", CultureInfo.InvariantCulture);
             }
             _phase.Text = "Epoch " + epoch + " completed";
+            _epochSummary.Text = $"Epoch {epoch} / {Ui.Value(data["total"])}";
         }
         else if (kind is "preview" or "prediction_preview") {
             string path = Ui.Value(data["path"], "");
