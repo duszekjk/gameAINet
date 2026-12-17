@@ -185,17 +185,16 @@ struct PlayView: View {
                     }.disabled(player.stopping).workspaceCell(.tiny)
                 }
                 WorkspacePanel(title: "Playback", icon: "slider.horizontal.3") {
-                    HStack {
+                    VStack(alignment: .leading, spacing: 6) {
                     Label(player.humanTakeover ? "Human correction recording" : "AI playing",
                           systemImage: player.humanTakeover ? "record.circle" : "gamecontroller.fill")
-                        .font(.title2.bold())
+                        .font(.headline)
                     Text(player.status).lineLimit(1).foregroundStyle(.secondary)
-                    Spacer()
                     if player.humanTakeover { ShortcutKeyHint(key: "F1", action: "Resume AI") }
                     ShortcutKeyHint(key: "F12", action: "Stop AI")
 
-                }.workspaceCell(.medium)
                 }
+                }.workspaceCell(.small)
                 WorkspacePanel(title: "Playback statistics and diagnostics", icon: "chart.bar") {
                     HStack(alignment: .top, spacing: 20) {
                         VStack(alignment: .leading, spacing: 8) {
