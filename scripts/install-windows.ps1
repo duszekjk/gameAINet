@@ -1,4 +1,4 @@
-param([ValidateSet('auto','cpu','cu128')][string]$Compute = 'auto')
+param([ValidateSet('auto','cpu','cu126','cu128')][string]$Compute = 'auto')
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
 $root = (Get-Location).Path
@@ -24,12 +24,24 @@ $nvidia = Get-Command nvidia-smi -ErrorAction SilentlyContinue
 if ($Compute -eq 'auto') {
     $Compute = 'cpu'
     if ($nvidia) {
-        $gpu = & $nvidia.Source --query-gpu=name --format=csv,noheader
-        if ($LASTEXITCODE -eq 0 -and $gpu) { $Compute = 'cu128'; Write-Host "NVIDIA GPU: $gpu" }
+        $caps = & $nvidia.Source --query-gpu=compute_cap --format=csv,noheader,nounits
+        if ($LASTEXITCODE -eq 0) {
+            $versions = @($caps | ForEach-Object { if ($_ -match '^\s*(\d+)\.(\d+)\s*$') { [version]$_.Trim() } })
+            if ($versions.Count -gt 0) {
+                $min = $versions | Sort-Object | Select-Object -First 1
+                if ($min -ge [version]'7.5') { $Compute = 'cu128' }
+                elseif ($min -ge [version]'5.0') { $Compute = 'cu126' }
+            }
+        }
     }
 }
 $index = "https://download.pytorch.org/whl/$Compute"
 Write-Host "Installing PyTorch backend: $Compute"
+$installedBackend = & .\.venv\Scripts\python.exe -c "import importlib.metadata as m; print(next((d.version.split('+')[-1] for d in m.distributions() if d.metadata['Name'].lower() == 'torch'), 'missing'))"
+if ($LASTEXITCODE -ne 0 -or $installedBackend -ne $Compute) {
+    & .\.venv\Scripts\python.exe -m pip uninstall -y torch torchvision
+    Check-Exit
+}
 & .\.venv\Scripts\python.exe -m pip install --upgrade --index-url $index torch torchvision
 Check-Exit
 & .\.venv\Scripts\python.exe -m pip install -r training\mlp-requirements.txt -r education\racing-ai\recording-requirements.txt

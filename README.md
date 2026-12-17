@@ -26,95 +26,60 @@ For development, run `bash training/setup.sh`, then `.venv/bin/python -m pip ins
 
 ### Windows (10/11 x64; Windows 11 ARM via x64 emulation, experimental)
 
-Use Command Prompt (CMD). Skip any dependency already installed.
+Use **PowerShell** for all Windows commands below. Laboratory students should install in Downloads.
 
-**1. Install dependencies (administrator CMD):**
+**1. Install missing prerequisites (administrator PowerShell):**
 
-```bat
+```powershell
 winget install --id Git.Git --exact --accept-package-agreements --accept-source-agreements
 winget install --id Python.Python.3.11 --exact --architecture x64 --accept-package-agreements --accept-source-agreements
 winget install --id Microsoft.DotNet.SDK.10 --exact --architecture x64 --accept-package-agreements --accept-source-agreements
 winget install --id Microsoft.VisualStudio.2022.BuildTools --exact --accept-package-agreements --accept-source-agreements --override "--wait --passive --add Microsoft.VisualStudio.Workload.ManagedDesktopBuildTools --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"
 ```
 
-If winget is missing, install App Installer from Microsoft Store. Restart CMD after installing dependencies (restart Windows if requested). Verify with:
+Restart PowerShell after installation. Verify `git --version`, `py -3.11-64 --version` and `dotnet --list-sdks`.
 
-```bat
-git --version
-py -3.11-64 --version
-dotnet --list-sdks
-```
+**2. Download the source (normal PowerShell):**
 
-**2. Download the source (normal CMD):**
-
-```bat
-git clone --branch master https://github.com/duszekjk/gameAINet.git "%LOCALAPPDATA%\gameAINet"
-```
-
-**3. Install Python requirements, publish and launch:**
-
-```bat
-cd /d "%LOCALAPPDATA%\gameAINet"
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1
-```
-
-For Parallels on Apple Silicon, use Windows 11 ARM with x64 Python and x64 .NET. Replace the last command with:
-
-```bat
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1 -Compute cpu
-```
-
-**4. Launch subsequently:**
-
-```bat
-start "" "%LOCALAPPDATA%\gameAINet\windows\native\installed\GameAINet.Windows.exe"
-```
-
-**Alternative: install and run from Downloads or another directory**
-
-After installing the prerequisites in step 1, use normal CMD. For a new checkout:
-
-```bat
-mkdir "%USERPROFILE%\Downloads\driving\gameai"
-cd /d "%USERPROFILE%\Downloads\driving\gameai"
+```powershell
+New-Item -ItemType Directory -Force "$env:USERPROFILE\Downloads\driving\gameai"
+Set-Location "$env:USERPROFILE\Downloads\driving\gameai"
 git clone --branch master https://github.com/duszekjk/gameAINet.git
 ```
 
-If the repository is already downloaded or cloned there, skip cloning. Install from the repository root:
+Skip cloning if the repository already exists there.
 
-```bat
-cd /d "%USERPROFILE%\Downloads\driving\gameai\gameAINet"
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+**3. Install and launch:**
+
+```powershell
+Set-Location "$env:USERPROFILE\Downloads\driving\gameai\gameAINet"
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1
 ```
 
-The installer creates or reuses `%USERPROFILE%\Downloads\driving\gameai\gameAINet\.venv` and launches the native app. For CPU-only installation append `-Compute cpu` to the installer command. To launch again:
+The installer creates or reuses `.venv` inside the checkout and publishes the native application. It queries NVIDIA compute capability: CUDA 12.6 for older supported GPUs (including GTX 1070, CC 6.1), CUDA 12.8 for CC 7.5 or newer, CPU if no supported GPU is detected. For laboratory GTX 1070 computers, explicitly select CUDA 12.6 if necessary:
 
-```bat
-cd /d "%USERPROFILE%\Downloads\driving\gameai\gameAINet"
-start "" "windows\native\installed\GameAINet.Windows.exe"
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1 -Compute cu126
 ```
 
-To install optional Keras inference dependencies or check the local Python environment:
+The installer replaces PyTorch when switching backends and tests an actual GPU operation. If CUDA fails, check the NVIDIA driver or use `-Compute cpu` (also recommended for Parallels with x64 Python and .NET). Do not use CUDA 12.8 on GTX 1070.
 
-```bat
-cd /d "%USERPROFILE%\Downloads\driving\gameai\gameAINet"
-.venv\Scripts\python.exe -m pip install -r training\keras-inference-requirements.txt
-.venv\Scripts\python.exe -m pip check
+**4. Launch subsequently:**
+
+```powershell
+Set-Location "$env:USERPROFILE\Downloads\driving\gameai\gameAINet"
+.\windows\native\installed\GameAINet.Windows.exe
 ```
 
-To update a Git checkout, close the application, run `git pull --ff-only` from that same directory and repeat the installer. Keep the checkout in place; shortcuts and the virtual environment depend on its location. If you move the checkout, recreate the virtual environment and rerun the installer. Substitute your actual repository path if different.
+**5. Update or repair an existing Git checkout (close GameAINet first):**
 
-**5. Update (close GameAINet first):**
-
-```bat
-cd /d "%LOCALAPPDATA%\gameAINet"
+```powershell
+Set-Location "$env:USERPROFILE\Downloads\driving\gameai\gameAINet"
 git pull --ff-only
-powershell -NoProfile -ExecutionPolicy Bypass -File scripts\install-windows.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\install-windows.ps1 -Compute cu126
 ```
 
-The dependency commands and ARM emulation installation have not yet been validated on a clean Windows machine. If a WinUI build prerequisite is missing, report the exact build error.
-
-The installer publishes the native C# / WinUI application, creates desktop and Start menu shortcuts, and launches it. No administrator access is required for the installer itself. The installer detects NVIDIA via `nvidia-smi`, installs CUDA 12.8 PyTorch on detected NVIDIA systems, and verifies a GPU tensor operation. Otherwise it installs CPU PyTorch. Update the NVIDIA driver if CUDA initialization fails. To explicitly select CPU or CUDA, rerun the installer with `-Compute cpu` or `-Compute cu128` (after the script path). Parallels users can explicitly select CPU. CUDA 12.8 is the initial supported wheel target; older GPUs may require a different build from the [PyTorch selector](https://pytorch.org/get-started/locally/).
+Use the explicit `cu126` option on GTX 1070 computers; omit it for automatic selection on other hardware. Keep the checkout in place. If installation fails, report the output preceding `Command failed`. Clean-machine installation and the updated CUDA selection have not yet been verified on Windows.
 
 ### Updating
 
@@ -144,9 +109,9 @@ The **student edition on `master`** hides the Advanced Vision, Simple Vision and
 
 **Optional TensorFlow/Keras inference dependency (both platforms):** in the repository's existing Python virtual environment, run:
 
-Windows CMD:
-```bat
-.venv\Scripts\python.exe -m pip install -r training\keras-inference-requirements.txt
+Windows PowerShell:
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r training\keras-inference-requirements.txt
 ```
 
 macOS Terminal:
