@@ -42,6 +42,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var status = "Select a game window and a trained checkpoint."
     @Published var running = false
     @Published var humanTakeover = false
+    @Published var automaticHumanOverride = false
     @Published var correctionSessionURL: URL?
     var correctionDestination: URL?
     var speedSession: URL?
@@ -191,7 +192,13 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
 
     @Published private(set) var starting = false
     @Published private(set) var stopping = false
-    func start() async {
+    func activateGame() {
+        if gamePID != 0 {
+            _ = NSRunningApplication(processIdentifier: gamePID)?.activate(options: [])
+        }
+    }
+
+    func start(activateSelectedGame: Bool = false) async {
         guard !running, !starting, !stopping else { return }
         starting = true
         defer { starting = false }
@@ -219,6 +226,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                     status = "Select an available game window."; return
                 }
                 gamePID = owner.processID
+                if activateSelectedGame { activateGame() }
                 windowFrame = window.frame
                 let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 1
                 size = CGSize(width: ceil(window.frame.width * scale), height: ceil(window.frame.height * scale))
@@ -326,7 +334,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             }
             running = true
             humanTakeover = false
-            installTakeoverMonitor()
+            if automaticHumanOverride { installTakeoverMonitor() }
             startedAt = ProcessInfo.processInfo.systemUptime
             status = "Running — press Stop to release all inputs."
             monitorTask?.cancel()
@@ -698,7 +706,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     }
 
     private func beginHumanTakeover() {
-        guard running, !humanTakeover,
+        guard automaticHumanOverride, running, !humanTakeover,
               gamePID == 0 || NSWorkspace.shared.frontmostApplication?.processIdentifier == gamePID else { return }
         humanTakeover = true
         scheduled?.cancel()
