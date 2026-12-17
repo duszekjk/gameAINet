@@ -464,6 +464,11 @@ public sealed class TrainingPage : UserControl
             checkbox.Checked += (_,_) => Persist();
             checkbox.Unchecked += (_,_) => Persist();
         }
+        if(groups.TryGetValue("Image augmentation",out var augmentation))
+        {
+            double Read(string key) => _editors.TryGetValue(key,out var control) && control is TextBox box && double.TryParse(box.Text,NumberStyles.Float,CultureInfo.InvariantCulture,out double value) && double.IsFinite(value) ? Math.Clamp(value,0,key=="hue"?.05:.5) : 0;
+            AugmentationVisuals.Training(augmentation,()=>_dataset.Text,()=>new[]{Read("brightness"),Read("contrast"),Read("saturation"),Read("sharpness"),Read("hue")},_editors.Where(x=>new[]{"brightness","contrast","saturation","sharpness","hue"}.Contains(x.Key)).Select(x=>x.Value).OfType<TextBox>().ToArray());
+        }
         _formBuilt = true;
         _ = LoadKeyTilesAsync();
         UpdateActions();
