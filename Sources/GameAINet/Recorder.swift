@@ -358,6 +358,9 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         guard isRecording else { return }
         intentionalStop = true
         status = "Stopping…"
+        let recordedDuration = metrics.snapshot().elapsed
+        let minimumDuration = Double(activeConfiguration.minimumRecordingSeconds ?? 10)
+        let sessionFolders = streamFrameDirectories.map { $0.deletingLastPathComponent() }
         input?.stop()
         input = nil
         if let stream {
@@ -390,6 +393,19 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         statistics = metrics.snapshot()
         isRecording = false
         status = "Stopped — \(frameIndex) frames"
+        if minimumDuration > 0 && recordedDuration < minimumDuration {
+            var failures: [String] = []
+            for folder in sessionFolders {
+                do { try FileManager.default.removeItem(at: folder) }
+                catch { failures.append(error.localizedDescription) }
+            }
+            if failures.isEmpty {
+                lastSessionURL = nil
+                status = "Discarded short recording (\(String(format: "%.1f", recordedDuration)) s)"
+            } else {
+                errorText = "Short recording cleanup failed: " + failures.joined(separator: "; ")
+            }
+        }
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
