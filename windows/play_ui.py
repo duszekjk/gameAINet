@@ -156,17 +156,17 @@ class PlayEngine:
     def _emit(self, **data):
         self.events.put(data)
 
-    def _human_input(self):
+    def _human_input(self, source="unknown"):
         if not self.takeover_event.is_set() and time.monotonic() >= self.injected_until and focused(self.hwnd):
             self.takeover_event.set()
-            self._emit(status="Human takeover — AI inputs released.")
+            self._emit(status=f"Human takeover ({source}) — AI inputs released.", stage="takeover")
 
     def _key_down(self, key):
         if getattr(key, "name", "") in ("f8", "f9", "f12") or key in (keyboard.Key.f8, keyboard.Key.f9, keyboard.Key.f12):
             return
         code = keycode(key)
         if code is not None and code not in (119, 120, 123):
-            self._human_input()
+            self._human_input(f"keyboard VK {code}")
             self._correction_event("key_down", keycode=code)
 
     def _key_up(self, key):
@@ -183,12 +183,12 @@ class PlayEngine:
         if old is not None and now >= max(self.suppress_mouse_until, self.injected_until):
             dx, dy = x-old[0], y-old[1]
             if abs(dx)+abs(dy) >= 3:
-                self._human_input()
+                self._human_input(f"mouse movement {dx},{dy}")
                 self._correction_event("mouse_move", x=x, y=y, raw_dx=dx, raw_dy=dy)
 
     def _mouse_click(self, x, y, button, pressed):
         if pressed:
-            self._human_input()
+            self._human_input(f"mouse button {button}")
         code = BUTTON_CODES.get(getattr(button, "name", ""))
         if code is not None:
             self._correction_event("mouse_down" if pressed else "mouse_up", button=code, x=x, y=y)
@@ -204,8 +204,10 @@ class PlayEngine:
 
     def _listen(self):
         self.listeners = [
-            keyboard.Listener(on_press=self._key_down, on_release=self._key_up),
-            mouse.Listener(on_move=self._mouse_move, on_click=self._mouse_click)]
+            keyboard.Listener(on_press=self._key_down, on_release=self._key_up,
+                              win32_event_filter=lambda msg, data: not bool(data.flags & 0x10)),
+            mouse.Listener(on_move=self._mouse_move, on_click=self._mouse_click,
+                           win32_event_filter=lambda msg, data: not bool(data.flags & 0x01))]
         for listener in self.listeners:
             listener.start()
 
@@ -490,6 +492,7 @@ class PlayEngine:
             self.correction = None
         self._correction_started = False
         self.last_mouse = None
+        self.injected_until = time.monotonic() + 2.0
         self.takeover_event.clear()
         self._emit(status="AI resumed after human correction", stage="playing")
 
@@ -497,6 +500,8 @@ class PlayEngine:
         self.stop_event.set()
         self.takeover_event.set()
         self._release()
+        if self.worker and self.worker.poll() is None:
+            self.worker.terminate()
 
 
 class PlayApp(ttk.Frame):
