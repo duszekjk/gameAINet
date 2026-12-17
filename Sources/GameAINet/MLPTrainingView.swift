@@ -13,6 +13,9 @@ struct ClassifierEpoch: Identifiable {
 
 @MainActor
 final class MLPTrainingController: ObservableObject {
+    @Published var flipProbability = UserDefaults.standard.double(forKey: "GameAINet.flip.probability") { didSet { UserDefaults.standard.set(flipProbability, forKey: "GameAINet.flip.probability") } }
+    @Published var flipLeft = UserDefaults.standard.string(forKey: "GameAINet.flip.left") ?? "123" { didSet { UserDefaults.standard.set(flipLeft, forKey: "GameAINet.flip.left") } }
+    @Published var flipRight = UserDefaults.standard.string(forKey: "GameAINet.flip.right") ?? "124" { didSet { UserDefaults.standard.set(flipRight, forKey: "GameAINet.flip.right") } }
     @Published var detector = UserDefaults.standard.string(forKey: "GameAINet.mlp.detector.v2") ?? "yolo26roadft" {
         didSet { UserDefaults.standard.set(detector, forKey: "GameAINet.mlp.detector.v2") }
     }
@@ -189,6 +192,12 @@ final class MLPTrainingController: ObservableObject {
         if !simultaneous {
             worker.arguments?.append("--single-action")
             if !includeNone { worker.arguments?.append("--force-key") }
+        }
+        if command == "train" && flipProbability > 0 {
+            let roles = keys.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+            let left = !simple && roles.count >= 4 ? roles[2] : flipLeft
+            let right = !simple && roles.count >= 4 ? roles[3] : flipRight
+            worker.arguments?.append(contentsOf: ["--horizontal-flip", String(flipProbability), "--flip-left", left, "--flip-right", right])
         }
         if command == "train" {
             if monitor.resumeTraining {
@@ -499,6 +508,16 @@ struct MLPTrainingView: View {
                     .disabled(controller.running)
             }.workspaceCell(.medium)
             }
+            WorkspacePanel(title: "Horizontal flip", icon: "arrow.left.and.right", settingsColumns: true) {
+                Text("Probability: \(controller.flipProbability, format: .percent)")
+                Slider(value: $controller.flipProbability, in: 0...1, step: 0.05)
+                if simple {
+                    TextField("Left key code", text: $controller.flipLeft)
+                    TextField("Right key code", text: $controller.flipRight)
+                } else {
+                    Text("Uses left and right from driving keys.")
+                }
+            }.workspaceCell(.medium).disabled(controller.running)
             if controller.running {
                 WorkspacePanel(title: "Progress", icon: "clock", compact: true) {
                     ProgressView(value: controller.progress)

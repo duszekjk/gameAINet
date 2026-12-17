@@ -75,6 +75,9 @@ public sealed class TrainingPage : UserControl
             new Setting("lr","Learning rate", "0.001"),
             new Setting("keys","Keyboard VK codes (empty = all observed)", ""),
             new Setting("balance-top","Balance to mean of most common N keys", "4"),
+            new Setting("horizontal-flip","Horizontal flip probability (0–1)", "0"),
+            new Setting("flip-left","Left key (Windows VK)", "37"),
+            new Setting("flip-right","Right key (Windows VK)", "39"),
             new Setting("init-checkpoint","Initialize from checkpoint (optional)", "")
         },
         ["mlp"] = new[] {

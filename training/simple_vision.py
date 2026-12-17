@@ -135,7 +135,8 @@ def transform(pretrained):
     return transforms.Compose(steps)
 
 class Frames(Dataset):
-    def __init__(self, pairs, keys, pretrained):
+    def __init__(self, pairs, keys, pretrained, flip=0, pair=None):
+        self.flip, self.flip_pair = flip, pair
         self.pairs, self.keys, self.transform = pairs, keys, transform(pretrained)
     def __len__(self):
         return len(self.pairs)
@@ -143,7 +144,12 @@ class Frames(Dataset):
         path, states = self.pairs[i]
         with Image.open(path) as image:
             x = self.transform(image.convert("RGB"))
-        return x, torch.tensor([float(k in states) for k in self.keys])
+        y = torch.tensor([float(k in states) for k in self.keys])
+        if self.flip_pair is not None and random.random() < self.flip:
+            x = x.flip(-1)
+            a,b = self.flip_pair
+            y[a],y[b] = y[b].clone(),y[a].clone()
+        return x,y
 
 def build(backbone, count, pretrained=False, freeze=False):
     factory = getattr(models, BACKBONES[backbone])
@@ -246,7 +252,12 @@ def train(args):
     net.to(d)
     opt = torch.optim.AdamW((p for p in net.parameters() if p.requires_grad), lr=args.lr)
     criterion = nn.CrossEntropyLoss() if single else nn.BCEWithLogitsLoss()
-    train_data = Frames(pairs, keys, args.pretrained)
+    pair = None
+    if args.horizontal_flip:
+        if args.flip_left == args.flip_right or args.flip_left not in keys or args.flip_right not in keys:
+            raise ValueError('Horizontal flip requires two distinct selected directional keys')
+        pair = (keys.index(args.flip_left), keys.index(args.flip_right))
+    train_data = Frames(pairs, keys, args.pretrained, args.horizontal_flip, pair)
     val_loader = DataLoader(Frames(validation, keys, args.pretrained), batch_size=args.batch, shuffle=False)
     best = math.inf
     start_epoch = 0
@@ -392,8 +403,12 @@ if __name__=="__main__":
     p.add_argument("--lr",type=float,default=.001)
     p.add_argument('--resume', action='store_true')
     p.add_argument('--init-checkpoint', default='')
+    p.add_argument('--horizontal-flip', type=float, default=0)
+    p.add_argument('--flip-left', type=int)
+    p.add_argument('--flip-right', type=int)
     add_monitor_arguments(p)
     args=p.parse_args()
+    if not 0 <= args.horizontal_flip <= 1: p.error('Invalid horizontal flip probability')
     if args.balance_top < 1: p.error("balance-top must be positive")
     if min(args.epochs,args.batch,args.lr)<=0: p.error("Positive epochs, batch and learning rate required")
     try:
