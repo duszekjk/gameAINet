@@ -117,7 +117,9 @@ public sealed class TrainingPage : UserControl
     private readonly TextBlock _dataset = Ui.Text("No project");
     private readonly TextBlock _output = Ui.Text("No project");
     private readonly TextBlock _status = Ui.Text("Ready", 15, true);
-    private readonly TextBlock _phase = Ui.Text("Waiting for training");
+    private readonly TextBlock _phase = Ui.Text("Ready to start");
+    private readonly TextBlock _approachTitle = Ui.Text("Advanced vision", 22, true);
+    private Button? _prepareButton;
     private readonly TextBlock _latest = Ui.Text("No completed epochs");
     private readonly TextBlock _progress = Ui.Text("0%");
     private readonly ComboBox _runMode = Ui.Choice(new[] {
@@ -180,6 +182,7 @@ public sealed class TrainingPage : UserControl
         var body = Ui.Stack(10);
         body.Margin = new Thickness(18);
         body.Children.Add(Ui.Text("Training", 28, true));
+        body.Children.Add(_approachTitle);
         body.Children.Add(Ui.Text("Three model architectures, shared Python training scripts and separate checkpoints."));
         var compute = Ui.Text("Compute device not checked");
         body.Children.Add(Ui.Row(Ui.Button("Check compute device", async (_, _) => {
@@ -191,8 +194,9 @@ public sealed class TrainingPage : UserControl
         }), compute));
 
         var controls = Ui.Stack(10);
+        _prepareButton = Ui.Button("Preprocess dataset", async (_, _) => await StartAsync("prepare"));
         controls.Children.Add(Ui.Row(Ui.Button("Start training", async (_, _) => await StartAsync("train")),
-            Ui.Button("Preprocess only", async (_, _) => await StartAsync("prepare")),
+            _prepareButton,
             Ui.Button("Stop", async (_, _) => await StopAsync()),
             _status));
         controls.Children.Add(_phase);
@@ -289,6 +293,9 @@ public sealed class TrainingPage : UserControl
         if (_formBuilt) Persist();
         _formBuilt = false;
         _current = approach;
+        _approachTitle.Text = approach switch { "mlp" => "YOLO detections → MLP", "simple" => "Single-frame vision", _ => "Advanced vision + controls" };
+        if (_prepareButton is not null) _prepareButton.Visibility = approach == "advanced" ? Visibility.Collapsed : Visibility.Visible;
+        _output.Text = _shell.ActiveProject?.Output(approach) ?? "No project";
         _config.Children.Clear();
         _flagArea.Children.Clear();
         _editors.Clear();
@@ -399,15 +406,16 @@ public sealed class TrainingPage : UserControl
         if (_current == "mlp" && operation == "train") activeFlags.Remove("force");
         try
         {
+            _status.Text = "Launching";
+            _phase.Text = operation == "prepare" ? "Initializing preprocessing…" : "Initializing training…";
+            _progress.Text = "Waiting for progress";
+            _points.Clear();
+            DrawChart();
             await _shell.SendAsync("train_start", new {
                 approach = _current, operation, dataset = project.Recordings, output,
                 options = values, flags = activeFlags
             });
-            _points.Clear();
-            DrawChart();
-            _latest.Text = "Training started";
-            _status.Text = "Running";
-            _progress.Text = "0%";
+            _latest.Text = operation == "prepare" ? "Preprocessing requested" : "Training requested";
         }
         catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
     }
@@ -421,6 +429,7 @@ public sealed class TrainingPage : UserControl
     public void Receive(JsonObject message)
     {
         if (message["status"] is { } text) _status.Text = text.ToString();
+        if (Ui.Value(message["stage"], "") is "exited" or "error") _phase.Text = _status.Text;
         if (message["line"] is { } line)
         {
             _logs.Text += line + Environment.NewLine;
@@ -430,6 +439,14 @@ public sealed class TrainingPage : UserControl
         if (message["data"] is not JsonObject data) return;
         if (kind == "progress")
         {
+            if (data["completed"] is not null && data["total"] is not null) {
+                double completed = Ui.Number(data["completed"]), total = Ui.Number(data["total"]);
+                _status.Text = "Preprocessing";
+                _phase.Text = $"{completed:0} / {total:0} frames · {Ui.Number(data["fps"]):F1} FPS";
+                _progress.Text = total > 0 ? $"{100 * completed / total:F1}%" : "Preparing";
+                return;
+            }
+            _status.Text = "Training";
             _phase.Text = "Epoch " + Ui.Value(data["epoch"]) + " · " +
                           Ui.Value(data["phase"]) + " · " + Ui.Value(data["percent"], "0") + "%";
             _progress.Text = Math.Clamp(Ui.Number(data["percent"]), 0, 100).ToString("F1") + "%";
