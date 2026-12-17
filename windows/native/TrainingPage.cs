@@ -573,6 +573,16 @@ public sealed class TrainingPage : UserControl
         }
         var activeFlags = _rememberedFlags[_current].Where(kv => kv.Value)
             .Select(kv => kv.Key).ToList();
+        if (operation == "prepare")
+        {
+            // Preprocessing is not training: send only options supported by the prepare operation.
+            var allowed = _current == "mlp"
+                ? new HashSet<string> { "detector", "weights", "confidence", "workers", "detect-batch", "keys" }
+                : new HashSet<string> { "keys" };
+            foreach (var key in values.Keys.Where(key => !allowed.Contains(key)).ToArray())
+                values.Remove(key);
+            activeFlags.Clear();
+        }
         if (resume && operation == "train") activeFlags.Add("resume");
         if (operation != "train") activeFlags.Remove("resume");
         if (_current == "advanced" && resume) activeFlags.Remove("pretrained");
