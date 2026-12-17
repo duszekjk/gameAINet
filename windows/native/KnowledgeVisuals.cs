@@ -79,19 +79,37 @@ internal static class KnowledgeVisuals
             right.Source=Bitmap(output,W,H);status.Text=id=="resolution"?$"{p.Value:F0} × {q.Value:F0} · {p.Value*q.Value:F0} pixels":id=="augmentation"?$"Brightness {p.Value:F2} · Saturation {q.Value:F2}":"Sky: blue · Grass: green · Road: purple · Vehicles: red";
         }
         contrast.ValueChanged+=(_,_)=>Draw();hue.ValueChanged+=(_,_)=>Draw();zoom.ValueChanged+=(_,_)=>Draw();grid.SizeChanged+=(_,_)=>Draw();p.ValueChanged+=(_,_)=>Draw();q.ValueChanged+=(_,_)=>Draw();smooth.Checked+=(_,_)=>Draw();smooth.Unchecked+=(_,_)=>Draw();
-        if(id!="segmentation")panel.Children.Add(Ui.Button("Choose image…",async (_,_)=>{
-            try{var picker=new global::Windows.Storage.Pickers.FileOpenPicker();picker.FileTypeFilter.Add(".png");picker.FileTypeFilter.Add(".jpg");picker.FileTypeFilter.Add(".jpeg");
-                var window=App.KnowledgePickerWindow; if(window is null)return;
-                WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(window));
-                var file=await picker.PickSingleFileAsync();if(file is null)return;using var stream=await file.OpenAsync(global::Windows.Storage.FileAccessMode.Read);
-                var decoder=await global::Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
-                double scale=Math.Min(1,1600.0/Math.Max(decoder.PixelWidth,decoder.PixelHeight));
-                uint targetW=(uint)Math.Max(1,Math.Round(decoder.PixelWidth*scale)),targetH=(uint)Math.Max(1,Math.Round(decoder.PixelHeight*scale));
-                var transform=new global::Windows.Graphics.Imaging.BitmapTransform{ScaledWidth=targetW,ScaledHeight=targetH};
-                var data=await decoder.GetPixelDataAsync(global::Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,global::Windows.Graphics.Imaging.BitmapAlphaMode.Ignore,transform,global::Windows.Graphics.Imaging.ExifOrientationMode.IgnoreExifOrientation,global::Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage);
-                pixels=data.DetachPixelData();sw=(int)targetW;sh=(int)targetH;Draw();
-            }catch(Exception ex){status.Text=ex.Message;}
-        }));
+        var sourceLabel=Ui.Text("Synthetic road scene",12);panel.Children.Add(sourceLabel);
+        async Task LoadImage(global::Windows.Storage.StorageFile file)
+        {
+            using var stream=await file.OpenAsync(global::Windows.Storage.FileAccessMode.Read);
+            var decoder=await global::Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+            double scale=Math.Min(1,1600.0/Math.Max(decoder.PixelWidth,decoder.PixelHeight));
+            uint targetW=(uint)Math.Max(1,Math.Round(decoder.PixelWidth*scale)),targetH=(uint)Math.Max(1,Math.Round(decoder.PixelHeight*scale));
+            var transform=new global::Windows.Graphics.Imaging.BitmapTransform{ScaledWidth=targetW,ScaledHeight=targetH};
+            var data=await decoder.GetPixelDataAsync(global::Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8,global::Windows.Graphics.Imaging.BitmapAlphaMode.Ignore,transform,global::Windows.Graphics.Imaging.ExifOrientationMode.IgnoreExifOrientation,global::Windows.Graphics.Imaging.ColorManagementMode.DoNotColorManage);
+            pixels=data.DetachPixelData();sw=(int)targetW;sh=(int)targetH;Draw();
+            sourceLabel.Text=file.Name;
+        }
+        if(id!="segmentation"){
+            panel.Children.Add(Ui.Row(Ui.Button("Choose image…",async (_,_)=>{
+                try{var picker=new global::Windows.Storage.Pickers.FileOpenPicker();picker.FileTypeFilter.Add(".png");picker.FileTypeFilter.Add(".jpg");picker.FileTypeFilter.Add(".jpeg");
+                    var window=App.KnowledgePickerWindow;if(window is null)return;
+                    WinRT.Interop.InitializeWithWindow.Initialize(picker,WinRT.Interop.WindowNative.GetWindowHandle(window));
+                    var file=await picker.PickSingleFileAsync();if(file is not null)await LoadImage(file);
+                }catch(Exception ex){sourceLabel.Text=ex.Message;}
+            }),Ui.Button("Reset",(_,_)=>{pixels=original;sw=W;sh=H;p.Value=id=="resolution"?64:1;q.Value=id=="resolution"?64:1;contrast.Value=1;hue.Value=0;zoom.Value=1;smooth.IsChecked=false;sourceLabel.Text="Synthetic road scene";Draw();})));
+            bool attempted=false;
+            grid.Loaded+=async (_,_)=>{
+                if(attempted)return;attempted=true;
+                try{
+                    var folder=(App.KnowledgePickerWindow as MainWindow)?.ActiveProject?.Recordings;
+                    if(string.IsNullOrEmpty(folder)||!Directory.Exists(folder))return;
+                    var path=await Task.Run(()=>Directory.EnumerateFiles(folder,"*",SearchOption.AllDirectories).FirstOrDefault(file=>new[]{".jpg",".jpeg",".png"}.Contains(Path.GetExtension(file),StringComparer.OrdinalIgnoreCase)));
+                    if(path is not null && ReferenceEquals(pixels,original))await LoadImage(await global::Windows.Storage.StorageFile.GetFileFromPathAsync(path));
+                }catch(Exception ex){App.Log("Knowledge image: "+ex.Message);}
+            };
+        }
         Draw();
     }
 }
