@@ -14,7 +14,8 @@ internal static class KnowledgeVisuals
     internal static void Add(StackPanel panel,string id)
     {
         if(id=="fps") Motion(panel);
-        if(id=="resolution" || id=="augmentation" || id=="segmentation") Images(panel,id);
+        if(id=="resolution" || id=="augmentation") Images(panel,id);
+        if(id=="segmentation") KnowledgeSegmentation.Add(panel);
     }
     private static void Motion(StackPanel panel)
     {
