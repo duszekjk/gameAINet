@@ -28,6 +28,16 @@ public sealed class PlayPage : UserControl
     private readonly TextBlock _p95Latency = Ui.Text("—", 22, true);
     private readonly TextBlock _processingFps = Ui.Text("—", 22, true);
     private readonly TextBlock _actualFps = Ui.Text("—", 22, true);
+    private readonly TextBlock _predictionAge = Ui.Text("—", 22, true);
+    private readonly DispatcherTimer _ageTimer = new() { Interval = TimeSpan.FromMilliseconds(250) };
+    private DateTimeOffset? _lastPredictionAt;
+    private long _predictionCount;
+    private readonly WorkspaceFlow _keyboard = new() { Gap = 4 };
+    private readonly Dictionary<int, Border> _keyTiles = new();
+    private readonly TextBlock _diagnostics = Ui.Text("Idle");
+    private Button? _startButton, _resumeButton, _stopButton;
+    private bool _active;
+    private UIElement? _drivingPanel;
     private readonly TextBlock _lastAction = Ui.Text("No action sent");
     private readonly TextBlock _held = Ui.Text("No keys held");
     private readonly TextBlock _stage = Ui.Text("Idle");
@@ -98,10 +108,11 @@ public sealed class PlayPage : UserControl
         body.Children.Add(Ui.Text("Load a trained checkpoint, focus the selected game window, and let the model act. Human input starts a correction recording."));
 
         var toolbar = Ui.Stack(10);
-        toolbar.Children.Add(Ui.Row(
-            Ui.Button("Start AI · F9", async (_, _) => await StartAsync()),
-            Ui.Button("Resume after takeover · F9", async (_, _) => await ResumeAsync()),
-            Ui.Button("Stop · F12", async (_, _) => await StopAsync())));
+        _startButton = Ui.Button("Start AI · F9", async (_, _) => await StartAsync());
+        _resumeButton = Ui.Button("Resume after takeover · F9", async (_, _) => await ResumeAsync());
+        _stopButton = Ui.Button("Stop · F12", async (_, _) => await StopAsync());
+        toolbar.Children.Add(Ui.Row(_startButton, _resumeButton, _stopButton));
+        SetState("idle");
         toolbar.Children.Add(_status);
         toolbar.Children.Add(_stage);
         toolbar.Children.Add(_hint);
@@ -146,13 +157,15 @@ public sealed class PlayPage : UserControl
         speed.Children.Add(Ui.Row(_recovery,
             Ui.Field("Standstill wait, seconds", _recoveryWait),
             Ui.Field("Recovery pulse, seconds", _recoveryPulse)));
-        body.Children.Add(Ui.Section("Driving assistance · YOLO + MLP", speed));
+        _drivingPanel = Ui.Section("Driving assistance · YOLO + MLP", speed);
+        body.Children.Add(_drivingPanel);
 
-        var all = Ui.Stack(10);
+        var all = new WorkspaceMosaic();
         all.Children.Add(MetricStrip(
             ("Captured frames", _frames),
             ("Predictions", _predictions),
             ("Actions sent", _actions),
+            ("Last prediction", _predictionAge),
             ("Driving speed", _speed)));
         all.Children.Add(MetricStrip(
             ("Latest latency", _latestLatency),
@@ -164,10 +177,14 @@ public sealed class PlayPage : UserControl
             ("Actual FPS (5 sec)", _actualFps)));
         body.Children.Add(Ui.Section("Live playback telemetry", all));
 
-        body.Children.Add(Ui.Section("Keyboard and mouse actions", _held, _lastAction));
+        foreach (int key in new[] { 87,65,83,68,38,37,40,39,32,16,17,69,81,82,70 }) AddKeyTile(key);
+        body.Children.Add(Ui.Section("Keyboard and mouse actions", _keyboard, _held, _lastAction));
+        body.Children.Add(Ui.Section("Diagnostics", _diagnostics));
+        _ageTimer.Tick += (_,_) => { _predictionAge.Text = _lastPredictionAt is { } time ? $"{(DateTimeOffset.UtcNow-time).TotalSeconds:F1} s" : "—"; };
+        Loaded += (_,_) => _ageTimer.Start(); Unloaded += (_,_) => _ageTimer.Stop();
         body.Children.Add(Ui.Section("Scheduled actions", _planned));
 
-        _mouseChart.SizeChanged += (_, _) => DrawMouse();
+        _mouseChart.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(DrawMouse);
         body.Children.Add(Ui.Section("Executed mouse movements · normalized dx / dy", _mouseChart));
         Content = new ScrollViewer {
             Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
@@ -180,17 +197,14 @@ public sealed class PlayPage : UserControl
 
     private static UIElement MetricStrip(params (string Name, TextBlock Value)[] items)
     {
-        var grid = new Grid { ColumnSpacing = 10 };
-        for (int i = 0; i < items.Length; i++)
-            grid.ColumnDefinitions.Add(new ColumnDefinition {
-                Width = new GridLength(1, GridUnitType.Star)
-            });
+        var grid = new WorkspaceMosaic();
+
         for (int i = 0; i < items.Length; i++)
         {
             var card = Ui.Card(new StackPanel {
                 Spacing = 6, Children = { Ui.Text(items[i].Name, 12), items[i].Value }
             });
-            Grid.SetColumn(card, i);
+            card.Tag = 1;
             grid.Children.Add(card);
         }
         return grid;
@@ -206,6 +220,7 @@ public sealed class PlayPage : UserControl
             "mlp" => "Frozen detector → feature arrays → dense MLP",
             _ => "Visual encoder + recurrent controls"
         };
+        if (_drivingPanel is not null) _drivingPanel.Visibility = approach == "mlp" ? Visibility.Visible : Visibility.Collapsed;
         _unlimited.IsEnabled = approach != "advanced";
         _unlimited.IsChecked = approach != "advanced";
         _limiter.IsEnabled = approach == "mlp";
@@ -237,6 +252,7 @@ public sealed class PlayPage : UserControl
 
     private async Task StartAsync()
     {
+        if (_active) return;
         if (_shell.SelectedWindow is not { } gameWindow)
         {
             _shell.Report("Select a game window from the workspace toolbar", InfoBarSeverity.Warning);
@@ -256,6 +272,10 @@ public sealed class PlayPage : UserControl
         }
         try
         {
+            SetState("starting");
+            _lastPredictionAt = null; _predictionCount = 0;
+            _frames.Text = _predictions.Text = _actions.Text = "0";
+            _mouseHistory.Clear(); _planned.Items.Clear(); DrawMouse();
             await _shell.SendAsync("play_start", new {
                 hwnd = gameWindow.Hwnd,
                 checkpoint = _checkpoint.Text,
@@ -267,12 +287,9 @@ public sealed class PlayPage : UserControl
                 recovery_wait = _current == "mlp" && _recovery.IsChecked == true ? recoveryWait : 0,
                 recovery_pulse = recoveryPulse
             });
-            _frames.Text = _predictions.Text = _actions.Text = "0";
-            _mouseHistory.Clear();
-            _planned.Items.Clear();
-            DrawMouse();
+
         }
-        catch (Exception ex) { _shell.Report(ex.Message, InfoBarSeverity.Error); }
+        catch (Exception ex) { SetState("error"); _shell.Report(ex.Message, InfoBarSeverity.Error); }
     }
 
     private async Task StopAsync()
@@ -290,15 +307,19 @@ public sealed class PlayPage : UserControl
     public void Receive(JsonObject eventObject)
     {
         if (eventObject["status"] is { } status) _status.Text = status.ToString();
-        if (eventObject["stage"] is { } stage) _stage.Text = "Play stage: " + stage;
+        if (eventObject["stage"] is { } stage) { _stage.Text = "Play stage: " + stage; SetState(stage.ToString()); }
+        if (eventObject["status"] is { } diagnostic) _diagnostics.Text = diagnostic.ToString();
         if (eventObject["captured_frames"] is { } frames) _frames.Text = frames.ToString();
-        if (eventObject["predictions"] is { } predictions) _predictions.Text = predictions.ToString();
+        if (eventObject["predictions"] is { } predictions) { _predictions.Text = predictions.ToString(); long count = (long)Ui.Number(predictions); if (count > _predictionCount) _lastPredictionAt = DateTimeOffset.UtcNow; _predictionCount = count; }
         if (eventObject["applied_actions"] is { } count) _actions.Text = count.ToString();
         if (eventObject["speed_kmh"] is { } speed) _speed.Text = Ui.Number(speed).ToString("F0") + " km/h";
         if (eventObject["last_action"] is { } last) _lastAction.Text = last.ToString();
         if (eventObject["held_keys"] is JsonArray keys)
         {
-            string keySummary = string.Join(", ", keys.Select(k => Ui.Value(k)));
+            var heldKeys = keys.Select(k => Ui.Integer(k)).ToHashSet();
+            foreach (int key in heldKeys) AddKeyTile(key);
+            foreach (var tile in _keyTiles) tile.Value.Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(tile.Key is int code && heldKeys.Contains(code) ? (byte)210 : (byte)30, 25, 150, 145));
+            string keySummary = string.Join(", ", heldKeys.Select(KeyName));
             string mouseSummary = eventObject["held_buttons"] is JsonArray buttons
                 ? string.Join(", ", buttons.Select(b => Ui.Value(b))) : "";
             _held.Text = "Keys: " + (keySummary.Length == 0 ? "none" : keySummary) +
@@ -327,6 +348,21 @@ public sealed class PlayPage : UserControl
             _processingFps.Text = (1000.0 / Ui.Number(mean)).ToString("F1", CultureInfo.InvariantCulture);
         if (eventObject["actual_fps"] is { } actual)
             _actualFps.Text = Ui.Number(actual).ToString("F1", CultureInfo.InvariantCulture);
+    }
+
+    private void SetState(string stage)
+    {
+        _active = stage is not ("idle" or "stopped" or "error" or "exited" or "finished");
+        if (_startButton is not null) _startButton.IsEnabled = !_active;
+        if (_stopButton is not null) _stopButton.IsEnabled = _active;
+        if (_resumeButton is not null) _resumeButton.IsEnabled = _active;
+    }
+    private static string KeyName(int key) => key switch { 32 => "Space", 37 => "←", 38 => "↑", 39 => "→", 40 => "↓", 16 => "Shift", 17 => "Ctrl", 27 => "Esc", >= 65 and <= 90 => ((char)key).ToString(), >= 48 and <= 57 => ((char)key).ToString(), _ => "VK " + key };
+    private void AddKeyTile(int key)
+    {
+        if (_keyTiles.ContainsKey(key)) return;
+        var tile = new Border { CornerRadius = new CornerRadius(8), Padding = new Thickness(10,6,10,6), Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(30,25,150,145)), Child = Ui.Text(KeyName(key),14,true) };
+        _keyTiles[key] = tile; _keyboard.Children.Add(tile);
     }
 
     private static void ShowMs(JsonObject message, string field, TextBlock output)
