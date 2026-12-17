@@ -294,7 +294,7 @@ public sealed class TrainingPage : UserControl
         _formBuilt = false;
         _current = approach;
         _approachTitle.Text = approach switch { "mlp" => "YOLO detections → MLP", "simple" => "Single-frame vision", _ => "Advanced vision + controls" };
-        if (_prepareButton is not null) _prepareButton.Visibility = approach == "advanced" ? Visibility.Collapsed : Visibility.Visible;
+        if (_prepareButton is not null) _prepareButton.IsEnabled = approach != "advanced";
         _output.Text = _shell.ActiveProject?.Output(approach) ?? "No project";
         _config.Children.Clear();
         _flagArea.Children.Clear();
