@@ -48,7 +48,7 @@ public sealed class MainWindow : Window
     {
         foreach (var pair in _navButtons) {
             pair.Value.FontWeight = pair.Key == tag ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
-            pair.Value.Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(pair.Key == tag ? (byte)65 : (byte)0, 50, 130, 230));
+            pair.Value.Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(pair.Key == tag ? (byte)230 : (byte)0, 230, 120, 35));
         }
     }
     private readonly RecordingPage _recording;
@@ -112,6 +112,26 @@ public sealed class MainWindow : Window
         if (_initializationError is not null)
             Report("Python bridge unavailable: " + _initializationError, InfoBarSeverity.Error);
 
+    }
+
+    internal UIElement CreateTrainingApproachPanel(ComboBox runMode)
+    {
+        var choice = Ui.Choice(new[] { "Advanced Vision", "Single-frame Vision", "YOLO + MLP" });
+        choice.SelectedIndex = _approachChoice.SelectedIndex;
+        choice.SelectionChanged += (_,_) => { if (choice.SelectedIndex >= 0 && _approachChoice.SelectedIndex != choice.SelectedIndex) _approachChoice.SelectedIndex = choice.SelectedIndex; };
+        _approachChoice.SelectionChanged += (_,_) => choice.SelectedIndex = _approachChoice.SelectedIndex;
+        return Ui.Sized(Ui.Section("Training approach", Ui.InlineField("Approach", choice), runMode), 1);
+    }
+
+    internal UIElement CreateCapturePanel()
+    {
+        var choice = new ComboBox { PlaceholderText = "Choose a source", MaxWidth = 190 };
+        bool syncing = false;
+        void Sync() { syncing = true; choice.Items.Clear(); foreach (var item in _windowChoice.Items) choice.Items.Add(item.ToString()); choice.SelectedIndex = _windowChoice.SelectedIndex; syncing = false; }
+        choice.Loaded += (_,_) => Sync();
+        _windowChoice.SelectionChanged += (_,_) => Sync();
+        choice.SelectionChanged += (_,_) => { if (!syncing && choice.SelectedIndex >= 0) _windowChoice.SelectedIndex = choice.SelectedIndex; };
+        return Ui.Sized(Ui.Section("Capture source", Ui.InlineField("Area", Ui.Text("Selected window", 12)), Ui.InlineField("Window", choice), Ui.Button("Refresh", async (_,_) => { await RefreshWindowsAsync(); Sync(); })), 1);
     }
 
     private void BuildShell()

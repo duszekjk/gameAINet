@@ -22,7 +22,7 @@ internal static class Ui
     {
         var card = new Border {
             Child = content, CornerRadius = new CornerRadius(18),
-            Padding = new Thickness(12), Margin = new Thickness(0),
+            Padding = new Thickness(9), Margin = new Thickness(0),
             BorderBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(210, 255, 255, 255)),
             BorderThickness = new Thickness(1),
             Background = Glass(false)
@@ -51,7 +51,7 @@ internal static class Ui
 
     public static UIElement Section(string heading, params UIElement[] elements)
     {
-        var stack = Stack(8);
+        var stack = Stack(4);
         var headingRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
         headingRow.Children.Add(new FontIcon { Glyph = SectionGlyph(heading), FontSize = 17, Foreground = new SolidColorBrush(global::Windows.UI.Color.FromArgb(255, 35, 112, 205)) });
         headingRow.Children.Add(Text(heading, 14, true));
@@ -105,7 +105,7 @@ internal static class Ui
         button.BorderBrush = new SolidColorBrush(global::Windows.UI.Color.FromArgb(180,255,255,255));
         button.BorderThickness = new Thickness(1);
         button.Foreground = new SolidColorBrush(title.StartsWith("Stop") ? global::Windows.UI.Color.FromArgb(255,185,38,48) : global::Windows.UI.Color.FromArgb(255,35,112,205));
-        button.CornerRadius = new CornerRadius(18);
+        button.CornerRadius = new CornerRadius(8);
         void Theme() { button.Background = Glass(button.ActualTheme == ElementTheme.Dark); }
         button.Loaded += (_,_) => Theme();
         button.ActualThemeChanged += (_,_) => Theme();
@@ -129,6 +129,17 @@ internal static class Ui
         var panel = new WorkspaceFlow { Gap = 8 };
         foreach (var element in elements) panel.Children.Add(element);
         return panel;
+    }
+
+    public static UIElement InlineField(string label, UIElement editor)
+    {
+        var grid = new Grid { ColumnSpacing = 6 };
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var title = Text(label, 12); title.VerticalAlignment = VerticalAlignment.Center;
+        grid.Children.Add(title); Grid.SetColumn(editor, 1); grid.Children.Add(editor);
+        if (editor is FrameworkElement element) element.MaxWidth = 160;
+        return grid;
     }
 
     public static UIElement Field(string label, UIElement editor)

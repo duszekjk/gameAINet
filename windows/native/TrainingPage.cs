@@ -132,7 +132,7 @@ public sealed class TrainingPage : UserControl
     private readonly TextBlock _progress = Ui.Text("0%");
     private readonly ComboBox _runMode = Ui.Choice(new[] {
         "Start new training", "Resume from latest checkpoint" });
-    private readonly StackPanel _config = Ui.Stack();
+    private readonly WorkspaceMosaic _config = new();
     private readonly StackPanel _flagArea = Ui.Stack(4);
     private readonly WorkspaceFlow _preview = new() { Gap = 12 };
     private readonly TextBlock _cache = Ui.Text("Preprocessing cache: not inspected");
@@ -192,8 +192,9 @@ public sealed class TrainingPage : UserControl
         _shell = shell;
         var body = new WorkspaceMosaic();
         body.Margin = new Thickness(18);
-        body.Children.Add(Ui.Text("Training", 28, true));
-        body.Children.Add(_approachTitle);
+        body.Children.Add(Ui.Section("Training studio", Ui.Text("Configure and train gameplay models", 12), _approachTitle));
+        body.Children.Add(_shell.CreateTrainingApproachPanel(_runMode));
+        body.Children.Add(_shell.CreateCapturePanel());
         
         var compute = Ui.Text("Compute device not checked");
         body.Children.Add(Ui.Row(Ui.Button("Check compute device", async (_, _) => {
@@ -223,8 +224,7 @@ public sealed class TrainingPage : UserControl
         body.Children.Add(Ui.Sized(Ui.Section("Training status", controls), 2));
 
         body.Children.Add(Ui.Section("Dataset and checkpoints",
-            Ui.Field("Recording dataset", _dataset), Ui.Field("Checkpoint output", _output),
-            Ui.Field("Training run", _runMode)));
+            Ui.Field("Recording dataset", _dataset), Ui.Field("Checkpoint output", _output)));
 
         var preset = Ui.Row(
             Ui.Button("Arrow keys", (_, _) => SetKeys("38,40,37,39,32")),
@@ -240,7 +240,7 @@ public sealed class TrainingPage : UserControl
             }
         }));
         body.Children.Add(Ui.Section("Dataset keyboard vocabulary", Ui.Button("Inspect recorded keys…", async (_,_) => await SelectKeysAsync())));
-        if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CONFIG") != "1") body.Children.Add(Ui.Section("Model configuration", _config));
+        if (Environment.GetEnvironmentVariable("GAMEAINET_TRAIN_NO_CONFIG") != "1") body.Children.Add(_config);
         body.Children.Add(Ui.Section("Additional options", _flagArea));
 
         var chartHost = Ui.Stack(10);
@@ -330,13 +330,14 @@ public sealed class TrainingPage : UserControl
         if (!_rememberedFlags.TryGetValue(approach, out var flagValues))
             flagValues = new Dictionary<string, bool>();
 
-        var groups = new Dictionary<string, WorkspaceMosaic>();
+        var groups = new Dictionary<string, StackPanel>();
         string Group(string name) => name switch {
             "detector" or "weights" or "confidence" or "workers" or "detect-batch" => "Detection and preprocessing",
             "epochs" or "batch" or "lr" or "sequence" or "dropout" => "Optimization",
             "keys" or "mouse" or "balance-top" => "Input controls",
             "backbone" or "init-mode" or "init-checkpoint" or "fusion-width" or "action-width" or "summary-width" or "hidden" => "Architecture",
-            "brightness" or "contrast" or "saturation" or "sharpness" or "hue" or "current-frame-dropout" or "control-history-dropout" => "Augmentation",
+            "current-frame-dropout" or "control-history-dropout" => "Structured input dropout",
+            "brightness" or "contrast" or "saturation" or "sharpness" or "hue" => "Image augmentation",
             "training-cache-gib" or "validation-cache-gib" or "prefetch-steps" or "prefetch-workers" or "profile-steps" => "Memory and performance",
             "loss" or "action-loss-scale" or "mouse-loss-scale" or "state-clip" or "future-diversity-weight" or "future-diversity-threshold" or "future-diversity-pixels" => "Loss functions",
             "video-streams" or "tbptt-frames" or "video-fps" or "video-aspect-width" or "video-aspect-height" => "Video training",
@@ -358,20 +359,11 @@ public sealed class TrainingPage : UserControl
             if (input is TextBox entry) entry.TextChanged += (_,_) => Persist();
             string group = Group(setting.Name);
             if (!groups.TryGetValue(group, out var panel)) {
-                panel = new WorkspaceMosaic();
+                panel = Ui.Stack(3);
                 groups[group] = panel;
-                var section = Ui.Stack(6);
-                bool expanded = group is "Detection and preprocessing" or "Optimization" or "Input controls" or "Architecture";
-                panel.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
-                var toggle = Ui.Button(group + (expanded ? "  ▾" : "  ▸"), (_, _) => { });
-                toggle.HorizontalAlignment = HorizontalAlignment.Stretch;
-                toggle.HorizontalContentAlignment = HorizontalAlignment.Left;
-                toggle.Click += (_,_) => { expanded = !expanded; panel.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed; toggle.Content = group + (expanded ? "  ▾" : "  ▸"); };
-                section.Children.Add(toggle); section.Children.Add(panel);
-                _config.Children.Add(section);
+                _config.Children.Add(Ui.Sized(Ui.Section(group, panel), group == "Structured input dropout" ? 1 : 2));
             }
-            var cell = (FrameworkElement)Ui.Field(setting.Label, input);
-            cell.Tag = 1;
+            var cell = Ui.InlineField(setting.Label, input);
             panel.Children.Add(cell);
         }
         foreach (var flag in Flags[approach])
