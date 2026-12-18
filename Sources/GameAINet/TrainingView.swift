@@ -155,7 +155,7 @@ struct TrainingView: View {
                     Slider(value: $trainer.flipProbability, in: 0...1, step: 0.05)
                     DirectionalKeyPresets(left: $trainer.flipLeft, right: $trainer.flipRight)
 
-                }.workspaceCell(.medium)
+                }.workspaceCell(.small)
                 WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
                     Picker("Metric", selection: $trainer.qualityMetric) {
                         Text("Unweighted MSE").tag("mse")
