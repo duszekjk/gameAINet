@@ -112,8 +112,9 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }),
                 keyboard: selectedTab == 4 ? nil : AnyView(VStack(alignment: .leading, spacing: 6) {
                     Toggle("Allow simultaneous keys", isOn: $simultaneous)
-                    Toggle("Include no-key class", isOn: $includeNone).disabled(simultaneous)
-                }.disabled(busy).help("Use the same keyboard settings as the trained checkpoint during playback."))
+                    Toggle("Include no-key class", isOn: $includeNone)
+                }.disabled(busy).help("Use the same keyboard settings as the trained checkpoint during playback.")),
+                keyboardAction: simultaneous && selectedTab != 4 ? AnyView(WorkspaceAction(title: "Simultaneous keys", icon: "checkmark.circle.fill") { simultaneous = false }.disabled(busy)) : nil
             ) : nil)
 #endif
             .background { WorkspaceBackground() }
