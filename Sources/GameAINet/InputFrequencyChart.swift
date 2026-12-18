@@ -180,6 +180,7 @@ enum InputFrequencyReader {
 struct InputFrequencyChart: View {
     let directory: URL
     var selectedKeys: Set<Int>? = nil
+    var compact = false
     var showsTitle = true
     @State private var statistics: InputFrequencyReader.Statistics?
     private var counts: [InputCount] { statistics?.chart(selectedKeys: selectedKeys) ?? [] }
@@ -187,11 +188,11 @@ struct InputFrequencyChart: View {
     @State private var loading = true
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: compact ? 4 : 8) {
             HStack {
-                if showsTitle { Text("Input event frequencies").font(.headline) }
+                if compact { Label("Dataset input distribution", systemImage: "chart.xyaxis.line").font(.headline).lineLimit(1) } else { if showsTitle { Text("Input event frequencies").font(.headline) } }
                 Spacer()
-                Button("Refresh") { reload() }
+                Button("Refresh") { reload() }.controlSize(.small)
             }
             if loading && statistics == nil {
                 ProgressView("Counting recorded inputs…")
@@ -199,7 +200,7 @@ struct InputFrequencyChart: View {
                 Text("No recorded keyboard or mouse-button events found.")
                     .foregroundStyle(.secondary)
             } else {
-                Text("\(sessions) recording(s) · Keyboard/button bars exclude OS key autorepeat; movement and scrolling bars count recorded events, not time held.")
+                Text(compact ? "\(sessions) recordings · Event counts, no key repeats" : "\(sessions) recording(s) · Keyboard/button bars exclude OS key autorepeat; movement and scrolling bars count recorded events, not time held.")
                     .font(.caption).foregroundStyle(.secondary)
                 ScrollView(.horizontal) {
                     Chart(counts) { item in
@@ -212,14 +213,15 @@ struct InputFrequencyChart: View {
                         }
                 }
                     .chartXScale(domain: counts.map(\.label))
-                    .chartYAxisLabel("Recorded events")
-                     .frame(width: max(540, CGFloat(counts.count) * 74), height: 310)
+                     .chartYAxisLabel(compact ? "Events" : "Recorded events")
+                     .frame(width: compact ? max(260, CGFloat(counts.count) * 36) : max(540, CGFloat(counts.count) * 74), height: compact ? 160 : 310)
                 .chartXAxis {
                     AxisMarks(values: .automatic) { _ in
                         AxisValueLabel(orientation: .vertical)
                     }
                 }
                 }
+                if !compact {
                 Text("Down / Up counts (movement and scroll use the first column)").font(.caption).foregroundStyle(.secondary)
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 4) {
                 ForEach(counts) { item in
@@ -229,6 +231,7 @@ struct InputFrequencyChart: View {
                         Text("\(item.presses) / \(item.releases)")
                             .monospacedDigit().foregroundStyle(.secondary)
                     }.font(.caption2)
+                }
                 }
                 }
             }
