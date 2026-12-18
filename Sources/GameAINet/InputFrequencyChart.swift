@@ -197,7 +197,7 @@ struct InputFrequencyChart: View {
                      .frame(width: compact ? max(520, CGFloat(counts.count) * 72) : max(540, CGFloat(counts.count) * 74), height: compact ? 240 : 310)
                 .chartXAxis {
                     AxisMarks(values: .automatic) { _ in
-                        AxisValueLabel(orientation: .vertical)
+                        AxisValueLabel(orientation: .horizontal)
                     }
                 }
                 }
