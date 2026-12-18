@@ -111,6 +111,7 @@ struct WorkspacePanel<Content: View>: View {
     var compact: Bool = false
     var settingsColumns: Bool = false
     var formColumns: Int? = nil
+    var edgeToEdge: Bool = false
     @ViewBuilder var content: () -> Content
 
     private var panelContent: some View {
@@ -199,7 +200,11 @@ struct WorkspacePanel<Content: View>: View {
 
     var body: some View {
         Group {
-            if let cellBounds, kind == .chart {
+            if let cellBounds, edgeToEdge {
+                panelContent
+                    .padding(.horizontal, 4)
+                    .frame(width: cellBounds.width, height: cellBounds.height, alignment: .topLeading)
+            } else if let cellBounds, kind == .chart {
                 panelContent
                     .padding(kind.padding)
                     .frame(width: cellBounds.width, height: cellBounds.height, alignment: .topLeading)
