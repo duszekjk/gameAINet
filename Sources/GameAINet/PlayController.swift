@@ -144,12 +144,14 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var modelKeys: [Int] = []
     @Published var dynamicThresholdEnabled = true
     @Published var dynamicThreshold: Double = 0.7
+    @Published private(set) var predictionThreshold: Double = 0.7
     private var inactivePredictionFrames = 2
     private func adaptiveActions(_ actions: [PlayAction]) -> [PlayAction] {
-        guard dynamicThresholdEnabled else { dynamicThreshold = keyConfidenceThreshold; return actions }
+        guard dynamicThresholdEnabled else { dynamicThreshold = keyConfidenceThreshold; predictionThreshold = keyConfidenceThreshold; return actions }
         let base = keyConfidenceThreshold
         let age = inactivePredictionFrames
         dynamicThreshold = max(0, min(1, age < 2 ? base + 0.10 * (1 - Double(age)/2) : base - 0.01 * Double(age-2)))
+        predictionThreshold = dynamicThreshold
         inactivePredictionFrames = min(age + 1, 10000)
         let candidates = keyProbabilities.compactMap { entry -> (Int, Double)? in
             guard let code = Int(entry.key), (0...127).contains(code), entry.value.isFinite else { return nil }
@@ -358,7 +360,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             waitingForPrediction = false
             workerReady = false
             predictions = 0
-            inactivePredictionFrames = 2; dynamicThreshold = keyConfidenceThreshold; modelKeys = []; keyProbabilities = [:]; keyThresholds = [:]; desiredKeys = []; noKeyProbability = nil; manualTestStatus = ""
+            inactivePredictionFrames = 2; dynamicThreshold = keyConfidenceThreshold; predictionThreshold = keyConfidenceThreshold; modelKeys = []; keyProbabilities = [:]; keyThresholds = [:]; desiredKeys = []; noKeyProbability = nil; manualTestStatus = ""
             latestLatencyMs = 0
             meanLatencyMs = 0
             maxLatencyMs = 0
