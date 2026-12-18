@@ -580,6 +580,7 @@ struct WorkspaceSharedControlsData {
     var source: AnyView
     var approach: AnyView
     var keyboard: AnyView?
+    var keyboardAction: AnyView? = nil
 }
 private struct WorkspaceSharedControlsKey: EnvironmentKey {
     static let defaultValue: WorkspaceSharedControlsData? = nil
@@ -596,7 +597,9 @@ struct WorkspaceSharedControls: View {
         if let controls {
             WorkspacePanel(title: "Capture source", icon: "macwindow") { controls.source }.workspaceCell(.small)
             WorkspacePanel(title: "Training approach", icon: "brain.head.profile") { controls.approach }.workspaceCell(.small)
-            if let keyboard = controls.keyboard {
+            if let action = controls.keyboardAction {
+                action.workspaceCell(.tiny)
+            } else if let keyboard = controls.keyboard {
                 WorkspacePanel(title: "Keyboard settings", icon: "keyboard") { keyboard }.workspaceCell(.small)
             }
         }
