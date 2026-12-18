@@ -88,8 +88,11 @@ def main():
                 image=source.convert("RGB")
             speed = None
             if request.get("speed_session"):
-                region = load_region(Path(request["speed_session"]))
-                speed = read_speed(np.asarray(image), region)
+                try:
+                    region = load_region(Path(request["speed_session"]))
+                    speed = read_speed(np.asarray(image), region)
+                except Exception as error:
+                    print(f"Speed OCR failed: {error}", file=sys.stderr, flush=True)
             speed_tensor = torch.from_numpy(speed_features(speed)).unsqueeze(0).to(device)
             now=time.monotonic()
             current=tensor(image,224)
