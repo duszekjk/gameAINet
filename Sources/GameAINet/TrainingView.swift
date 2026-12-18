@@ -125,6 +125,7 @@ struct TrainingView: View {
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
+                        TrainingSpeedometerPanel(dataset: trainer.dataset).workspaceCell(.small)
             WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.workspaceCell(.tiny)
             if !trainer.running {
                 WorkspaceAction(title: "Start training", icon: "play.fill") { trainer.start() }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty).workspaceCell(.tiny)
@@ -1192,5 +1193,19 @@ struct DirectionalKeyPresets: View {
             Button("WASD") { left = "0"; right = "2" }
             Button("IJKL") { left = "38"; right = "37" }
         }.buttonStyle(.glass)
+    }
+}
+
+struct TrainingSpeedometerPanel: View {
+    let dataset: String
+    @State private var showSetup = false
+    var body: some View {
+        WorkspacePanel(title: "Speedometer OCR", icon: "speedometer", infoTopic: "ocr", compact: true) {
+            Text("Configure speed regions for recording sessions. Missing readings remain unknown.").font(.caption)
+            Button("Configure speedometer…") { showSetup = true }.disabled(dataset.isEmpty)
+        }
+        .sheet(isPresented: $showSetup) {
+            SpeedometerView(dataset: URL(fileURLWithPath: dataset))
+        }
     }
 }
