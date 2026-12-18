@@ -71,10 +71,15 @@ def main():
         return torch.from_numpy(pixels.transpose(2,0,1).copy()).unsqueeze(0).to(device)
 
     print(json.dumps({"kind":"ready","mouse_mode":mouse_mode,"keys":[int(k[1:]) for k in vocab if k.startswith("k")]}),flush=True)
+    from speed_ocr import TemporalSpeedFilter
+    speed_filter = TemporalSpeedFilter()
+    filter_session = None
     for line in sys.stdin:
         try:
             request=json.loads(line)
             if request.get("kind")=="reset":
+                speed_filter = TemporalSpeedFilter()
+                filter_session = None
                 state=torch.zeros_like(state)
                 memory.clear()
                 if not request.get("preserve_visual_history", False):
@@ -93,6 +98,12 @@ def main():
                     speed = read_speed(np.asarray(image), region)
                 except Exception as error:
                     print(f"Speed OCR failed: {error}", file=sys.stderr, flush=True)
+            current_session = request.get("speed_session")
+            if current_session != filter_session:
+                speed_filter = TemporalSpeedFilter()
+                filter_session = current_session
+            raw_speed = speed
+            speed = speed_filter.update(speed) if current_session else None
             speed_tensor = torch.from_numpy(speed_features(speed)).unsqueeze(0).to(device)
             now=time.monotonic()
             current=tensor(image,224)
