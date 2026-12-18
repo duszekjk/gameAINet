@@ -4,6 +4,7 @@ import AppKit
 struct SpeedometerView: View {
     let dataset: URL
     var initialSession: URL? = nil
+    var screenshot: URL? = nil
     @State private var unconfiguredOnly = false
     private func configured(_ sample: Sample) -> Bool {
         FileManager.default.fileExists(atPath: sample.folder.appendingPathComponent("speed_region.json").path)
@@ -38,10 +39,12 @@ struct SpeedometerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if screenshot == nil {
             Toggle("Unconfigured sessions only", isOn: $unconfiguredOnly).disabled(testing)
                 .onChange(of: unconfiguredOnly) {
                     if unconfiguredOnly && !visibleIndices.contains(index), let next = visibleIndices.first(where: { $0 >= index }) ?? visibleIndices.first { index = next; load() }
                 }
+            }
             if !visibleIndices.isEmpty {
                 HStack(alignment: .top, spacing: 16) {
                 GeometryReader { geo in
@@ -107,10 +110,12 @@ struct SpeedometerView: View {
                             Button("Test OCR", systemImage: "viewfinder") { testOCR() }.buttonStyle(.glass).disabled(testing || region == nil)
                             Text(reading).foregroundStyle(.secondary)
                             Divider()
-                            Button("No speedometer") { skip() }.disabled(testing)
-                            Button("Continue", systemImage: "arrow.right") { save() }.buttonStyle(.glassProminent).disabled(region == nil || testing).keyboardShortcut(.defaultAction)
-                            Button("Apply to all remaining sessions…") { confirmRemaining = true }.buttonStyle(.glass)
-                                .disabled(region == nil || testing)
+                            if screenshot == nil { Button("No speedometer") { skip() }.disabled(testing) }
+                            Button(screenshot == nil ? "Continue" : "Save configuration", systemImage: "arrow.right") { save() }.buttonStyle(.glassProminent).disabled(region == nil || testing).keyboardShortcut(.defaultAction)
+                            if screenshot == nil {
+                                Button("Apply to all remaining sessions…") { confirmRemaining = true }.buttonStyle(.glass)
+                                    .disabled(region == nil || testing)
+                            }
                             Button("Close") { dismiss() }
                             if !error.isEmpty { Text(error).foregroundStyle(.red).textSelection(.enabled) }
                         }.padding(.trailing, 4)
@@ -163,6 +168,7 @@ struct SpeedometerView: View {
         return Region(box: [Double(b.minX),Double(b.minY),Double(min(b.width,1-b.minX)),Double(min(b.height,1-b.minY))], unit: unit, color: filter ? hex : nil, tolerance: Int(tolerance))
     }
     private func discover() {
+        if let screenshot { samples = [Sample(folder: dataset, image: screenshot)]; index = 0; load(); return }
         let fm = FileManager.default
         var files: [URL] = []
         let direct = dataset.appendingPathComponent("frames.csv")
