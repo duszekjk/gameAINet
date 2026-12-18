@@ -153,6 +153,7 @@ enum InputFrequencyReader {
 struct InputFrequencyChart: View {
     let directory: URL
     var selectedKeys: Set<Int>? = nil
+    var showsTitle = true
     @State private var counts: [InputCount] = []
     @State private var sessions = 0
     @State private var loading = true
@@ -160,7 +161,7 @@ struct InputFrequencyChart: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Input event frequencies").font(.headline)
+                if showsTitle { Text("Input event frequencies").font(.headline) }
                 Spacer()
                 Button("Refresh") { reload() }
             }
