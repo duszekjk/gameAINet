@@ -617,7 +617,7 @@ struct KeyboardSelectionView: View {
                 Button("Deselect all") { selection = [] }
             }.controlSize(.small)
                 .workspaceSearchable("Select keyboard inputs to include")
-            if loading { ProgressView("Reading recorded keys…") }
+            if loading && counts.isEmpty { ProgressView("Reading recorded keys…") }
             else if counts.isEmpty { Text("No recorded keyboard keys found.").foregroundStyle(.secondary) }
             else {
                 LazyVGrid(columns: cellSpan == .medium ? Array(repeating: GridItem(.flexible(minimum: 0), spacing: 5), count: 6) : [GridItem(.adaptive(minimum: 72), spacing: 5)], spacing: 5) {
@@ -656,6 +656,8 @@ struct KeyboardSelectionView: View {
             }
             guard !directory.isEmpty else { counts = [:]; loading = false; return }
             let path = directory
+            counts = InputFrequencyReader.cached(URL(fileURLWithPath: path))?.keyPresses ?? [:]
+            if !counts.isEmpty { onCount(counts.count) }
             let result = await KeyboardCountsLoader.shared.read(path)
             guard !Task.isCancelled else { return }
             counts = result
