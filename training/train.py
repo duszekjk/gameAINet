@@ -403,16 +403,42 @@ class Sessions(Dataset):
             with (root / "frames.csv").open(newline="", encoding="utf-8-sig") as file:
                 rows = sorted(csv.DictReader(file), key=lambda row: num(row,"t"))
             paths = [root / row["file"] for row in rows if row.get("file")]
-            raw = []
-            for frame in paths:
-                value = None
+            from speed_ocr import OCR_VERSION
+            import hashlib
+            def stamp(frame):
+                try:
+                    stat = frame.stat()
+                    return [str(frame.relative_to(root)), stat.st_size, stat.st_mtime_ns]
+                except OSError:
+                    return [str(frame), None, None]
+            signature = hashlib.sha256(json.dumps([OCR_VERSION, region, [stamp(frame) for frame in paths]], sort_keys=True).encode()).hexdigest()
+            cache_path = root / "speed_raw_cache.json"
+            raw = None
+            if region is not None:
+                try:
+                    cached = json.loads(cache_path.read_text(encoding="utf-8"))
+                    if cached.get("signature") == signature and len(cached["values"]) == len(paths):
+                        raw = cached["values"]
+                except (OSError, ValueError, KeyError, TypeError):
+                    pass
+            if raw is None:
+                raw = []
+                for frame in paths:
+                    value = None
+                    if region is not None:
+                        try:
+                            with Image.open(frame) as image:
+                                value = read_speed(np.asarray(image.convert("RGB")), region)
+                        except Exception:
+                            pass
+                    raw.append(value)
                 if region is not None:
+                    temporary = cache_path.with_name(cache_path.name + "." + uuid.uuid4().hex + ".tmp")
                     try:
-                        with Image.open(frame) as image:
-                            value = read_speed(np.asarray(image.convert("RGB")), region)
-                    except Exception:
-                        pass
-                raw.append(value)
+                        temporary.write_text(json.dumps({"signature":signature,"values":raw}), encoding="utf-8")
+                        temporary.replace(cache_path)
+                    except OSError:
+                        temporary.unlink(missing_ok=True)
             if region is not None and raw:
                 valid = sum(value is not None for value in raw)
                 quality = root / "speed_quality.json"
@@ -1479,7 +1505,14 @@ def main():
                             control_keep=(torch.rand(len(usable),1,device=device)>=args.control_history_dropout).to(batch[0].dtype) if training and args.control_history_dropout else None
                             model_profile={} if profiling else None
                             speed_target = batch[16]
-                            speed_keep = (torch.rand_like(speed_target[:, :1]) >= 0.5).to(speed_target.dtype) if model.speed_output else torch.ones_like(speed_target[:, :1])
+                            if model.speed_output and training:
+                                speed_keep = (torch.rand_like(speed_target[:, :1]) >= 0.5).to(speed_target.dtype)
+                            elif model.speed_output:
+                                # Stable validation assignment independent of epoch and batch ordering.
+                                import hashlib
+                                speed_keep = speed_target.new_tensor([[hashlib.sha256(str(ds.items[index][0] / ds.items[index][2]["file"]).encode()).digest()[0] % 2] for _,index in usable])
+                            else:
+                                speed_keep = torch.ones_like(speed_target[:, :1])
                             k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys,
                                 control_available=availability,mouse_history=batch[15],
                                 previous_keyboard=prior_k,previous_mouse=prior_m,
@@ -1705,6 +1738,11 @@ def main():
             key_distribution[split+"_predicted"] = [100*v/distribution_frames for v in predicted_counts]
         if model.speed_output:
             a,n,b,m = speed_metrics.tolist()
+            emit(kind="speed_metrics",epoch=active_epoch,phase=phase,retained_mae_kmh=a/n if n else None,masked_mae_kmh=b/m if m else None,retained_count=int(n),masked_count=int(m))
+            with (out/"speed_metrics.csv").open("a",newline="") as file:
+                writer=csv.writer(file)
+                if file.tell()==0: writer.writerow(["epoch","phase","retained_mae_kmh","masked_mae_kmh","retained_count","masked_count"])
+                writer.writerow([active_epoch,phase,a/n if n else "",b/m if m else "",int(n),int(m)])
             emit(kind="info",message=f"{phase} speed MAE: OCR retained={a/n if n else float('nan'):.2f} km/h (n={int(n)}), OCR masked={b/m if m else float('nan'):.2f} km/h (n={int(m)})")
         return totals[:8].tolist(),final_states,previews
 
