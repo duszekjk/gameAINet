@@ -162,6 +162,8 @@ class PlayEngine:
         self.correction_root = Path(correction_root) if correction_root else None
         self.speed_session = Path(speed_session) if speed_session else None
         self.unlimited = bool(unlimited)
+        self.key_transitions = {}
+        self.actions_applied = 0
         self.speed_limit = float(speed_limit)
         self.recovery_wait = float(recovery_wait)
         self.recovery_pulse = float(recovery_pulse)
@@ -273,6 +275,7 @@ class PlayEngine:
             self._send_button(code, False)
         self.keys.clear()
         self.buttons.clear()
+        self.key_transitions.clear()
 
     def _execute(self, action, rect):
         if self.stop_event.is_set() or self.takeover_event.is_set() or not focused(self.hwnd):
@@ -286,8 +289,11 @@ class PlayEngine:
             if (code in held) == down:
                 return False
             if kind == "key":
+                if self.unlimited and now - self.key_transitions.get(code, -100) < .25:
+                    return False
                 if not self._send_key(code, down):
                     return False
+                self.key_transitions[code] = now
             else:
                 self._send_button(code, down)
             if down:
@@ -397,7 +403,7 @@ class PlayEngine:
                 if now < next_frame:
                     self.stop_event.wait(min(.03, next_frame-now))
                     continue
-                next_frame = now + (.2 if self.takeover_event.is_set() or not self.unlimited else 0)
+                next_frame = now + (.2 if self.takeover_event.is_set() or not self.unlimited else 1/60)
                 rect = rect_for(self.hwnd)
                 if self.takeover_event.is_set():
                     self._release()
@@ -449,7 +455,8 @@ class PlayEngine:
                 self.worker.stdin.flush()
                 result = self._read_worker_message("prediction")
                 if result.get("kind") == "error":
-                    raise RuntimeError(result.get("message","Inference error"))
+                    self._emit(status=result.get("message","Inference error"))
+                    continue
                 if result.get("kind") == "prediction":
                     completed = time.monotonic()
                     latency = (completed - capture_started) * 1000
@@ -472,35 +479,10 @@ class PlayEngine:
                                actual_fps=actual_fps,
                                speed_kmh=result.get("speed_kmh"),
                                held_keys=sorted(self.keys), held_buttons=sorted(self.buttons),
-                               planned_actions=actions[:12], predicted_actions=len(actions), predicted_keys=len(keys),
+                               key_probabilities=result.get("key_probabilities"), key_thresholds=result.get("key_thresholds"), prediction_threshold=threshold,
+                               planned_actions=actions + [{"kind":"held","code":k,"delay":0} for k in sorted(self.keys) if not any(a.get("kind")=="key" and a.get("code")==k for a in actions)], predicted_actions=len(actions), predicted_keys=len(keys),
                                applied_actions=self.actions_applied,
                                status="AI inference active; actions may be empty or filtered by confidence.")
-                    # Temporary Windows input-injection diagnostic: W for one second
-                    # after five seconds of consecutive empty predictions.
-                    if actions or self.takeover_event.is_set() or not focused(self.hwnd):
-                        empty_since = None
-                    elif empty_since is None:
-                        empty_since = completed
-                    elif completed - empty_since >= 5.0:
-                        if self._execute({"kind": "key", "code": 87, "down": True}, rect):
-                            self._emit(status="Diagnostic: SendInput accepted W down for one second",
-                                       last_action="Diagnostic W down", applied_actions=self.actions_applied,
-                                       held_keys=sorted(self.keys))
-                            try:
-                                deadline = time.monotonic() + 1.0
-                                while not self.takeover_event.is_set() and focused(self.hwnd):
-                                    remaining = deadline - time.monotonic()
-                                    if remaining <= 0 or self.stop_event.wait(min(.05, remaining)):
-                                        break
-                            finally:
-                                if 87 in self.keys:
-                                    self._send_key(87, False)
-                                    self.keys.discard(87)
-                                    self.actions_applied += 1
-                                    self.history.append(("k87", False, time.monotonic()))
-                                self._emit(last_action="Diagnostic W up", applied_actions=self.actions_applied,
-                                           held_keys=sorted(self.keys))
-                        empty_since = completed
                     for action in sorted(actions,key=lambda a:a.get("delay",0)):
                         if self.takeover_event.is_set() or self.stop_event.is_set():
                             break
