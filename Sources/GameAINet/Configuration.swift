@@ -1,4 +1,3 @@
-import AppKit
 import CoreGraphics
 import Foundation
 
@@ -109,6 +108,10 @@ struct RecorderConfiguration: Codable, Equatable {
     var parallelRecordingStreams: Int? = 1
     var imageEncoding: ImageEncoding = .jpeg
     var jpegQuality: Double = 0.85
+    // Optional for compatibility with existing desktop project manifests.
+    var mobileCameraIDs: [String]? = nil
+    var mobileSensors: MobileSensorConfiguration? = nil
+
     var captureKeyboard: Bool = true
     var captureMouseMovement: Bool = true
     var captureMouseButtons: Bool = true
@@ -125,10 +128,21 @@ struct RecorderConfiguration: Codable, Equatable {
     }
 }
 
+struct MobileSensorConfiguration: Codable, Equatable {
+    var accelerometer = true
+    var gyroscope = true
+    var deviceMotion = true
+    var location = false
+    var speed = false
+    var compass = false
+    var barometer = false
+    var sampleRateHz: Double = 20
+}
+
 struct CaptureTarget: Identifiable, Hashable {
     enum Kind: Hashable {
-        case display(CGDirectDisplayID)
-        case window(CGWindowID)
+        case display(UInt32)
+        case window(UInt32)
     }
     let kind: Kind
     let name: String
