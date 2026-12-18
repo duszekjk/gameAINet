@@ -10,6 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from collections import deque
 import threading
 
+import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import Dataset, DataLoader
@@ -424,8 +425,11 @@ def worker(state, threshold, exclusive=False, force_key=False):
             with Image.open(request["image"]) as image:
                 rgb = image.convert("RGB")
                 if session:
-                    if session not in regions: regions[session] = load_region(Path(session))
-                    speed = read_speed(np.asarray(rgb), regions[session])
+                    try:
+                        if session not in regions: regions[session] = load_region(Path(session))
+                        speed = read_speed(np.asarray(rgb), regions[session])
+                    except Exception as error:
+                        print(f"Speed OCR failed: {error}", file=sys.stderr, flush=True)
                 x=convert(rgb).unsqueeze(0).to(d)
             with torch.inference_mode():
                 logits=net(x)[0]
