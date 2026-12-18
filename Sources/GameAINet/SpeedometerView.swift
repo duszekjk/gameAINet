@@ -3,6 +3,13 @@ import AppKit
 
 struct SpeedometerView: View {
     let dataset: URL
+    var initialSession: URL? = nil
+    @State private var unconfiguredOnly = false
+    private func configured(_ sample: Sample) -> Bool {
+        FileManager.default.fileExists(atPath: sample.folder.appendingPathComponent("speed_region.json").path)
+    }
+    private var remainingIndices: [Int] { samples.indices.filter { $0 >= index && !configured(samples[$0]) } }
+    private var visibleIndices: [Int] { samples.indices.filter { !unconfiguredOnly || !configured(samples[$0]) } }
     @Environment(\.dismiss) private var dismiss
     private struct Sample { let folder: URL; let image: URL }
     private struct Region: Codable {
@@ -31,7 +38,11 @@ struct SpeedometerView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            if !samples.isEmpty {
+            Toggle("Unconfigured sessions only", isOn: $unconfiguredOnly).disabled(testing)
+                .onChange(of: unconfiguredOnly) {
+                    if unconfiguredOnly && !visibleIndices.contains(index), let next = visibleIndices.first(where: { $0 >= index }) ?? visibleIndices.first { index = next; load() }
+                }
+            if !visibleIndices.isEmpty {
                 HStack(alignment: .top, spacing: 16) {
                 GeometryReader { geo in
                     if let bitmap {
@@ -76,7 +87,8 @@ struct SpeedometerView: View {
                         VStack(alignment: .leading, spacing: 14) {
                             Text("Speedometer setup").font(.title2.bold())
                             ProgressView(value: Double(index + 1), total: Double(samples.count))
-                            Text("Session \(index + 1) / \(samples.count)").font(.subheadline.bold())
+                            Text("Session \((visibleIndices.firstIndex(of: index) ?? 0) + 1) / \(visibleIndices.count)").font(.subheadline.bold())
+                            Text(configured(samples[index]) ? "Configured" : "Not configured").font(.caption).foregroundStyle(.secondary)
                             Text(samples[index].folder.lastPathComponent).font(.caption).textSelection(.enabled)
                             Text(picking ? "Click a digit to sample its color." : "Drag a rectangle tightly around the speed digits.").foregroundStyle(.secondary)
                             Divider()
@@ -106,7 +118,7 @@ struct SpeedometerView: View {
                 }
             } else {
                 HStack {
-                    Text(error.isEmpty ? "Loading sessions…" : error).textSelection(.enabled)
+                    Text(error.isEmpty ? (samples.isEmpty ? "Loading sessions…" : "All sessions are configured") : error).textSelection(.enabled)
                     Spacer()
                     Button("Close") { dismiss() }
                 }
@@ -114,10 +126,10 @@ struct SpeedometerView: View {
         }
         .padding(20).frame(minWidth: 850, idealWidth: 1400, minHeight: 650, idealHeight: 900)
         .confirmationDialog("Apply current configuration to all remaining sessions?", isPresented: $confirmRemaining, titleVisibility: .visible) {
-            Button("Apply to \(max(0, samples.count - index)) sessions") { applyRemaining() }
+            Button("Apply to \(remainingIndices.count) sessions") { applyRemaining() }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This includes the current session and overwrites any existing speedometer settings in later sessions. Earlier sessions are unchanged.")
+            Text("Only the current and later unconfigured sessions are included. Existing configurations and earlier sessions are unchanged.")
         }
         .task { discover() }
         .onChange(of: color) {  refreshPreview() }
@@ -173,7 +185,10 @@ struct SpeedometerView: View {
             return Sample(folder: folder, image: paths[paths.count/2])
         }
         if samples.isEmpty { error = "No recording sessions with saved screenshots in \(dataset.path)" }
-        else { load() }
+        else {
+            if let initialSession, let match = samples.firstIndex(where: { $0.folder.standardizedFileURL == initialSession.standardizedFileURL }) { index = match }
+            load()
+        }
     }
     private func fields(_ line: String) -> [String] {
         var result: [String] = []; var value = ""; var quoted = false
@@ -246,11 +261,12 @@ struct SpeedometerView: View {
         guard let r = region, index < samples.count else { return }
         do {
             let data = try JSONEncoder().encode(r)
-            while index < samples.count {
-                try data.write(to: samples[index].folder.appendingPathComponent("speed_region.json"), options: .atomic)
-                if index + 1 == samples.count { dismiss(); return }
-                index += 1
+            for target in remainingIndices {
+                index = target
+                guard !configured(samples[target]) else { continue }
+                try data.write(to: samples[target].folder.appendingPathComponent("speed_region.json"), options: .withoutOverwriting)
             }
+            dismiss()
         } catch {
             load()
             self.error = "Bulk apply stopped at session \(index + 1): \(error.localizedDescription). Earlier writes were saved."
@@ -264,8 +280,9 @@ struct SpeedometerView: View {
         } catch { self.error = error.localizedDescription }
     }
     private func next() {
-        if index+1 == samples.count { dismiss() }
-        else { index += 1; load() }
+        if let following = visibleIndices.first(where: { $0 > index }) { index = following; load() }
+        else if unconfiguredOnly && !visibleIndices.isEmpty, let first = visibleIndices.first, first < index { index = first; load() }
+        else { dismiss() }
     }
     private func testOCR() {
         guard let r = region, let data = try? JSONEncoder().encode(r), let json = String(data:data,encoding:.utf8) else { return }
