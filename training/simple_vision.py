@@ -410,7 +410,7 @@ def worker(state, threshold, exclusive=False, force_key=False):
     net.load_state_dict(state["model"])
     net.to(d).eval()
     convert=transform(state["pretrained"])
-    emit("ready",mouse_mode="disabled")
+    emit("ready",mouse_mode="disabled", keys=state["keys"])
     for line in sys.stdin:
         try:
             request=json.loads(line)
@@ -434,12 +434,14 @@ def worker(state, threshold, exclusive=False, force_key=False):
                 desired = None
             held_keys={int(k) for k in request.get("held_keys",[])}
             actions=[]
+            selected_keys=[]
             for index,(key,p) in enumerate(zip(state["keys"],probs),offset):
                 down=key in desired if desired is not None else (index==winner if single else p>=threshold)
+                if down: selected_keys.append(key)
                 if down != (key in held_keys):
                     actions.append(dict(kind="key",code=key,down=down,delay=0.,confidence=p if down else 1-p))
             actions.sort(key=lambda action: action["down"])
-            emit("prediction",actions=actions,key_probabilities={str(k):p for k,p in zip(state["keys"],probs)})
+            emit("prediction",actions=actions,desired_keys=selected_keys, no_key_probability=float(scores[0]) if single and offset else None, key_thresholds={str(k):threshold for k in state["keys"]} if not single or (exclusive and force_key) else None,key_probabilities={str(k):p for k,p in zip(state["keys"],probs)})
         except Exception as e:
             emit("error",message=str(e))
 
