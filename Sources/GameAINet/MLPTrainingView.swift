@@ -498,11 +498,6 @@ struct MLPTrainingView: View {
                     }
                     Text("Training: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB").font(.caption2).foregroundStyle(.secondary)
                 }.workspaceCell(.small).disabled(controller.running)
-                WorkspacePanel(title: "Keyboard output mode", icon: "keyboard", settingsColumns: true) {
-                    Toggle("Allow simultaneous keys", isOn: $controller.simpleSimultaneous)
-                    Toggle("Include no-key state", isOn: $controller.simpleIncludeNone)
-                        .disabled(controller.simpleSimultaneous)
-                }.workspaceCell(.small).disabled(controller.running)
                 Group {
                     if trainer.colorAugmentation {
                     WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
@@ -545,6 +540,7 @@ struct MLPTrainingView: View {
                     Text(controller.status).font(.caption).lineLimit(1)
                 }.workspaceCell(.wide)
             }
+            if controller.running {
             WorkspacePanel(title: "Preprocessing and training", icon: "slider.horizontal.3", settingsColumns: true) {
                 HStack {
                     Button("Preprocess dataset") {
@@ -572,6 +568,16 @@ struct MLPTrainingView: View {
                 Text(simple ? "Uses existing PyTorch training dependencies." : "Run once: .venv/bin/python -m pip install -r training/mlp-requirements.txt. On Apple Silicon, PyTorch uses MPS when available.")
                     .font(.caption).foregroundStyle(.secondary)
             }.workspaceCell(.small)
+            } else {
+                WorkspaceAction(title: "Preprocess dataset", icon: "gearshape") {
+                    controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
+                }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty).workspaceCell(.tiny)
+                if !simple {
+                    WorkspaceAction(title: "Rebuild preprocessing", icon: "arrow.clockwise") {
+                        controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: false, monitor: trainer, forcePreprocess: true)
+                    }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty).workspaceCell(.tiny)
+                }
+            }
             if !simple && !controller.previews.isEmpty {
                 WorkspacePanel(title: "YOLO detection examples", icon: "photo") {
                     Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge.")
