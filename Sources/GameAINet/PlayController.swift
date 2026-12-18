@@ -127,6 +127,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
 
     @Published var predictions = 0
     @Published var capturedFrames = 0
+    @Published var accelerationKey = UserDefaults.standard.object(forKey: "GameAINet.play.accelerationKey") as? Int ?? 126 { didSet { UserDefaults.standard.set(accelerationKey, forKey: "GameAINet.play.accelerationKey") } }
+    @Published var brakeKey = UserDefaults.standard.object(forKey: "GameAINet.play.brakeKey") as? Int ?? 125 { didSet { UserDefaults.standard.set(brakeKey, forKey: "GameAINet.play.brakeKey") } }
+    private var stationarySince: Double?
+    private var recoveryUntil = 0.0
+    private var lastValidSpeedTime: Double?
+    private var recoveryOwnsAcceleration = false
     @Published var speedKmh: Double?
     @Published var speedStatus = "Waiting for OCR"
     @Published var executedActions = 0
@@ -267,6 +273,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         defer { starting = false }
         status = "Starting playback…"
         speedKmh = nil
+        stationarySince = nil; recoveryUntil = 0; lastValidSpeedTime = nil; recoveryOwnsAcceleration = false
         speedStatus = "Waiting for OCR"
         workerError = ""
         guard checkpoint.hasSuffix(".pt"), FileManager.default.fileExists(atPath: checkpoint) else {
@@ -323,7 +330,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             worker.executableURL = executable.path.hasPrefix("/") ? executable :
                 URL(fileURLWithPath: FileManager.default.currentDirectoryPath).appendingPathComponent(python)
             worker.arguments = ["training/play.py", "--checkpoint", checkpoint, "--key-threshold", String(keyConfidenceThreshold)]
-            worker.arguments?.append(contentsOf: ["--speed-limit", String(speedLimiterEnabled ? speedLimit : 0), "--recovery-wait", String(recoveryEnabled ? recoveryWait : 0), "--recovery-pulse", String(recoveryPulse)])
+            worker.arguments?.append(contentsOf: ["--speed-limit", "0", "--recovery-wait", "0", "--recovery-pulse", String(recoveryPulse)])
             let simultaneous = UserDefaults.standard.object(forKey: "GameAINet.simple.simultaneous") as? Bool ?? true
             let includeNone = UserDefaults.standard.object(forKey: "GameAINet.simple.includeNone") as? Bool ?? true
             if !simultaneous {
@@ -573,7 +580,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 predictionAge = "Just now"
                 // A single key/button cannot transition both ways at the same timestamp.
                 // Keep the last prediction for each control at that timestamp.
-                let actions = Self.resolveSimultaneousControlTransitions(adaptiveActions(actions.filter { mouseMode != "disabled" || $0.kind == "key" }))
+                let actions = Self.resolveSimultaneousControlTransitions(drivingAssistance(adaptiveActions(actions.filter { mouseMode != "disabled" || $0.kind == "key" })))
                 plannedActions = actions
                 let signature = predictionSignature(actions)
                 if signature != previousPredictionSignature {
@@ -612,6 +619,38 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 inferenceState = "Model error"
             }
         }
+    }
+
+    private func drivingAssistance(_ actions: [PlayAction]) -> [PlayAction] {
+        let now = ProcessInfo.processInfo.systemUptime
+        var result = actions
+        func transition(_ code: Int, _ down: Bool) -> PlayAction {
+            PlayAction(kind: "key", confidence: 1, code: code, down: down, delay: 0, dx: nil, dy: nil)
+        }
+        let valid = speedKmh.map { $0.isFinite && $0 >= 0 } ?? false
+        if !valid || now - (lastValidSpeedTime ?? now) > 2 { stationarySince = nil; recoveryUntil = 0 }
+        lastValidSpeedTime = valid ? now : nil
+        if recoveryEnabled, valid, let speed = speedKmh, speed <= 0.5 {
+            if stationarySince == nil { stationarySince = now }
+            if now >= recoveryUntil, now - (stationarySince ?? now) >= recoveryWait {
+                recoveryUntil = now + recoveryPulse; stationarySince = recoveryUntil
+            }
+        } else { stationarySince = nil; recoveryUntil = 0 }
+        let limited = speedLimiterEnabled && valid && (speedKmh ?? 0) >= speedLimit
+        if limited { recoveryUntil = 0 }
+        if limited || (recoveryOwnsAcceleration && now >= recoveryUntil) {
+            result.removeAll { $0.kind == "key" && $0.code == accelerationKey && $0.down == true }
+            if heldKeys.contains(accelerationKey) { result.append(transition(accelerationKey, false)) }
+            recoveryOwnsAcceleration = false
+        }
+        if limited { speedStatus = "Limiter active: acceleration blocked" }
+        else if valid && now < recoveryUntil && modelKeys.contains(accelerationKey) {
+            result.removeAll { $0.kind == "key" && ($0.code == accelerationKey || $0.code == brakeKey) }
+            if heldKeys.contains(brakeKey) { result.append(transition(brakeKey, false)) }
+            if !heldKeys.contains(accelerationKey) { result.append(transition(accelerationKey, true)); recoveryOwnsAcceleration = true }
+            speedStatus = "Recovery pulse active"
+        }
+        return result
     }
 
     private static func resolveSimultaneousControlTransitions(_ actions: [PlayAction]) -> [PlayAction] {
