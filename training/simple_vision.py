@@ -414,10 +414,15 @@ def worker(state, threshold, exclusive=False, force_key=False):
     net.to(d).eval()
     convert=transform(state["pretrained"])
     emit("ready",mouse_mode="disabled", keys=state["keys"])
+    from speed_ocr import TemporalSpeedFilter
+    speed_filter = TemporalSpeedFilter()
+    filter_session = None
     for line in sys.stdin:
         try:
             request=json.loads(line)
             if request.get("kind")=="reset":
+                speed_filter = TemporalSpeedFilter()
+                filter_session = None
                 emit("reset")
                 continue
             speed = None
@@ -431,6 +436,12 @@ def worker(state, threshold, exclusive=False, force_key=False):
                     except Exception as error:
                         print(f"Speed OCR failed: {error}", file=sys.stderr, flush=True)
                 x=convert(rgb).unsqueeze(0).to(d)
+            current_session = request.get("speed_session")
+            if current_session != filter_session:
+                speed_filter = TemporalSpeedFilter()
+                filter_session = current_session
+            raw_speed = speed
+            speed = speed_filter.update(speed) if current_session else None
             with torch.inference_mode():
                 logits=net(x)[0]
                 if single:
