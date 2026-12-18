@@ -450,7 +450,7 @@ struct MLPTrainingView: View {
             if simple {
                 SharedSimpleClassifierPanel(simpleBackbone: $controller.simpleBackbone, simplePretrained: $controller.simplePretrained, simpleFreeze: $controller.simpleFreeze, simpleBatch: $controller.simpleBatch, simpleLR: $controller.simpleLR, epochs: $controller.simpleEpochs, resumeTraining: trainer.resumeTraining, running: controller.running)
                 SharedSimpleBalancePanel(simpleBalance: $controller.simpleBalance, simpleBalanceTop: $controller.simpleBalanceTop, running: controller.running)
-                WorkspacePanel(title: "Select keyboard inputs to include", icon: "keyboard", infoTopic: "keyboard-classes") {
+                WorkspacePanel(title: "", icon: "keyboard") {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
                 }.workspaceCell(.keyboard(count: keyboardCount)).disabled(controller.running)
             } else {
@@ -652,6 +652,7 @@ private actor KeyboardCountsLoader {
 }
 
 struct KeyboardSelectionView: View {
+    @Environment(\.workspaceCellSpan) private var cellSpan
     @Environment(\.workspaceAccent) private var accent
     let directory: String
     @Binding var selection: Set<Int>?
@@ -663,15 +664,19 @@ struct KeyboardSelectionView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Spacer()
+            HStack(spacing: 4) {
+                Label("Select keyboard inputs to include", systemImage: "keyboard")
+                    .font(.headline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.5)
+                EducationInfoButton(topic: "keyboard-classes")
+                Spacer(minLength: 0)
                 Button("Select all") { selection = Set(counts.keys) }
                 Button("Deselect all") { selection = [] }
-            }
+            }.controlSize(.small)
+                .workspaceSearchable("Select keyboard inputs to include")
             if loading { ProgressView("Reading recorded keys…") }
             else if counts.isEmpty { Text("No recorded keyboard keys found.").foregroundStyle(.secondary) }
             else {
-                LazyVGrid(columns: [GridItem(.adaptive(minimum: 86), spacing: 6)], spacing: 6) {
+                LazyVGrid(columns: cellSpan == .medium ? Array(repeating: GridItem(.flexible(minimum: 0), spacing: 5), count: 6) : [GridItem(.adaptive(minimum: 72), spacing: 5)], spacing: 5) {
                     ForEach(counts.keys.sorted(), id: \.self) { key in
                         let enabled = selection?.contains(key) ?? true
                         Button {
@@ -684,8 +689,8 @@ struct KeyboardSelectionView: View {
                                 Text("\((counts[key] ?? 0).formatted())").font(.caption2).monospacedDigit()
                             }
                             .foregroundStyle(enabled ? Color.white : Color.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 28)
-                            .padding(6)
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                            .padding(4)
                             .background(enabled ? accent : Color.clear, in: RoundedRectangle(cornerRadius: 9))
                             .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(enabled ? accent : Color.secondary.opacity(0.3), lineWidth: 1))
                             .contentShape(Rectangle())
