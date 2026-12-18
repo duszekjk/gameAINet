@@ -25,6 +25,13 @@ struct GameAINetApp: App {
 #endif
     @FocusState private var searchFocused: Bool
     private var searchEnabled: Bool { !busy }
+    private var searchToolbarPlacement: ToolbarItemPlacement {
+#if os(iOS)
+        .topBarTrailing
+#else
+        .primaryAction
+#endif
+    }
     @State private var workspaceScreenshot: WorkspaceImage?
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     @AppStorage("GameAINet.simple.simultaneous") private var simultaneous = true
@@ -38,7 +45,7 @@ struct GameAINetApp: App {
 
 #endif
     var body: some Scene {
-        WindowGroup("Game AI Recorder — " + (projects.project(id: projects.selectedProjectID)?.name ?? "No project")) {
+        WindowGroup("GameAINet") {
             NavigationSplitView {
                 List(selection: Binding<Int?>(get: { selectedTab }, set: { if let value = $0, !busy { selectTab(value) } })) {
                     Section("Workspace") {
@@ -123,13 +130,28 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             .environment(\.workspaceSearchQuery, searchEnabled ? searchQuery : "")
             .toolbar {
 #if os(iOS)
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .topBarLeading) {
                     Button { showProjects = true } label: {
                         Label(projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder").lineLimit(1)
                     }.disabled(busy)
                 }
+#else
+                ToolbarItem(placement: .navigation) {
+                    Menu {
+                        Button("New Project…") { projects.promptNew() }
+                        Button("Open Project…") { projects.openPanel() }
+                        ForEach(projects.projects) { p in
+                            Button(p.name) { projects.open(p.root) }
+                        }
+                        Divider()
+                        Button("Close Project") { projects.selectedProjectID = "" }
+                        Button("Project Management…") { openManagement() }
+                    } label: {
+                        Label(projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder")
+                    }.disabled(busy)
+                }
 #endif
-                ToolbarItem(placement: .automatic) {
+                ToolbarItem(placement: searchToolbarPlacement) {
                     HStack(spacing: 5) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                         TextField("Search current view", text: $searchQuery)
