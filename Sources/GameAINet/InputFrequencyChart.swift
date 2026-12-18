@@ -175,36 +175,33 @@ struct InputFrequencyChart: View {
                     .font(.caption).foregroundStyle(.secondary)
                 ScrollView(.horizontal) {
                     Chart(counts) { item in
-                    BarMark(x: .value("Input", item.label),
-                            y: .value("Events", item.total))
-                        .foregroundStyle(Color.blue.gradient)
-                        .cornerRadius(5)
-                        .annotation(position: .top, alignment: .center) {
-                            Text(item.total.formatted()).font(.caption2).monospacedDigit()
-                        }
-                }
+                        BarMark(x: .value("Input", item.label),
+                                y: .value("Events", item.presses))
+                            .foregroundStyle(by: .value("Event", "Down / events"))
+                            .position(by: .value("Event", "Down / events"))
+                            .annotation(position: .top) {
+                                if item.presses > 0 { Text(item.presses.formatted()).font(.caption2).monospacedDigit() }
+                            }
+                        BarMark(x: .value("Input", item.label),
+                                y: .value("Events", item.releases))
+                            .foregroundStyle(by: .value("Event", "Up"))
+                            .position(by: .value("Event", "Up"))
+                            .annotation(position: .top) {
+                                if item.releases > 0 { Text(item.releases.formatted()).font(.caption2).monospacedDigit() }
+                            }
+                    }
+                    .chartForegroundStyleScale(["Down / events": Color.blue, "Up": Color.orange])
+                    .chartLegend(position: .top, alignment: .trailing)
                     .chartXScale(domain: counts.map(\.label))
                      .chartYAxisLabel(compact ? "Events" : "Recorded events")
-                     .frame(width: compact ? max(260, CGFloat(counts.count) * 36) : max(540, CGFloat(counts.count) * 74), height: compact ? 160 : 310)
+                     .frame(width: compact ? max(260, CGFloat(counts.count) * 56) : max(540, CGFloat(counts.count) * 74), height: compact ? 160 : 310)
                 .chartXAxis {
                     AxisMarks(values: .automatic) { _ in
                         AxisValueLabel(orientation: .vertical)
                     }
                 }
                 }
-                if !compact {
-                Text("Down / Up counts (movement and scroll use the first column)").font(.caption).foregroundStyle(.secondary)
-                LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: 4), spacing: 4) {
-                ForEach(counts) { item in
-                    HStack(spacing: 4) {
-                        Text(item.label)
-                        Spacer()
-                        Text("\(item.presses) / \(item.releases)")
-                            .monospacedDigit().foregroundStyle(.secondary)
-                    }.font(.caption2)
-                }
-                }
-                }
+
             }
         }
         .task(id: directory.path + ":" + (selectedKeys?.sorted().map(String.init).joined(separator: ",") ?? "all")) { reload() }
