@@ -11,6 +11,7 @@ import sys
 import time
 from collections import deque
 from pathlib import Path
+from speed_ocr import load_region, read_speed, speed_features
 
 import numpy as np
 import torch
@@ -48,7 +49,7 @@ def main():
                 visual_projection=checkpoint.get("visual_projection",False),
                 unified_controls=checkpoint.get("unified_controls",False),
                 fusion_width=widths.get("fusion",4096),action_width=widths.get("action",1024),
-                summary_width=widths.get("summary",1024)).to(device)
+                summary_width=widths.get("summary",1024),speed_input=checkpoint.get("speed_input",False)).to(device)
     try:
         model.load_state_dict(checkpoint["model"])
     except RuntimeError as error:
@@ -85,6 +86,11 @@ def main():
                 continue
             with Image.open(request["image"]) as source:
                 image=source.convert("RGB")
+            speed = None
+            if request.get("speed_session"):
+                region = load_region(Path(request["speed_session"]))
+                speed = read_speed(np.asarray(image), region)
+            speed_tensor = torch.from_numpy(speed_features(speed)).unsqueeze(0).to(device)
             now=time.monotonic()
             current=tensor(image,224)
             # Reuse the encoder output captured at each earlier prediction.
@@ -122,7 +128,7 @@ def main():
                     held,torch.tensor([cursor],dtype=torch.float32,device=device),
                     state,delayed,mouse_history=torch.from_numpy(mouse_history.flatten()).unsqueeze(0).to(device),
                     previous_keyboard=previous_k,previous_mouse=previous_m,
-                    historical_features=historical_features)
+                    historical_features=historical_features,speed=speed_tensor)
                 encoded_current=model.last_current_feature
             previous_k=k.detach()
             previous_m=m.detach()
@@ -169,7 +175,7 @@ def main():
                 mouse_count+=1
                 actions.append({"kind":"move","dx":float(torch.tanh(row[1]).item()),
                                 "dy":float(torch.tanh(row[2]).item()),"delay":elapsed})
-            print(json.dumps({"kind":"prediction","actions":actions,"key_probabilities":key_scores,"desired_keys":[a["code"] for a in actions if a["kind"]=="key" and a["down"]],"mouse_probability":mouse_first_probability,"mouse_raw_delay":mouse_first_delay,"mouse_count":mouse_count}),flush=True)
+            print(json.dumps({"kind":"prediction","speed_kmh":speed,"speed_status":"OCR valid" if speed is not None else "Speed unavailable","actions":actions,"key_probabilities":key_scores,"desired_keys":[a["code"] for a in actions if a["kind"]=="key" and a["down"]],"mouse_probability":mouse_first_probability,"mouse_raw_delay":mouse_first_delay,"mouse_count":mouse_count}),flush=True)
         except Exception as error:
             print(json.dumps({"kind":"error","message":str(error)}),flush=True)
 
