@@ -31,7 +31,7 @@ struct EducationTopic: Identifiable {
     }
     var ready: Bool { ["learning-rate", "mse"].contains(id) || EducationLessons.all[id] != nil }
     static let all: [Self] = [
-        ("driving-keys","Driving keys"),("driving-assistance","Driving assistance"),("capture-source","Capture source"),("recorded-controls","Recorded controls"),("quality","Target model quality"),("tbptt","Recurrent backpropagation"),("prefetch","Prefetch"),("learning-rate","Learning rate"),("mse","Mean squared error"),("epochs","Epochs"),("batch-size","Batch size"),("gradient-accumulation","Gradient accumulation"),("dropout","Dropout"),("augmentation","Image augmentation"),("initialization","Weight initialization"),("encoder","Visual encoders"),("fusion","Feature fusion"),("gru","GRU and recurrent state"),("advanced","Advanced Vision"),("simple","Simple Vision"),("mlp","YOLO + MLP"),("detector","Object detection and YOLO"),("confidence","Detection confidence"),("balancing","Class imbalance and balancing"),("keyboard-classes","Keyboard state representation"),("checkpoint","Checkpoints and transfer learning"),("loss","Training and validation loss"),("gap","Generalization gap"),("standardized-evaluation","Standardized evaluation"),("f1","Macro and micro F1"),("precision","Precision"),("recall","Recall"),("accuracy","Accuracy and exact match"),("balanced-accuracy","Balanced accuracy"),("frequency-mae","Action frequency MAE"),("latency","Inference latency and throughput"),("fps","Frames per second"),("ocr","Optical character recognition"),("cache","Dataset caching"),("future","Future-frame prediction"),("threshold","Prediction threshold"),("distribution","Keyboard state distribution"),("preprocessing","Feature preprocessing"),("resolution","Image resolution"),("segmentation","Semantic segmentation"),("iou","Intersection over Union"),("bce","Binary cross-entropy"),("ce","Cross-entropy")
+        ("driving-keys","Driving keys"),("driving-assistance","Driving assistance"),("capture-source","Capture source"),("recorded-controls","Recorded controls"),("quality","Target model quality"),("tbptt","Recurrent backpropagation"),("prefetch","Prefetch"),("learning-rate","Learning rate"),("mse","Mean squared error"),("epochs","Epochs"),("batch-size","Batch size"),("gradient-accumulation","Gradient accumulation"),("dropout","Dropout"),("augmentation","Image augmentation"),("initialization","Weight initialization"),("encoder","Visual encoders"),("fusion","Feature fusion"),("gru","GRU and recurrent state"),("advanced","Advanced Vision"),("simple","Simple Vision"),("mlp","YOLO + MLP"),("detector","Object detection and YOLO"),("confidence","Detection confidence"),("balancing","Class imbalance and balancing"),("keyboard-classes","Keyboard state representation"),("checkpoint","Checkpoints and transfer learning"),("loss","Training and validation loss"),("gap","Generalization gap"),("standardized-evaluation","Standardized evaluation"),("f1","Macro and micro F1"),("precision","Precision"),("recall","Recall"),("accuracy","Accuracy and exact match"),("balanced-accuracy","Balanced accuracy"),("frequency-mae","Action frequency MAE"),("latency","Inference latency and throughput"),("fps","Frames per second"),("ocr","Optical character recognition"),("cache","Dataset caching"),("future","Future-frame prediction"),("threshold","Prediction threshold"),("adaptive-threshold","Neuronal firing and adaptive thresholds"),("distribution","Keyboard state distribution"),("preprocessing","Feature preprocessing"),("resolution","Image resolution"),("segmentation","Semantic segmentation"),("iou","Intersection over Union"),("bce","Binary cross-entropy"),("ce","Cross-entropy")
     ].map { Self(id: $0.0, title: $0.1) }
     static let notes: [String: [String]] = [
         "keyboard-classes": ["Only selected keys observed in training targets become output classes.", "For Advanced Vision, the existing checkpoint fixes the keyboard vocabulary when resuming or using full initialization. Start a new run with random, ImageNet or shared-core initialization to change it."],
@@ -129,6 +129,7 @@ struct EducationSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     switch topic.id {
+                    case "adaptive-threshold": AdaptiveThresholdLesson()
                     case "learning-rate": LearningRateLesson()
                     case "mse": MSELesson()
                     default:
@@ -187,5 +188,58 @@ private struct MSELesson: View {
         Text("GameAINet reports unweighted MSE as a diagnostic for advanced vision training. Its exact aggregation and target components must be documented from the training implementation before interpreting it across experiments.")
         Text("Further reading").font(.title2.bold())
         Link("Bishop (2006), Pattern Recognition and Machine Learning, Chapter 1 — buy from Springer", destination: URL(string: "https://link.springer.com/book/9780387310732")!)
+    }
+}
+
+private struct AdaptiveThresholdLesson: View {
+    @State private var phase = 0.0
+    @State private var base = 0.7
+    @State private var score = 0.25
+    @State private var age = 0
+    private var threshold: Double {
+        max(0, min(1, age < 2 ? base + 0.1 * (1 - Double(age)/2) : base - 0.01 * Double(age-2)))
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Biological action potential").font(.title2.bold())
+            Text("At rest, a typical neuron is near −70 mV. Ion concentration gradients are maintained by the sodium–potassium pump (three Na⁺ out, two K⁺ in); selective membrane permeability establishes the resting potential. When depolarization reaches threshold, voltage-gated sodium channels open and Na⁺ flows inward. Sodium channels then inactivate and potassium channels open, allowing K⁺ to leave. Repolarization and temporary hyperpolarization follow.")
+            Text("Absolute refractory period: inactivated sodium channels prevent another spike. Relative refractory period: a stronger stimulus may be required while potassium conductance remains elevated. These processes usually occur over milliseconds.")
+            Slider(value: $phase, in: 0...5, step: 0.01) { Text("Action potential phase") }
+            let voltages = [-70.0, -55, 30, -70, -85, -70]
+            let index = min(4, Int(phase))
+            let voltage = voltages[index] + (voltages[index+1]-voltages[index])*(phase-Double(index))
+            GeometryReader { geo in
+                ZStack(alignment: .topLeading) {
+                    Path { p in
+                        for i in voltages.indices {
+                            let point = CGPoint(x: geo.size.width * CGFloat(i)/5, y: geo.size.height * CGFloat(40-voltages[i])/130)
+                            if i == 0 { p.move(to: point) } else { p.addLine(to: point) }
+                        }
+                    }.stroke(.blue, lineWidth: 3)
+                    Circle().fill(.orange).frame(width: 12,height: 12)
+                        .position(x: geo.size.width*phase/5,y: geo.size.height*(40-voltage)/130)
+                }
+            }.frame(height: 150)
+            Text("Membrane potential: \(Int(voltage)) mV · illustrative trace")
+            Text(phase < 1 ? "Rest / stimulus" : phase < 2 ? "Na⁺ influx ↑" : phase < 3 ? "K⁺ efflux ↑; Na⁺ channels inactivate" : phase < 4 ? "Hyperpolarization" : "Recovery")
+            Button("Animate action potential") {
+                phase = 0
+                withAnimation(.linear(duration: 3)) { phase = 5 }
+            }
+            Divider()
+            Text("GameAINet adaptive action threshold").font(.title2.bold())
+            Text("This is an engineering analogy, not a biophysical neuron simulation. A new action raises the global threshold by 10 percentage points. It recovers in two prediction frames, then falls by one percentage point per inactive frame. At zero, an available keyboard candidate can be selected even with very low confidence. Held keys do not repeatedly reset the threshold.")
+            Slider(value: $base, in: 0...1) { Text("Base threshold") }
+            Slider(value: $score, in: 0...1) { Text("Candidate confidence") }
+            Text("Frame \(age) · threshold \(threshold.formatted(.percent)) · confidence \(score.formatted(.percent))")
+            ProgressView(value: threshold)
+            Text(score >= threshold ? "Candidate passes threshold" : "Candidate below threshold")
+            HStack {
+                Button("Next frame") { age += 1 }
+                Button("Execute action") { age = 0 }
+                Button("Wait 30 frames") { age += 30 }
+            }
+            Text("Unlike real neurons, prolonged inactivity deliberately lowers the software threshold toward zero to encourage exploration. This can produce incorrect actions.")
+        }
     }
 }
