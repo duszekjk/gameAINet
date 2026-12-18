@@ -1201,7 +1201,7 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
     calibrated=state.get("key_thresholds")
     key_thresholds=np.asarray(calibrated if calibrated is not None else [threshold]*key_count,dtype=np.float32)
     held = set()
-    announce("ready", mouse_mode="disabled", message="MLP + frozen YOLO ready")
+    announce("ready", mouse_mode="disabled", message="MLP + frozen YOLO ready", keys=[int(k) for k in metadata["keys"]])
     from speed_ocr import load_region, read_speed, speed_features
     region_cache = {}
     from concurrent.futures import ThreadPoolExecutor
@@ -1289,7 +1289,7 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
                     else:
                         held.discard(code)
             actions.sort(key=lambda action: action["down"])
-            announce("prediction", actions=actions, speed_kmh=speed, speed_status=speed_status)
+            announce("prediction", actions=actions, speed_kmh=speed, speed_status=speed_status, key_probabilities={str(k):float(p) for k,p in zip(metadata["keys"],probs)}, key_thresholds={str(k):float(t) for k,t in zip(metadata["keys"],key_thresholds)} if not single else None, desired_keys=[int(k) for k,down in zip(metadata["keys"],states) if down])
         except Exception as error:
             announce("error", message=str(error))
 
