@@ -1,3 +1,4 @@
+import AVFoundation
 import AppKit
 import CoreGraphics
 import CoreImage
@@ -23,6 +24,11 @@ private struct PlayResponse: Decodable {
     let mouse_count: Int?
     let speed_kmh: Double?
     let speed_status: String?
+    let keys: [Int]?
+    let key_probabilities: [String: Double]?
+    let key_thresholds: [String: Double]?
+    let desired_keys: [Int]?
+    let no_key_probability: Double?
 }
 
 struct PlayMouseSample: Identifiable {
@@ -129,6 +135,37 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var duplicateActions = 0
     @Published var plannedActions: [PlayAction] = []
     @Published var activeKeys: [Int] = []
+    @Published var modelKeys: [Int] = []
+    @Published var keyProbabilities: [String: Double] = [:]
+    @Published var keyThresholds: [String: Double] = [:]
+    @Published var desiredKeys: [Int] = []
+    @Published var noKeyProbability: Double?
+    @Published var manualTestStatus = ""
+    private var manualTestTask: Task<Void, Never>?
+
+    func testKey(_ code: Int) {
+        guard running, !humanTakeover, manualTestTask == nil else { return }
+        let token = generation
+        manualTestStatus = "Focusing game for key test…"
+        if gamePID != 0 {
+            NSRunningApplication(processIdentifier: gamePID)?.activate(options: [])
+        }
+        manualTestTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer { self.manualTestTask = nil }
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            guard !Task.isCancelled, self.generation == token, self.running else { return }
+            self.scheduled?.cancel()
+            self.scheduledPendingCount = 0
+            let before = self.executedActions
+            self.execute(PlayAction(kind: "key", confidence: 1, code: code, down: true, delay: 0, dx: nil, dy: nil))
+            let sent = self.executedActions > before
+            try? await Task.sleep(nanoseconds: 250_000_000)
+            guard !Task.isCancelled, self.generation == token else { return }
+            self.execute(PlayAction(kind: "key", confidence: 1, code: code, down: false, delay: 0, dx: nil, dy: nil))
+            self.manualTestStatus = sent ? "Test key sent" : "Test key blocked or already held"
+        }
+    }
     @Published var heldKeyConfidence: [Int: Double] = [:]
     @Published var activeButtons: [Int] = []
     @Published var heldButtonConfidence: [Int: Double] = [:]
@@ -288,6 +325,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             waitingForPrediction = false
             workerReady = false
             predictions = 0
+            modelKeys = []; keyProbabilities = [:]; keyThresholds = [:]; desiredKeys = []; noKeyProbability = nil; manualTestStatus = ""
             latestLatencyMs = 0
             meanLatencyMs = 0
             maxLatencyMs = 0
@@ -337,6 +375,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             if automaticHumanOverride { installTakeoverMonitor() }
             startedAt = ProcessInfo.processInfo.systemUptime
             status = "Running — press Stop to release all inputs."
+            playControlCue("Glass")
             monitorTask?.cancel()
             monitorTask = Task { @MainActor [weak self] in
                 while !Task.isCancelled {
@@ -354,7 +393,10 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
 
     func stop() async {
         guard !stopping else { return }
+        let wasRunning = running
         stopping = true
+        manualTestTask?.cancel()
+        manualTestTask = nil
         defer { stopping = false }
         finishCorrection()
         humanTakeover = false
@@ -386,6 +428,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         frameURL = nil
         // Preserve the last captured context until the next play session starts.
         status = "Stopped. All AI-held inputs released."
+        if wasRunning { playControlCue("Pop") }
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -484,6 +527,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             }
             if response.kind == "ready" {
                 workerReady = true
+                modelKeys = response.keys ?? []
                 mouseMode = response.mouse_mode ?? "cursor"
                 if mouseMode == "disabled" { mousePredictionStatus = "Mouse control disabled" }
                 inferenceState = "Model ready"
@@ -491,6 +535,11 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 waitingForPrediction = false
                 if humanTakeover { continue }
                 predictions += 1
+                keyProbabilities = response.key_probabilities ?? [:]
+                keyThresholds = response.key_thresholds ?? [:]
+                desiredKeys = response.desired_keys ?? []
+                noKeyProbability = response.no_key_probability
+                if manualTestTask != nil { continue }
                 speedKmh = response.speed_kmh
                 speedStatus = response.speed_status ?? "OCR not reported by this model"
                 lastPredictionTime = ProcessInfo.processInfo.systemUptime
@@ -568,6 +617,61 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             }
             return "\(action.kind):\(action.code ?? -1):\(action.down == true)"
         }.joined(separator: "|")
+    }
+
+    // Retain the player for the entire asynchronous playback.
+    private var controlCuePlayer: AVAudioPlayer?
+
+    private func playControlCue(_ name: String) {
+        let notes: [Double]
+        switch name {
+        case "Glass": notes = [660, 880, 1100]
+        case "Pop": notes = [1100, 880, 660]
+        default: notes = [880, 440, 880, 440]
+        }
+        let rate = 44100
+        let noteSamples = rate * 22 / 100
+        let gapSamples = rate * 4 / 100
+        var pcm = Data()
+        for frequency in notes {
+            for i in 0..<noteSamples {
+                let t = Double(i) / Double(rate)
+                let envelope = min(1.0, Double(i) / 220.0, Double(noteSamples - i) / 440.0)
+                let wave = 0.8 * sin(2 * Double.pi * frequency * t)
+                    + 0.2 * sin(4 * Double.pi * frequency * t)
+                var sample = Int16(wave * envelope * 30000).littleEndian
+                withUnsafeBytes(of: &sample) { pcm.append(contentsOf: $0) }
+            }
+            pcm.append(Data(count: gapSamples * 2))
+        }
+        var wav = Data()
+        func ascii(_ value: String) { wav.append(contentsOf: value.utf8) }
+        func u32(_ value: UInt32) {
+            var v = value.littleEndian
+            withUnsafeBytes(of: &v) { wav.append(contentsOf: $0) }
+        }
+        func u16(_ value: UInt16) {
+            var v = value.littleEndian
+            withUnsafeBytes(of: &v) { wav.append(contentsOf: $0) }
+        }
+        ascii("RIFF"); u32(UInt32(36 + pcm.count)); ascii("WAVE")
+        ascii("fmt "); u32(16); u16(1); u16(1)
+        u32(UInt32(rate)); u32(UInt32(rate * 2)); u16(2); u16(16)
+        ascii("data"); u32(UInt32(pcm.count)); wav.append(pcm)
+        do {
+            controlCuePlayer?.stop()
+            let player = try AVAudioPlayer(data: wav)
+            controlCuePlayer = player
+            player.volume = 1.0
+            player.prepareToPlay()
+            if !player.play() {
+                NSLog("GameAINet: recording cue playback failed: %@", name)
+                NSSound.beep()
+            }
+        } catch {
+            NSLog("GameAINet: recording cue error: %@", error.localizedDescription)
+            NSSound.beep()
+        }
     }
 
     private func execute(_ action: PlayAction) {
