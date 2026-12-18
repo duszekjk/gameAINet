@@ -690,7 +690,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             PlayAction(kind: "key", confidence: 1, code: code, down: down, delay: 0, dx: nil, dy: nil)
         }
         let valid = speedKmh.map { $0.isFinite && $0 >= 0 } ?? false
-        if !valid || now - (lastValidSpeedTime ?? now) > 2 { stationarySince = nil; recoveryUntil = 0 }
+        guard valid else {
+            stationarySince = nil; recoveryUntil = 0; lastValidSpeedTime = nil; recoveryOwnsAcceleration = false
+            speedStatus = "Speed unknown — driving assistance inactive"
+            return actions
+        }
+        if now - (lastValidSpeedTime ?? now) > 2 { stationarySince = nil; recoveryUntil = 0 }
         lastValidSpeedTime = valid ? now : nil
         if recoveryEnabled, valid, let speed = speedKmh, speed <= 0.5 {
             if stationarySince == nil { stationarySince = now }
@@ -700,11 +705,12 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         } else { stationarySince = nil; recoveryUntil = 0 }
         let limited = speedLimiterEnabled && valid && (speedKmh ?? 0) >= speedLimit
         if limited { recoveryUntil = 0 }
-        if limited || (recoveryOwnsAcceleration && now >= recoveryUntil) {
+        if limited {
             result.removeAll { $0.kind == "key" && $0.code == accelerationKey && $0.down == true }
             if heldKeys.contains(accelerationKey) { result.append(transition(accelerationKey, false)) }
             recoveryOwnsAcceleration = false
         }
+        if now >= recoveryUntil { recoveryOwnsAcceleration = false }
         if limited { speedStatus = "Limiter active: acceleration blocked" }
         else if valid && now < recoveryUntil && modelKeys.contains(accelerationKey) {
             result.removeAll { $0.kind == "key" && ($0.code == accelerationKey || $0.code == brakeKey) }
