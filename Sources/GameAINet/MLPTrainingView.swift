@@ -183,6 +183,12 @@ final class MLPTrainingController: ObservableObject {
                                 "--batch", String(simpleBatch), "--lr", String(simpleLR)]
             if let keys = selectedSimpleKeys { worker.arguments?.append(contentsOf: ["--keys", keys.sorted().map(String.init).joined(separator: ",")]) }
             if simpleBalance { worker.arguments?.append(contentsOf: ["--balance", "--balance-top", String(simpleBalanceTop)]) }
+            if command == "train" {
+                worker.arguments?.append(contentsOf: ["--prefetch-workers", String(monitor.prefetchWorkers),
+                    "--prefetch-steps", String(monitor.prefetchSteps),
+                    "--training-cache-gib", String(max(0, monitor.totalCacheGiB - monitor.validationCacheGiB)),
+                    "--validation-cache-gib", String(min(monitor.totalCacheGiB, monitor.validationCacheGiB))])
+            }
             if command == "train" && monitor.colorAugmentation {
                 worker.arguments?.append(contentsOf: ["--color-augmentation",
                     "--brightness", String(monitor.brightnessAugmentation),
@@ -441,7 +447,7 @@ struct MLPTrainingView: View {
                     Toggle("Freeze encoder", isOn: $controller.simpleFreeze)
                         .disabled(!controller.simplePretrained)
                     Picker("Batch size", selection: $controller.simpleBatch) {
-                        ForEach([8,16,32,64,128], id: \.self) { n in Text(String(n)).tag(n) }
+                        ForEach([1,2,4,8,16,32,64,128,256,512,1024], id: \.self) { n in Text(String(n)).tag(n) }
                     }
                     TextField("Learning rate", value: $controller.simpleLR, format: .number)
                 }.workspaceCell(.large)
@@ -528,6 +534,23 @@ struct MLPTrainingView: View {
                 }
             }.workspaceCell(.medium).disabled(controller.running)
             if simple {
+                WorkspacePanel(title: "Prefetch", icon: "slider.horizontal.3", infoTopic: "prefetch", compact: true) {
+                    Stepper("Prefetch workers: \(trainer.prefetchWorkers)", value: $trainer.prefetchWorkers, in: 1...32)
+                    Stepper("Prefetch steps: \(trainer.prefetchSteps)", value: $trainer.prefetchSteps, in: 0...32)
+                    Text("0 steps disables prefetching. Large batches increase queued memory.").font(.caption2).foregroundStyle(.secondary)
+                }.workspaceCell(.small).disabled(controller.running)
+                WorkspacePanel(title: "Image cache", icon: "slider.horizontal.3", compact: true) {
+                    Slider(value: $trainer.totalCacheGiB, in: 0...TrainingController.maximumCacheGiB, step: 4) {
+                        Text("Total: \(Int(trainer.totalCacheGiB)) GiB")
+                    }
+                    Slider(value: $trainer.validationCacheGiB, in: 0...trainer.totalCacheGiB, step: 1) {
+                        Text("Validation: \(Int(trainer.validationCacheGiB)) GiB")
+                    }
+                    .onChange(of: trainer.totalCacheGiB) { _, total in
+                        if trainer.validationCacheGiB > total { trainer.validationCacheGiB = total }
+                    }
+                    Text("Training: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB").font(.caption2).foregroundStyle(.secondary)
+                }.workspaceCell(.small).disabled(controller.running)
                 WorkspacePanel(title: "Keyboard output mode", icon: "keyboard", settingsColumns: true) {
                     Toggle("Allow simultaneous keys", isOn: $controller.simpleSimultaneous)
                     Toggle("Include no-key state", isOn: $controller.simpleIncludeNone)
