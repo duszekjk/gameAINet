@@ -1370,6 +1370,7 @@ def main():
         recorded_counts = [0]*len(distribution_keys)
         predicted_counts = [0]*len(distribution_keys)
         distribution_frames = 0
+        common_predictions, common_targets, common_probabilities, common_times, common_sessions = [], [], [], [], []
         # Draw once per session stream per epoch, not once per frame. Thus
         # cached historical CNN features and the current frame see identical
         # augmentation even when a frame is revisited later.
@@ -1575,7 +1576,9 @@ def main():
                                 confidence = scores.max(-1).values
                                 identities = key_rows[:,:,3:3+len(vocab)].argmax(-1)
                                 delays = torch.sigmoid(key_rows[:,:,3+len(vocab)])*10
-                                downs = torch.sigmoid(key_rows[:,:,4+len(vocab)])>=.5
+                                down_probabilities = torch.sigmoid(key_rows[:,:,4+len(vocab)])
+                                downs = down_probabilities>=.5
+                                identity_probabilities = (key_rows[:,:,3:3+len(vocab)].softmax(-1) if args.loss=="composite" else key_rows[:,:,3:3+len(vocab)].sigmoid())
                                 for j,(slot,index) in enumerate(usable):
                                     nxt = next_indices.get(index)
                                     if nxt is None or not ds.has_controls[index] or not ds.has_controls[nxt]:
@@ -1590,9 +1593,33 @@ def main():
                                         mapping={args.flip_left:args.flip_right,args.flip_right:args.flip_left}
                                         actual={mapping.get(code,code) for code in actual}
                                         predicted={mapping.get(code,code) for code in predicted}
+                                    initial = predicted.copy()
                                     interval = num(next_frame,"t")-num(current_frame,"t")
+                                    # Marginal probability of held state after up to four keyboard transitions.
+                                    probability = np.array([float(code in initial) for code in distribution_keys])
+                                    elapsed_soft = 0.
+                                    soft_count = 0
+                                    for row in range(types.shape[1]):
+                                        if int(types[j,row]) == 0: break
+                                        elapsed_soft += float(delays[j,row]) if row else 0.
+                                        if elapsed_soft > min(interval, .05): break
+                                        if int(types[j,row]) != 1: continue
+                                        q = float(scores[j,row,1])
+                                        d = float(down_probabilities[j,row])
+                                        for vi, identity in enumerate(vocab):
+                                            if identity.startswith("k"):
+                                                ki = distribution_indices[int(identity[1:])]
+                                                weight = q * float(identity_probabilities[j,row,vi])
+                                                probability[ki] = probability[ki]*(1-weight)+d*weight
+                                        soft_count += 1
+                                        if soft_count == 4: break
+                                    common_probabilities.append(probability)
+                                    common_targets.append([code in actual for code in distribution_keys])
+                                    common_times.append(num(next_frame,"t"))
+                                    common_sessions.append(str(ds.items[index][0]))
                                     elapsed = 0.
                                     accepted = 0
+                                    keyboard_presses = 0
                                     for row in range(types.shape[1]):
                                         typ = int(types[j,row])
                                         if typ==0: break
@@ -1601,11 +1628,14 @@ def main():
                                         if (typ==1 and not identity.startswith("k")) or (typ==2 and not identity.startswith("b")): continue
                                         elapsed = 0. if accepted==0 else elapsed+float(delays[j,row])
                                         accepted += 1
-                                        if elapsed>interval: break
+                                        if elapsed>min(interval,.05): break
                                         if typ==1:
                                             code=int(identity[1:])
                                             if bool(downs[j,row]): predicted.add(code)
                                             else: predicted.discard(code)
+                                            keyboard_presses += 1
+                                            if keyboard_presses >= 4: break
+                                    common_predictions.append([code in predicted for code in distribution_keys])
                                     for code in actual:
                                         if code in distribution_indices: recorded_counts[distribution_indices[code]]+=1
                                     for code in predicted:
@@ -1744,6 +1774,11 @@ def main():
                 if file.tell()==0: writer.writerow(["epoch","phase","retained_mae_kmh","masked_mae_kmh","retained_count","masked_count"])
                 writer.writerow([active_epoch,phase,a/n if n else "",b/m if m else "",int(n),int(m)])
             emit(kind="info",message=f"{phase} speed MAE: OCR retained={a/n if n else float('nan'):.2f} km/h (n={int(n)}), OCR masked={b/m if m else float('nan'):.2f} km/h (n={int(m)})")
+        if common_targets:
+            from common_metrics import keyboard_mae, temporal_keyboard_accuracy, record_metrics
+            record_metrics(out, active_epoch, split, lambda kind, **values: emit(kind=kind, **values),
+                keyboard_mae=keyboard_mae(common_probabilities, common_targets),
+                temporal_keyboard_accuracy=temporal_keyboard_accuracy(common_predictions, common_targets, common_times, common_sessions))
         return totals[:8].tolist(),final_states,previews
 
     def benchmark_inference():
