@@ -97,7 +97,7 @@ struct PlayView: View {
                 Toggle("Automatic human override", isOn: $player.automaticHumanOverride)
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }.workspaceCell(.small)
-            WorkspacePanel(title: "Speedometer OCR (optional, YOLO + MLP)", icon: "slider.horizontal.3", infoTopic: "ocr", compact: true) {
+            WorkspacePanel(title: "Speedometer OCR (optional)", icon: "slider.horizontal.3", infoTopic: "ocr", compact: true) {
                 Text(speedSessionPath.isEmpty ? "No speedometer configured" : URL(fileURLWithPath: speedSessionPath).lastPathComponent)
                     .lineLimit(1).truncationMode(.middle)
                 if !speedSessionPath.isEmpty && !speedSessionConfigured {
