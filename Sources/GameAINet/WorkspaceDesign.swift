@@ -437,26 +437,31 @@ private struct WorkspaceMosaicLayout: Layout {
         var height: Int
     }
 
-    private func pack(columns: Int, subviews: Subviews) -> [Placement] {
+    private func pack(columns: Int, subviews: Subviews, order: [Int], rightFirst: Bool = false) -> [Placement] {
         var occupied = Set<Int>()
         var result: [Placement] = []
-        for (index, view) in subviews.enumerated() {
-            guard !view[WorkspaceCellHiddenKey.self] else { continue }
-            let size = view[WorkspaceCellSizeKey.self]
+        for index in order {
+            let size = subviews[index][WorkspaceCellSizeKey.self]
             let span = size.columns
             let rows = size.rows
             var row = 0
-            var column = 0
-            while true {
-                if column + span <= columns &&
-                    (row..<(row+rows)).allSatisfy({ y in
-                        (column..<(column+span)).allSatisfy { x in !occupied.contains(y*columns+x) }
-                    }) { break }
-                column += 1
-                if column >= columns { column = 0; row += 1 }
+            var chosenColumn: Int? = nil
+            let candidates = Array(0...(columns - span))
+            let scan = rightFirst ? Array(candidates.reversed()) : candidates
+            while chosenColumn == nil {
+                for column in scan {
+                    if (row..<(row + rows)).allSatisfy({ y in
+                        (column..<(column + span)).allSatisfy { x in !occupied.contains(y * columns + x) }
+                    }) {
+                        chosenColumn = column
+                        break
+                    }
+                }
+                if chosenColumn == nil { row += 1 }
             }
-            for y in row..<(row+rows) {
-                for x in column..<(column+span) { occupied.insert(y*columns+x) }
+            let column = chosenColumn!
+            for y in row..<(row + rows) {
+                for x in column..<(column + span) { occupied.insert(y * columns + x) }
             }
             result.append(Placement(index: index, column: column, row: row, width: span, height: rows))
         }
@@ -464,20 +469,55 @@ private struct WorkspaceMosaicLayout: Layout {
     }
 
     private func plan(width: CGFloat, subviews: Subviews) -> (CGFloat, [Placement]) {
-        let visible = subviews.filter { !$0[WorkspaceCellHiddenKey.self] }
-        let minimum = visible.map { $0[WorkspaceCellSizeKey.self].columns }.max() ?? 1
+        let visible = subviews.indices.filter { !subviews[$0][WorkspaceCellHiddenKey.self] }
+        guard !visible.isEmpty else { return (width, []) }
+        let minimum = visible.map { subviews[$0][WorkspaceCellSizeKey.self].columns }.max() ?? 1
         let maximum = max(minimum, Int(min(64, max(1, width / (144 * 0.99)))))
-        let aspect = width / max(1, viewport.height - 110)
+        let availableHeight = max(1, viewport.height - 110)
+        let totalArea = visible.reduce(0) { $0 + subviews[$1][WorkspaceCellSizeKey.self].area }
+        let originalRanks = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($0.element, $0.offset) })
+        let byArea = visible.sorted {
+            let a = subviews[$0][WorkspaceCellSizeKey.self].area
+            let b = subviews[$1][WorkspaceCellSizeKey.self].area
+            return a == b ? $0 < $1 : a > b
+        }
+        var orders = [visible, byArea]
+        // Move each wide/tall panel ahead of earlier neighbours, allowing
+        // small panels to backfill holes without fixing positions by hand.
+        for (position, index) in visible.enumerated() where position > 0 {
+            let size = subviews[index][WorkspaceCellSizeKey.self]
+            guard size.columns >= 4 else { continue }
+            for distance in [1, 2, 4, 8] where distance <= position {
+                var order = visible
+                order.remove(at: position)
+                order.insert(index, at: position - distance)
+                orders.append(order)
+            }
+        }
         var best: (CGFloat, [Placement], CGFloat)?
         for columns in minimum...maximum {
             let pitch = width / CGFloat(columns)
-            let placements = pack(columns: columns, subviews: subviews)
-            let rows = max(1, placements.map { $0.row + $0.height }.max() ?? 1)
-            let gridAspect = CGFloat(columns) / CGFloat(rows)
             let scale = pitch / 144
-            let empty = CGFloat(columns * rows - visible.reduce(0) { $0 + $1[WorkspaceCellSizeKey.self].area }) / CGFloat(columns * rows)
-            let score = abs(log(gridAspect / max(0.1, aspect))) + empty * 0.5 + max(0, scale - 1) * 2 + max(0, 0.6 - scale) * 4
-            if best == nil || score < best!.2 { best = (pitch, placements, score) }
+            for order in orders {
+                for rightFirst in [false, true] {
+                    let placements = pack(columns: columns, subviews: subviews, order: order, rightFirst: rightFirst)
+                    let rows = max(1, placements.map { $0.row + $0.height }.max() ?? 1)
+                    let height = CGFloat(rows) * pitch
+                    let empty = CGFloat(columns * rows - totalArea) / CGFloat(columns * rows)
+                    let overflow = max(0, height / availableHeight - 1)
+                    let visualOrder = placements.sorted {
+                        $0.row == $1.row ? $0.column < $1.column : $0.row < $1.row
+                    }
+                    let displacement = visualOrder.enumerated().reduce(0) {
+                        $0 + abs($1.offset - (originalRanks[$1.element.index] ?? $1.offset))
+                    }
+                    let orderPenalty = CGFloat(displacement) / CGFloat(max(1, visible.count * visible.count))
+                    let score = overflow * 4 + height / availableHeight * 0.5
+                        + empty * 1.5 + orderPenalty * 0.8
+                        + max(0, scale - 1) * 2 + max(0, 0.85 - scale) * 6
+                    if best == nil || score < best!.2 { best = (pitch, placements, score) }
+                }
+            }
         }
         return (best!.0, best!.1)
     }
