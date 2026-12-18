@@ -277,7 +277,13 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
 #endif
     }
     private func applyProject() {
-        guard let p = projects.project(id: projects.selectedProjectID) else { return }
+        guard let p = projects.project(id: projects.selectedProjectID) else {
+#if os(macOS)
+            trainer.dataset = ""
+            trainer.output = ""
+#endif
+            return
+        }
         recorder.configuration = p.configuration
 #if os(macOS)
         trainer.dataset = p.destinationPath
