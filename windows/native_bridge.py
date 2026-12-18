@@ -373,7 +373,7 @@ class NativeBridge:
                 result.append({"folder": str(folder), "image": str(folder / sample["file"]),
                                "width": int(float(sample.get("width") or 960)),
                                "height": int(float(sample.get("height") or 540)),
-                               "region": region})
+                               "region": region, "images": [str(folder / row["file"]) for row in frames]})
             except (OSError, ValueError, KeyError) as exc:
                 self.emit("utility", status="Skipping " + str(folder) + ": " + str(exc))
         return {"sessions": result}
