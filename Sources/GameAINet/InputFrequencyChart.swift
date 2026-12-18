@@ -11,124 +11,151 @@ struct InputCount: Identifiable {
 }
 
 enum InputFrequencyReader {
-    static func keyboardPressCounts(_ root: URL) -> [Int: Int] {
+    struct Counts: Codable {
+        var presses = 0
+        var releases = 0
+        mutating func add(_ other: Counts) {
+            presses += other.presses
+            releases += other.releases
+        }
+    }
+
+    struct Statistics: Codable {
+        var keyboard: [Int: Counts] = [:]
+        var mouse: [String: Counts] = [:]
+        var sessions = 0
+        mutating func add(_ other: Statistics) {
+            for (key, value) in other.keyboard { keyboard[key, default: Counts()].add(value) }
+            for (key, value) in other.mouse { mouse[key, default: Counts()].add(value) }
+            sessions += other.sessions
+        }
+        var keyPresses: [Int: Int] { keyboard.compactMapValues { $0.presses > 0 ? $0.presses : nil } }
+        func chart(selectedKeys: Set<Int>?) -> [InputCount] {
+            var values = selectedKeys == nil ? mouse : [:]
+            for (key, count) in keyboard where selectedKeys == nil || selectedKeys!.contains(key) {
+                values[InputFrequencyReader.keyName(key), default: Counts()].add(count)
+            }
+            return values.map { InputCount(label: $0.key, presses: $0.value.presses, releases: $0.value.releases) }
+                .sorted { $0.total == $1.total ? $0.label < $1.label : $0.total > $1.total }
+        }
+    }
+
+    private struct Fingerprint: Codable, Equatable {
+        let bytes: Int
+        let modified: Date
+    }
+    private struct SessionCache: Codable {
+        let version: Int
+        let fingerprint: Fingerprint
+        let statistics: Statistics
+    }
+    private struct DatasetCache: Codable {
+        let version: Int
+        let statistics: Statistics
+    }
+    private static let version = 1
+    private static let lock = NSLock()
+
+    private static func fingerprint(_ url: URL) -> Fingerprint? {
+        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey]),
+              let size = values.fileSize, let date = values.contentModificationDate else { return nil }
+        return Fingerprint(bytes: size, modified: date)
+    }
+    private static func load<T: Decodable>(_ type: T.Type, _ url: URL) -> T? {
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(type, from: data)
+    }
+    private static func save<T: Encodable>(_ value: T, _ url: URL) {
+        guard let data = try? JSONEncoder().encode(value) else { return }
+        try? data.write(to: url, options: .atomic)
+    }
+    private static func datasetURL(_ root: URL) -> URL {
+        root.appendingPathComponent(".input-statistics.json")
+    }
+    static func cached(_ root: URL) -> Statistics? {
+        guard let cache = load(DatasetCache.self, datasetURL(root)), cache.version == version else { return nil }
+        return cache.statistics
+    }
+    static func statistics(_ root: URL) -> Statistics {
+        // Serialize refreshes from the chart and keyboard selector.
+        lock.lock()
+        defer { lock.unlock() }
         let fm = FileManager.default
         var files: [URL] = []
         if let iterator = fm.enumerator(at: root, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) {
             while let file = iterator.nextObject() as? URL {
-                if file.lastPathComponent == "frames" { iterator.skipDescendants(); continue }
+                if ["frames", "cameras", "preprocessed", "checkpoints"].contains(file.lastPathComponent) {
+                    iterator.skipDescendants()
+                    continue
+                }
                 if file.lastPathComponent == "events.csv" { files.append(file) }
             }
         }
-        let lock = NSLock()
-        var total: [Int: Int] = [:]
-        let workers = min(30, files.count)
-        guard workers > 0 else { return [:] }
-        DispatchQueue.concurrentPerform(iterations: workers) { worker in
-        var counts: [Int: Int] = [:]
-        for index in stride(from: worker, to: files.count, by: workers) {
-            let file = files[index]
-            guard let content = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            let lines = content.split(whereSeparator: \.isNewline)
-            guard let header = lines.first?.split(separator: ",", omittingEmptySubsequences: false),
-                  let type = header.firstIndex(of: "type"),
-                  let key = header.firstIndex(of: "keycode") else { continue }
-            let repeatIndex = header.firstIndex(of: "autorepeat")
-            for line in lines.dropFirst() {
-                let cells = line.split(separator: ",", omittingEmptySubsequences: false)
-                guard cells.count > max(type,key), cells[type] == "key_down",
-                      let code = numericCode(cells[key]) else { continue }
-                if let index = repeatIndex, cells.count > index, (Double(cells[index]) ?? 0) != 0 { continue }
-                counts[code, default: 0] += 1
+        var total = Statistics()
+        let mergeLock = NSLock()
+        let workers = min(8, files.count)
+        if workers > 0 {
+            DispatchQueue.concurrentPerform(iterations: workers) { worker in
+                var partial = Statistics()
+                for index in stride(from: worker, to: files.count, by: workers) {
+                    let file = files[index]
+                    guard let before = fingerprint(file) else { continue }
+                    let cacheURL = file.deletingLastPathComponent().appendingPathComponent(".session-input-statistics.json")
+                    if let cache = load(SessionCache.self, cacheURL), cache.version == version, cache.fingerprint == before {
+                        partial.add(cache.statistics)
+                    } else if let result = parse(file) {
+                        partial.add(result)
+                        if fingerprint(file) == before {
+                            save(SessionCache(version: version, fingerprint: before, statistics: result), cacheURL)
+                        }
+                    }
+                }
+                mergeLock.lock()
+                total.add(partial)
+                mergeLock.unlock()
             }
         }
-        lock.lock()
-        for (code, count) in counts { total[code, default: 0] += count }
-        lock.unlock()
-        }
+        save(DatasetCache(version: version, statistics: total), datasetURL(root))
         return total
     }
 
+    static func keyboardPressCounts(_ root: URL) -> [Int: Int] { statistics(root).keyPresses }
     static func read(_ root: URL, selectedKeys: Set<Int>? = nil) -> (counts: [InputCount], sessions: Int) {
-        let fm = FileManager.default
-        let directories: [URL]
-        if fm.fileExists(atPath: root.appendingPathComponent("events.csv").path) {
-            directories = [root]
-        } else {
-            directories = (try? fm.contentsOfDirectory(at: root, includingPropertiesForKeys: nil,
-                                                       options: [.skipsHiddenFiles]))?
-                .filter { fm.fileExists(atPath: $0.appendingPathComponent("events.csv").path) } ?? []
-        }
-        let lock = NSLock()
-        var totals: [String: (Int, Int)] = [:]
-        var totalSessions = 0
-        let workers = min(30, directories.count)
-        guard workers > 0 else { return ([], 0) }
-        DispatchQueue.concurrentPerform(iterations: workers) { worker in
-        var counts: [String: (Int, Int)] = [:]
-        var sessions = 0
-        for index in stride(from: worker, to: directories.count, by: workers) {
-            let directory = directories[index]
-            let path = directory.appendingPathComponent("events.csv")
-            guard let content = try? String(contentsOf: path, encoding: .utf8) else { continue }
-            let lines = content.split(whereSeparator: \.isNewline)
-            guard let header = lines.first?.split(separator: ",", omittingEmptySubsequences: false)
-                .map(String.init),
-                let typeIndex = header.firstIndex(of: "type"),
-                let keyIndex = header.firstIndex(of: "keycode"),
-                let buttonIndex = header.firstIndex(of: "button") else { continue }
-            sessions += 1
-            for line in lines.dropFirst() {
-                let cells = line.split(separator: ",", omittingEmptySubsequences: false)
-                guard cells.count > max(typeIndex, keyIndex, buttonIndex) else { continue }
-                let type = String(cells[typeIndex])
-                // Older recordings include repeated key-down events while a key is held.
-                if type == "key_down", let repeatIndex = header.firstIndex(of: "autorepeat"),
-                   cells.count > repeatIndex, (Double(cells[repeatIndex]) ?? 0) != 0 { continue }
-                let label: String
-                let down: Bool
-                if type == "key_down" || type == "key_up" {
-                    guard let code = numericCode(cells[keyIndex]) else { continue }
-                    if let selectedKeys, !selectedKeys.contains(code) { continue }
-                    label = keyName(code)
-                    down = type == "key_down"
-                } else if selectedKeys != nil { continue
-                } else if type == "mouse_down" || type == "mouse_up" {
-                    guard let code = numericCode(cells[buttonIndex]) else { continue }
-                    label = code == 0 ? "Mouse left" : code == 1 ? "Mouse right" : "Mouse \(code)"
-                    down = type.hasSuffix("_down")
-                } else if type == "mouse_move" {
-                    label = "Mouse movement"
-                    down = true
-                } else if type == "scroll" {
-                    label = "Mouse scroll"
-                    down = true
-                } else { continue }
-                var value = counts[label] ?? (0,0)
-                if down { value.0 += 1 } else { value.1 += 1 }
-                counts[label] = value
+        let result = statistics(root)
+        return (result.chart(selectedKeys: selectedKeys), result.sessions)
+    }
+
+    private static func parse(_ file: URL) -> Statistics? {
+        guard let content = try? String(contentsOf: file, encoding: .utf8) else { return nil }
+        let lines = content.split(whereSeparator: \.isNewline)
+        guard let header = lines.first?.split(separator: ",", omittingEmptySubsequences: false),
+              let type = header.firstIndex(of: "type") else { return nil }
+        let key = header.firstIndex(of: "keycode")
+        let button = header.firstIndex(of: "button")
+        let repeatIndex = header.firstIndex(of: "autorepeat")
+        var result = Statistics()
+        result.sessions = 1
+        for line in lines.dropFirst() {
+            let cells = line.split(separator: ",", omittingEmptySubsequences: false)
+            guard cells.count > type else { continue }
+            switch cells[type] {
+            case "key_down", "key_up":
+                guard let key, cells.count > key, let code = numericCode(cells[key]) else { continue }
+                if cells[type] == "key_down" {
+                    if let repeatIndex, cells.count > repeatIndex, (Double(cells[repeatIndex]) ?? 0) != 0 { continue }
+                    result.keyboard[code, default: Counts()].presses += 1
+                } else { result.keyboard[code, default: Counts()].releases += 1 }
+            case "mouse_down", "mouse_up":
+                guard let button, cells.count > button, let code = numericCode(cells[button]) else { continue }
+                let label = code == 0 ? "Mouse left" : code == 1 ? "Mouse right" : "Mouse \(code)"
+                if cells[type] == "mouse_down" { result.mouse[label, default: Counts()].presses += 1 }
+                else { result.mouse[label, default: Counts()].releases += 1 }
+            case "mouse_move": result.mouse["Mouse movement", default: Counts()].presses += 1
+            case "scroll": result.mouse["Mouse scroll", default: Counts()].presses += 1
+            default: continue
             }
         }
-        lock.lock()
-        totalSessions += sessions
-        for (label, value) in counts {
-            totals[label, default: (0,0)].0 += value.0
-            totals[label, default: (0,0)].1 += value.1
-        }
-        lock.unlock()
-        }
-        var result: [InputCount] = []
-        result.reserveCapacity(totals.count)
-        for (label, values) in totals {
-            result.append(InputCount(label: label, presses: values.0, releases: values.1))
-        }
-        result.sort { left, right in
-            if left.total == right.total {
-                return left.label < right.label
-            }
-            return left.total > right.total
-        }
-        return (result, totalSessions)
+        return result
     }
 
     private static func numericCode(_ value: Substring) -> Int? {
@@ -154,8 +181,9 @@ struct InputFrequencyChart: View {
     let directory: URL
     var selectedKeys: Set<Int>? = nil
     var showsTitle = true
-    @State private var counts: [InputCount] = []
-    @State private var sessions = 0
+    @State private var statistics: InputFrequencyReader.Statistics?
+    private var counts: [InputCount] { statistics?.chart(selectedKeys: selectedKeys) ?? [] }
+    private var sessions: Int { statistics?.sessions ?? 0 }
     @State private var loading = true
 
     var body: some View {
@@ -165,7 +193,7 @@ struct InputFrequencyChart: View {
                 Spacer()
                 Button("Refresh") { reload() }
             }
-            if loading {
+            if loading && statistics == nil {
                 ProgressView("Counting recorded inputs…")
             } else if counts.isEmpty {
                 Text("No recorded keyboard or mouse-button events found.")
@@ -205,20 +233,19 @@ struct InputFrequencyChart: View {
                 }
             }
         }
-        .task(id: directory.path + ":" + (selectedKeys?.sorted().map(String.init).joined(separator: ",") ?? "all")) { reload() }
+        .task(id: directory.path) { reload() }
     }
 
     private func reload() {
-        loading = true
         let url = directory
-        let keys = selectedKeys
+        statistics = InputFrequencyReader.cached(url)
+        loading = true
         Task {
             let result = await Task.detached(priority: .utility) {
-                InputFrequencyReader.read(url, selectedKeys: keys)
+                InputFrequencyReader.statistics(url)
             }.value
-            guard url == directory, keys == selectedKeys else { return }
-            counts = result.counts
-            sessions = result.sessions
+            guard url == directory else { return }
+            statistics = result
             loading = false
         }
     }
