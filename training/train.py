@@ -389,19 +389,40 @@ class Sessions(Dataset):
         return torch.cat((torch.cat(images[:2],dim=2),torch.cat(images[2:],dim=2)),dim=1)
     def __len__(self): return len(self.items)
     def speed_for(self, root, path):
+        from speed_ocr import correct_speed_sequence
         key = str(path)
+        # Populate a complete chronological session once, before random access.
         with self._cache_lock:
-            if key in self.speed_cache: return self.speed_cache[key]
-            if root not in self.speed_regions:
-                self.speed_regions[root] = load_region(root)
-            region = self.speed_regions[root]
-        value = None
-        if region is not None:
-            with Image.open(path) as image:
-                value = read_speed(np.asarray(image.convert("RGB")), region)
-        result = torch.from_numpy(speed_features(value))
-        with self._cache_lock: self.speed_cache[key] = result
-        return result
+            if key in self.speed_cache:
+                return self.speed_cache[key]
+            try:
+                region = load_region(root)
+            except (ValueError, OSError) as error:
+                print(f"Speed configuration failed: {error}", file=sys.stderr)
+                region = None
+            with (root / "frames.csv").open(newline="", encoding="utf-8-sig") as file:
+                rows = sorted(csv.DictReader(file), key=lambda row: num(row,"t"))
+            paths = [root / row["file"] for row in rows if row.get("file")]
+            raw = []
+            for frame in paths:
+                value = None
+                if region is not None:
+                    try:
+                        with Image.open(frame) as image:
+                            value = read_speed(np.asarray(image.convert("RGB")), region)
+                    except Exception:
+                        pass
+                raw.append(value)
+            if region is not None and raw:
+                valid = sum(value is not None for value in raw)
+                quality = root / "speed_quality.json"
+                temporary = quality.with_suffix(".json.tmp")
+                temporary.write_text(json.dumps({"total":len(raw),"valid":valid,"needs_correction":valid*2<len(raw)}), encoding="utf-8")
+                temporary.replace(quality)
+            corrected = correct_speed_sequence(raw)
+            for frame, value in zip(paths, corrected):
+                self.speed_cache[str(frame)] = torch.from_numpy(speed_features(value))
+            return self.speed_cache.get(key, torch.from_numpy(speed_features(None)))
 
     def __getitem__(self, index):
         root, previous, current, keyboard, mouse, keyboard_times, mouse_times = self.items[index]
@@ -1291,6 +1312,7 @@ def main():
         training=phase=="train"
         model.train(training)
         totals=torch.zeros(9,dtype=torch.float64)
+        speed_metrics=torch.zeros(4,device=device)
         total_frames=0
         phase_total=sum(len(part[0 if training else 1]) for part in partitions)
         last_report=0
@@ -1457,7 +1479,7 @@ def main():
                             control_keep=(torch.rand(len(usable),1,device=device)>=args.control_history_dropout).to(batch[0].dtype) if training and args.control_history_dropout else None
                             model_profile={} if profiling else None
                             speed_target = batch[16]
-                            speed_keep = (torch.rand_like(speed_target[:, :1]) >= 0.5).to(speed_target.dtype) if training and model.speed_output else torch.ones_like(speed_target[:, :1])
+                            speed_keep = (torch.rand_like(speed_target[:, :1]) >= 0.5).to(speed_target.dtype) if model.speed_output else torch.ones_like(speed_target[:, :1])
                             k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys,
                                 control_available=availability,mouse_history=batch[15],
                                 previous_keyboard=prior_k,previous_mouse=prior_m,
@@ -1481,6 +1503,11 @@ def main():
                                 valid_speed = speed_target[:,1]
                                 speed_error = nn.functional.smooth_l1_loss(model.predicted_speed, speed_target[:,0], reduction="none", beta=0.05)
                                 loss = loss + (speed_error * valid_speed).sum() / valid_speed.sum().clamp(min=1)
+                                with torch.no_grad():
+                                    absolute = (model.predicted_speed-speed_target[:,0]).abs()*200
+                                    retained = valid_speed*speed_keep[:,0]
+                                    masked = valid_speed*(1-speed_keep[:,0])
+                                    speed_metrics += torch.stack([(absolute*retained).sum(),retained.sum(),(absolute*masked).sum(),masked.sum()])
                             # Comparable diagnostic: unweighted MSE on identical predictions/targets.
                             with torch.no_grad():
                                 raw_mse=(mse_loss(k[controlled_indices].detach(),m[controlled_indices].detach(),controlled_batch,len(vocab))[0]
@@ -1676,6 +1703,9 @@ def main():
         if distribution_frames:
             key_distribution[split+"_recorded"] = [100*v/distribution_frames for v in recorded_counts]
             key_distribution[split+"_predicted"] = [100*v/distribution_frames for v in predicted_counts]
+        if model.speed_output:
+            a,n,b,m = speed_metrics.tolist()
+            emit(kind="info",message=f"{phase} speed MAE: OCR retained={a/n if n else float('nan'):.2f} km/h (n={int(n)}), OCR masked={b/m if m else float('nan'):.2f} km/h (n={int(m)})")
         return totals[:8].tolist(),final_states,previews
 
     def benchmark_inference():
