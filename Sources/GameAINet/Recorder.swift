@@ -1,3 +1,4 @@
+#if os(macOS)
 import AVFoundation
 import AppKit
 import CoreGraphics
@@ -551,3 +552,118 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         }
     }
 }
+
+#elseif os(iOS)
+import Foundation
+import Combine
+
+@MainActor
+final class Recorder: ObservableObject {
+    @Published var configuration = RecorderConfiguration()
+    @Published private(set) var availableCameras: [MobileCameraRecorder.Camera] = []
+    @Published private(set) var isRecording = false
+    @Published private(set) var isWaiting = false
+    @Published private(set) var status = "Ready"
+    @Published var errorText: String?
+    @Published private(set) var lastSessionURL: URL?
+    @Published private(set) var statistics = RecordingSnapshot()
+    let metrics = RecordingMetrics()
+    private let camera = MobileCameraRecorder()
+    private let sensors = MobileSensorRecorder()
+    private var activeSession: URL?
+    private var generation = UUID()
+    private var stopping = false
+    var selectedSourceDimensions: String { "\(configuration.mobileCameraIDs?.count ?? 0) camera(s)" }
+    var sensorAvailability: [String: Bool] { sensors.availability }
+
+    func refreshTargets() async {
+        guard !isRecording, !isWaiting, !stopping else { return }
+        availableCameras = MobileCameraRecorder.cameras()
+        if configuration.mobileCameraIDs == nil {
+            configuration.mobileCameraIDs = availableCameras.first.map { [$0.id] } ?? []
+        }
+    }
+
+    func canSelectCamera(_ id: String) -> Bool {
+        let ids = configuration.mobileCameraIDs ?? []
+        return ids.contains(id) || MobileCameraRecorder.supportsCombination(ids + [id])
+    }
+
+    func refreshStatistics() { statistics = metrics.snapshot() }
+
+    func cancelWaiting() {
+        guard isWaiting else { return }
+        generation = UUID()
+        status = "Cancelling…"
+    }
+
+    func start(destination: URL) async {
+        guard !isRecording, !isWaiting, !stopping else { return }
+        let ids = configuration.mobileCameraIDs ?? []
+        guard MobileCameraRecorder.supportsCombination(ids) else {
+            errorText = "Select a supported camera combination."; return
+        }
+        let token = UUID()
+        generation = token
+        isWaiting = true
+        errorText = nil
+        status = "Preparing cameras…"
+        let config = configuration
+        let date = ISO8601DateFormatter().string(from: Date()).replacingOccurrences(of: ":", with: "-")
+        let root = destination.appendingPathComponent("session_\(date)_\(UUID().uuidString.prefix(6))")
+        do {
+            try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+            let origin = ProcessInfo.processInfo.systemUptime
+            metrics.reset()
+            try JSONEncoder().encode(config).write(to: root.appendingPathComponent("mobile_configuration.json"), options: .atomic)
+            let events = try EventLog(url: root.appendingPathComponent("events.csv"), startedAt: origin, columns: EventLog.eventColumns)
+            events.close()
+            try await camera.start(ids: ids, directory: root, startedAt: origin, configuration: config, metrics: metrics) { [weak self] message in
+                Task { @MainActor in
+                    guard let self, self.generation == token else { return }
+                    self.errorText = message
+                    await self.stop()
+                }
+            }
+            guard generation == token else {
+                await camera.stop()
+                try? FileManager.default.removeItem(at: root)
+                isWaiting = false
+                status = "Ready"
+                return
+            }
+            try sensors.start(directory: root, startedAt: origin, settings: config.mobileSensors ?? MobileSensorConfiguration(), metrics: metrics)
+            activeSession = root
+            isWaiting = false
+            isRecording = true
+            status = "Recording"
+        } catch {
+            sensors.stop()
+            await camera.stop()
+            metrics.finish()
+            isWaiting = false
+            isRecording = false
+            status = "Ready"
+            errorText = error.localizedDescription
+            // Preserve any partially recorded data for diagnosis.
+        }
+    }
+
+    func stop() async {
+        if isWaiting { cancelWaiting(); return }
+        guard isRecording, !stopping else { return }
+        stopping = true
+        generation = UUID()
+        status = "Finishing…"
+        sensors.stop()
+        await camera.stop()
+        metrics.finish()
+        refreshStatistics()
+        lastSessionURL = activeSession
+        activeSession = nil
+        isRecording = false
+        stopping = false
+        status = "Ready"
+    }
+}
+#endif
