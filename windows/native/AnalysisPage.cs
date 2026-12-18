@@ -86,7 +86,7 @@ public sealed class AnalysisPage : UserControl
             case "architecture":
                 _content.Children.Add(Ui.Heading("Network architecture", "Trace the installed PyTorch architecture and baseline; the graphs are derived from executed operations.", "\uE943"));
                 _architectureGenerate=Ui.Button("Generate / refresh", async (_, _) => await ArchitectureAsync());
-                _content.Children.Add(Ui.Sized(Ui.Card(Ui.Row(_architectureGenerate,_architectureStatus)),8));
+                _content.Children.Add(Ui.Sized(Ui.Card(Ui.Row(_architectureGenerate,_architectureStatus)),2));
                 ShowArchitecture();
                 break;
             case "education":
