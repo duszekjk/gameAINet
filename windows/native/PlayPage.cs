@@ -21,6 +21,7 @@ public sealed class PlayPage : UserControl
     private readonly TextBlock _frames = Ui.Text("0", 22, true);
     private readonly TextBlock _predictions = Ui.Text("0", 22, true);
     private readonly TextBlock _actions = Ui.Text("0", 22, true);
+    private readonly StackPanel _probabilities = Ui.Stack(4);
     private readonly TextBlock _speed = Ui.Text("—", 22, true);
     private readonly TextBlock _latestLatency = Ui.Text("—", 22, true);
     private readonly TextBlock _meanLatency = Ui.Text("—", 22, true);
@@ -133,7 +134,7 @@ public sealed class PlayPage : UserControl
 
         var inference = Ui.Stack(3);
         inference.Children.Add(_unlimited);
-        inference.Children.Add(Ui.Text("Unlimited mode captures the next frame as soon as inference completes. It is intended for simple vision and YOLO + MLP. Correction recording stays at 5 FPS."));
+        inference.Children.Add(Ui.Text("Unlimited mode captures the next frame as soon as inference completes, up to 60 FPS. It is intended for simple vision and YOLO + MLP. Correction recording stays at 5 FPS."));
         var prediction = Ui.Stack(3);
         prediction.Children.Add(Ui.InlineField("Confidence", _confidence)); prediction.Children.Add(_confidenceValue);
         _confidence.ValueChanged += (_, _) =>
@@ -192,7 +193,8 @@ public sealed class PlayPage : UserControl
         body.Children.Add(Ui.Section("Diagnostics", _diagnostics));
         _ageTimer.Tick += (_,_) => { _predictionAge.Text = _lastPredictionAt is { } time ? $"{(DateTimeOffset.UtcNow-time).TotalSeconds:F1} s" : "—"; };
         Loaded += (_,_) => _ageTimer.Start(); Unloaded += (_,_) => _ageTimer.Stop();
-        body.Children.Add(Ui.Section("Scheduled actions", _planned));
+        body.Children.Add(Ui.Sized(Ui.Section("Live keyboard predictions", _probabilities), 2));
+        body.Children.Add(Ui.Sized(Ui.Section("Scheduled actions", _planned), 1));
 
         _mouseChart.SizeChanged += (_, _) => DispatcherQueue.TryEnqueue(DrawMouse);
         body.Children.Add(Ui.Section("Executed mouse movements · normalized dx / dy", _mouseChart));
@@ -426,11 +428,29 @@ public sealed class PlayPage : UserControl
             _held.Text = "Keys: " + (keySummary.Length == 0 ? "none" : keySummary) +
                          "  ·  Mouse buttons: " + (mouseSummary.Length == 0 ? "none" : mouseSummary);
         }
+        if (eventObject["key_probabilities"] is JsonObject probabilities)
+        {
+            _probabilities.Children.Clear();
+            foreach (var item in probabilities)
+            {
+                if (!int.TryParse(item.Key, out int key)) continue;
+                double p = Math.Clamp(Ui.Number(item.Value), 0, 1);
+                double t = Math.Clamp(Ui.Number(eventObject["key_thresholds"]?[item.Key], Ui.Number(eventObject["prediction_threshold"], .7)), 0, 1);
+                var bar = new Grid { Height = 9 };
+                var fill = new Border { Background = new SolidColorBrush(Colors.DodgerBlue), HorizontalAlignment = HorizontalAlignment.Left };
+                var marker = new Border { Background = new SolidColorBrush(Colors.Red), Width = 2, HorizontalAlignment = HorizontalAlignment.Left };
+                bar.Background = new SolidColorBrush(global::Windows.UI.Color.FromArgb(40,125,125,125));
+                bar.Children.Add(fill); bar.Children.Add(marker);
+                bar.SizeChanged += (_,_) => { fill.Width = bar.ActualWidth*p; marker.Margin = new Thickness(Math.Max(0, Math.Min(bar.ActualWidth-2,bar.ActualWidth*t-1)),0,0,0); };
+                _probabilities.Children.Add(Ui.Text($"{KeyName(key)} · {p:P0} · threshold {t:P0}"));
+                _probabilities.Children.Add(bar);
+            }
+        }
         if (eventObject["planned_actions"] is JsonArray actions)
         {
             _planned.Items.Clear();
             foreach (var action in actions.OfType<JsonObject>())
-                _planned.Items.Add(Ui.Value(action["kind"]) + " · " +
+                _planned.Items.Add(Ui.Value(action["kind"]) == "held" ? KeyName(Ui.Integer(action["code"])) + " pressed" : Ui.Value(action["kind"]) + " · " +
                     Ui.Value(action["code"], "") + " " +
                     Ui.Value(action["down"], "") + " · " +
                     Ui.Number(action["delay"]).ToString("F3") + " s");
