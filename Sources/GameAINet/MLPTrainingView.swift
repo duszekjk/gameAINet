@@ -183,6 +183,14 @@ final class MLPTrainingController: ObservableObject {
                                 "--batch", String(simpleBatch), "--lr", String(simpleLR)]
             if let keys = selectedSimpleKeys { worker.arguments?.append(contentsOf: ["--keys", keys.sorted().map(String.init).joined(separator: ",")]) }
             if simpleBalance { worker.arguments?.append(contentsOf: ["--balance", "--balance-top", String(simpleBalanceTop)]) }
+            if command == "train" && monitor.colorAugmentation {
+                worker.arguments?.append(contentsOf: ["--color-augmentation",
+                    "--brightness", String(monitor.brightnessAugmentation),
+                    "--contrast", String(monitor.contrastAugmentation),
+                    "--saturation", String(monitor.saturationAugmentation),
+                    "--sharpness", String(monitor.sharpnessAugmentation),
+                    "--hue", String(monitor.hueAugmentation)])
+            }
             if simplePretrained { worker.arguments?.append("--pretrained") }
             if simpleFreeze { worker.arguments?.append("--freeze") }
         } else if detector == "custom" { worker.arguments?.append(contentsOf: ["--weights", customWeights]) }
@@ -512,12 +520,49 @@ struct MLPTrainingView: View {
                 Text("Probability: \(controller.flipProbability, format: .percent)")
                 Slider(value: $controller.flipProbability, in: 0...1, step: 0.05)
                 if simple {
+                    DirectionalKeyPresets(left: $controller.flipLeft, right: $controller.flipRight)
                     TextField("Left key code", text: $controller.flipLeft)
                     TextField("Right key code", text: $controller.flipRight)
                 } else {
                     Text("Uses left and right from driving keys.")
                 }
             }.workspaceCell(.medium).disabled(controller.running)
+            if simple {
+                WorkspacePanel(title: "Keyboard output mode", icon: "keyboard", settingsColumns: true) {
+                    Toggle("Allow simultaneous keys", isOn: $controller.simpleSimultaneous)
+                    Toggle("Include no-key state", isOn: $controller.simpleIncludeNone)
+                        .disabled(controller.simpleSimultaneous)
+                }.workspaceCell(.small).disabled(controller.running)
+                WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
+                    Toggle("Color and sharpness", isOn: $trainer.colorAugmentation)
+                    if trainer.colorAugmentation {
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading) {
+                                Text("Brightness ±\(Int(trainer.brightnessAugmentation * 100))%")
+                                Slider(value: $trainer.brightnessAugmentation, in: 0...0.5, step: 0.05)
+                                Text("Contrast ±\(Int(trainer.contrastAugmentation * 100))%")
+                                Slider(value: $trainer.contrastAugmentation, in: 0...0.5, step: 0.05)
+                                Text("Saturation ±\(Int(trainer.saturationAugmentation * 100))%")
+                                Slider(value: $trainer.saturationAugmentation, in: 0...0.5, step: 0.05)
+                                Text("Sharpness +0–\(Int(trainer.sharpnessAugmentation * 100))%")
+                                Slider(value: $trainer.sharpnessAugmentation, in: 0...0.5, step: 0.05)
+                                Text("Hue ±\(Int(trainer.hueAugmentation * 360))°")
+                                Slider(value: $trainer.hueAugmentation, in: 0...0.05, step: 0.005)
+                            }.frame(maxWidth: .infinity)
+                            AugmentationPreviewGrid(dataset: trainer.dataset,
+                                brightness: trainer.brightnessAugmentation, contrast: trainer.contrastAugmentation,
+                                saturation: trainer.saturationAugmentation, sharpness: trainer.sharpnessAugmentation,
+                                hue: trainer.hueAugmentation)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        }
+                    }
+                }.workspaceCell(trainer.colorAugmentation ? .large : .small).disabled(controller.running)
+                if !trainer.dataset.isEmpty {
+                    WorkspacePanel(title: "Dataset input distribution", icon: "chart.xyaxis.line") {
+                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: controller.selectedSimpleKeys)
+                    }.workspaceCell(.large)
+                }
+            }
             if controller.running {
                 WorkspacePanel(title: "Progress", icon: "clock", compact: true) {
                     ProgressView(value: controller.progress)
