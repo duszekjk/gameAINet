@@ -1,33 +1,46 @@
 import SwiftUI
 import Charts
+#if os(macOS)
 import AppKit
+#endif
 
 @main
 struct GameAINetApp: App {
     @StateObject private var recorder = Recorder()
+#if os(macOS)
     @StateObject private var trainer = TrainingController()
     @StateObject private var mlp = MLPTrainingController()
     @StateObject private var player = PlayController()
+#endif
     @StateObject private var projects = ProjectStore()
     @State private var selectedTab = 0
     @State private var searchQuery = ""
+#if os(macOS)
     @State private var searchMonitor: Any?
+#else
+    @State private var showNewProject = false
+    @State private var projectName = ""
+    @State private var unavailableFeature: String?
+    @Environment(\.scenePhase) private var scenePhase
+#endif
     @FocusState private var searchFocused: Bool
-    private var searchEnabled: Bool { !recorder.isRecording && !recorder.isWaiting && !player.running && !player.starting && !player.stopping }
-    @State private var workspaceScreenshot: NSImage?
+    private var searchEnabled: Bool { !busy }
+    @State private var workspaceScreenshot: WorkspaceImage?
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     @AppStorage("GameAINet.simple.simultaneous") private var simultaneous = true
     @AppStorage("GameAINet.simple.includeNone") private var includeNone = true
 
+#if os(macOS)
     init() {
         // A SwiftPM executable launched from Terminal may otherwise remain non-activating.
         NSApplication.shared.setActivationPolicy(.regular)
     }
 
+#endif
     var body: some Scene {
         WindowGroup("Game AI Recorder — " + (projects.project(id: projects.selectedProjectID)?.name ?? "No project")) {
             NavigationSplitView {
-                List(selection: Binding<Int?>(get: { selectedTab }, set: { if let value = $0, !recorder.isRecording, !recorder.isWaiting, !player.running, !player.starting, !player.stopping { selectedTab = value } })) {
+                List(selection: Binding<Int?>(get: { selectedTab }, set: { if let value = $0, !busy { selectTab(value) } })) {
                     Section("Workspace") {
                         Label { Text("Recording") } icon: { Image(systemName: "record.circle").foregroundStyle(WorkspacePalette.color(for: 0)) }.tag(0)
                         Label { Text("Training") } icon: { Image(systemName: "chart.xyaxis.line").foregroundStyle(WorkspacePalette.color(for: 1)) }.tag(1)
@@ -50,17 +63,22 @@ struct GameAINetApp: App {
                     Text("GameAINet").font(.largeTitle.bold())
                     Text("Record gameplay, train a model and let AI take control.").foregroundStyle(.secondary)
                     GlassEffectContainer(spacing: 16) {
-                        HStack { Button("New Project…", systemImage: "plus") { projects.promptNew() }.buttonStyle(.glassProminent); Button("Open Project…", systemImage: "folder") { projects.openPanel() }.buttonStyle(.glass) }
+                        HStack { Button("New Project…", systemImage: "plus") { newProject() }.buttonStyle(.glassProminent); Button("Open Project…", systemImage: "folder") { openProject() }.buttonStyle(.glass) }
                     }
                 }.frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
             Group {
                 switch selectedTab {
+#if os(macOS)
                 case 1: TrainingView(trainer: trainer, projects: projects, mlp: mlp, selectedTab: $selectedTab)
                 case 2: PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder)
                 case 4: DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer)
                 case 3: ArchitectureComparisonView(trainer: trainer, mlp: mlp)
                 case 5: ExperimentComparisonView(output: trainer.output)
+#else
+                case 1: Text("Training execution is not yet available on iOS.")
+                case 5: ExperimentComparisonView(output: projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "")
+#endif
                 case 6: EducationLibrary()
                 default: RecorderView(recorder: recorder, projects: projects)
                 }
@@ -68,6 +86,7 @@ struct GameAINetApp: App {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             }
+#if os(macOS)
             .environment(\.workspaceSharedControls, [1, 2, 4].contains(selectedTab) ? WorkspaceSharedControlsData(
                 source: AnyView(WorkspaceSettingsColumns(expanded: false) {
                     Picker("Area", selection: $recorder.configuration.area) {
@@ -96,6 +115,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     Toggle("Include no-key class", isOn: $includeNone).disabled(simultaneous)
                 }.disabled(busy).help("Use the same keyboard settings as the trained checkpoint during playback."))
             ) : nil)
+#endif
             .background { WorkspaceBackground() }
             .environment(\.workspaceScreenshot, workspaceScreenshot)
             .environment(\.workspaceSearchQuery, searchEnabled ? searchQuery : "")
@@ -115,6 +135,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             }
             .onChange(of: selectedTab) { searchQuery = ""; searchFocused = false }
             .onChange(of: searchEnabled) { if !searchEnabled { searchQuery = ""; searchFocused = false } }
+#if os(macOS)
             .onAppear { installSearchMonitor() }
             .onDisappear { if let searchMonitor { NSEvent.removeMonitor(searchMonitor) }; searchMonitor = nil }
             .task(id: projects.selectedProjectID) {
@@ -123,22 +144,30 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 guard !Task.isCancelled else { return }
                 withAnimation(.smooth(duration: 0.4)) { workspaceScreenshot = latest.flatMap { NSImage(contentsOf: $0) } }
             }
+#endif
             .tint(WorkspacePalette.color(for: selectedTab))
             .environment(\.workspaceAccent, WorkspacePalette.color(for: selectedTab))
+#if os(macOS)
             .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+#endif
             }
             // Reserve the full-size 8 × 4 lattice, workspace padding, detail padding,
             // maximum sidebar width and space for the split divider/header.
+#if os(macOS)
             .frame(minWidth: 8 * 144 + 2 * 18 + 2 * 12 + 260 + 8,
                    minHeight: 4 * 144 + 2 * 18 + 2 * 12 + 110)
+#endif
             .task { await recorder.refreshTargets() }
             .onChange(of: recorder.configuration.area) {  Task { await recorder.refreshTargets() } }
+#if os(macOS)
             .onChange(of: recorder.selectedTargetID) { _, id in player.selectedTargetID = id }
+#endif
             .onChange(of: recorder.configuration) { _, config in
                 if let p = projects.project(id: projects.selectedProjectID) { projects.save(id: p.id, name: p.name, configuration: config, destination: URL(fileURLWithPath: p.destinationPath)) }
             }
             .onChange(of: projects.selectedProjectID) {  applyProject() }
             .onAppear { applyProject() }
+#if os(macOS)
             .onAppear {
                 NSApplication.shared.setActivationPolicy(.regular)
                 NSApplication.shared.activate(ignoringOtherApps: true)
@@ -148,7 +177,20 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 mlp.stopForWindowClose()
                 Task { await player.stop() }
             })
+#else
+            .alert("New Project", isPresented: $showNewProject) {
+                TextField("Name", text: $projectName)
+                Button("Create") { projects.create(projectName) }
+                Button("Cancel", role: .cancel) {}
+            }
+            .alert("Unavailable", isPresented: Binding(get: { unavailableFeature != nil }, set: { if !$0 { unavailableFeature = nil } })) {
+                Button("OK") { unavailableFeature = nil }
+            } message: { Text(unavailableFeature ?? "") }
+            .toolbar { ToolbarItem(placement: .automatic) { Menu("Projects") { Button("New Project…") { newProject() }; ForEach(projects.projects) { p in Button(p.name) { projects.open(p.root) } } }.disabled(busy) } }
+            .onChange(of: scenePhase) { _, phase in if phase == .background { Task { await recorder.stop() } } }
+#endif
         }
+#if os(macOS)
         .windowResizability(.contentSize)
         .commands {
             CommandGroup(replacing: .newItem) {
@@ -162,8 +204,30 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 Button("Project Management…") { openManagement() }.disabled(busy)
             }
         }
+#endif
     }
 
+    private func selectTab(_ value: Int) {
+#if os(iOS)
+        if [2, 3, 4].contains(value) { unavailableFeature = "This feature is not yet available on iPhone or iPad."; return }
+#endif
+        selectedTab = value
+    }
+    private func newProject() {
+#if os(macOS)
+        projects.promptNew()
+#else
+        projectName = ""; showNewProject = true
+#endif
+    }
+    private func openProject() {
+#if os(macOS)
+        projects.openPanel()
+#else
+        unavailableFeature = "Select an existing project from the Projects menu. External folder import is not yet available."
+#endif
+    }
+#if os(macOS)
     private func installSearchMonitor() {
         guard searchMonitor == nil else { return }
         searchMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
@@ -204,23 +268,35 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         return nil
     }
 
-    private var busy: Bool { recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running || player.starting || player.stopping }
+#endif
+    private var busy: Bool {
+#if os(macOS)
+        recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running || player.starting || player.stopping
+#else
+        recorder.isRecording || recorder.isWaiting
+#endif
+    }
     private func applyProject() {
-        guard let p = projects.project(id: projects.selectedProjectID) else { trainer.dataset = ""; trainer.output = ""; return }
+        guard let p = projects.project(id: projects.selectedProjectID) else { return }
         recorder.configuration = p.configuration
+#if os(macOS)
         trainer.dataset = p.destinationPath
         trainer.output = p.checkpointPath
+#endif
         Task { await recorder.refreshTargets() }
     }
 
+#if os(macOS)
     private func openManagement() {
         let window = NSWindow(contentViewController: NSHostingController(rootView: ProjectManagementView(store: projects)))
         window.title = "Project Management"
         window.isReleasedWhenClosed = false
         window.makeKeyAndOrderFront(nil)
     }
+#endif
 }
 
+#if os(macOS)
 private struct WindowCloseObserver: NSViewRepresentable {
     let onClose: () -> Void
     func makeNSView(context: Context) -> NSView {
@@ -256,6 +332,7 @@ private final class WindowObserverView: NSView {
     }
 }
 
+#endif
 private struct ExperimentComparisonView: View {
     let output: String
     @State private var histories: [History] = []
