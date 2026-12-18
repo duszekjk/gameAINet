@@ -145,7 +145,7 @@ struct TrainingView: View {
                     }.workspaceCell(.keyboard(count: keyboardCount))
                     WorkspacePanel(title: "Dataset input distribution", icon: "chart.xyaxis.line") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
-                    }.workspaceCell(.large)
+                    }.workspaceCell(.medium)
                 }
                 SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: $trainer.resumeTraining, initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: true, chooseCheckpoint: { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } })
                 SharedTrainingDropoutPanel(currentFrameDropout: $trainer.currentFrameDropout, controlHistoryDropout: $trainer.controlHistoryDropout)
