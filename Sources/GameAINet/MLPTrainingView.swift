@@ -459,7 +459,7 @@ struct MLPTrainingView: View {
                 }.workspaceCell(.medium).disabled(controller.running)
                 WorkspacePanel(title: "Select keyboard inputs to include", icon: "keyboard", infoTopic: "keyboard-classes") {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
-                }.workspaceCell(keyboardCount <= 18 ? .medium : .large).disabled(controller.running)
+                }.workspaceCell(.keyboard(count: keyboardCount)).disabled(controller.running)
             } else {
             WorkspacePanel(title: "Detector and feature preprocessing", icon: "slider.horizontal.3", infoTopic: "detector", settingsColumns: true) {
                 Picker("Detector", selection: $controller.detector) {
@@ -556,7 +556,9 @@ struct MLPTrainingView: View {
                     Toggle("Include no-key state", isOn: $controller.simpleIncludeNone)
                         .disabled(controller.simpleSimultaneous)
                 }.workspaceCell(.small).disabled(controller.running)
-                WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
+                Group {
+                    if trainer.colorAugmentation {
+                    WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
                     Toggle("Color and sharpness", isOn: $trainer.colorAugmentation)
                     if trainer.colorAugmentation {
                         HStack(alignment: .top, spacing: 10) {
@@ -579,7 +581,11 @@ struct MLPTrainingView: View {
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                         }
                     }
-                }.workspaceCell(trainer.colorAugmentation ? .large : .small).disabled(controller.running)
+                }
+                    } else {
+                        WorkspaceAction(title: "Image augmentation", icon: "photo.badge.plus") { trainer.colorAugmentation = true }.help("Enable image augmentation")
+                    }
+                }.workspaceCell(trainer.colorAugmentation ? .large : .tiny).disabled(controller.running)
                 if !trainer.dataset.isEmpty {
                     WorkspacePanel(title: "Dataset input distribution", icon: "chart.xyaxis.line") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: controller.selectedSimpleKeys)
@@ -618,7 +624,7 @@ struct MLPTrainingView: View {
                 }
                 Text(simple ? "Uses existing PyTorch training dependencies." : "Run once: .venv/bin/python -m pip install -r training/mlp-requirements.txt. On Apple Silicon, PyTorch uses MPS when available.")
                     .font(.caption).foregroundStyle(.secondary)
-            }.workspaceCell(.medium)
+            }.workspaceCell(.small)
             if !simple && !controller.previews.isEmpty {
                 WorkspacePanel(title: "YOLO detection examples", icon: "photo") {
                     Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge.")
