@@ -1153,13 +1153,15 @@ struct TrainingView: View {
                         SharedTrainingDropoutPanel(currentFrameDropout: $trainer.currentFrameDropout, controlHistoryDropout: $trainer.controlHistoryDropout)
                         SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: $trainer.resumeTraining, initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: false, chooseCheckpoint: {})
                     } else {
+                        if modelMode != "simple" {
                         WorkspacePanel(title: "Training duration", icon: "clock", infoTopic: "epochs") {
-                            Picker("Epochs", selection: modelMode == "simple" ? $classifier.simpleEpochs : $classifier.epochs) {
+                            Picker("Epochs", selection: $classifier.epochs) {
                                 ForEach([5,10,20,50,100,150,200,250,300,500,1000,2000,3000,4000,5000,6000,7000,8000,9000,10000], id: \.self) { Text($0.formatted()).tag($0) }
                             }
                         }.workspaceCell(.small)
+                        }
                         if modelMode == "simple" {
-                            SharedSimpleClassifierPanel(simpleBackbone: $classifier.simpleBackbone, simplePretrained: $classifier.simplePretrained, simpleFreeze: $classifier.simpleFreeze, simpleBatch: $classifier.simpleBatch, simpleLR: $classifier.simpleLR, running: false)
+                            SharedSimpleClassifierPanel(simpleBackbone: $classifier.simpleBackbone, simplePretrained: $classifier.simplePretrained, simpleFreeze: $classifier.simpleFreeze, simpleBatch: $classifier.simpleBatch, simpleLR: $classifier.simpleLR, epochs: $classifier.simpleEpochs, resumeTraining: trainer.resumeTraining, running: false)
                             SharedSimpleBalancePanel(simpleBalance: $classifier.simpleBalance, simpleBalanceTop: $classifier.simpleBalanceTop, running: false)
                         } else {
                             SharedDetectorPanel(detector: $classifier.detector, customWeights: $classifier.customWeights, confidence: $classifier.confidence, detectionWorkers: $classifier.detectionWorkers, detectionBatch: $classifier.detectionBatch, running: false)
