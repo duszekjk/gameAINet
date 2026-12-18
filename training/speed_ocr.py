@@ -112,3 +112,74 @@ def speed_features(value):
 def read_speed_batch(images, regions):
     """Concurrent recognition with independent, persistent OCR engines."""
     return list(_ocr_pool.map(read_speed, images, regions))
+
+
+class TemporalSpeedFilter:
+    """One instance per chronological stream; never share across sessions."""
+    def __init__(self):
+        self.last = None
+        self.pending = []
+        self.missing = 0
+
+    def update(self, value):
+        if value is None:
+            self.pending.clear()
+            self.missing += 1
+            if self.missing > 2:
+                self.last = None
+            return self.last
+        if self.last is None or abs(value - self.last) <= 20:
+            self.last = value
+            self.pending.clear()
+            self.missing = 0
+            return value
+        if self.pending and abs(value - self.pending[-1]) > 20:
+            self.pending.clear()
+        self.pending.append(value)
+        if len(self.pending) >= 3:
+            self.last = value
+            self.pending.clear()
+            self.missing = 0
+            return value
+        return self.last
+
+
+def correct_speed_sequence(values):
+    """Offline correction; interpolate only short bounded gaps."""
+    result = list(values)
+    last = None
+    i = 0
+    while i < len(result):
+        value = result[i]
+        if value is None:
+            i += 1
+            continue
+        if last is None or abs(value - last) <= 20:
+            last = value
+            i += 1
+            continue
+        end = i + 1
+        while end < len(result) and end < i + 3 and result[end] is not None and abs(result[end] - last) > 20 and abs(result[end] - result[end-1]) <= 20:
+            end += 1
+        if end - i == 3:
+            last = result[end-1]
+        else:
+            result[i:end] = [None] * (end-i)
+        i = end
+    i = 0
+    while i < len(result):
+        if result[i] is not None:
+            i += 1
+            continue
+        start = i
+        while i < len(result) and result[i] is None:
+            i += 1
+        length = i - start
+        if start > 0 and i < len(result) and length <= 3:
+            left, right = result[start-1], result[i]
+            if abs(right-left) <= 20*(length+1):
+                for j in range(length):
+                    result[start+j] = left + (right-left)*(j+1)/(length+1)
+        elif start > 0 and i == len(result) and length <= 2:
+            result[start:i] = [result[start-1]] * length
+    return result
