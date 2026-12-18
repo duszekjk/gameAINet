@@ -119,10 +119,15 @@ struct PlayView: View {
                     Button("Clear") { speedSessionPath = ""; UserDefaults.standard.set("", forKey: speedPreferenceKey) }.disabled(speedSessionPath.isEmpty)
                 }
             }.workspaceCell(.small)
-            WorkspacePanel(title: "Driving assistance (YOLO + MLP)", icon: "slider.horizontal.3", infoTopic: "driving-assistance", settingsColumns: true) {
+            WorkspacePanel(title: "Driving assistance", icon: "slider.horizontal.3", infoTopic: "driving-assistance", settingsColumns: true) {
                 Button(expandedDriving ? "Show less" : "More settings", systemImage: expandedDriving ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedDriving.toggle() } }.buttonStyle(.borderless)
                 Toggle("Virtual speed limiter", isOn: $player.speedLimiterEnabled)
                 if expandedDriving {
+                Picker("Driving keys", selection: $player.accelerationKey) {
+                    Text("Arrow keys").tag(126)
+                    Text("WASD").tag(13)
+                    Text("IJKL").tag(34)
+                }.onChange(of: player.accelerationKey) { player.brakeKey = player.accelerationKey == 13 ? 1 : player.accelerationKey == 34 ? 40 : 125 }
                 Slider(value: $player.speedLimit, in: 5...400, step: 5).disabled(!player.speedLimiterEnabled)
                 Stepper(value: $player.speedLimit, in: 5...400, step: 5) {
                     Text("Maximum speed: \(player.speedLimit, specifier: "%.0f") km/h")
@@ -219,12 +224,13 @@ struct PlayView: View {
                 if player.captureConfiguration.captureMouseMovement { mouseTrajectoryPanel.workspaceCell(.large) }
                 WorkspacePanel(title: "Driving telemetry", icon: "speedometer") {
                     HStack(spacing: 12) {
-                        DrivingSpeedDial(speed: player.speedKmh, limit: modelMode == "mlp" && player.speedLimiterEnabled ? player.speedLimit : nil)
+                        DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
                             .aspectRatio(1, contentMode: .fit)
+                            .scaleEffect(0.75)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         VStack(alignment: .leading, spacing: 8) {
                             Text(speedSessionPath.isEmpty ? "No speedometer configured" : player.speedStatus).foregroundStyle(.secondary)
-                            if modelMode == "mlp" && player.speedLimiterEnabled && player.speedLimit > 0 {
+                            if player.speedLimiterEnabled && player.speedLimit > 0 {
                                 ZStack {
                                     Circle().fill(Color.white)
                                     Circle().strokeBorder(Color.red, lineWidth: 7)
@@ -236,7 +242,7 @@ struct PlayView: View {
                                 .accessibilityLabel("Speed limit")
                                 .accessibilityValue("\(player.speedLimit, specifier: "%.0f") kilometers per hour")
                             } else {
-                                Text(modelMode == "mlp" ? "Limiter off" : "Limiter unavailable for this model").foregroundStyle(.secondary)
+                                Text("Limiter off").foregroundStyle(.secondary)
                             }
                         }
                     }
@@ -451,7 +457,7 @@ struct PlayView: View {
             showSpeedometerSetup = true
             return
         }
-        if modelMode == "mlp" && (player.speedLimiterEnabled || player.recoveryEnabled) && speedSessionPath.isEmpty {
+        if (player.speedLimiterEnabled || player.recoveryEnabled) && speedSessionPath.isEmpty {
             lastStartRequest = "Select a speedometer session to use driving assistance, or disable both assistance features."
             return
         }
