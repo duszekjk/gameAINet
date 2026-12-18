@@ -255,7 +255,7 @@ struct WorkspaceBackground: View {
             (colorScheme == .dark ? Color.black : Color.white)
             if let screenshot {
                 GeometryReader { proxy in
-                    platformImage(screenshot).resizable().scaledToFill().saturation(1.3)
+                    platformImage(screenshot).resizable().scaledToFill().saturation(1.6)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
                         .overlay(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.22))
