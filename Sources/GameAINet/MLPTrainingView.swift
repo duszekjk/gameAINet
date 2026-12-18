@@ -443,7 +443,7 @@ struct MLPTrainingView: View {
                 SharedSimpleBalancePanel(simpleBalance: $controller.simpleBalance, simpleBalanceTop: $controller.simpleBalanceTop, running: controller.running)
                 WorkspacePanel(title: "Select keyboard inputs to include", icon: "keyboard", infoTopic: "keyboard-classes") {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
-                }.workspaceCell(.keyboard(count: keyboardCount)).disabled(controller.running)
+                }.workspaceCell(.large).disabled(controller.running)
             } else {
             SharedDetectorPanel(detector: $controller.detector, customWeights: $controller.customWeights, confidence: $controller.confidence, detectionWorkers: $controller.detectionWorkers, detectionBatch: $controller.detectionBatch, running: controller.running)
             SharedDenseMLPPanel(hidden: $controller.hidden, dropout: $controller.dropout, batch: $controller.batch, learningRate: $controller.learningRate, running: controller.running)
@@ -627,7 +627,8 @@ struct KeyboardSelectionView: View {
     @Binding var selectionDataset: String?
     var onCount: (Int) -> Void = { _ in }
     @State private var counts: [Int: Int] = [:]
-    @State private var loading = false
+    @State private var loading = true
+    @State private var loadedDirectory: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -667,22 +668,22 @@ struct KeyboardSelectionView: View {
             }
         }
         .task(id: directory) {
-            counts = [:]
-            onCount(0)
+            guard loadedDirectory != directory else { return }
+            loading = true
             if selectionDataset != directory {
                 selection = nil
                 selectionDataset = directory
             }
-            guard !directory.isEmpty else { return }
-            loading = true
+            guard !directory.isEmpty else { counts = [:]; loading = false; return }
             let path = directory
             let result = await Task.detached(priority: .utility) {
                 InputFrequencyReader.keyboardPressCounts(URL(fileURLWithPath: path))
             }.value
             guard !Task.isCancelled else { return }
             counts = result
-            onCount(result.count)
+            loadedDirectory = path
             loading = false
+            onCount(result.count)
         }
     }
 }
