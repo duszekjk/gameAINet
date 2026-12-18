@@ -553,6 +553,7 @@ struct WorkspaceAction: View {
     let title: String
     let icon: String
     var active: Bool = false
+    var infoTopic: String? = nil
     let action: () -> Void
 
     var body: some View {
@@ -566,6 +567,9 @@ struct WorkspaceAction: View {
         }
         .buttonStyle(.glass)
         .tint(active ? .red : nil)
+        .overlay(alignment: .topTrailing) {
+            if let infoTopic { EducationInfoButton(topic: infoTopic).padding(4) }
+        }
         .workspaceSearchable(title)
     }
 }
