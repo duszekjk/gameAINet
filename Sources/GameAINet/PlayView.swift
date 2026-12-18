@@ -227,7 +227,7 @@ struct PlayView: View {
                         }
                     }
                 }.workspaceCell(.medium)
-                WorkspacePanel(title: "Live keyboard predictions", icon: "keyboard") { keyboardInspector }.workspaceCell(.large)
+                WorkspacePanel(title: "Live keyboard predictions", icon: "keyboard") { keyboardInspector }.workspaceCell(.keyboard(count: player.modelKeys.count))
                 WorkspacePanel(title: "Scheduled actions", icon: "slider.horizontal.3") { scheduledActions }.workspaceCell(.small)
             }
             }
