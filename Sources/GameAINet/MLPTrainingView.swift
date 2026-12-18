@@ -208,7 +208,7 @@ final class MLPTrainingController: ObservableObject {
             worker.arguments?.append("--single-action")
             if !includeNone { worker.arguments?.append("--force-key") }
         }
-        if command == "train" && flipProbability > 0 {
+        if command == "train" && monitor.colorAugmentation && flipProbability > 0 {
             let roles = keys.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
             let left = !simple && roles.count >= 4 ? roles[2] : flipLeft
             let right = !simple && roles.count >= 4 ? roles[3] : flipRight
@@ -469,64 +469,8 @@ struct MLPTrainingView: View {
                     .disabled(controller.running)
             }.workspaceCell(.medium)
             }
-            WorkspacePanel(title: "Horizontal flip", icon: "arrow.left.and.right", settingsColumns: true) {
-                Text("Probability: \(controller.flipProbability, format: .percent)")
-                Slider(value: $controller.flipProbability, in: 0...1, step: 0.05)
-                if simple {
-                    DirectionalKeyPresets(left: $controller.flipLeft, right: $controller.flipRight)
-
-                } else {
-                    Text("Uses left and right from driving keys.")
-                }
-            }.workspaceCell(.small).disabled(controller.running)
-            if simple {
-                WorkspacePanel(title: "Prefetch", icon: "slider.horizontal.3", infoTopic: "prefetch", compact: true) {
-                    Stepper("Prefetch workers: \(trainer.prefetchWorkers)", value: $trainer.prefetchWorkers, in: 1...32)
-                    Stepper("Prefetch steps: \(trainer.prefetchSteps)", value: $trainer.prefetchSteps, in: 0...32)
-                    Text("0 steps disables prefetching. Large batches increase queued memory.").font(.caption2).foregroundStyle(.secondary)
-                }.workspaceCell(.small).disabled(controller.running)
-                WorkspacePanel(title: "Image cache", icon: "slider.horizontal.3", compact: true) {
-                    Slider(value: $trainer.totalCacheGiB, in: 0...TrainingController.maximumCacheGiB, step: 4) {
-                        Text("Total: \(Int(trainer.totalCacheGiB)) GiB")
-                    }
-                    Slider(value: $trainer.validationCacheGiB, in: 0...trainer.totalCacheGiB, step: 1) {
-                        Text("Validation: \(Int(trainer.validationCacheGiB)) GiB")
-                    }
-                    .onChange(of: trainer.totalCacheGiB) { _, total in
-                        if trainer.validationCacheGiB > total { trainer.validationCacheGiB = total }
-                    }
-                    Text("Training: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB").font(.caption2).foregroundStyle(.secondary)
-                }.workspaceCell(.small).disabled(controller.running)
-                Group {
-                    if trainer.colorAugmentation {
-                    WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
-                    Toggle("Color and sharpness", isOn: $trainer.colorAugmentation)
-                    if trainer.colorAugmentation {
-                        HStack(alignment: .top, spacing: 10) {
-                            VStack(alignment: .leading) {
-                                Text("Brightness ±\(Int(trainer.brightnessAugmentation * 100))%")
-                                Slider(value: $trainer.brightnessAugmentation, in: 0...0.5, step: 0.05)
-                                Text("Contrast ±\(Int(trainer.contrastAugmentation * 100))%")
-                                Slider(value: $trainer.contrastAugmentation, in: 0...0.5, step: 0.05)
-                                Text("Saturation ±\(Int(trainer.saturationAugmentation * 100))%")
-                                Slider(value: $trainer.saturationAugmentation, in: 0...0.5, step: 0.05)
-                                Text("Sharpness +0–\(Int(trainer.sharpnessAugmentation * 100))%")
-                                Slider(value: $trainer.sharpnessAugmentation, in: 0...0.5, step: 0.05)
-                                Text("Hue ±\(Int(trainer.hueAugmentation * 360))°")
-                                Slider(value: $trainer.hueAugmentation, in: 0...0.05, step: 0.005)
-                            }.frame(maxWidth: .infinity)
-                            AugmentationPreviewGrid(dataset: trainer.dataset,
-                                brightness: trainer.brightnessAugmentation, contrast: trainer.contrastAugmentation,
-                                saturation: trainer.saturationAugmentation, sharpness: trainer.sharpnessAugmentation,
-                                hue: trainer.hueAugmentation)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                    }
-                }
-                    } else {
-                        WorkspaceAction(title: "Image augmentation", icon: "photo.badge.plus") { trainer.colorAugmentation = true }.help("Enable image augmentation")
-                    }
-                }.workspaceCell(trainer.colorAugmentation ? .large : .tiny).disabled(controller.running)
+            if !simple {
+                SharedTrainingAugmentationPanel(colorAugmentation: $trainer.colorAugmentation, brightnessAugmentation: $trainer.brightnessAugmentation, contrastAugmentation: $trainer.contrastAugmentation, saturationAugmentation: $trainer.saturationAugmentation, sharpnessAugmentation: $trainer.sharpnessAugmentation, hueAugmentation: $trainer.hueAugmentation, dataset: trainer.dataset, flipProbability: $controller.flipProbability, flipLeft: $controller.flipLeft, flipRight: $controller.flipRight).disabled(controller.running)
                 if !trainer.dataset.isEmpty {
                     WorkspacePanel(title: "Dataset input distribution", icon: "chart.xyaxis.line") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: controller.selectedSimpleKeys)
