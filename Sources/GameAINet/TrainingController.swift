@@ -471,7 +471,7 @@ final class TrainingController: ObservableObject {
                 process.arguments?.append(contentsOf: ["--init-checkpoint", initializationCheckpoint])
             }
         }
-        if flipProbability > 0 {
+        if colorAugmentation && flipProbability > 0 {
             process.arguments?.append(contentsOf: ["--horizontal-flip", String(flipProbability), "--flip-left", flipLeft, "--flip-right", flipRight])
         }
         if colorAugmentation {
