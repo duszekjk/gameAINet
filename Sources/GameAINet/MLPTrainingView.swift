@@ -711,7 +711,7 @@ WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizon
                         ForEach([1,2,4,8,16,32,64,128,256,512,1024], id: \.self) { n in Text(String(n)).tag(n) }
                     }
                     TextField("Learning rate", value: $simpleLR, format: .number)
-                }.workspaceCell(.large)
+                }.workspaceCell(.medium)
                 .disabled(running)
     }
 }
