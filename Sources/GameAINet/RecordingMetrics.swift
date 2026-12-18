@@ -7,6 +7,7 @@ struct RecordingSnapshot {
     var moves = 0
     var clicks = 0
     var scrolls = 0
+    var sensorSamples = 0
     var elapsed: TimeInterval = 0
     var frameHistory: [Int] = []
     var inputHistory: [Int] = []
@@ -46,6 +47,7 @@ final class RecordingMetrics {
         case "mouse_move", "mouse_drag": data.moves += 1
         case "mouse_down": data.clicks += 1
         case "scroll": data.scrolls += 1
+        case "sensor": data.sensorSamples += 1
         default: return
         }
         let minute = max(0, Int((ProcessInfo.processInfo.systemUptime - started) / 60))
