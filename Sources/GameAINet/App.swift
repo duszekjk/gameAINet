@@ -57,14 +57,7 @@ struct GameAINetApp: App {
                 .navigationSplitViewColumnWidth(min: 170, ideal: 205, max: 260)
             } detail: {
             VStack(spacing: 12) {
-#if os(iOS)
-                HStack {
-                    Button { showProjects = true } label: {
-                        Label(projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder").lineLimit(1)
-                    }.buttonStyle(.glass).disabled(busy)
-                    Spacer()
-                }.padding(.horizontal, 12)
-#endif
+
             if selectedTab == 6 { EducationLibrary().frame(maxWidth: .infinity, maxHeight: .infinity) } else if projects.selectedProjectID.isEmpty {
                 VStack(spacing: 20) {
                     Image(systemName: "gamecontroller.fill").font(.system(size: 64)).foregroundStyle(.tint)
@@ -131,6 +124,11 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             .toolbar {
                 ToolbarItem(placement: .automatic) {
                     HStack(spacing: 5) {
+#if os(iOS)
+                        Button { showProjects = true } label: {
+                            Label(projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder").lineLimit(1)
+                        }.buttonStyle(.glass).disabled(busy)
+#endif
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                         TextField("Search current view", text: $searchQuery)
                             .textFieldStyle(.plain)
