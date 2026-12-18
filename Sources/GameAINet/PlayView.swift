@@ -242,6 +242,7 @@ struct PlayView: View {
                     .padding(20)
                     .glassEffect(in: .rect(cornerRadius: 28))
                     .workspaceCell(.large)
+                WorkspacePanel(title: "Live keyboard predictions", icon: "keyboard") { keyboardInspector }.workspaceCell(.large)
                 WorkspacePanel(title: "Scheduled actions", icon: "slider.horizontal.3") { scheduledActions }.workspaceCell(.medium)
             }
             }
@@ -358,6 +359,46 @@ struct PlayView: View {
                 detail("Mouse prediction", player.mousePredictionStatus)
             }
             Spacer(minLength: 0)
+        }
+    }
+
+    private var keyboardInspector: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Click a key to send a 250 ms test press to the game. AI predictions remain visible.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let idle = player.noKeyProbability {
+                Text("No action: \(idle.formatted(.percent.precision(.fractionLength(1))))").font(.caption)
+            }
+            if player.modelKeys.isEmpty {
+                Text("Waiting for model keyboard vocabulary…").foregroundStyle(.secondary)
+            }
+            ScrollView {
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: 8) {
+                    ForEach(player.modelKeys.sorted(), id: \.self) { key in
+                        let probability = player.keyProbabilities[String(key)]
+                        let held = player.activeKeys.contains(key)
+                        let desired = player.desiredKeys.contains(key)
+                        Button { player.testKey(key) } label: {
+                            VStack(alignment: .leading, spacing: 4) {
+                                HStack {
+                                    Text(keyLabel(key)).font(.headline)
+                                    Spacer()
+                                    Text(probability.map { $0.formatted(.percent.precision(.fractionLength(1))) } ?? "—").monospacedDigit()
+                                }
+                                ProgressView(value: probability ?? 0)
+                                Text(held ? "Held" : desired ? "AI selected" : "Idle").font(.caption2)
+                                if let threshold = player.keyThresholds[String(key)] {
+                                    Text("Threshold \(threshold.formatted(.percent.precision(.fractionLength(0))))").font(.caption2)
+                                }
+                            }.padding(5)
+                        }.buttonStyle(.glass).tint(held ? .green : desired ? .blue : .gray)
+                    }
+                }
+            }
+            Text(player.manualTestStatus).font(.caption)
+            if modelMode == "vision" {
+                Text("Advanced Vision: estimated key-down event scores, not held-state probabilities.").font(.caption2).foregroundStyle(.secondary)
+            }
         }
     }
 
