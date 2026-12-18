@@ -429,6 +429,7 @@ private struct MosaicRequest: Hashable, Sendable {
     let cells: [MosaicCell]
     let width: Int
     let height: Int
+    var fixedColumns: Int? = nil
 }
 private struct MosaicPlacement: Sendable {
     var index: Int
@@ -472,7 +473,7 @@ private final class MosaicOptimizer: ObservableObject {
                 self.revision += 1
             }
         }
-        if let last, last.0.cells == request.cells { return last.1 }
+        if let last, last.0.cells == request.cells, last.0.fixedColumns == request.fixedColumns { return last.1 }
         return nil
     }
     deinit { task?.cancel() }
@@ -518,8 +519,8 @@ private enum MosaicPacking {
         let visible = Array(cells.indices)
         let width = CGFloat(request.width)
         guard !visible.isEmpty else { return MosaicPlan(columns: 1, placements: []) }
-        let minimum = cells.map(\.columns).max() ?? 1
-        let maximum = max(minimum, Int(min(64, max(1, width / (144 * 0.99)))))
+        let minimum = request.fixedColumns ?? (cells.map(\.columns).max() ?? 1)
+        let maximum = request.fixedColumns ?? max(minimum, Int(min(64, max(1, width / (144 * 0.99)))))
         let availableHeight = max(1, CGFloat(request.height) - 110)
         let totalArea = cells.reduce(0) { $0 + $1.area }
         let originalRanks = Dictionary(uniqueKeysWithValues: visible.enumerated().map { (cells[$0.element].index, $0.offset) })
@@ -579,19 +580,27 @@ private struct WorkspaceMosaicLayout: Layout {
     let revision: Int
 
     private func cachedPlan(width: CGFloat, subviews: Subviews) -> (CGFloat, [MosaicPlacement]) {
+        #if os(iOS)
+        // Larger touch targets: use a 7:6 pitch ratio relative to desktop.
+        let fixedColumns: Int? = max(1, Int(min(64, width / 168)))
+        #else
+        let fixedColumns: Int? = nil
+        #endif
         let cells = subviews.indices.compactMap { index -> MosaicCell? in
             let view = subviews[index]
             guard !view[WorkspaceCellHiddenKey.self] else { return nil }
             let size = view[WorkspaceCellSizeKey.self]
-            return MosaicCell(index: index, columns: size.columns, rows: size.rows)
+            let columns = min(size.columns, fixedColumns ?? size.columns)
+            let rows = max(1, Int((Double(size.rows) * Double(columns) / Double(size.columns)).rounded()))
+            return MosaicCell(index: index, columns: columns, rows: rows)
         }
         let request = MosaicRequest(cells: cells, width: max(1, Int(min(100000, width) / 32) * 32),
-            height: max(1, Int(min(100000, viewport.height.isFinite ? viewport.height : 800) / 32) * 32))
+            height: max(1, Int(min(100000, viewport.height.isFinite ? viewport.height : 800) / 32) * 32), fixedColumns: fixedColumns)
         if let plan = optimizer.lookup(request) {
             return (width / CGFloat(plan.columns), plan.placements)
         }
         // Linear-time shelf fallback; no candidate search on the UI thread.
-        let columns = max(cells.map(\.columns).max() ?? 1, Int(min(64, max(1, width / 144))))
+        let columns = fixedColumns ?? max(cells.map(\.columns).max() ?? 1, Int(min(64, max(1, width / 144))))
         var row = 0, column = 0, shelfHeight = 0
         var placements: [MosaicPlacement] = []
         for cell in cells {
