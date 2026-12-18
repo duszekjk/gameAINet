@@ -76,7 +76,7 @@ struct GameAINetApp: App {
                 case 3: ArchitectureComparisonView(trainer: trainer, mlp: mlp)
                 case 5: ExperimentComparisonView(output: trainer.output)
 #else
-                case 1: Text("Training execution is not yet available on iOS.")
+                case 1: TrainingView(projects: projects)
                 case 5: ExperimentComparisonView(output: projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "")
 #endif
                 case 6: EducationLibrary()
