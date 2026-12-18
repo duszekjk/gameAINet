@@ -1,0 +1,19 @@
+name: Mosaic layout parity
+on:
+  push:
+    branches: [master, Jacek]
+    paths:
+      - Sources/GameAINet/WorkspaceDesign.swift
+      - windows/native/WorkspaceMosaic.cs
+      - tests/mosaic_parity.py
+      - .github/workflows/mosaic-parity.yml
+  workflow_dispatch:
+jobs:
+  parity:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+      - run: python3 tests/mosaic_parity.py
