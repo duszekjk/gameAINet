@@ -138,8 +138,8 @@ struct WorkspacePanel<Content: View>: View {
                     Button { presentVisualization() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }.buttonStyle(.glass).help("Full screen")
                     Menu { Button("Export PNG…") { exportVisualization(pdf: false) }; Button("Export PDF…") { exportVisualization(pdf: true) } } label: { Image(systemName: "square.and.arrow.up") }.menuStyle(.borderlessButton).fixedSize()
                 }
-            }
 #endif
+            }
             }
             if settingsColumns || formColumns != nil {
                 WorkspaceSettingsFlow(columns: max(1, min(3, formColumns ?? (cellSpan == .large ? 3 : cellSpan == .medium ? 2 : 1))), spacing: 3) { content() }
