@@ -408,15 +408,8 @@ struct WorkspaceMosaic<Content: View>: View {
     @ViewBuilder var content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-#if os(macOS)
     @StateObject private var optimizer = MosaicOptimizer()
-#endif
     var body: some View {
-#if os(iOS)
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: min(300, max(140, viewport.width - 40))), spacing: 12)], alignment: .leading, spacing: 12) {
-            content()
-        }
-#else
         WorkspaceMosaicLayout(viewport: viewport, spacing: spacing, optimizer: optimizer, revision: optimizer.revision) {
             content()
         }
@@ -424,7 +417,6 @@ struct WorkspaceMosaic<Content: View>: View {
         // Apply the transaction to the entire layout, so neighbouring cells
         // move together even when only one cell changes its span.
         .animation(reduceMotion ? nil : .easeInOut(duration: 1.0))
-#endif
     }
 }
 
