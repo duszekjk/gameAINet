@@ -56,10 +56,24 @@ public sealed class MainWindow : Window
                         .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).Take(1);
                 }).FirstOrDefault());
             if (file is null || version != _backgroundVersion) return;
-            var bitmap = new Microsoft.UI.Xaml.Media.Imaging.BitmapImage { DecodePixelWidth = 1280 };
+
             var storageFile = await global::Windows.Storage.StorageFile.GetFileFromPathAsync(file);
             using var stream = await storageFile.OpenAsync(global::Windows.Storage.FileAccessMode.Read);
-            await bitmap.SetSourceAsync(stream);
+            var decoder = await global::Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream);
+            uint width = Math.Min(1280u, decoder.PixelWidth);
+            uint height = Math.Max(1u, (uint)Math.Round((double)decoder.PixelHeight * width / decoder.PixelWidth));
+            var transform = new global::Windows.Graphics.Imaging.BitmapTransform { ScaledWidth = width, ScaledHeight = height };
+            var pixels = await decoder.GetPixelDataAsync(global::Windows.Graphics.Imaging.BitmapPixelFormat.Bgra8, global::Windows.Graphics.Imaging.BitmapAlphaMode.Premultiplied, transform, global::Windows.Graphics.Imaging.ExifOrientationMode.IgnoreExifOrientation, global::Windows.Graphics.Imaging.ColorManagementMode.ColorManageToSRgb);
+            var bytes = pixels.DetachPixelData();
+            for (int i = 0; i + 3 < bytes.Length; i += 4) {
+                double gray = .0722 * bytes[i] + .7152 * bytes[i+1] + .2126 * bytes[i+2];
+                for (int c = 0; c < 3; c++)
+                    bytes[i+c] = (byte)Math.Clamp(Math.Round(gray + 1.3 * (bytes[i+c] - gray)), 0, bytes[i+3]);
+            }
+            var bitmap = new Microsoft.UI.Xaml.Media.Imaging.WriteableBitmap((int)width, (int)height);
+            using (var destination = System.Runtime.InteropServices.WindowsRuntime.WindowsRuntimeBufferExtensions.AsStream(bitmap.PixelBuffer))
+                destination.Write(bytes, 0, bytes.Length);
+            bitmap.Invalidate();
             if (version != _backgroundVersion) return;
             _workspaceBackground.Source = bitmap;
             _backgroundFile = file;
