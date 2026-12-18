@@ -478,7 +478,7 @@ struct MLPTrainingView: View {
                 } else {
                     Text("Uses left and right from driving keys.")
                 }
-            }.workspaceCell(.medium).disabled(controller.running)
+            }.workspaceCell(.small).disabled(controller.running)
             if simple {
                 WorkspacePanel(title: "Prefetch", icon: "slider.horizontal.3", infoTopic: "prefetch", compact: true) {
                     Stepper("Prefetch workers: \(trainer.prefetchWorkers)", value: $trainer.prefetchWorkers, in: 1...32)
