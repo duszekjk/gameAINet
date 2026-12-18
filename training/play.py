@@ -69,7 +69,7 @@ def main():
         pixels=np.asarray(image.resize((size,size),Image.Resampling.BILINEAR),dtype=np.float32)/255
         return torch.from_numpy(pixels.transpose(2,0,1).copy()).unsqueeze(0).to(device)
 
-    print(json.dumps({"kind":"ready","mouse_mode":mouse_mode}),flush=True)
+    print(json.dumps({"kind":"ready","mouse_mode":mouse_mode,"keys":[int(k[1:]) for k in vocab if k.startswith("k")]}),flush=True)
     for line in sys.stdin:
         try:
             request=json.loads(line)
@@ -134,8 +134,13 @@ def main():
             elapsed=0.0
             key_predictions=k[0].detach().cpu()
             key_count=0
+            key_scores={str(int(k[1:])):0.0 for k in vocab if k.startswith("k")}
             for row in key_predictions:
                 scores=(torch.softmax(row[:3],dim=0) if checkpoint.get("loss")=="composite" else torch.sigmoid(row[:3]))
+                identities=torch.softmax(row[3:3+len(vocab)],dim=0)
+                for j,code in enumerate(vocab):
+                    if code.startswith("k"):
+                        key_scores[str(int(code[1:]))]=max(key_scores[str(int(code[1:]))],float(scores[1]*identities[j]*torch.sigmoid(row[4+len(vocab)])))
                 typ=int(scores.argmax().item())
                 if typ==0: break
                 if float(scores[typ]) < args.key_threshold: continue
@@ -164,7 +169,7 @@ def main():
                 mouse_count+=1
                 actions.append({"kind":"move","dx":float(torch.tanh(row[1]).item()),
                                 "dy":float(torch.tanh(row[2]).item()),"delay":elapsed})
-            print(json.dumps({"kind":"prediction","actions":actions,"mouse_probability":mouse_first_probability,"mouse_raw_delay":mouse_first_delay,"mouse_count":mouse_count}),flush=True)
+            print(json.dumps({"kind":"prediction","actions":actions,"key_probabilities":key_scores,"desired_keys":[a["code"] for a in actions if a["kind"]=="key" and a["down"]],"mouse_probability":mouse_first_probability,"mouse_raw_delay":mouse_first_delay,"mouse_count":mouse_count}),flush=True)
         except Exception as error:
             print(json.dumps({"kind":"error","message":str(error)}),flush=True)
 
