@@ -171,9 +171,9 @@ struct PlayView: View {
                 }
             }.workspaceCell(.small)
             if modelMode == "simple" || modelMode == "mlp" {
-                WorkspacePanel(title: "Inference frame rate", icon: "slider.horizontal.3", infoTopic: "fps") {
-                    Toggle("Unlimited inference FPS", isOn: $player.unlimitedInferenceFPS)
-                }.workspaceCell(.small)
+                WorkspaceAction(title: "Unlimited inference FPS", icon: player.unlimitedInferenceFPS ? "checkmark.circle.fill" : "circle", infoTopic: "fps") {
+                    player.unlimitedInferenceFPS.toggle()
+                }.workspaceCell(.tiny)
             }
             WorkspacePanel(title: "Keyboard prediction", icon: "keyboard", infoTopic: "threshold", compact: true) {
                 HStack {
