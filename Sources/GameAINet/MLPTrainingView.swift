@@ -430,16 +430,18 @@ struct MLPTrainingView: View {
                 TrainingDirectoryRow(title: "Dataset", path: $trainer.dataset)
                 TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
             }.workspaceCell(.small)
+            if !simple {
             WorkspacePanel(title: "Training duration", icon: "clock", infoTopic: "epochs") {
-                Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: simple ? $controller.simpleEpochs : $controller.epochs) {
+                Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: $controller.epochs) {
                     ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in
                         Text(n.formatted()).tag(n)
                     }
                 }
                 .pickerStyle(.menu)
             }.workspaceCell(.small).disabled(controller.running)
+            }
             if simple {
-                SharedSimpleClassifierPanel(simpleBackbone: $controller.simpleBackbone, simplePretrained: $controller.simplePretrained, simpleFreeze: $controller.simpleFreeze, simpleBatch: $controller.simpleBatch, simpleLR: $controller.simpleLR, running: controller.running)
+                SharedSimpleClassifierPanel(simpleBackbone: $controller.simpleBackbone, simplePretrained: $controller.simplePretrained, simpleFreeze: $controller.simpleFreeze, simpleBatch: $controller.simpleBatch, simpleLR: $controller.simpleLR, epochs: $controller.simpleEpochs, resumeTraining: trainer.resumeTraining, running: controller.running)
                 SharedSimpleBalancePanel(simpleBalance: $controller.simpleBalance, simpleBalanceTop: $controller.simpleBalanceTop, running: controller.running)
                 WorkspacePanel(title: "Select keyboard inputs to include", icon: "keyboard", infoTopic: "keyboard-classes") {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
@@ -696,6 +698,8 @@ struct SharedSimpleClassifierPanel: View {
     @Binding var simpleFreeze: Bool
     @Binding var simpleBatch: Int
     @Binding var simpleLR: Double
+    @Binding var epochs: Int
+    let resumeTraining: Bool
     let running: Bool
     var body: some View {
 WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizontal.3", infoTopic: "simple", settingsColumns: true) {
@@ -710,7 +714,16 @@ WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizon
                     Picker("Batch size", selection: $simpleBatch) {
                         ForEach([1,2,4,8,16,32,64,128,256,512,1024], id: \.self) { n in Text(String(n)).tag(n) }
                     }
-                    TextField("Learning rate", value: $simpleLR, format: .number)
+                    Picker(resumeTraining ? "Additional epochs" : "Epochs", selection: $epochs) {
+                        ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in
+                            Text(n.formatted()).tag(n)
+                        }
+                    }
+                    HStack {
+                        EducationLabel(title: "Learning rate", topic: "learning-rate")
+                        TextField("0.001", value: $simpleLR, format: .number)
+                            .textFieldStyle(.roundedBorder)
+                    }
                 }.workspaceCell(.medium)
                 .disabled(running)
     }
@@ -725,7 +738,7 @@ WorkspacePanel(title: "Dataset balancing", icon: "slider.horizontal.3", infoTopi
                     Toggle("Balance training frames", isOn: $simpleBalance)
                     Stepper("Average of top \(simpleBalanceTop) keys", value: $simpleBalanceTop, in: 1...20)
                         .disabled(!simpleBalance)
-                }.workspaceCell(.medium).disabled(running)
+                }.workspaceCell(.small).disabled(running)
     }
 }
 
