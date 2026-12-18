@@ -58,7 +58,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     var singleFramePlayback = false
     private var unlockedPlayback = false
     private let maximumInferenceFPS = 60.0
-    private let minimumKeyStateDuration = 0.5
+    private let minimumKeyStateDuration = 0.25
     private var lastKeyTransition: [Int: TimeInterval] = [:]
     @Published private(set) var deferredKeyTransitions = 0
     private var lastPreRollCapture = 0.0
