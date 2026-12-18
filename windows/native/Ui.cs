@@ -124,11 +124,12 @@ internal static class Ui
         card.Tag = heading switch {
             "Elapsed" or "Size" or "Keys" or "Mouse moves" or "Clicks" or "Scroll events" or "Actual FPS" => 0,
             "Capture source" or "Screenshots" or "Recorded controls" or "Recording folder" or "Timestamped events" or "Optional detection during recording" or "Latest session" or "Speedometer OCR and dataset tools" or "Dataset and checkpoints" or "Additional options" or "Dataset keyboard vocabulary" or "Project and model" or "Inference and keyboard prediction" or "Human corrections" or "Driving assistance · YOLO + MLP" or "Keyboard and mouse actions" => 1,
-            "Model configuration" or "Preprocessing and training" or "Recorded dataset" or "Live playback telemetry" => 8,
+            "Model configuration" or "Preprocessing and training" or "Live playback telemetry" => 2,
+            "Recorded dataset" => 4,
             "Live recording preview" or "Prediction preview" or "Session length distribution (frames)" or "Diagnostics" or "Scheduled actions" => 2,
             "Training and validation loss" or "YOLO detection examples" => 4,
             "Frames per minute" or "Input events per minute" or "Executed mouse movements · normalized dx / dy" => 4,
-            _ => 8
+            _ => 2
         };
         if (heading is "Capture source" or "Screenshots" or "Timestamped events" or "Optional detection during recording" or "Additional options" or "Human corrections" or "Driving assistance · YOLO + MLP") {
             var chevron = Text("▾", 13);
@@ -138,9 +139,9 @@ internal static class Ui
             var inner = Stack(1);
             while (stack.Children.Count > 0) { var child = stack.Children[0]; stack.Children.RemoveAt(0); inner.Children.Add(child); }
             stack.Children.Add(header); stack.Children.Add(inner);
-            header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; chevron.Text = expanded ? "▸" : "▾"; card.Tag = expanded ? 0 : 1; card.InvalidateMeasure(); if (card.Parent is WorkspaceMosaic mosaic) mosaic.InvalidateMeasure(); };
+            header.Click += (_, _) => { bool expanded = inner.Visibility == Visibility.Visible; inner.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible; chevron.Text = expanded ? "▸" : "▾"; card.Tag = 1; card.InvalidateMeasure(); if (card.Parent is WorkspaceMosaic mosaic) mosaic.InvalidateMeasure(); };
         }
-        if (card.Tag is int span && span != 8) { card.Child = null; card.Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, ZoomMode = ZoomMode.Disabled }; }
+        if (card.Tag is int span && span >= 0) { card.Child = null; card.Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, ZoomMode = ZoomMode.Disabled }; }
         return card;
     }
 
@@ -159,8 +160,9 @@ internal static class Ui
 
     public static UIElement Sized(UIElement element, int size)
     {
+        if (size < 0 || size > 4) size = 2;
         if (element is FrameworkElement f) f.Tag = size;
-        if (element is Border b && b.Child is StackPanel stack && size != 8) { b.Child = null; b.Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }; }
+        if (element is Border b && b.Child is StackPanel stack) { b.Child = null; b.Child = new ScrollViewer { Content = stack, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled }; }
         return element;
     }
 
