@@ -478,6 +478,7 @@ class PlayEngine:
                                max_latency_ms=max(self.latencies), p95_latency_ms=p95,
                                actual_fps=actual_fps,
                                speed_kmh=result.get("speed_kmh"),
+                                predicted_speed_kmh=result.get("predicted_speed_kmh"),
                                held_keys=sorted(self.keys), held_buttons=sorted(self.buttons),
                                key_probabilities=result.get("key_probabilities"), key_thresholds=result.get("key_thresholds"), prediction_threshold=threshold,
                                planned_actions=actions + [{"kind":"held","code":k,"delay":0} for k in sorted(self.keys) if not any(a.get("kind")=="key" and a.get("code")==k for a in actions)], predicted_actions=len(actions), predicted_keys=len(keys),
