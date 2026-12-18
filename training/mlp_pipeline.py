@@ -1221,7 +1221,7 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
                 frame = np.array(image.convert("RGB"))
             speed_future = None
             speed_status = "OCR disabled"
-            if metadata.get("speed_features", 0) or speed_limit > 0 or recovery_wait > 0:
+            if metadata.get("speed_features", 0) or request.get("speed_session") or speed_limit > 0 or recovery_wait > 0:
                 session = request.get("speed_session", "")
                 if session not in region_cache:
                     region_cache[session] = load_region(Path(session)) if session else None
