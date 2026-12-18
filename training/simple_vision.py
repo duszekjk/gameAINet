@@ -128,16 +128,28 @@ def prepare(root, selected_keys=None, exclusive=False, force_key=False):
             raise ValueError("Exclusive filtering left an empty training or validation split")
     return train, val, keys
 
-def transform(pretrained):
-    steps = [transforms.Resize((224,224)), transforms.ToTensor()]
+class RandomSharpness:
+    def __init__(self, amount):
+        self.amount = amount
+    def __call__(self, image):
+        return transforms.functional.adjust_sharpness(image, random.uniform(1, 1 + self.amount))
+
+
+def transform(pretrained, augmentation=None):
+    steps = [transforms.Resize((224,224))]
+    if augmentation is not None:
+        steps.append(transforms.ColorJitter(brightness=augmentation.brightness, contrast=augmentation.contrast, saturation=augmentation.saturation, hue=augmentation.hue))
+        if augmentation.sharpness > 0:
+            steps.append(RandomSharpness(augmentation.sharpness))
+    steps.append(transforms.ToTensor())
     if pretrained:
         steps.append(transforms.Normalize((.485,.456,.406),(.229,.224,.225)))
     return transforms.Compose(steps)
 
 class Frames(Dataset):
-    def __init__(self, pairs, keys, pretrained, flip=0, pair=None):
+    def __init__(self, pairs, keys, pretrained, flip=0, pair=None, augmentation=None):
         self.flip, self.flip_pair = flip, pair
-        self.pairs, self.keys, self.transform = pairs, keys, transform(pretrained)
+        self.pairs, self.keys, self.transform = pairs, keys, transform(pretrained, augmentation)
     def __len__(self):
         return len(self.pairs)
     def __getitem__(self, i):
@@ -257,7 +269,7 @@ def train(args):
         if args.flip_left == args.flip_right or args.flip_left not in keys or args.flip_right not in keys:
             raise ValueError('Horizontal flip requires two distinct selected directional keys')
         pair = (keys.index(args.flip_left), keys.index(args.flip_right))
-    train_data = Frames(pairs, keys, args.pretrained, args.horizontal_flip, pair)
+    train_data = Frames(pairs, keys, args.pretrained, args.horizontal_flip, pair, args if args.color_augmentation else None)
     val_loader = DataLoader(Frames(validation, keys, args.pretrained), batch_size=args.batch, shuffle=False)
     best = math.inf
     start_epoch = 0
@@ -403,11 +415,18 @@ if __name__=="__main__":
     p.add_argument("--lr",type=float,default=.001)
     p.add_argument('--resume', action='store_true')
     p.add_argument('--init-checkpoint', default='')
+    p.add_argument('--color-augmentation', action='store_true')
+    p.add_argument('--brightness', type=float, default=.2)
+    p.add_argument('--contrast', type=float, default=.2)
+    p.add_argument('--saturation', type=float, default=.2)
+    p.add_argument('--sharpness', type=float, default=.25)
+    p.add_argument('--hue', type=float, default=.02)
     p.add_argument('--horizontal-flip', type=float, default=0)
     p.add_argument('--flip-left', type=int)
     p.add_argument('--flip-right', type=int)
     add_monitor_arguments(p)
     args=p.parse_args()
+    if not all(math.isfinite(v) and v >= 0 for v in (args.brightness, args.contrast, args.saturation, args.sharpness, args.hue)) or args.hue > .5: p.error('Invalid color augmentation range')
     if not 0 <= args.horizontal_flip <= 1: p.error('Invalid horizontal flip probability')
     if args.balance_top < 1: p.error("balance-top must be positive")
     if min(args.epochs,args.batch,args.lr)<=0: p.error("Positive epochs, batch and learning rate required")
