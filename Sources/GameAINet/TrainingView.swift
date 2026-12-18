@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import Charts
 import AppKit
@@ -146,84 +147,7 @@ struct TrainingView: View {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                     }.workspaceCell(.large)
                 }
-                WorkspacePanel(title: "Model architecture and initial weights", icon: "brain.head.profile", infoTopic: "encoder", settingsColumns: true) {
-                    Picker("Image encoder", selection: $trainer.backbone) {
-                        Text("MobileNetV3 Small").tag("mobilenet")
-                        Text("MobileNetV3 Large").tag("mobilenet_large")
-                        Text("ResNet18").tag("resnet18")
-                        Text("ResNet34").tag("resnet34")
-                        Text("ResNet50").tag("resnet50")
-                        Text("ResNet101").tag("resnet101")
-                        Text("EfficientNet-B0").tag("efficientnet")
-                        Text("EfficientNet-B2").tag("efficientnet_b2")
-                        Text("EfficientNet-B3").tag("efficientnet_b3")
-                        Text("EfficientNet-B4").tag("efficientnet_b4")
-                    }
-                    Picker("Initialize weights", selection: $trainer.initializationMode) {
-                        Text("Random — all weights").tag("random")
-                        Text("ImageNet — visual encoder only").tag("imagenet")
-                        Text("Previous model — shared core, new controls").tag("core")
-                        Text("Previous model — all weights").tag("full")
-                    }
-                    .disabled(trainer.resumeTraining)
-                    if !trainer.resumeTraining && (trainer.initializationMode == "core" || trainer.initializationMode == "full") {
-                        HStack {
-                            Text(trainer.initializationCheckpoint.isEmpty ? "No source checkpoint selected" : trainer.initializationCheckpoint)
-                                .lineLimit(1).truncationMode(.middle)
-                            Spacer()
-                            Button("Choose checkpoint…") { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } }
-                        }
-                        Text(trainer.initializationMode == "core"
-                             ? "Loads the visual encoder and shared network. Keyboard and mouse mappings are rebuilt from this project's recordings, and control layers start randomly initialized."
-                             : "Loads all model weights. The key vocabulary, mouse mode and visual encoder must match the source checkpoint.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    } else if !trainer.resumeTraining {
-                        Text(trainer.initializationMode == "imagenet"
-                             ? "Downloads pretrained encoder weights when needed; the remaining layers start randomly initialized."
-                             : "Starts all model weights from random initialization.")
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack { Text("Dense network widths").font(.headline); EducationInfoButton(topic: "fusion") }
-                        Picker("Fusion layers", selection: $trainer.fusionWidth) {
-                            ForEach([1024,2048,3072,4096], id: \.self) { Text("\($0) units").tag($0) }
-                        }
-                        Picker("Action GRU", selection: $trainer.actionWidth) {
-                            ForEach([256,512,768,1024], id: \.self) { Text("\($0) units").tag($0) }
-                        }
-                        Picker("Long-context summary", selection: $trainer.summaryWidth) {
-                            ForEach([256,512,768,1024], id: \.self) { Text("\($0) units").tag($0) }
-                        }
-                    }
-                    .disabled(trainer.resumeTraining)
-                    Toggle("Predict four future RGB frames (64×64 grid)", isOn: $trainer.predictFutureFrames)
-                    if trainer.predictFutureFrames {
-                        Picker("Future diversity loss weight", selection: $trainer.futureDiversityWeight) {
-                            Text("Off").tag(0.0)
-                            ForEach([0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0], id: \.self) {
-                                Text(String($0)).tag($0)
-                            }
-                        }
-                        Group {
-                            Picker("Future diversity MAE threshold", selection: $trainer.futureDiversityThreshold) {
-                                ForEach([0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5], id: \.self) {
-                                    Text(String($0)).tag($0)
-                                }
-                            }
-                            Picker("Sampled pixels per image", selection: $trainer.futureDiversityPixels) {
-                                ForEach([16, 32, 64, 128, 256, 512, 1024], id: \.self) {
-                                    Text(String($0)).tag($0)
-                                }
-                            }
-                        }
-                        .disabled(trainer.futureDiversityWeight == 0)
-                    }
-                    Picker("Mouse signal", selection: $trainer.mouseMode) {
-                        Text("Automatic detection").tag("auto")
-                        Text("Cursor displacement").tag("cursor")
-                        Text("Raw mouse delta").tag("raw")
-                    }
-                }.workspaceCell(.medium)
+                SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: $trainer.resumeTraining, initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: true, chooseCheckpoint: { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } })
                 WorkspacePanel(title: "Structured input dropout", icon: "slider.horizontal.3", infoTopic: "dropout", compact: true) {
                     Picker("Current frame", selection: $trainer.currentFrameDropout) {
                         Text("Off").tag(0.0)
@@ -1210,5 +1134,153 @@ struct TrainingSpeedometerPanel: View {
         .sheet(isPresented: $showSetup) {
             SpeedometerView(dataset: URL(fileURLWithPath: dataset))
         }
+    }
+}
+
+#elseif os(iOS)
+import SwiftUI
+import Combine
+
+@MainActor private final class MobileTrainingSettings: ObservableObject {
+    @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
+    @Published var predictFutureFrames = UserDefaults.standard.bool(forKey: "GameAINet.training.predictFutureFrames")
+    @Published var futureDiversityWeight = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityWeight") as? Double ?? 0.5
+    @Published var futureDiversityThreshold = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityThreshold") as? Double ?? 0.2
+    @Published var futureDiversityPixels = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityPixels") as? Int ?? 128
+    @Published var mouseMode = UserDefaults.standard.string(forKey: "GameAINet.training.mouseMode") ?? "auto"
+    @Published var fusionWidth = UserDefaults.standard.object(forKey: "GameAINet.training.fusionWidth") as? Int ?? 4096
+    @Published var actionWidth = UserDefaults.standard.object(forKey: "GameAINet.training.actionWidth") as? Int ?? 1024
+    @Published var summaryWidth = UserDefaults.standard.object(forKey: "GameAINet.training.summaryWidth") as? Int ?? 1024
+    @Published var resumeTraining = UserDefaults.standard.bool(forKey: "GameAINet.training.resumeTraining")
+    @Published var initializationMode = UserDefaults.standard.string(forKey: "GameAINet.training.initializationMode") ?? (UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true ? "imagenet" : "random")
+    @Published var initializationCheckpoint = UserDefaults.standard.string(forKey: "GameAINet.training.initializationCheckpoint") ?? ""
+}
+struct TrainingView: View {
+    @ObservedObject var projects: ProjectStore
+    @StateObject private var trainer = MobileTrainingSettings()
+    @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
+    var body: some View {
+        GeometryReader { viewport in
+            WorkspaceSurface {
+                WorkspaceHeading(title: "Training studio", subtitle: "Configure models", icon: "brain.head.profile", status: "Training execution unavailable on iOS", running: false)
+                WorkspaceMosaic(viewport: viewport.size) {
+                    WorkspacePanel(title: "Training approach", icon: "brain.head.profile") {
+                        Picker("Training approach", selection: $modelMode) {
+                            Text("Advanced Vision").tag("vision")
+                            Text("Simple Vision").tag("simple")
+                            Text("YOLO + MLP").tag("mlp")
+                        }
+                    }.workspaceCell(.small)
+                    WorkspaceAction(title: "Start training", icon: "play.fill") {}.disabled(true).workspaceCell(.tiny)
+                    WorkspacePanel(title: "Dataset and checkpoints", icon: "folder", compact: true) {
+                        Text(projects.project(id: projects.selectedProjectID)?.destinationPath ?? "No project").font(.caption)
+                        Text(projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "").font(.caption)
+                    }.workspaceCell(.small)
+                    if modelMode == "vision" {
+                        SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: $trainer.resumeTraining, initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: false, chooseCheckpoint: {})
+                    } else {
+                        Text("Configuration for this training approach is not yet available on mobile.").foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
+    }
+}
+#endif
+
+private struct SharedTrainingArchitecturePanel: View {
+    @Binding var backbone: String
+    @Binding var initializationMode: String
+    @Binding var resumeTraining: Bool
+    @Binding var initializationCheckpoint: String
+    @Binding var fusionWidth: Int
+    @Binding var actionWidth: Int
+    @Binding var summaryWidth: Int
+    @Binding var predictFutureFrames: Bool
+    @Binding var futureDiversityWeight: Double
+    @Binding var futureDiversityThreshold: Double
+    @Binding var futureDiversityPixels: Int
+    @Binding var mouseMode: String
+    let canChooseCheckpoint: Bool
+    let chooseCheckpoint: () -> Void
+    var body: some View {
+                WorkspacePanel(title: "Model architecture and initial weights", icon: "brain.head.profile", infoTopic: "encoder", settingsColumns: true) {
+                    Picker("Image encoder", selection: $backbone) {
+                        Text("MobileNetV3 Small").tag("mobilenet")
+                        Text("MobileNetV3 Large").tag("mobilenet_large")
+                        Text("ResNet18").tag("resnet18")
+                        Text("ResNet34").tag("resnet34")
+                        Text("ResNet50").tag("resnet50")
+                        Text("ResNet101").tag("resnet101")
+                        Text("EfficientNet-B0").tag("efficientnet")
+                        Text("EfficientNet-B2").tag("efficientnet_b2")
+                        Text("EfficientNet-B3").tag("efficientnet_b3")
+                        Text("EfficientNet-B4").tag("efficientnet_b4")
+                    }
+                    Picker("Initialize weights", selection: $initializationMode) {
+                        Text("Random — all weights").tag("random")
+                        Text("ImageNet — visual encoder only").tag("imagenet")
+                        Text("Previous model — shared core, new controls").tag("core")
+                        Text("Previous model — all weights").tag("full")
+                    }
+                    .disabled(resumeTraining)
+                    if !resumeTraining && (initializationMode == "core" || initializationMode == "full") {
+                        HStack {
+                            Text(initializationCheckpoint.isEmpty ? "No source checkpoint selected" : initializationCheckpoint)
+                                .lineLimit(1).truncationMode(.middle)
+                            Spacer()
+                            Button("Choose checkpoint…") { chooseCheckpoint() }.disabled(!canChooseCheckpoint)
+                        }
+                        Text(initializationMode == "core"
+                             ? "Loads the visual encoder and shared network. Keyboard and mouse mappings are rebuilt from this project's recordings, and control layers start randomly initialized."
+                             : "Loads all model weights. The key vocabulary, mouse mode and visual encoder must match the source checkpoint.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else if !resumeTraining {
+                        Text(initializationMode == "imagenet"
+                             ? "Downloads pretrained encoder weights when needed; the remaining layers start randomly initialized."
+                             : "Starts all model weights from random initialization.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack { Text("Dense network widths").font(.headline); EducationInfoButton(topic: "fusion") }
+                        Picker("Fusion layers", selection: $fusionWidth) {
+                            ForEach([1024,2048,3072,4096], id: \.self) { Text("\($0) units").tag($0) }
+                        }
+                        Picker("Action GRU", selection: $actionWidth) {
+                            ForEach([256,512,768,1024], id: \.self) { Text("\($0) units").tag($0) }
+                        }
+                        Picker("Long-context summary", selection: $summaryWidth) {
+                            ForEach([256,512,768,1024], id: \.self) { Text("\($0) units").tag($0) }
+                        }
+                    }
+                    .disabled(resumeTraining)
+                    Toggle("Predict four future RGB frames (64×64 grid)", isOn: $predictFutureFrames)
+                    if predictFutureFrames {
+                        Picker("Future diversity loss weight", selection: $futureDiversityWeight) {
+                            Text("Off").tag(0.0)
+                            ForEach([0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0], id: \.self) {
+                                Text(String($0)).tag($0)
+                            }
+                        }
+                        Group {
+                            Picker("Future diversity MAE threshold", selection: $futureDiversityThreshold) {
+                                ForEach([0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5], id: \.self) {
+                                    Text(String($0)).tag($0)
+                                }
+                            }
+                            Picker("Sampled pixels per image", selection: $futureDiversityPixels) {
+                                ForEach([16, 32, 64, 128, 256, 512, 1024], id: \.self) {
+                                    Text(String($0)).tag($0)
+                                }
+                            }
+                        }
+                        .disabled(futureDiversityWeight == 0)
+                    }
+                    Picker("Mouse signal", selection: $mouseMode) {
+                        Text("Automatic detection").tag("auto")
+                        Text("Cursor displacement").tag("cursor")
+                        Text("Raw mouse delta").tag("raw")
+                    }
+                }.workspaceCell(.medium)
     }
 }
