@@ -572,54 +572,69 @@ private struct DrivingSpeedDial: View {
     let speed: Double?
     let limit: Double?
     var isLimit = false
+    @State private var displayedSpeed: Double?
+    @State private var lastValidReading: Date?
+    @State private var lastDisplayUpdate: Date?
     private var maximum: Double {
-        max(160, ceil(max(speed.flatMap { $0.isFinite ? $0 : nil } ?? 0, limit.flatMap { $0.isFinite ? $0 : nil } ?? 0) / 40) * 40)
+        max(160, ceil(max(displayedSpeed ?? 0, limit ?? 0) / 40) * 40)
     }
     private func angle(_ value: Double) -> Double {
-        -135 + 270 * min(1, max(0, value / maximum))
+        (-135 + 270 * min(1, max(0, value / maximum))) * .pi / 180
+    }
+    private func accept(_ value: Double?) {
+        guard let value, value.isFinite, value >= 0 else { return }
+        let now = Date()
+        lastValidReading = now
+        if lastDisplayUpdate.map({ now.timeIntervalSince($0) >= 0.25 }) ?? true {
+            displayedSpeed = value
+            lastDisplayUpdate = now
+        }
     }
     var body: some View {
-        GeometryReader { geo in
-            let d = min(geo.size.width, geo.size.height) * 0.60
-            ZStack {
-                Circle().fill(.quaternary)
-                Circle().trim(from: 0, to: 0.75)
-                    .stroke(.secondary.opacity(0.25), style: StrokeStyle(lineWidth: 7, lineCap: .round))
-                    .rotationEffect(.degrees(135)).padding(8)
-                ForEach(0...40, id: \.self) { i in
-                    Capsule().fill(Color.secondary)
-                        .frame(width: i % 5 == 0 ? 2 : 1, height: i % 5 == 0 ? 10 : 5)
-                        .offset(y: -d * 0.40)
-                        .rotationEffect(.degrees(-135 + Double(i) * 6.75))
+        TimelineView(.periodic(from: .now, by: 0.25)) { timeline in
+            let fresh = lastValidReading.map { timeline.date.timeIntervalSince($0) < 2 } ?? false
+            let value = fresh ? displayedSpeed : nil
+            GeometryReader { geo in
+                let d = min(geo.size.width, geo.size.height) * 0.90
+                let center = CGPoint(x: geo.size.width / 2, y: geo.size.height / 2)
+                Canvas { context, _ in
+                    func point(_ angle: Double, _ radius: CGFloat) -> CGPoint {
+                        CGPoint(x: center.x + sin(angle) * radius, y: center.y - cos(angle) * radius)
+                    }
+                    let face = CGRect(x: center.x-d/2, y: center.y-d/2, width: d, height: d)
+                    context.fill(Path(ellipseIn: face), with: .color(Color.secondary.opacity(0.10)))
+                    for i in 0...40 {
+                        let a = angle(maximum * Double(i) / 40)
+                        var tick = Path()
+                        tick.move(to: point(a, d * 0.45))
+                        tick.addLine(to: point(a, d * (i % 5 == 0 ? 0.38 : 0.42)))
+                        context.stroke(tick, with: .color(.secondary), lineWidth: i % 5 == 0 ? 2 : 1)
+                    }
+                    for i in 0...4 {
+                        let v = maximum * Double(i) / 4
+                        context.draw(Text(String(Int(v))).font(.system(size: max(8, d * 0.075), design: .monospaced)), at: point(angle(v), d * 0.30))
+                    }
+                    if let limit, limit.isFinite {
+                        var marker = Path()
+                        marker.move(to: point(angle(limit), d * 0.39))
+                        marker.addLine(to: point(angle(limit), d * 0.47))
+                        context.stroke(marker, with: .color(.red), lineWidth: 3)
+                    }
+                    if let value {
+                        var needle = Path()
+                        needle.move(to: center)
+                        needle.addLine(to: point(angle(value), d * 0.36))
+                        context.stroke(needle, with: .color(.teal), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+                    }
+                    context.fill(Path(ellipseIn: CGRect(x: center.x-3, y: center.y-3, width: 6, height: 6)), with: .color(.secondary))
+                    context.draw(Text(value.map { String(format: "%.0f", $0) } ?? "—").font(.system(size: d * 0.17, weight: .semibold, design: .rounded)), at: CGPoint(x: center.x, y: center.y+d*0.23))
+                    context.draw(Text("km/h").font(.system(size: max(8, d*0.07))).foregroundStyle(.secondary), at: CGPoint(x: center.x, y: center.y+d*0.35))
                 }
-                ForEach(0...4, id: \.self) { i in
-                    let a = angle(maximum * Double(i) / 4) * .pi / 180
-                    Text("\(Int(maximum * Double(i) / 4))").font(.caption2.monospacedDigit())
-                        .offset(x: sin(a) * d * 0.32, y: -cos(a) * d * 0.32)
-                }
-                if let limit, limit.isFinite {
-                    Capsule().fill(.red).frame(width: 5, height: 16)
-                        .offset(y: -d * 0.43).rotationEffect(.degrees(angle(limit)))
-                }
-                if let speed, speed.isFinite {
-                    Capsule().fill(limit.map { speed > $0 } == true ? Color.red : Color.teal)
-                        .frame(width: 4, height: d * 0.36)
-                        .offset(y: -d * 0.18)
-                        .rotationEffect(.degrees(angle(speed)))
-                        .animation(.smooth(duration: 0.25), value: speed)
-                }
-                Circle().fill(Color.secondary).frame(width: 9, height: 9)
-                VStack(spacing: 1) {
-                    Text(speed.map { String(format: "%.0f", $0) } ?? "—")
-                        .font(.system(size: 28, weight: .semibold, design: .rounded)).monospacedDigit()
-                        .contentTransition(.numericText())
-                    Text(isLimit ? "LIMIT · km/h" : "km/h").font(.caption).foregroundStyle(.secondary)
-                }.offset(y: d * 0.27)
             }
-            .frame(width: d, height: d)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .accessibilityLabel(isLimit ? "Maximum speed" : "Current speed")
+        .onAppear { accept(speed) }
+        .onChange(of: speed) { _, value in accept(value) }
+        .accessibilityLabel("Current speed")
         .accessibilityValue(speed.map { String(format: "%.1f kilometers per hour", $0) } ?? "Unknown")
     }
 }
