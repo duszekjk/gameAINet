@@ -25,7 +25,7 @@ struct GameAINetApp: App {
     }
 
     var body: some Scene {
-        WindowGroup("Game AI Recorder — " + (projects.project(id: projects.selectedProjectID)?.name ?? "No project")) {
+        WindowGroup("GameAINet") {
             NavigationSplitView {
                 List(selection: Binding<Int?>(get: { selectedTab }, set: { if let value = $0, !recorder.isRecording, !recorder.isWaiting, !player.running, !player.starting, !player.stopping { selectedTab = value } })) {
                     Section("Workspace") {
@@ -98,7 +98,21 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             .environment(\.workspaceScreenshot, workspaceScreenshot)
             .environment(\.workspaceSearchQuery, searchEnabled ? searchQuery : "")
             .toolbar {
-                ToolbarItem(placement: .automatic) {
+                ToolbarItem(placement: .navigation) {
+                    Menu {
+                        Button("New Project…") { projects.promptNew() }
+                        Button("Open Project…") { projects.openPanel() }
+                        ForEach(projects.projects) { p in
+                            Button(p.name) { projects.open(p.root) }
+                        }
+                        Divider()
+                        Button("Close Project") { projects.selectedProjectID = "" }
+                        Button("Project Management…") { openManagement() }
+                    } label: {
+                        Label(projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder")
+                    }.disabled(busy)
+                }
+                ToolbarItem(placement: .primaryAction) {
                     HStack(spacing: 5) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                         TextField("Search current view", text: $searchQuery)
