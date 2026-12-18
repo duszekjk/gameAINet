@@ -337,6 +337,7 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
             self.lastSessionURL = session
             self.isRecording = true
             self.status = "Recording…"
+            self.playRecordingCue("Glass")
         } catch {
             guard generation == startGeneration else { return }
             isWaiting = false
@@ -345,8 +346,17 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         }
     }
 
+    private var finishingRecording = false
+
     func stop() async {
-        guard isRecording else { return }
+        await finishRecording(interrupted: false)
+    }
+
+    private func finishRecording(interrupted: Bool) async {
+        guard isRecording, !finishingRecording else { return }
+        finishingRecording = true
+        defer { finishingRecording = false }
+        if interrupted { playRecordingCue("Basso") }
         status = "Stopping…"
         input?.stop()
         input = nil
@@ -380,13 +390,69 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
         statistics = metrics.snapshot()
         isRecording = false
         status = "Stopped — \(frameIndex) frames"
+        if !interrupted { playRecordingCue("Pop") }
+    }
+
+    // Retain the player for the entire asynchronous playback.
+    private var recordingCuePlayer: AVAudioPlayer?
+
+    private func playRecordingCue(_ name: String) {
+        let notes: [Double]
+        switch name {
+        case "Glass": notes = [660, 880, 1100]
+        case "Pop": notes = [1100, 880, 660]
+        default: notes = [880, 440, 880, 440]
+        }
+        let rate = 44100
+        let noteSamples = rate * 22 / 100
+        let gapSamples = rate * 4 / 100
+        var pcm = Data()
+        for frequency in notes {
+            for i in 0..<noteSamples {
+                let t = Double(i) / Double(rate)
+                let envelope = min(1.0, Double(i) / 220.0, Double(noteSamples - i) / 440.0)
+                let wave = 0.8 * sin(2 * Double.pi * frequency * t)
+                    + 0.2 * sin(4 * Double.pi * frequency * t)
+                var sample = Int16(wave * envelope * 30000).littleEndian
+                withUnsafeBytes(of: &sample) { pcm.append(contentsOf: $0) }
+            }
+            pcm.append(Data(count: gapSamples * 2))
+        }
+        var wav = Data()
+        func ascii(_ value: String) { wav.append(contentsOf: value.utf8) }
+        func u32(_ value: UInt32) {
+            var v = value.littleEndian
+            withUnsafeBytes(of: &v) { wav.append(contentsOf: $0) }
+        }
+        func u16(_ value: UInt16) {
+            var v = value.littleEndian
+            withUnsafeBytes(of: &v) { wav.append(contentsOf: $0) }
+        }
+        ascii("RIFF"); u32(UInt32(36 + pcm.count)); ascii("WAVE")
+        ascii("fmt "); u32(16); u16(1); u16(1)
+        u32(UInt32(rate)); u32(UInt32(rate * 2)); u16(2); u16(16)
+        ascii("data"); u32(UInt32(pcm.count)); wav.append(pcm)
+        do {
+            recordingCuePlayer?.stop()
+            let player = try AVAudioPlayer(data: wav)
+            recordingCuePlayer = player
+            player.volume = 1.0
+            player.prepareToPlay()
+            if !player.play() {
+                NSLog("GameAINet: recording cue playback failed: %@", name)
+                NSSound.beep()
+            }
+        } catch {
+            NSLog("GameAINet: recording cue error: %@", error.localizedDescription)
+            NSSound.beep()
+        }
     }
 
     nonisolated func stream(_ stream: SCStream, didStopWithError error: Error) {
         Task { @MainActor in
-            guard self.stream === stream, self.isRecording else { return }
+            guard self.stream === stream, self.isRecording, !self.finishingRecording else { return }
             self.errorText = "Capture stopped: \(error.localizedDescription)"
-            await self.stop()
+            await self.finishRecording(interrupted: true)
         }
     }
 
