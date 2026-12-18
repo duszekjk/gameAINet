@@ -148,20 +148,7 @@ struct TrainingView: View {
                     }.workspaceCell(.large)
                 }
                 SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: $trainer.resumeTraining, initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: true, chooseCheckpoint: { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } })
-                WorkspacePanel(title: "Structured input dropout", icon: "slider.horizontal.3", infoTopic: "dropout", compact: true) {
-                    Picker("Current frame", selection: $trainer.currentFrameDropout) {
-                        Text("Off").tag(0.0)
-                        Text("0.1%").tag(0.001)
-                        Text("0.5% (default)").tag(0.005)
-                        Text("1%").tag(0.01)
-                    }
-                    Picker("Keyboard + mouse history", selection: $trainer.controlHistoryDropout) {
-                        Text("Off").tag(0.0)
-                        Text("0.1%").tag(0.001)
-                        Text("0.5% (default)").tag(0.005)
-                        Text("1%").tag(0.01)
-                    }
-                }.workspaceCell(.small)
+                SharedTrainingDropoutPanel(currentFrameDropout: $trainer.currentFrameDropout, controlHistoryDropout: $trainer.controlHistoryDropout)
                 Group {
                     if trainer.colorAugmentation {
                         WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
@@ -255,26 +242,7 @@ struct TrainingView: View {
                         Text("1000×").tag(1000.0)
                     }
                     }.workspaceCell(.small)
-                WorkspacePanel(title: "Epochs and batches", icon: "slider.horizontal.3", infoTopic: "batch-size", settingsColumns: true) {
-                    Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: $trainer.epochs) {
-                        ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in Text(n.formatted()).tag(n) }
-                    }
-                    .pickerStyle(.menu)
-                    Picker("Batch size", selection: $trainer.batchSize) {
-                        ForEach([1,2,4,8,16,32,64,128], id: \.self) { Text(String($0)).tag($0) }
-                    }
-                    Stepper("Video-only streams per batch: \(trainer.videoStreams)", value: $trainer.videoStreams, in: 0...max(0, trainer.batchSize - 1))
-                    }.workspaceCell(.small)
-                WorkspacePanel(title: "Recurrent backpropagation", icon: "slider.horizontal.3", infoTopic: "tbptt", compact: true) {
-                    Picker("Recurrent backpropagation", selection: $trainer.tbpttFrames) {
-                        Text("Detached (1 frame)").tag(1)
-                        Text("2 frames").tag(2)
-                        Text("3 frames").tag(3)
-                        Text("4 frames").tag(4)
-                        Text("8 frames").tag(8)
-                        Text("16 frames").tag(16)
-                    }
-                    }.workspaceCell(.small)
+                SharedTrainingBatchPanels(resumeTraining: $trainer.resumeTraining, epochs: $trainer.epochs, batchSize: $trainer.batchSize, videoStreams: $trainer.videoStreams, tbpttFrames: $trainer.tbpttFrames)
                 WorkspacePanel(title: "Image cache", icon: "slider.horizontal.3", compact: true) {
                     Slider(value: $trainer.totalCacheGiB, in: 0...TrainingController.maximumCacheGiB, step: 4) {
                         Text("Total: \(Int(trainer.totalCacheGiB)) GiB")
@@ -1142,6 +1110,12 @@ import SwiftUI
 import Combine
 
 @MainActor private final class MobileTrainingSettings: ObservableObject {
+    @Published var currentFrameDropout = UserDefaults.standard.object(forKey: "GameAINet.training.currentFrameDropout") as? Double ?? 0.005
+    @Published var controlHistoryDropout = UserDefaults.standard.object(forKey: "GameAINet.training.controlHistoryDropout") as? Double ?? 0.005
+    @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
+    @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
+    @Published var videoStreams = UserDefaults.standard.object(forKey: "GameAINet.training.videoStreams") as? Int ?? 2
+    @Published var tbpttFrames = UserDefaults.standard.object(forKey: "GameAINet.training.tbpttFrames") as? Int ?? 4
     @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
     @Published var predictFutureFrames = UserDefaults.standard.bool(forKey: "GameAINet.training.predictFutureFrames")
     @Published var futureDiversityWeight = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityWeight") as? Double ?? 0.5
@@ -1176,7 +1150,9 @@ struct TrainingView: View {
                         Text(projects.project(id: projects.selectedProjectID)?.destinationPath ?? "No project").font(.caption)
                         Text(projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "").font(.caption)
                     }.workspaceCell(.small)
+                    SharedTrainingBatchPanels(resumeTraining: $trainer.resumeTraining, epochs: $trainer.epochs, batchSize: $trainer.batchSize, videoStreams: $trainer.videoStreams, tbpttFrames: $trainer.tbpttFrames)
                     if modelMode == "vision" {
+                        SharedTrainingDropoutPanel(currentFrameDropout: $trainer.currentFrameDropout, controlHistoryDropout: $trainer.controlHistoryDropout)
                         SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: $trainer.resumeTraining, initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: false, chooseCheckpoint: {})
                     } else {
                         Text("Configuration for this training approach is not yet available on mobile.").foregroundStyle(.secondary)
@@ -1282,5 +1258,56 @@ private struct SharedTrainingArchitecturePanel: View {
                         Text("Raw mouse delta").tag("raw")
                     }
                 }.workspaceCell(.medium)
+    }
+}
+
+private struct SharedTrainingDropoutPanel: View {
+    @Binding var currentFrameDropout: Double
+    @Binding var controlHistoryDropout: Double
+    var body: some View {
+                WorkspacePanel(title: "Structured input dropout", icon: "slider.horizontal.3", infoTopic: "dropout", compact: true) {
+                    Picker("Current frame", selection: $currentFrameDropout) {
+                        Text("Off").tag(0.0)
+                        Text("0.1%").tag(0.001)
+                        Text("0.5% (default)").tag(0.005)
+                        Text("1%").tag(0.01)
+                    }
+                    Picker("Keyboard + mouse history", selection: $controlHistoryDropout) {
+                        Text("Off").tag(0.0)
+                        Text("0.1%").tag(0.001)
+                        Text("0.5% (default)").tag(0.005)
+                        Text("1%").tag(0.01)
+                    }
+                }.workspaceCell(.small)
+    }
+}
+
+private struct SharedTrainingBatchPanels: View {
+    @Binding var resumeTraining: Bool
+    @Binding var epochs: Int
+    @Binding var batchSize: Int
+    @Binding var videoStreams: Int
+    @Binding var tbpttFrames: Int
+    var body: some View {
+                WorkspacePanel(title: "Epochs and batches", icon: "slider.horizontal.3", infoTopic: "batch-size", settingsColumns: true) {
+                    Picker(resumeTraining ? "Additional epochs" : "Epochs", selection: $epochs) {
+                        ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in Text(n.formatted()).tag(n) }
+                    }
+                    .pickerStyle(.menu)
+                    Picker("Batch size", selection: $batchSize) {
+                        ForEach([1,2,4,8,16,32,64,128], id: \.self) { Text(String($0)).tag($0) }
+                    }
+                    Stepper("Video-only streams per batch: \(videoStreams)", value: $videoStreams, in: 0...max(0, batchSize - 1))
+                    }.workspaceCell(.small)
+                WorkspacePanel(title: "Recurrent backpropagation", icon: "slider.horizontal.3", infoTopic: "tbptt", compact: true) {
+                    Picker("Recurrent backpropagation", selection: $tbpttFrames) {
+                        Text("Detached (1 frame)").tag(1)
+                        Text("2 frames").tag(2)
+                        Text("3 frames").tag(3)
+                        Text("4 frames").tag(4)
+                        Text("8 frames").tag(8)
+                        Text("16 frames").tag(16)
+                    }
+                    }.workspaceCell(.small)
     }
 }
