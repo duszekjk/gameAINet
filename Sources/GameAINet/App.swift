@@ -132,7 +132,12 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
 #if os(iOS)
                 ToolbarItem(placement: .topBarLeading) {
                     Button { showProjects = true } label: {
-                        Label(projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder").labelStyle(.titleAndIcon).lineLimit(1)
+                        HStack(spacing: 6) {
+                            Image(systemName: "folder")
+                            Text(projects.project(id: projects.selectedProjectID)?.name ?? "Projects")
+                                .lineLimit(1)
+                        }
+                        .fixedSize(horizontal: true, vertical: false)
                     }.disabled(busy)
                 }
 #else
