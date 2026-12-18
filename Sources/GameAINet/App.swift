@@ -122,13 +122,15 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             .environment(\.workspaceScreenshot, workspaceScreenshot)
             .environment(\.workspaceSearchQuery, searchEnabled ? searchQuery : "")
             .toolbar {
+#if os(iOS)
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button { showProjects = true } label: {
+                        Label(projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder").lineLimit(1)
+                    }.disabled(busy)
+                }
+#endif
                 ToolbarItem(placement: .automatic) {
                     HStack(spacing: 5) {
-#if os(iOS)
-                        Button { showProjects = true } label: {
-                            Label(projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder").lineLimit(1)
-                        }.buttonStyle(.glass).disabled(busy)
-#endif
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
                         TextField("Search current view", text: $searchQuery)
                             .textFieldStyle(.plain)
