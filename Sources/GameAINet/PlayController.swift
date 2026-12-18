@@ -23,6 +23,7 @@ private struct PlayResponse: Decodable {
     let mouse_raw_delay: Double?
     let mouse_count: Int?
     let speed_kmh: Double?
+    let predicted_speed_kmh: Double?
     let speed_status: String?
     let keys: [Int]?
     let key_probabilities: [String: Double]?
@@ -138,6 +139,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private var lastValidSpeedTime: Double?
     private var recoveryOwnsAcceleration = false
     @Published var speedKmh: Double?
+    @Published var predictedSpeedKmh: Double?
     @Published var speedStatus = "Waiting for OCR"
     @Published var executedActions = 0
     @Published var suppressedActions = 0
@@ -297,6 +299,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         defer { starting = false }
         status = "Starting playback…"
         speedKmh = nil
+        predictedSpeedKmh = nil
         stationarySince = nil; recoveryUntil = 0; lastValidSpeedTime = nil; recoveryOwnsAcceleration = false
         speedStatus = "Waiting for OCR"
         workerError = ""
@@ -633,6 +636,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 noKeyProbability = response.no_key_probability
                 if manualTestTask != nil { continue }
                 speedKmh = response.speed_kmh
+                predictedSpeedKmh = response.predicted_speed_kmh
                 speedStatus = response.speed_status ?? "OCR not reported by this model"
                 lastPredictionTime = ProcessInfo.processInfo.systemUptime
                 recordPerformance(at: lastPredictionTime)
