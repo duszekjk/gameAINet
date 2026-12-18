@@ -403,6 +403,8 @@ def train(args):
         emit("epoch",epoch=epoch,total=end_epoch,train_loss=results[0][0],val_loss=results[1][0],accuracy=results[1][1])
 
 def worker(state, threshold, exclusive=False, force_key=False):
+    from speed_ocr import load_region, read_speed
+    regions = {}
     d=device()
     single = state.get("single_action", False)
     offset = int(single and state.get("include_none", True))
@@ -417,8 +419,14 @@ def worker(state, threshold, exclusive=False, force_key=False):
             if request.get("kind")=="reset":
                 emit("reset")
                 continue
+            speed = None
+            session = request.get("speed_session", "")
             with Image.open(request["image"]) as image:
-                x=convert(image.convert("RGB")).unsqueeze(0).to(d)
+                rgb = image.convert("RGB")
+                if session:
+                    if session not in regions: regions[session] = load_region(Path(session))
+                    speed = read_speed(np.asarray(rgb), regions[session])
+                x=convert(rgb).unsqueeze(0).to(d)
             with torch.inference_mode():
                 logits=net(x)[0]
                 if single:
@@ -441,7 +449,7 @@ def worker(state, threshold, exclusive=False, force_key=False):
                 if down != (key in held_keys):
                     actions.append(dict(kind="key",code=key,down=down,delay=0.,confidence=p if down else 1-p))
             actions.sort(key=lambda action: action["down"])
-            emit("prediction",actions=actions,desired_keys=selected_keys, no_key_probability=float(scores[0]) if single and offset else None, key_thresholds={str(k):threshold for k in state["keys"]} if not single or (exclusive and force_key) else None,key_probabilities={str(k):p for k,p in zip(state["keys"],probs)})
+            emit("prediction",actions=actions,speed_kmh=speed,speed_status="OCR valid" if speed is not None else "Speed unavailable",desired_keys=selected_keys, no_key_probability=float(scores[0]) if single and offset else None, key_thresholds={str(k):threshold for k in state["keys"]} if not single or (exclusive and force_key) else None,key_probabilities={str(k):p for k,p in zip(state["keys"],probs)})
         except Exception as e:
             emit("error",message=str(e))
 
