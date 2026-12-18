@@ -200,8 +200,22 @@ struct InputFrequencyChart: View {
                 Text("No recorded keyboard or mouse-button events found.")
                     .foregroundStyle(.secondary)
             } else {
-                Text(compact ? "\(sessions) recordings · Event counts, no key repeats" : "\(sessions) recording(s) · Keyboard/button bars exclude OS key autorepeat; movement and scrolling bars count recorded events, not time held.")
+                HStack(spacing: 8) {
+                    Text(compact ? "\(sessions) recordings · Event counts, no key repeats" : "\(sessions) recording(s) · Keyboard/button bars exclude OS key autorepeat; movement and scrolling bars count recorded events, not time held.")
                     .font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                    Spacer(minLength: 4)
+                    HStack(spacing: 4) {
+                        RoundedRectangle(cornerRadius: 2).fill(Color.blue).frame(width: 9, height: 9)
+                        Text("Down / events")
+                        RoundedRectangle(cornerRadius: 2).fill(Color.orange).frame(width: 9, height: 9)
+                        Text("Up")
+                    }
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: true, vertical: false)
+                }
                 ScrollView(.horizontal) {
                     Chart(counts) { item in
                         BarMark(x: .value("Input", item.label),
@@ -220,7 +234,7 @@ struct InputFrequencyChart: View {
                             }
                     }
                     .chartForegroundStyleScale(["Down / events": Color.blue, "Up": Color.orange])
-                    .chartLegend(position: .top, alignment: .trailing)
+                    .chartLegend(.hidden)
                     .chartXScale(domain: counts.map(\.label))
                     .chartYScale(domain: 0...max(1, counts.map(\.total).max() ?? 0))
                      .chartYAxisLabel(compact ? "Events" : "Recorded events")
