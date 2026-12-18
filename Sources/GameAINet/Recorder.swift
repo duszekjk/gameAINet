@@ -579,8 +579,14 @@ final class Recorder: ObservableObject {
     func refreshTargets() async {
         guard !isRecording, !isWaiting, !stopping else { return }
         availableCameras = MobileCameraRecorder.cameras()
-        if configuration.mobileCameraIDs == nil {
+        let available = Set(availableCameras.map(\.id))
+        let retained = (configuration.mobileCameraIDs ?? []).filter { available.contains($0) }
+        if retained.isEmpty {
             configuration.mobileCameraIDs = availableCameras.first.map { [$0.id] } ?? []
+        } else if MobileCameraRecorder.supportsCombination(retained) {
+            configuration.mobileCameraIDs = retained
+        } else {
+            configuration.mobileCameraIDs = Array(retained.prefix(1))
         }
     }
 
