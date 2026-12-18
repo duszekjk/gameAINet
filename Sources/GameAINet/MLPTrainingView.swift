@@ -452,7 +452,7 @@ struct MLPTrainingView: View {
                 SharedSimpleBalancePanel(simpleBalance: $controller.simpleBalance, simpleBalanceTop: $controller.simpleBalanceTop, running: controller.running)
                 WorkspacePanel(title: "Select keyboard inputs to include", icon: "keyboard", infoTopic: "keyboard-classes") {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
-                }.workspaceCell(.large).disabled(controller.running)
+                }.workspaceCell(.keyboard(count: keyboardCount)).disabled(controller.running)
             } else {
             SharedDetectorPanel(detector: $controller.detector, customWeights: $controller.customWeights, confidence: $controller.confidence, detectionWorkers: $controller.detectionWorkers, detectionBatch: $controller.detectionBatch, running: controller.running)
             SharedDenseMLPPanel(hidden: $controller.hidden, dropout: $controller.dropout, batch: $controller.batch, learningRate: $controller.learningRate, running: controller.running)
@@ -635,6 +635,23 @@ struct MLPTrainingView: View {
     }
 }
 
+// Keep in-flight reads shared across workspace cell reconstruction.
+private actor KeyboardCountsLoader {
+    static let shared = KeyboardCountsLoader()
+    private var pending: [String: Task<[Int: Int], Never>] = [:]
+
+    func read(_ path: String) async -> [Int: Int] {
+        if let task = pending[path] { return await task.value }
+        let task = Task.detached(priority: .utility) {
+            InputFrequencyReader.keyboardPressCounts(URL(fileURLWithPath: path))
+        }
+        pending[path] = task
+        let result = await task.value
+        pending[path] = nil
+        return result
+    }
+}
+
 struct KeyboardSelectionView: View {
     @Environment(\.workspaceAccent) private var accent
     let directory: String
@@ -691,9 +708,7 @@ struct KeyboardSelectionView: View {
             }
             guard !directory.isEmpty else { counts = [:]; loading = false; return }
             let path = directory
-            let result = await Task.detached(priority: .utility) {
-                InputFrequencyReader.keyboardPressCounts(URL(fileURLWithPath: path))
-            }.value
+            let result = await KeyboardCountsLoader.shared.read(path)
             guard !Task.isCancelled else { return }
             counts = result
             loadedDirectory = path
