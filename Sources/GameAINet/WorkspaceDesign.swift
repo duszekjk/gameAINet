@@ -408,13 +408,16 @@ struct WorkspaceMosaic<Content: View>: View {
     @ViewBuilder var content: () -> Content
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
+#if os(macOS)
+    @StateObject private var optimizer = MosaicOptimizer()
+#endif
     var body: some View {
 #if os(iOS)
         LazyVGrid(columns: [GridItem(.adaptive(minimum: min(300, max(140, viewport.width - 40))), spacing: 12)], alignment: .leading, spacing: 12) {
             content()
         }
 #else
-        WorkspaceMosaicLayout(viewport: viewport, spacing: spacing) {
+        WorkspaceMosaicLayout(viewport: viewport, spacing: spacing, optimizer: optimizer, revision: optimizer.revision) {
             content()
         }
         .clipped()
@@ -425,61 +428,68 @@ struct WorkspaceMosaic<Content: View>: View {
     }
 }
 
-private struct WorkspaceMosaicLayout: Layout {
-    var viewport: CGSize
-    var spacing: CGFloat = 48
+private struct MosaicCell: Hashable, Sendable {
+    let index: Int
+    let columns: Int
+    let rows: Int
+    var area: Int { columns * rows }
+}
+private struct MosaicRequest: Hashable, Sendable {
+    let cells: [MosaicCell]
+    let width: Int
+    let height: Int
+}
+private struct MosaicPlacement: Sendable {
+    var index: Int
+    var column: Int
+    var row: Int
+    var width: Int
+    var height: Int
+}
+private struct MosaicPlan: Sendable {
+    let columns: Int
+    let placements: [MosaicPlacement]
+}
 
-    struct Placement {
-        var index: Int
-        var column: Int
-        var row: Int
-        var width: Int
-        var height: Int
-    }
+private final class MosaicOptimizer: ObservableObject {
+    @Published private(set) var revision = 0
+    private var plans: [MosaicRequest: MosaicPlan] = [:]
+    private var pending: MosaicRequest?
+    private var task: Task<Void, Never>?
+    private var last: (MosaicRequest, MosaicPlan)?
 
-    struct Cache {
-        var signature: [Int] = []
-        var plans: [Int: [Placement]] = [:]
-        var columns: [Int: Int] = [:]
-    }
-
-    func makeCache(subviews: Subviews) -> Cache { Cache() }
-
-    private func cachedPlan(width: CGFloat, subviews: Subviews, cache: inout Cache) -> (CGFloat, [Placement]) {
-        let signature = subviews.flatMap { view in
-            let size = view[WorkspaceCellSizeKey.self]
-            return [view[WorkspaceCellHiddenKey.self] ? 1 : 0, size.columns, size.rows]
+    func lookup(_ request: MosaicRequest) -> MosaicPlan? {
+        if let plan = plans[request] { return plan }
+        if pending != request {
+            pending = request
+            task?.cancel()
+            task = Task { [weak self] in
+                let worker = Task.detached(priority: .userInitiated) {
+                    MosaicPacking.optimize(request)
+                }
+                let result = await withTaskCancellationHandler {
+                    await worker.value
+                } onCancel: { worker.cancel() }
+                guard !Task.isCancelled, let self, self.pending == request else { return }
+                self.pending = nil
+                if self.plans.count >= 24 { self.plans.removeAll() }
+                self.plans[request] = result
+                self.last = (request, result)
+                self.revision += 1
+            }
         }
-        if signature != cache.signature {
-            cache.signature = signature
-            cache.plans.removeAll()
-            cache.columns.removeAll()
-        }
-        // Reuse discrete grid arrangements during small geometry changes.
-        let widthBucket = Int(min(100000, max(1, width)) / 32)
-        let heightBucket = Int(min(100000, max(1, viewport.height.isFinite ? viewport.height : 800)) / 32)
-        let key = widthBucket * 4096 + heightBucket
-        if let placements = cache.plans[key] {
-            let columns = max(1, placements.map { $0.column + $0.width }.max() ?? 1)
-            // Store the selected column count separately via the plan cache below.
-            return (width / CGFloat(cacheColumns(cache, key: key, fallback: columns)), placements)
-        }
-        let (pitch, placements) = plan(width: width, subviews: subviews)
-        if cache.plans.count >= 24 { cache.plans.removeAll(); cache.columns.removeAll() }
-        cache.plans[key] = placements
-        cache.columns[key] = max(1, Int((width / pitch).rounded()))
-        return (pitch, placements)
+        if let last, last.0.cells == request.cells { return last.1 }
+        return nil
     }
+    deinit { task?.cancel() }
+}
 
-    private func cacheColumns(_ cache: Cache, key: Int, fallback: Int) -> Int {
-        cache.columns[key] ?? fallback
-    }
-
-    private func pack(columns: Int, subviews: Subviews, order: [Int], rightFirst: Bool = false) -> [Placement] {
+private enum MosaicPacking {
+    static func pack(columns: Int, cells: [MosaicCell], order: [Int], rightFirst: Bool = false) -> [MosaicPlacement] {
         var occupied: [UInt64] = []
-        var result: [Placement] = []
+        var result: [MosaicPlacement] = []
         for index in order {
-            let size = subviews[index][WorkspaceCellSizeKey.self]
+            let size = cells[index]
             let span = size.columns
             let rows = size.rows
             var row = 0
@@ -503,29 +513,32 @@ private struct WorkspaceMosaicLayout: Layout {
             for y in row..<(row + rows) {
                 occupied[y] |= baseMask << column
             }
-            result.append(Placement(index: index, column: column, row: row, width: span, height: rows))
+            result.append(MosaicPlacement(index: size.index, column: column, row: row, width: span, height: rows))
         }
         return result
     }
 
-    private func plan(width: CGFloat, subviews: Subviews) -> (CGFloat, [Placement]) {
-        let visible = subviews.indices.filter { !subviews[$0][WorkspaceCellHiddenKey.self] }
-        guard !visible.isEmpty else { return (width, []) }
-        let minimum = visible.map { subviews[$0][WorkspaceCellSizeKey.self].columns }.max() ?? 1
+    static func optimize(_ request: MosaicRequest) -> MosaicPlan {
+        let start = ProcessInfo.processInfo.systemUptime
+        let cells = request.cells
+        let visible = Array(cells.indices)
+        let width = CGFloat(request.width)
+        guard !visible.isEmpty else { return MosaicPlan(columns: 1, placements: []) }
+        let minimum = cells.map(\.columns).max() ?? 1
         let maximum = max(minimum, Int(min(64, max(1, width / (144 * 0.99)))))
-        let availableHeight = max(1, viewport.height - 110)
-        let totalArea = visible.reduce(0) { $0 + subviews[$1][WorkspaceCellSizeKey.self].area }
-        let originalRanks = Dictionary(uniqueKeysWithValues: visible.enumerated().map { ($0.element, $0.offset) })
+        let availableHeight = max(1, CGFloat(request.height) - 110)
+        let totalArea = cells.reduce(0) { $0 + $1.area }
+        let originalRanks = Dictionary(uniqueKeysWithValues: visible.enumerated().map { (cells[$0.element].index, $0.offset) })
         let byArea = visible.sorted {
-            let a = subviews[$0][WorkspaceCellSizeKey.self].area
-            let b = subviews[$1][WorkspaceCellSizeKey.self].area
+            let a = cells[$0].area
+            let b = cells[$1].area
             return a == b ? $0 < $1 : a > b
         }
         var orders = [visible, byArea]
         // Move each wide/tall panel ahead of earlier neighbours, allowing
         // small panels to backfill holes without fixing positions by hand.
         for (position, index) in visible.enumerated() where position > 0 {
-            let size = subviews[index][WorkspaceCellSizeKey.self]
+            let size = cells[index]
             guard size.columns >= 4 else { continue }
             for distance in [1, 2, 4, 8] where distance <= position {
                 var order = visible
@@ -534,13 +547,14 @@ private struct WorkspaceMosaicLayout: Layout {
                 orders.append(order)
             }
         }
-        var best: (CGFloat, [Placement], CGFloat)?
-        for columns in minimum...maximum {
+        var best: (Int, [MosaicPlacement], CGFloat)?
+        search: for columns in (minimum...maximum).reversed() {
             let pitch = width / CGFloat(columns)
             let scale = pitch / 144
             for order in orders {
                 for rightFirst in [false, true] {
-                    let placements = pack(columns: columns, subviews: subviews, order: order, rightFirst: rightFirst)
+                    if best != nil && (Task.isCancelled || ProcessInfo.processInfo.systemUptime - start >= 1) { break search }
+                    let placements = pack(columns: columns, cells: cells, order: order, rightFirst: rightFirst)
                     let rows = max(1, placements.map { $0.row + $0.height }.max() ?? 1)
                     let height = CGFloat(rows) * pitch
                     let empty = CGFloat(columns * rows - totalArea) / CGFloat(columns * rows)
@@ -555,22 +569,59 @@ private struct WorkspaceMosaicLayout: Layout {
                     let score = overflow * 4 + height / availableHeight * 0.5
                         + empty * 1.5 + orderPenalty * 0.8
                         + max(0, scale - 1) * 2 + max(0, 0.85 - scale) * 6
-                    if best == nil || score < best!.2 { best = (pitch, placements, score) }
+                    if best == nil || score < best!.2 { best = (columns, placements, score) }
                 }
             }
         }
-        return (best!.0, best!.1)
+        return MosaicPlan(columns: best!.0, placements: best!.1)
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
+}
+
+private struct WorkspaceMosaicLayout: Layout {
+    var viewport: CGSize
+    var spacing: CGFloat
+    let optimizer: MosaicOptimizer
+    let revision: Int
+
+    private func cachedPlan(width: CGFloat, subviews: Subviews) -> (CGFloat, [MosaicPlacement]) {
+        let cells = subviews.indices.compactMap { index -> MosaicCell? in
+            let view = subviews[index]
+            guard !view[WorkspaceCellHiddenKey.self] else { return nil }
+            let size = view[WorkspaceCellSizeKey.self]
+            return MosaicCell(index: index, columns: size.columns, rows: size.rows)
+        }
+        let request = MosaicRequest(cells: cells, width: max(1, Int(min(100000, width) / 32) * 32),
+            height: max(1, Int(min(100000, viewport.height.isFinite ? viewport.height : 800) / 32) * 32))
+        if let plan = optimizer.lookup(request) {
+            return (width / CGFloat(plan.columns), plan.placements)
+        }
+        // Linear-time shelf fallback; no candidate search on the UI thread.
+        let columns = max(cells.map(\.columns).max() ?? 1, Int(min(64, max(1, width / 144))))
+        var row = 0, column = 0, shelfHeight = 0
+        var placements: [MosaicPlacement] = []
+        for cell in cells {
+            if column + cell.columns > columns {
+                row += shelfHeight
+                column = 0
+                shelfHeight = 0
+            }
+            placements.append(MosaicPlacement(index: cell.index, column: column, row: row, width: cell.columns, height: cell.rows))
+            column += cell.columns
+            shelfHeight = max(shelfHeight, cell.rows)
+        }
+        return (width / CGFloat(columns), placements)
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         let proposed = proposal.width ?? viewport.width
         let width = max(1, proposed.isFinite ? proposed : (viewport.width.isFinite ? viewport.width : 1152))
-        let (pitch, placements) = cachedPlan(width: width, subviews: subviews, cache: &cache)
+        let (pitch, placements) = cachedPlan(width: width, subviews: subviews)
         return CGSize(width: width, height: CGFloat(placements.map { $0.row + $0.height }.max() ?? 0) * pitch)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (pitch, placements) = cachedPlan(width: max(1, bounds.width), subviews: subviews, cache: &cache)
+        let (pitch, placements) = cachedPlan(width: max(1, bounds.width), subviews: subviews)
         let gap = 12.0
         for view in subviews where view[WorkspaceCellHiddenKey.self] {
             view.place(at: CGPoint(x: bounds.minX - 10000, y: bounds.minY - 10000),
