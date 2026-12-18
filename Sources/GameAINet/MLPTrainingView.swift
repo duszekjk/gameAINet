@@ -1,3 +1,4 @@
+#if os(macOS)
 import SwiftUI
 import AppKit
 
@@ -438,78 +439,14 @@ struct MLPTrainingView: View {
                 .pickerStyle(.menu)
             }.workspaceCell(.small).disabled(controller.running)
             if simple {
-                WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizontal.3", infoTopic: "simple", settingsColumns: true) {
-                    Picker("Encoder", selection: $controller.simpleBackbone) {
-                        ForEach(["mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"], id: \.self) { name in
-                            Text(name).tag(name)
-                        }
-                    }
-                    Toggle("Pretrained weights", isOn: $controller.simplePretrained)
-                    Toggle("Freeze encoder", isOn: $controller.simpleFreeze)
-                        .disabled(!controller.simplePretrained)
-                    Picker("Batch size", selection: $controller.simpleBatch) {
-                        ForEach([1,2,4,8,16,32,64,128,256,512,1024], id: \.self) { n in Text(String(n)).tag(n) }
-                    }
-                    TextField("Learning rate", value: $controller.simpleLR, format: .number)
-                }.workspaceCell(.large)
-                .disabled(controller.running)
-                WorkspacePanel(title: "Dataset balancing", icon: "slider.horizontal.3", infoTopic: "balancing", settingsColumns: true) {
-                    Toggle("Balance training frames", isOn: $controller.simpleBalance)
-                    Stepper("Average of top \(controller.simpleBalanceTop) keys", value: $controller.simpleBalanceTop, in: 1...20)
-                        .disabled(!controller.simpleBalance)
-                }.workspaceCell(.medium).disabled(controller.running)
+                SharedSimpleClassifierPanel(simpleBackbone: $controller.simpleBackbone, simplePretrained: $controller.simplePretrained, simpleFreeze: $controller.simpleFreeze, simpleBatch: $controller.simpleBatch, simpleLR: $controller.simpleLR, running: controller.running)
+                SharedSimpleBalancePanel(simpleBalance: $controller.simpleBalance, simpleBalanceTop: $controller.simpleBalanceTop, running: controller.running)
                 WorkspacePanel(title: "Select keyboard inputs to include", icon: "keyboard", infoTopic: "keyboard-classes") {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
                 }.workspaceCell(.keyboard(count: keyboardCount)).disabled(controller.running)
             } else {
-            WorkspacePanel(title: "Detector and feature preprocessing", icon: "slider.horizontal.3", infoTopic: "detector", settingsColumns: true) {
-                Picker("Detector", selection: $controller.detector) {
-                    Text("Driving: Fine-tuned YOLO26s-sem 256 + YOLO26n 512").tag("yolo26roadft")
-                    Text("Driving: Original YOLO26s-sem 256 + YOLO26n 512").tag("yolo26road")
-                    Text("Driving: YOLOPv2 (objects + road + lanes)").tag("yolopv2")
-                    Text("Driving: YOLO11n + PIDNet-S (objects + road)").tag("pidnet")
-                    Text("Driving: BDD100K YOLO11 Nano").tag("bdd11n")
-                    Text("Driving: BDD100K YOLO11 Small").tag("bdd11s")
-                    Text("Driving: CARLA YOLO11 Small").tag("carla11s")
-                    Text("General: YOLO11 Nano (COCO)").tag("yolo11n")
-                    Text("General: YOLO11 Small (COCO)").tag("yolo11s")
-                    Text("General: YOLOv8 Nano (COCO)").tag("yolov8n")
-                    Text("General: YOLOv8 Small (COCO)").tag("yolov8s")
-                    Text("General: YOLO26 Nano (COCO)").tag("yolo26n")
-                    Text("Custom pretrained Ultralytics weights…").tag("custom")
-                }
-                if controller.detector == "custom" {
-                    TextField("Absolute .pt weights file", text: $controller.customWeights)
-                        .textFieldStyle(.roundedBorder)
-                }
-                HStack {
-                    Text("Minimum confidence: \(Int(controller.confidence * 100))%")
-                    Slider(value: $controller.confidence, in: 0.05...0.9, step: 0.05)
-                }
-                Stepper("Image loading workers: \(controller.detectionWorkers)", value: $controller.detectionWorkers, in: 1...64)
-                    .disabled(controller.running)
-                Stepper("Detection batch: \(controller.detectionBatch)", value: $controller.detectionBatch, in: 1...512)
-                    .disabled(controller.running)
-            }.workspaceCell(.medium)
-            WorkspacePanel(title: "Dense MLP architecture and optimization", icon: "brain.head.profile", infoTopic: "mlp", settingsColumns: true) {
-                TextField("Hidden units (comma-separated)", text: $controller.hidden)
-                    .textFieldStyle(.roundedBorder)
-                Picker("Dropout", selection: $controller.dropout) {
-                    ForEach([0.0, 0.1, 0.2, 0.3, 0.5], id: \.self) { value in
-                        Text("\(Int(value * 100))%").tag(value)
-                    }
-                }
-                Picker("Batch size", selection: $controller.batch) {
-                    ForEach([16,32,64,128,256], id: \.self) { n in
-                        Text(String(n)).tag(n)
-                    }
-                }
-                HStack {
-                    EducationLabel(title: "Learning rate", topic: "learning-rate")
-                    TextField("0.001", value: $controller.learningRate, format: .number)
-                        .textFieldStyle(.roundedBorder)
-                }
-            }.workspaceCell(.large)
+            SharedDetectorPanel(detector: $controller.detector, customWeights: $controller.customWeights, confidence: $controller.confidence, detectionWorkers: $controller.detectionWorkers, detectionBatch: $controller.detectionBatch, running: controller.running)
+            SharedDenseMLPPanel(hidden: $controller.hidden, dropout: $controller.dropout, batch: $controller.batch, learningRate: $controller.learningRate, running: controller.running)
             WorkspacePanel(title: "Select driving keys (MLP outputs)", icon: "slider.horizontal.3", infoTopic: "driving-keys", settingsColumns: true) {
                 HStack {
                     Button("Arrow keys") { controller.keys = "126,125,123,124,49" }
@@ -747,5 +684,115 @@ struct KeyboardSelectionView: View {
             onCount(result.count)
             loading = false
         }
+    }
+}
+
+#endif
+import SwiftUI
+struct SharedSimpleClassifierPanel: View {
+    @Binding var simpleBackbone: String
+    @Binding var simplePretrained: Bool
+    @Binding var simpleFreeze: Bool
+    @Binding var simpleBatch: Int
+    @Binding var simpleLR: Double
+    let running: Bool
+    var body: some View {
+WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizontal.3", infoTopic: "simple", settingsColumns: true) {
+                    Picker("Encoder", selection: $simpleBackbone) {
+                        ForEach(["mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"], id: \.self) { name in
+                            Text(name).tag(name)
+                        }
+                    }
+                    Toggle("Pretrained weights", isOn: $simplePretrained)
+                    Toggle("Freeze encoder", isOn: $simpleFreeze)
+                        .disabled(!simplePretrained)
+                    Picker("Batch size", selection: $simpleBatch) {
+                        ForEach([1,2,4,8,16,32,64,128,256,512,1024], id: \.self) { n in Text(String(n)).tag(n) }
+                    }
+                    TextField("Learning rate", value: $simpleLR, format: .number)
+                }.workspaceCell(.large)
+                .disabled(running)
+    }
+}
+
+struct SharedSimpleBalancePanel: View {
+    @Binding var simpleBalance: Bool
+    @Binding var simpleBalanceTop: Int
+    let running: Bool
+    var body: some View {
+WorkspacePanel(title: "Dataset balancing", icon: "slider.horizontal.3", infoTopic: "balancing", settingsColumns: true) {
+                    Toggle("Balance training frames", isOn: $simpleBalance)
+                    Stepper("Average of top \(simpleBalanceTop) keys", value: $simpleBalanceTop, in: 1...20)
+                        .disabled(!simpleBalance)
+                }.workspaceCell(.medium).disabled(running)
+    }
+}
+
+struct SharedDetectorPanel: View {
+    @Binding var detector: String
+    @Binding var customWeights: String
+    @Binding var confidence: Double
+    @Binding var detectionWorkers: Int
+    @Binding var detectionBatch: Int
+    let running: Bool
+    var body: some View {
+WorkspacePanel(title: "Detector and feature preprocessing", icon: "slider.horizontal.3", infoTopic: "detector", settingsColumns: true) {
+                Picker("Detector", selection: $detector) {
+                    Text("Driving: Fine-tuned YOLO26s-sem 256 + YOLO26n 512").tag("yolo26roadft")
+                    Text("Driving: Original YOLO26s-sem 256 + YOLO26n 512").tag("yolo26road")
+                    Text("Driving: YOLOPv2 (objects + road + lanes)").tag("yolopv2")
+                    Text("Driving: YOLO11n + PIDNet-S (objects + road)").tag("pidnet")
+                    Text("Driving: BDD100K YOLO11 Nano").tag("bdd11n")
+                    Text("Driving: BDD100K YOLO11 Small").tag("bdd11s")
+                    Text("Driving: CARLA YOLO11 Small").tag("carla11s")
+                    Text("General: YOLO11 Nano (COCO)").tag("yolo11n")
+                    Text("General: YOLO11 Small (COCO)").tag("yolo11s")
+                    Text("General: YOLOv8 Nano (COCO)").tag("yolov8n")
+                    Text("General: YOLOv8 Small (COCO)").tag("yolov8s")
+                    Text("General: YOLO26 Nano (COCO)").tag("yolo26n")
+                    Text("Custom pretrained Ultralytics weights…").tag("custom")
+                }
+                if detector == "custom" {
+                    TextField("Absolute .pt weights file", text: $customWeights)
+                        .textFieldStyle(.roundedBorder)
+                }
+                HStack {
+                    Text("Minimum confidence: \(Int(confidence * 100))%")
+                    Slider(value: $confidence, in: 0.05...0.9, step: 0.05)
+                }
+                Stepper("Image loading workers: \(detectionWorkers)", value: $detectionWorkers, in: 1...64)
+                    .disabled(running)
+                Stepper("Detection batch: \(detectionBatch)", value: $detectionBatch, in: 1...512)
+                    .disabled(running)
+            }.workspaceCell(.medium)
+    }
+}
+
+struct SharedDenseMLPPanel: View {
+    @Binding var hidden: String
+    @Binding var dropout: Double
+    @Binding var batch: Int
+    @Binding var learningRate: Double
+    let running: Bool
+    var body: some View {
+WorkspacePanel(title: "Dense MLP architecture and optimization", icon: "brain.head.profile", infoTopic: "mlp", settingsColumns: true) {
+                TextField("Hidden units (comma-separated)", text: $hidden)
+                    .textFieldStyle(.roundedBorder)
+                Picker("Dropout", selection: $dropout) {
+                    ForEach([0.0, 0.1, 0.2, 0.3, 0.5], id: \.self) { value in
+                        Text("\(Int(value * 100))%").tag(value)
+                    }
+                }
+                Picker("Batch size", selection: $batch) {
+                    ForEach([16,32,64,128,256], id: \.self) { n in
+                        Text(String(n)).tag(n)
+                    }
+                }
+                HStack {
+                    EducationLabel(title: "Learning rate", topic: "learning-rate")
+                    TextField("0.001", value: $learningRate, format: .number)
+                        .textFieldStyle(.roundedBorder)
+                }
+            }.workspaceCell(.large)
     }
 }
