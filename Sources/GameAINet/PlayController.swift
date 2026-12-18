@@ -157,15 +157,33 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             guard let code = Int(entry.key), (0...127).contains(code), entry.value.isFinite else { return nil }
             return (code, entry.value)
         }.sorted { $0.1 > $1.1 }
+        // State classifiers report every key's probability, even when the worker
+        // omitted a transition. Reconcile against actual held keys here.
+        if singleFramePlayback && !candidates.isEmpty {
+            let simultaneous = UserDefaults.standard.object(forKey: "GameAINet.simple.simultaneous") as? Bool ?? true
+            let includeNone = UserDefaults.standard.object(forKey: "GameAINet.simple.includeNone") as? Bool ?? true
+            var selected = candidates.filter { $0.1 >= predictionThreshold }
+            if !simultaneous {
+                selected = Array(selected.prefix(1))
+                if selected.isEmpty && !includeNone, let best = candidates.first { selected = [best] }
+            }
+            let target = Set(selected.map { $0.0 })
+            var result = actions.filter { $0.kind != "key" }
+            for (code, probability) in candidates {
+                let down = target.contains(code)
+                if down != heldKeys.contains(code) {
+                    result.append(PlayAction(kind: "key", confidence: down ? probability : 1 - probability, code: code, down: down, delay: 0, dx: nil, dy: nil))
+                }
+            }
+            return result
+        }
         var result = actions.filter { action in
             if action.down == false { return true }
-            return (action.confidence ?? 0) >= dynamicThreshold
+            let confidence = action.confidence ?? action.code.flatMap { keyProbabilities[String($0)] }
+            return confidence.map { $0 >= predictionThreshold } ?? true
         }
-        // Recover candidates omitted by the worker's fixed threshold. Only
-        // synthesize one key when idle, preserving existing simultaneous actions.
-        if heldKeys.isEmpty && heldButtons.isEmpty &&
-            !result.contains(where: { $0.down == true || $0.kind == "move" }),
-            let best = candidates.first, best.1 >= dynamicThreshold {
+        if !result.contains(where: { $0.down == true || $0.kind == "move" }),
+           let best = candidates.first(where: { !heldKeys.contains($0.0) }), best.1 >= predictionThreshold {
             result.append(PlayAction(kind: "key", confidence: best.1, code: best.0, down: true, delay: 0, dx: nil, dy: nil))
         }
         return result
@@ -617,6 +635,13 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 // A single key/button cannot transition both ways at the same timestamp.
                 // Keep the last prediction for each control at that timestamp.
                 let actions = Self.resolveSimultaneousControlTransitions(drivingAssistance(adaptiveActions(actions.filter { mouseMode != "disabled" || $0.kind == "key" })))
+                var finalKeys = heldKeys
+                for action in actions.sorted(by: { $0.delay < $1.delay }) where action.kind == "key" {
+                    if let code = action.code, let down = action.down {
+                        if down { finalKeys.insert(code) } else { finalKeys.remove(code) }
+                    }
+                }
+                desiredKeys = finalKeys.sorted()
                 plannedActions = actions
                 let signature = predictionSignature(actions)
                 if signature != previousPredictionSignature {
