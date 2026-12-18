@@ -255,7 +255,7 @@ struct WorkspaceBackground: View {
             (colorScheme == .dark ? Color.black : Color.white)
             if let screenshot {
                 GeometryReader { proxy in
-                    platformImage(screenshot).resizable().scaledToFill().saturation(1.6)
+                    platformImage(screenshot).resizable().scaledToFill().saturation(1.8)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
                         .overlay(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.22))
@@ -429,7 +429,7 @@ private struct WorkspaceMosaicLayout: Layout {
     var viewport: CGSize
     var spacing: CGFloat = 48
 
-    private struct Placement {
+    struct Placement {
         var index: Int
         var column: Int
         var row: Int
@@ -437,8 +437,46 @@ private struct WorkspaceMosaicLayout: Layout {
         var height: Int
     }
 
+    struct Cache {
+        var signature: [Int] = []
+        var plans: [Int: [Placement]] = [:]
+        var columns: [Int: Int] = [:]
+    }
+
+    func makeCache(subviews: Subviews) -> Cache { Cache() }
+
+    private func cachedPlan(width: CGFloat, subviews: Subviews, cache: inout Cache) -> (CGFloat, [Placement]) {
+        let signature = subviews.flatMap { view in
+            let size = view[WorkspaceCellSizeKey.self]
+            return [view[WorkspaceCellHiddenKey.self] ? 1 : 0, size.columns, size.rows]
+        }
+        if signature != cache.signature {
+            cache.signature = signature
+            cache.plans.removeAll()
+            cache.columns.removeAll()
+        }
+        // Reuse discrete grid arrangements during small geometry changes.
+        let widthBucket = Int(min(100000, max(1, width)) / 32)
+        let heightBucket = Int(min(100000, max(1, viewport.height.isFinite ? viewport.height : 800)) / 32)
+        let key = widthBucket * 4096 + heightBucket
+        if let placements = cache.plans[key] {
+            let columns = max(1, placements.map { $0.column + $0.width }.max() ?? 1)
+            // Store the selected column count separately via the plan cache below.
+            return (width / CGFloat(cacheColumns(cache, key: key, fallback: columns)), placements)
+        }
+        let (pitch, placements) = plan(width: width, subviews: subviews)
+        if cache.plans.count >= 24 { cache.plans.removeAll(); cache.columns.removeAll() }
+        cache.plans[key] = placements
+        cache.columns[key] = max(1, Int((width / pitch).rounded()))
+        return (pitch, placements)
+    }
+
+    private func cacheColumns(_ cache: Cache, key: Int, fallback: Int) -> Int {
+        cache.columns[key] ?? fallback
+    }
+
     private func pack(columns: Int, subviews: Subviews, order: [Int], rightFirst: Bool = false) -> [Placement] {
-        var occupied = Set<Int>()
+        var occupied: [UInt64] = []
         var result: [Placement] = []
         for index in order {
             let size = subviews[index][WorkspaceCellSizeKey.self]
@@ -448,10 +486,12 @@ private struct WorkspaceMosaicLayout: Layout {
             var chosenColumn: Int? = nil
             let candidates = Array(0...(columns - span))
             let scan = rightFirst ? Array(candidates.reversed()) : candidates
+            let baseMask: UInt64 = span == 64 ? UInt64.max : (UInt64(1) << span) - 1
             while chosenColumn == nil {
+                while occupied.count < row + rows { occupied.append(0) }
                 for column in scan {
                     if (row..<(row + rows)).allSatisfy({ y in
-                        (column..<(column + span)).allSatisfy { x in !occupied.contains(y * columns + x) }
+                        occupied[y] & (baseMask << column) == 0
                     }) {
                         chosenColumn = column
                         break
@@ -461,7 +501,7 @@ private struct WorkspaceMosaicLayout: Layout {
             }
             let column = chosenColumn!
             for y in row..<(row + rows) {
-                for x in column..<(column + span) { occupied.insert(y * columns + x) }
+                occupied[y] |= baseMask << column
             }
             result.append(Placement(index: index, column: column, row: row, width: span, height: rows))
         }
@@ -522,15 +562,15 @@ private struct WorkspaceMosaicLayout: Layout {
         return (best!.0, best!.1)
     }
 
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         let proposed = proposal.width ?? viewport.width
         let width = max(1, proposed.isFinite ? proposed : (viewport.width.isFinite ? viewport.width : 1152))
-        let (pitch, placements) = plan(width: width, subviews: subviews)
+        let (pitch, placements) = cachedPlan(width: width, subviews: subviews, cache: &cache)
         return CGSize(width: width, height: CGFloat(placements.map { $0.row + $0.height }.max() ?? 0) * pitch)
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let (pitch, placements) = plan(width: max(1, bounds.width), subviews: subviews)
+        let (pitch, placements) = cachedPlan(width: max(1, bounds.width), subviews: subviews, cache: &cache)
         let gap = 12.0
         for view in subviews where view[WorkspaceCellHiddenKey.self] {
             view.place(at: CGPoint(x: bounds.minX - 10000, y: bounds.minY - 10000),
