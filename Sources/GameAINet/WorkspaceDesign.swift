@@ -343,7 +343,7 @@ struct WorkspaceMetric: View {
 enum WorkspaceCellSize: Equatable {
     case tiny, small, medium, wide, large
     static func keyboard(count: Int) -> WorkspaceCellSize {
-        count <= 3 ? .small : count < 30 ? .medium : .large
+        count <= 3 ? .small : count <= 30 ? .medium : .large
     }
     var area: Int { columns * rows }
     var columns: Int {
