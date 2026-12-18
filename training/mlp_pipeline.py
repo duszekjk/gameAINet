@@ -1136,6 +1136,7 @@ def train(args):
         recorded = torch.zeros(key_count)
         predicted = torch.zeros(key_count)
         count = 0
+        probability_error = 0.0
         for step, (batch_x, batch_y) in enumerate(loader,1):
             predictions = model(batch_x.to(device))
             loss = criterion(predictions, target(batch_y.to(device)))
@@ -1145,6 +1146,8 @@ def train(args):
             losses.append(loss.item())
             recorded += batch_y.detach().sum(0).cpu()
             predicted += decode(predictions.detach()).sum(0).cpu()
+            probabilities = predictions.detach().softmax(dim=1)[:,offset:] if single else predictions.detach().sigmoid()
+            probability_error += float((probabilities-batch_y.to(device)).abs().sum())
             count += len(batch_y)
             if step == 1 or step % 10 == 0 or step == len(loader):
                 announce("batch",epoch=epoch,phase="train",completed=step,total=len(loader))
@@ -1162,6 +1165,10 @@ def train(args):
                     tx=epoch_x[start:start+args.batch].to(device)
                     predicted += decode(model(tx)).sum(0).cpu()
             accuracy = (decode(val_logits) == val_y.bool()).all(dim=1).float().mean().item()
+            from common_metrics import record_metrics
+            val_probabilities = val_logits.softmax(dim=1)[:,offset:] if single else val_logits.sigmoid()
+            record_metrics(directory, epoch, 'train', announce, keyboard_mae=probability_error/(count*key_count))
+            record_metrics(directory, epoch, 'validation', announce, keyboard_mae=float((val_probabilities-val_y).abs().mean()))
             announce("distribution", keys=metadata["keys"], series={
                 "train_recorded": (recorded*100/count).tolist(),
                 "train_predicted": (predicted*100/count).tolist(),
