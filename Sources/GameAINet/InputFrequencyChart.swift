@@ -209,7 +209,7 @@ struct InputFrequencyChart: View {
                     .chartXScale(domain: counts.map(\.label))
                     .chartYScale(domain: 0...max(1, counts.map(\.total).max() ?? 0))
                      .chartYAxisLabel(compact ? "Events" : "Recorded events")
-                     .frame(width: compact ? max(520, CGFloat(counts.count) * 72) : max(540, CGFloat(counts.count) * 74), height: compact ? 240 : 310)
+                     .frame(width: compact ? max(520, CGFloat(counts.count) * 72) : max(540, CGFloat(counts.count) * 74), height: compact ? 215 : 310)
                 .chartXAxis {
                     AxisMarks(values: .automatic) { _ in
                         AxisValueLabel(orientation: .horizontal)
