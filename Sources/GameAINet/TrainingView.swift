@@ -126,7 +126,7 @@ struct TrainingView: View {
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
-                        TrainingSpeedometerPanel(dataset: trainer.dataset).workspaceCell(.small)
+                        TrainingSpeedometerPanel(dataset: trainer.dataset).workspaceCell(.tiny)
             WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.workspaceCell(.tiny)
             if !trainer.running {
                 WorkspaceAction(title: "Start training", icon: "play.fill") { trainer.start() }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty).workspaceCell(.tiny)
@@ -1021,10 +1021,10 @@ struct TrainingSpeedometerPanel: View {
     let dataset: String
     @State private var showSetup = false
     var body: some View {
-        WorkspacePanel(title: "Speedometer OCR", icon: "speedometer", infoTopic: "ocr", compact: true) {
-            Text("Configure speed regions for recording sessions. Missing readings remain unknown.").font(.caption)
-            Button("Configure speedometer…") { showSetup = true }.disabled(dataset.isEmpty)
+        WorkspaceAction(title: "Speedometer OCR", icon: "speedometer", infoTopic: "ocr") {
+            showSetup = true
         }
+        .disabled(dataset.isEmpty)
         .sheet(isPresented: $showSetup) {
             SpeedometerView(dataset: URL(fileURLWithPath: dataset))
         }
