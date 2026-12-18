@@ -110,6 +110,7 @@ struct WorkspacePanel<Content: View>: View {
     var infoTopic: String? = nil
     var compact: Bool = false
     var settingsColumns: Bool = false
+    var formColumns: Int? = nil
     @ViewBuilder var content: () -> Content
 
     private var panelContent: some View {
@@ -129,8 +130,8 @@ struct WorkspacePanel<Content: View>: View {
                 }
             }
             }
-            if settingsColumns {
-                WorkspaceSettingsFlow(columns: cellSpan == .large ? 3 : cellSpan == .medium ? 2 : 1, spacing: 3) { content() }
+            if settingsColumns || formColumns != nil {
+                WorkspaceSettingsFlow(columns: max(1, min(3, formColumns ?? (cellSpan == .large ? 3 : cellSpan == .medium ? 2 : 1))), spacing: 3) { content() }
             } else { content() }
         }
     }
