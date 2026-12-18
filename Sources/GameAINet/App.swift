@@ -18,7 +18,7 @@ struct GameAINetApp: App {
 #if os(macOS)
     @State private var searchMonitor: Any?
 #else
-    @State private var showNewProject = false
+    @State private var showProjects = false
     @State private var projectName = ""
     @State private var unavailableFeature: String?
     @Environment(\.scenePhase) private var scenePhase
@@ -57,6 +57,14 @@ struct GameAINetApp: App {
                 .navigationSplitViewColumnWidth(min: 170, ideal: 205, max: 260)
             } detail: {
             VStack(spacing: 12) {
+#if os(iOS)
+                HStack {
+                    Button { showProjects = true } label: {
+                        Label(projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder").lineLimit(1)
+                    }.buttonStyle(.glass).disabled(busy)
+                    Spacer()
+                }.padding(.horizontal, 12)
+#endif
             if selectedTab == 6 { EducationLibrary().frame(maxWidth: .infinity, maxHeight: .infinity) } else if projects.selectedProjectID.isEmpty {
                 VStack(spacing: 20) {
                     Image(systemName: "gamecontroller.fill").font(.system(size: 64)).foregroundStyle(.tint)
@@ -179,15 +187,46 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 Task { await player.stop() }
             })
 #else
-            .alert("New Project", isPresented: $showNewProject) {
-                TextField("Name", text: $projectName)
-                Button("Create") { projects.create(projectName) }
-                Button("Cancel", role: .cancel) {}
+            .sheet(isPresented: $showProjects) {
+                NavigationStack {
+                    List {
+                        Section("New project") {
+                            TextField("Project name", text: $projectName)
+                            Button("Create", systemImage: "plus") {
+                                projects.create(projectName)
+                                if projects.error.isEmpty { projectName = ""; showProjects = false }
+                            }.disabled(projectName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        }
+                        Section("Existing projects") {
+                            ForEach(projects.projects) { p in
+                                Button {
+                                    projects.open(p.root)
+                                    if projects.error.isEmpty { showProjects = false }
+                                } label: {
+                                    HStack {
+                                        Text(p.name)
+                                        Spacer()
+                                        if p.id == projects.selectedProjectID { Image(systemName: "checkmark") }
+                                    }
+                                }
+                            }
+                            if projects.projects.isEmpty { Text("No projects found").foregroundStyle(.secondary) }
+                        }
+                        if !projects.error.isEmpty {
+                            Section("Project error") { Text(projects.error).foregroundStyle(.red).textSelection(.enabled) }
+                        }
+                        Section {
+                            Button("Close current project") { projects.selectedProjectID = ""; showProjects = false }
+                                .disabled(projects.selectedProjectID.isEmpty)
+                        }
+                    }
+                    .navigationTitle("Projects")
+                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { showProjects = false } } }
+                }
             }
             .alert("Unavailable", isPresented: Binding(get: { unavailableFeature != nil }, set: { if !$0 { unavailableFeature = nil } })) {
                 Button("OK") { unavailableFeature = nil }
             } message: { Text(unavailableFeature ?? "") }
-            .toolbar { ToolbarItem(placement: .automatic) { Menu("Projects") { Button("New Project…") { newProject() }; ForEach(projects.projects) { p in Button(p.name) { projects.open(p.root) } } }.disabled(busy) } }
             .onChange(of: scenePhase) { _, phase in if phase == .background { Task { await recorder.stop() } } }
 #endif
         }
@@ -218,14 +257,14 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
 #if os(macOS)
         projects.promptNew()
 #else
-        projectName = ""; showNewProject = true
+        projectName = ""; showProjects = true
 #endif
     }
     private func openProject() {
 #if os(macOS)
         projects.openPanel()
 #else
-        unavailableFeature = "Select an existing project from the Projects menu. External folder import is not yet available."
+        showProjects = true
 #endif
     }
 #if os(macOS)
