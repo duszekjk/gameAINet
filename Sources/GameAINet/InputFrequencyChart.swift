@@ -205,25 +205,25 @@ struct InputFrequencyChart: View {
                 ScrollView(.horizontal) {
                     Chart(counts) { item in
                         BarMark(x: .value("Input", item.label),
-                                y: .value("Events", item.presses))
+                                yStart: .value("Start", 0),
+                                yEnd: .value("End", item.presses))
                             .foregroundStyle(by: .value("Event", "Down / events"))
-                            .position(by: .value("Event", "Down / events"))
-                            .annotation(position: .top) {
-                                if item.presses > 0 { Text(item.presses.formatted()).font(.caption2).monospacedDigit() }
+                            .annotation(position: .overlay) {
+                                if item.presses > 0 { Text(item.presses.formatted()).font(.caption2).monospacedDigit().foregroundStyle(.white) }
                             }
                         BarMark(x: .value("Input", item.label),
-                                y: .value("Events", item.releases))
+                                yStart: .value("Start", item.presses),
+                                yEnd: .value("End", item.total))
                             .foregroundStyle(by: .value("Event", "Up"))
-                            .position(by: .value("Event", "Up"))
-                            .annotation(position: .top) {
-                                if item.releases > 0 { Text(item.releases.formatted()).font(.caption2).monospacedDigit() }
+                            .annotation(position: .overlay) {
+                                if item.releases > 0 { Text(item.releases.formatted()).font(.caption2).monospacedDigit().foregroundStyle(.white) }
                             }
                     }
                     .chartForegroundStyleScale(["Down / events": Color.blue, "Up": Color.orange])
                     .chartLegend(position: .top, alignment: .trailing)
                     .chartXScale(domain: counts.map(\.label))
                      .chartYAxisLabel(compact ? "Events" : "Recorded events")
-                     .frame(width: compact ? max(260, CGFloat(counts.count) * 56) : max(540, CGFloat(counts.count) * 74), height: compact ? 160 : 310)
+                     .frame(width: compact ? max(260, CGFloat(counts.count) * 36) : max(540, CGFloat(counts.count) * 74), height: compact ? 160 : 310)
                 .chartXAxis {
                     AxisMarks(values: .automatic) { _ in
                         AxisValueLabel(orientation: .vertical)
