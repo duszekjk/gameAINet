@@ -149,47 +149,7 @@ struct TrainingView: View {
                 }
                 SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: $trainer.resumeTraining, initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: true, chooseCheckpoint: { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } })
                 SharedTrainingDropoutPanel(currentFrameDropout: $trainer.currentFrameDropout, controlHistoryDropout: $trainer.controlHistoryDropout)
-                Group {
-                    if trainer.colorAugmentation {
-                        WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
-                        HStack(alignment: .top, spacing: 10) {
-                            VStack(alignment: .leading, spacing: 4) {
-                                Toggle("Color and sharpness", isOn: $trainer.colorAugmentation)
-                        HStack {
-                            Text("Brightness ±\(Int(trainer.brightnessAugmentation * 100))%")
-                            Slider(value: $trainer.brightnessAugmentation, in: 0...0.5, step: 0.05)
-                        }
-                        HStack {
-                            Text("Contrast ±\(Int(trainer.contrastAugmentation * 100))%")
-                            Slider(value: $trainer.contrastAugmentation, in: 0...0.5, step: 0.05)
-                        }
-                        HStack {
-                            Text("Saturation ±\(Int(trainer.saturationAugmentation * 100))%")
-                            Slider(value: $trainer.saturationAugmentation, in: 0...0.5, step: 0.05)
-                        }
-                        HStack {
-                            Text("Sharpness +0–\(Int(trainer.sharpnessAugmentation * 100))%")
-                            Slider(value: $trainer.sharpnessAugmentation, in: 0...0.5, step: 0.05)
-                        }
-                        HStack {
-                            Text("Hue ±\(Int(trainer.hueAugmentation * 360))°")
-                            Slider(value: $trainer.hueAugmentation, in: 0...0.05, step: 0.005)
-                        }
-
-                            }.frame(maxWidth: .infinity, alignment: .leading)
-                            AugmentationPreviewGrid(dataset: trainer.dataset,
-                                brightness: trainer.brightnessAugmentation, contrast: trainer.contrastAugmentation,
-                                saturation: trainer.saturationAugmentation, sharpness: trainer.sharpnessAugmentation,
-                                hue: trainer.hueAugmentation)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                        }
-                    } else {
-                        WorkspaceAction(title: "Image augmentation", icon: "photo.badge.plus") {
-                            trainer.colorAugmentation = true
-                        }.help("Enable image augmentation")
-                    }
-                }.workspaceCell(trainer.colorAugmentation ? .large : .tiny)
+                SharedTrainingAugmentationPanel(colorAugmentation: $trainer.colorAugmentation, brightnessAugmentation: $trainer.brightnessAugmentation, contrastAugmentation: $trainer.contrastAugmentation, saturationAugmentation: $trainer.saturationAugmentation, sharpnessAugmentation: $trainer.sharpnessAugmentation, hueAugmentation: $trainer.hueAugmentation, dataset: trainer.dataset)
                 WorkspacePanel(title: "Horizontal flip", icon: "arrow.left.and.right", settingsColumns: true) {
                     Text("Probability: \(trainer.flipProbability, format: .percent)")
                     Slider(value: $trainer.flipProbability, in: 0...1, step: 0.05)
@@ -1110,24 +1070,30 @@ import SwiftUI
 import Combine
 
 @MainActor private final class MobileTrainingSettings: ObservableObject {
-    @Published var currentFrameDropout = UserDefaults.standard.object(forKey: "GameAINet.training.currentFrameDropout") as? Double ?? 0.005
-    @Published var controlHistoryDropout = UserDefaults.standard.object(forKey: "GameAINet.training.controlHistoryDropout") as? Double ?? 0.005
-    @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20
-    @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2
-    @Published var videoStreams = UserDefaults.standard.object(forKey: "GameAINet.training.videoStreams") as? Int ?? 2
-    @Published var tbpttFrames = UserDefaults.standard.object(forKey: "GameAINet.training.tbpttFrames") as? Int ?? 4
-    @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet"
-    @Published var predictFutureFrames = UserDefaults.standard.bool(forKey: "GameAINet.training.predictFutureFrames")
-    @Published var futureDiversityWeight = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityWeight") as? Double ?? 0.5
-    @Published var futureDiversityThreshold = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityThreshold") as? Double ?? 0.2
-    @Published var futureDiversityPixels = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityPixels") as? Int ?? 128
-    @Published var mouseMode = UserDefaults.standard.string(forKey: "GameAINet.training.mouseMode") ?? "auto"
-    @Published var fusionWidth = UserDefaults.standard.object(forKey: "GameAINet.training.fusionWidth") as? Int ?? 4096
-    @Published var actionWidth = UserDefaults.standard.object(forKey: "GameAINet.training.actionWidth") as? Int ?? 1024
-    @Published var summaryWidth = UserDefaults.standard.object(forKey: "GameAINet.training.summaryWidth") as? Int ?? 1024
-    @Published var resumeTraining = UserDefaults.standard.bool(forKey: "GameAINet.training.resumeTraining")
-    @Published var initializationMode = UserDefaults.standard.string(forKey: "GameAINet.training.initializationMode") ?? (UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true ? "imagenet" : "random")
-    @Published var initializationCheckpoint = UserDefaults.standard.string(forKey: "GameAINet.training.initializationCheckpoint") ?? ""
+    @Published var colorAugmentation = UserDefaults.standard.bool(forKey: "GameAINet.training.colorAugmentation") { didSet { UserDefaults.standard.set(colorAugmentation, forKey: "GameAINet.training.colorAugmentation") } }
+    @Published var brightnessAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.brightnessAugmentation") as? Double ?? 0.2 { didSet { UserDefaults.standard.set(brightnessAugmentation, forKey: "GameAINet.training.brightnessAugmentation") } }
+    @Published var contrastAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.contrastAugmentation") as? Double ?? 0.2 { didSet { UserDefaults.standard.set(contrastAugmentation, forKey: "GameAINet.training.contrastAugmentation") } }
+    @Published var saturationAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.saturationAugmentation") as? Double ?? 0.2 { didSet { UserDefaults.standard.set(saturationAugmentation, forKey: "GameAINet.training.saturationAugmentation") } }
+    @Published var sharpnessAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.sharpnessAugmentation") as? Double ?? 0.25 { didSet { UserDefaults.standard.set(sharpnessAugmentation, forKey: "GameAINet.training.sharpnessAugmentation") } }
+    @Published var hueAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.hueAugmentation") as? Double ?? 0.02 { didSet { UserDefaults.standard.set(hueAugmentation, forKey: "GameAINet.training.hueAugmentation") } }
+    @Published var currentFrameDropout = UserDefaults.standard.object(forKey: "GameAINet.training.currentFrameDropout") as? Double ?? 0.005 { didSet { UserDefaults.standard.set(currentFrameDropout, forKey: "GameAINet.training.currentFrameDropout") } }
+    @Published var controlHistoryDropout = UserDefaults.standard.object(forKey: "GameAINet.training.controlHistoryDropout") as? Double ?? 0.005 { didSet { UserDefaults.standard.set(controlHistoryDropout, forKey: "GameAINet.training.controlHistoryDropout") } }
+    @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.training.epochs") as? Int ?? 20 { didSet { UserDefaults.standard.set(epochs, forKey: "GameAINet.training.epochs") } }
+    @Published var batchSize = UserDefaults.standard.object(forKey: "GameAINet.training.batchSize") as? Int ?? 2 { didSet { UserDefaults.standard.set(batchSize, forKey: "GameAINet.training.batchSize") } }
+    @Published var videoStreams = UserDefaults.standard.object(forKey: "GameAINet.training.videoStreams") as? Int ?? 2 { didSet { UserDefaults.standard.set(videoStreams, forKey: "GameAINet.training.videoStreams") } }
+    @Published var tbpttFrames = UserDefaults.standard.object(forKey: "GameAINet.training.tbpttFrames") as? Int ?? 4 { didSet { UserDefaults.standard.set(tbpttFrames, forKey: "GameAINet.training.tbpttFrames") } }
+    @Published var backbone = UserDefaults.standard.string(forKey: "GameAINet.training.backbone") ?? "mobilenet" { didSet { UserDefaults.standard.set(backbone, forKey: "GameAINet.training.backbone") } }
+    @Published var predictFutureFrames = UserDefaults.standard.bool(forKey: "GameAINet.training.predictFutureFrames") { didSet { UserDefaults.standard.set(predictFutureFrames, forKey: "GameAINet.training.predictFutureFrames") } }
+    @Published var futureDiversityWeight = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityWeight") as? Double ?? 0.5 { didSet { UserDefaults.standard.set(futureDiversityWeight, forKey: "GameAINet.training.futureDiversityWeight") } }
+    @Published var futureDiversityThreshold = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityThreshold") as? Double ?? 0.2 { didSet { UserDefaults.standard.set(futureDiversityThreshold, forKey: "GameAINet.training.futureDiversityThreshold") } }
+    @Published var futureDiversityPixels = UserDefaults.standard.object(forKey: "GameAINet.training.futureDiversityPixels") as? Int ?? 128 { didSet { UserDefaults.standard.set(futureDiversityPixels, forKey: "GameAINet.training.futureDiversityPixels") } }
+    @Published var mouseMode = UserDefaults.standard.string(forKey: "GameAINet.training.mouseMode") ?? "auto" { didSet { UserDefaults.standard.set(mouseMode, forKey: "GameAINet.training.mouseMode") } }
+    @Published var fusionWidth = UserDefaults.standard.object(forKey: "GameAINet.training.fusionWidth") as? Int ?? 4096 { didSet { UserDefaults.standard.set(fusionWidth, forKey: "GameAINet.training.fusionWidth") } }
+    @Published var actionWidth = UserDefaults.standard.object(forKey: "GameAINet.training.actionWidth") as? Int ?? 1024 { didSet { UserDefaults.standard.set(actionWidth, forKey: "GameAINet.training.actionWidth") } }
+    @Published var summaryWidth = UserDefaults.standard.object(forKey: "GameAINet.training.summaryWidth") as? Int ?? 1024 { didSet { UserDefaults.standard.set(summaryWidth, forKey: "GameAINet.training.summaryWidth") } }
+    @Published var resumeTraining = UserDefaults.standard.bool(forKey: "GameAINet.training.resumeTraining") { didSet { UserDefaults.standard.set(resumeTraining, forKey: "GameAINet.training.resumeTraining") } }
+    @Published var initializationMode = UserDefaults.standard.string(forKey: "GameAINet.training.initializationMode") ?? (UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true ? "imagenet" : "random") { didSet { UserDefaults.standard.set(initializationMode, forKey: "GameAINet.training.initializationMode") } }
+    @Published var initializationCheckpoint = UserDefaults.standard.string(forKey: "GameAINet.training.initializationCheckpoint") ?? "" { didSet { UserDefaults.standard.set(initializationCheckpoint, forKey: "GameAINet.training.initializationCheckpoint") } }
 }
 struct TrainingView: View {
     @ObservedObject var projects: ProjectStore
@@ -1150,6 +1116,7 @@ struct TrainingView: View {
                         Text(projects.project(id: projects.selectedProjectID)?.destinationPath ?? "No project").font(.caption)
                         Text(projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "").font(.caption)
                     }.workspaceCell(.small)
+                    SharedTrainingAugmentationPanel(colorAugmentation: $trainer.colorAugmentation, brightnessAugmentation: $trainer.brightnessAugmentation, contrastAugmentation: $trainer.contrastAugmentation, saturationAugmentation: $trainer.saturationAugmentation, sharpnessAugmentation: $trainer.sharpnessAugmentation, hueAugmentation: $trainer.hueAugmentation, dataset: projects.project(id: projects.selectedProjectID)?.destinationPath ?? "")
                     SharedTrainingBatchPanels(resumeTraining: $trainer.resumeTraining, epochs: $trainer.epochs, batchSize: $trainer.batchSize, videoStreams: $trainer.videoStreams, tbpttFrames: $trainer.tbpttFrames)
                     if modelMode == "vision" {
                         SharedTrainingDropoutPanel(currentFrameDropout: $trainer.currentFrameDropout, controlHistoryDropout: $trainer.controlHistoryDropout)
@@ -1309,5 +1276,57 @@ private struct SharedTrainingBatchPanels: View {
                         Text("16 frames").tag(16)
                     }
                     }.workspaceCell(.small)
+    }
+}
+
+private struct SharedTrainingAugmentationPanel: View {
+    @Binding var colorAugmentation: Bool
+    @Binding var brightnessAugmentation: Double
+    @Binding var contrastAugmentation: Double
+    @Binding var saturationAugmentation: Double
+    @Binding var sharpnessAugmentation: Double
+    @Binding var hueAugmentation: Double
+    let dataset: String
+    var body: some View {
+                Group {
+                    if colorAugmentation {
+                        WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
+                        HStack(alignment: .top, spacing: 10) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Toggle("Color and sharpness", isOn: $colorAugmentation)
+                        HStack {
+                            Text("Brightness ±\(Int(brightnessAugmentation * 100))%")
+                            Slider(value: $brightnessAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Contrast ±\(Int(contrastAugmentation * 100))%")
+                            Slider(value: $contrastAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Saturation ±\(Int(saturationAugmentation * 100))%")
+                            Slider(value: $saturationAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Sharpness +0–\(Int(sharpnessAugmentation * 100))%")
+                            Slider(value: $sharpnessAugmentation, in: 0...0.5, step: 0.05)
+                        }
+                        HStack {
+                            Text("Hue ±\(Int(hueAugmentation * 360))°")
+                            Slider(value: $hueAugmentation, in: 0...0.05, step: 0.005)
+                        }
+
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+#if os(macOS)
+                            AugmentationPreviewGrid(dataset: dataset, brightness: brightnessAugmentation, contrast: contrastAugmentation, saturation: saturationAugmentation, sharpness: sharpnessAugmentation, hue: hueAugmentation)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+#endif
+                        }
+                        }
+                    } else {
+                        WorkspaceAction(title: "Image augmentation", icon: "photo.badge.plus") {
+                            colorAugmentation = true
+                        }.help("Enable image augmentation")
+                    }
+                }.workspaceCell(colorAugmentation ? .large : .tiny)
     }
 }
