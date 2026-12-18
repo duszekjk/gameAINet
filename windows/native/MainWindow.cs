@@ -28,6 +28,7 @@ public sealed class MainWindow : Window
     private readonly Dictionary<string, Button> _navButtons = new();
     private readonly Image _workspaceBackground = new() { Stretch = Stretch.UniformToFill, Opacity = 1, IsHitTestVisible = false };
     private string? _backgroundFile;
+    private bool _backgroundIsDefault;
     private int _backgroundVersion;
 
     private string? _backgroundRoot;
@@ -39,14 +40,16 @@ public sealed class MainWindow : Window
             _backgroundRoot = root;
             ++_backgroundVersion;
             _backgroundFile = null;
+            _backgroundIsDefault = false;
             _workspaceBackground.Source = null;
             _backgroundLoading = false;
         }
-        if (_backgroundFile is not null || _backgroundLoading || root is null || !Directory.Exists(root)) return;
+        if ((_backgroundFile is not null && !_backgroundIsDefault) || _backgroundLoading) return;
         int version = _backgroundVersion;
         _backgroundLoading = true;
         try {
-            var file = await Task.Run(() => Directory.EnumerateFiles(root, "frames.csv", SearchOption.AllDirectories)
+            var file = root is not null && Directory.Exists(root)
+                ? await Task.Run(() => Directory.EnumerateFiles(root, "frames.csv", SearchOption.AllDirectories)
                 .OrderBy(x => x, StringComparer.OrdinalIgnoreCase)
                 .SelectMany(csv => {
                     var session = System.IO.Path.GetDirectoryName(csv)!;
@@ -54,8 +57,14 @@ public sealed class MainWindow : Window
                     return Directory.EnumerateFiles(Directory.Exists(frames) ? frames : session)
                         .Where(f => new[] { ".jpg", ".jpeg", ".png" }.Contains(System.IO.Path.GetExtension(f), StringComparer.OrdinalIgnoreCase))
                         .OrderBy(f => f, StringComparer.OrdinalIgnoreCase).Take(1);
-                }).FirstOrDefault());
-            if (file is null || version != _backgroundVersion) return;
+                }).FirstOrDefault())
+                : null;
+            if (version != _backgroundVersion) return;
+            if (file is null) {
+                if (_backgroundIsDefault) return; // Check again on subsequent refreshes for newly recorded frames.
+                file = System.IO.Path.Combine(AppContext.BaseDirectory, "default-gameplay.jpg");
+                if (!File.Exists(file)) return;
+            }
 
             var storageFile = await global::Windows.Storage.StorageFile.GetFileFromPathAsync(file);
             using var stream = await storageFile.OpenAsync(global::Windows.Storage.FileAccessMode.Read);
@@ -77,6 +86,7 @@ public sealed class MainWindow : Window
             if (version != _backgroundVersion) return;
             _workspaceBackground.Source = bitmap;
             _backgroundFile = file;
+            _backgroundIsDefault = string.Equals(file, System.IO.Path.Combine(AppContext.BaseDirectory, "default-gameplay.jpg"), StringComparison.OrdinalIgnoreCase);
         } catch (Exception ex) { App.Log("Workspace background: " + ex.Message); }
         finally { if (version == _backgroundVersion) _backgroundLoading = false; }
     }

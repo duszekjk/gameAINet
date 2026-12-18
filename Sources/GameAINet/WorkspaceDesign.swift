@@ -248,14 +248,24 @@ private func platformImage(_ image: WorkspaceImage) -> Image {
 }
 
 struct WorkspaceBackground: View {
+    private static let defaultScreenshot: WorkspaceImage? = {
+#if SWIFT_PACKAGE
+        let bundle = Bundle.module
+#else
+        let bundle = Bundle.main
+#endif
+        guard let url = bundle.url(forResource: "default-gameplay", withExtension: "jpg") else { return nil }
+        return WorkspaceImage(contentsOfFile: url.path)
+    }()
+
     @Environment(\.workspaceScreenshot) private var screenshot
     @Environment(\.colorScheme) private var colorScheme
     var body: some View {
         ZStack {
             (colorScheme == .dark ? Color.black : Color.white)
-            if let screenshot {
+            if let background = screenshot ?? Self.defaultScreenshot {
                 GeometryReader { proxy in
-                    platformImage(screenshot).resizable().scaledToFill().saturation(1.8)
+                    platformImage(background).resizable().scaledToFill().saturation(1.8)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
                         .overlay(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.22))
