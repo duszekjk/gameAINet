@@ -1602,7 +1602,7 @@ def main():
                                     for row in range(types.shape[1]):
                                         if int(types[j,row]) == 0: break
                                         elapsed_soft += float(delays[j,row]) if row else 0.
-                                        if elapsed_soft > min(interval, .05): break
+                                        if elapsed_soft > .05: break
                                         if int(types[j,row]) != 1: continue
                                         q = float(scores[j,row,1])
                                         d = float(down_probabilities[j,row])
@@ -1611,8 +1611,9 @@ def main():
                                                 ki = distribution_indices[int(identity[1:])]
                                                 weight = q * float(identity_probabilities[j,row,vi])
                                                 probability[ki] = probability[ki]*(1-weight)+d*weight
-                                        soft_count += 1
-                                        if soft_count == 4: break
+                                        if d >= .5:
+                                            soft_count += 1
+                                            if soft_count == 4: break
                                     common_probabilities.append(probability)
                                     common_targets.append([code in actual for code in distribution_keys])
                                     common_times.append(num(next_frame,"t"))
@@ -1628,13 +1629,14 @@ def main():
                                         if (typ==1 and not identity.startswith("k")) or (typ==2 and not identity.startswith("b")): continue
                                         elapsed = 0. if accepted==0 else elapsed+float(delays[j,row])
                                         accepted += 1
-                                        if elapsed>min(interval,.05): break
+                                        if elapsed>.05: break
                                         if typ==1:
                                             code=int(identity[1:])
                                             if bool(downs[j,row]): predicted.add(code)
                                             else: predicted.discard(code)
-                                            keyboard_presses += 1
-                                            if keyboard_presses >= 4: break
+                                            if bool(downs[j,row]):
+                                                keyboard_presses += 1
+                                                if keyboard_presses >= 4: break
                                     common_predictions.append([code in predicted for code in distribution_keys])
                                     for code in actual:
                                         if code in distribution_indices: recorded_counts[distribution_indices[code]]+=1
