@@ -1,11 +1,13 @@
+#if os(macOS)
 import AppKit
+#endif
 import SwiftUI
 import Charts
 
 struct RecorderView: View {
     @ObservedObject var recorder: Recorder
     @ObservedObject var projects: ProjectStore
-    @State private var destination: URL = FileManager.default.urls(for: .moviesDirectory, in: .userDomainMask)[0]
+    @State private var destination: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("GameAINet", isDirectory: true)
 
 
@@ -15,16 +17,20 @@ struct RecorderView: View {
     @State private var expandedScreenshots = false
     @Namespace private var glassNamespace
     @State private var restoringProject = false
+#if os(macOS)
     @State private var hotkey: GlobalHotkey?
+#endif
     @State private var hotkeyError: String?
 
     var body: some View {
         Group {
             if recorder.isRecording || recorder.isWaiting { liveDashboard } else { configurationForm }
         }
+#if os(macOS)
         .sheet(isPresented: $showSpeedometers) {
             SpeedometerView(dataset: URL(fileURLWithPath: projects.project(id: selectedProjectID)?.destinationPath ?? destination.path))
         }
+#endif
         .task {
             await recorder.refreshTargets()
             while !Task.isCancelled {
@@ -34,6 +40,7 @@ struct RecorderView: View {
         }
         .onAppear {
             restoreActiveProject()
+#if os(macOS)
             guard hotkey == nil else { return }
             let handler = GlobalHotkey { [recorder] in
                 Task { @MainActor in
@@ -53,10 +60,13 @@ struct RecorderView: View {
             } catch {
                 hotkeyError = error.localizedDescription
             }
+#endif
         }
         .onDisappear {
+#if os(macOS)
             hotkey?.stop()
             hotkey = nil
+#endif
         }
         .onChange(of: selectedProjectID) {  restoreActiveProject() }
         .onChange(of: recorder.configuration.area) { 
@@ -70,11 +80,13 @@ struct RecorderView: View {
                 HStack(alignment: .center, spacing: 20) {
                     VStack(alignment: .leading, spacing: 6) {
                         Label("Recording studio", systemImage: "record.circle").font(.largeTitle.bold())
-                        Text("Capture gameplay and synchronized controls").foregroundStyle(.secondary)
+                        Text(recordingSubtitle).foregroundStyle(.secondary)
                         Label(recorder.status, systemImage: "circle.fill").font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
+#if os(macOS)
                     ShortcutKeyHint(key: "§ / ±", action: "Start / stop recording")
+#endif
                 }
                 .padding(14)
                 .glassEffect(in: .rect(cornerRadius: 18))
@@ -82,7 +94,8 @@ struct RecorderView: View {
                 if let error = recorder.errorText { Text(error).foregroundStyle(.red).textSelection(.enabled) }
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: viewport.size) {
-                    WorkspacePanel(title: "Capture source", icon: "macwindow", infoTopic: "capture-source", settingsColumns: true) {
+                    WorkspacePanel(title: "Capture source", icon: "camera", infoTopic: "capture-source", settingsColumns: true) {
+#if os(macOS)
                         if recorder.configuration.area == .center {
                             Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedCapture.toggle() } }.buttonStyle(.borderless)
                         }
@@ -130,6 +143,20 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     }
                 }
                         }
+#else
+                        ForEach(recorder.availableCameras) { camera in
+                            Toggle(camera.name, isOn: Binding(
+                                get: { (recorder.configuration.mobileCameraIDs ?? []).contains(camera.id) },
+                                set: { enabled in
+                                    var ids = recorder.configuration.mobileCameraIDs ?? []
+                                    if enabled && !ids.contains(camera.id) { ids.append(camera.id) }
+                                    if !enabled { ids.removeAll { $0 == camera.id } }
+                                    recorder.configuration.mobileCameraIDs = ids
+                                }
+                            )).disabled(!recorder.canSelectCamera(camera.id))
+                        }
+                        Button("Refresh cameras") { Task { await recorder.refreshTargets() } }
+#endif
                     }.glassEffectID("capture", in: glassNamespace).workspaceCell(expandedCapture && recorder.configuration.area == .center ? .medium : .small)
                     WorkspacePanel(title: "Screenshots", icon: "camera", settingsColumns: true) {
                         Button(expandedScreenshots ? "Show less" : "More settings", systemImage: expandedScreenshots ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedScreenshots.toggle() } }.buttonStyle(.borderless)
@@ -157,6 +184,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     }
                 }
                 if expandedScreenshots {
+#if os(macOS)
                 Picker("Parallel recording streams", selection: Binding(
                     get: { recorder.configuration.parallelRecordingStreams ?? 1 },
                     set: { recorder.configuration.parallelRecordingStreams = $0 }
@@ -167,6 +195,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }
                 Text("Total capture: \(recorder.configuration.framesPerSecond * Double(recorder.configuration.parallelRecordingStreams ?? 1), specifier: "%.1f") FPS; each session keeps \(recorder.configuration.framesPerSecond, specifier: "%.1f") FPS.")
                     .font(.caption).foregroundStyle(.secondary)
+#endif
                 Picker("Image format", selection: $recorder.configuration.imageEncoding) {
                     ForEach(ImageEncoding.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -180,40 +209,56 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }
                         }
                     }.glassEffectID("screenshots", in: glassNamespace).workspaceCell(expandedScreenshots ? .medium : .small)
-                    WorkspacePanel(title: "Recorded controls", icon: "keyboard", infoTopic: "recorded-controls", settingsColumns: true) {
+                    WorkspacePanel(title: recordedInputsTitle, icon: "keyboard", infoTopic: "recorded-controls", settingsColumns: true) {
                         WorkspaceSettingsColumns(expanded: true) {
+#if os(macOS)
                         Toggle("Keyboard key down/up", isOn: $recorder.configuration.captureKeyboard)
                 Toggle("Mouse button down/up and dragging", isOn: $recorder.configuration.captureMouseButtons)
                 Toggle("Mouse movement", isOn: $recorder.configuration.captureMouseMovement)
                 Toggle("Scrolling", isOn: $recorder.configuration.captureScroll)
                 Toggle("Game audio", isOn: $recorder.configuration.captureGameAudio)
                     .help("System/game audio only; 16 kHz mono AAC at 24 kbps.")
+#else
+                        sensorToggle("Accelerometer", "accelerometer", \.accelerometer)
+                        sensorToggle("Gyroscope", "gyroscope", \.gyroscope)
+                        sensorToggle("Device motion", "deviceMotion", \.deviceMotion)
+                        sensorToggle("GPS location", "location", \.location)
+                        sensorToggle("GPS speed", "speed", \.speed)
+                        sensorToggle("Compass", "compass", \.compass)
+                        sensorToggle("Barometer", "barometer", \.barometer)
+#endif
                         }
                     }.glassEffectID("controls", in: glassNamespace).workspaceCell(.medium)
                     WorkspacePanel(title: "Recording folder", icon: "folder") {
                         Text(destination.path).font(.caption).lineLimit(2).truncationMode(.middle).help(destination.path)
+#if os(macOS)
                         Button("Change folder…") { chooseDestination(); saveCurrentProject() }
                         if let path = recorder.lastSessionURL {
                             Button("Reveal last session") { NSWorkspace.shared.activateFileViewerSelecting([path]) }
                         }
+#endif
                     }.glassEffectID("dataset", in: glassNamespace).workspaceCell(.small)
+#if os(macOS)
                     WorkspaceAction(title: "Speedometers", icon: "speedometer") { showSpeedometers = true }.workspaceCell(.tiny)
                     WorkspaceAction(title: "Equalize dataset", icon: "square.split.2x1") { launchSpeedWizard(scriptName: "equalize_dataset.py") }
                         .disabled(projects.project(id: selectedProjectID) == nil).workspaceCell(.tiny)
+#endif
                     WorkspaceAction(title: "Start recording", icon: "record.circle") {
                         Task {
                             saveCurrentProject()
                             if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
                         }
-                    }.keyboardShortcut("r", modifiers: [.command]).disabled(recorder.availableTargets.isEmpty).workspaceCell(.tiny)
+                    }.keyboardShortcut("r", modifiers: [.command]).disabled(!hasCaptureSource).workspaceCell(.tiny)
                 }
                 }
                 if recorder.lastSessionURL != nil {
                     WorkspacePanel(title: "Last recording", icon: "chart.bar.xaxis") { recordingDashboard }
                 }
+#if os(macOS)
                 if let session = recorder.lastSessionURL {
                     FullWidthDisclosure("Recorded input distribution") { InputFrequencyChart(directory: session) }
                 }
+#endif
 
             }
         }
@@ -227,7 +272,9 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         .font(.headline)
                         .foregroundStyle(recorder.isRecording ? .red : .primary)
                     Spacer()
+#if os(macOS)
                     ShortcutKeyHint(key: "§ / ±", action: recorder.isWaiting ? "Cancel waiting" : "Stop recording")
+#endif
                 }
                 Text(recorder.status).font(.callout)
                 Text(recorder.selectedSourceDimensions).font(.caption).foregroundStyle(.secondary)
@@ -243,9 +290,13 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     WorkspaceMetric(label: "Frames", value: String(recorder.statistics.frames)).workspaceCell(.small)
                     WorkspaceMetric(label: "Elapsed", value: "\(Int(recorder.statistics.elapsed)) s").workspaceCell(.small)
                     WorkspaceMetric(label: "Size", value: ByteCountFormatter.string(fromByteCount: recorder.statistics.bytes, countStyle: .file)).workspaceCell(.small)
+#if os(macOS)
                     WorkspaceMetric(label: "Keys", value: String(recorder.statistics.keys)).workspaceCell(.small)
                     WorkspaceMetric(label: "Mouse moves", value: String(recorder.statistics.moves)).workspaceCell(.small)
                     WorkspaceMetric(label: "Clicks", value: String(recorder.statistics.clicks)).workspaceCell(.small)
+#else
+                    WorkspaceMetric(label: "Sensor samples", value: String(recorder.statistics.sensorSamples)).workspaceCell(.small)
+#endif
                 }
                 }
             }
@@ -296,6 +347,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         }
     }
 
+#if os(macOS)
     private func launchSpeedWizard(scriptName: String = "speed_setup.py") {
         guard let project = projects.project(id: selectedProjectID) else { return }
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -308,6 +360,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         do { try task.run() } catch { NSLog("GameAINet speed wizard: %@", error.localizedDescription) }
     }
 
+#endif
     private func projectID(for target: CaptureTarget) -> String {
         // CaptureTarget names are constructed as "Application — Window title".
         // Use the owning application, never the transient window title.
@@ -331,6 +384,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 Text("Elapsed: \(Int(stats.elapsed)) s")
             }
             .monospacedDigit()
+ #if os(macOS)
             HStack {
                 Text("Keys: \(stats.keys)")
                 Spacer()
@@ -339,6 +393,9 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 Text("Clicks: \(stats.clicks)")
             }
             .font(.caption)
+#else
+            Text("Sensor samples: \(stats.sensorSamples)").font(.caption)
+#endif
             if !stats.frameHistory.isEmpty {
                 Text("Frames per minute").font(.caption)
                 Chart(Array(stats.frameHistory.enumerated()), id: \.offset) { entry in
@@ -357,6 +414,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         }
     }
 
+#if os(macOS)
     private func chooseDestination() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -366,4 +424,37 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             destination = url
         }
     }
+#endif
+    private var recordingSubtitle: String {
+#if os(macOS)
+        "Capture gameplay and synchronized controls"
+#else
+        "Capture cameras and synchronized device sensors"
+#endif
+    }
+    private var recordedInputsTitle: String {
+#if os(macOS)
+        "Recorded controls"
+#else
+        "Recorded sensors"
+#endif
+    }
+    private var hasCaptureSource: Bool {
+#if os(macOS)
+        !recorder.availableTargets.isEmpty
+#else
+        !(recorder.configuration.mobileCameraIDs ?? []).isEmpty
+#endif
+    }
+#if os(iOS)
+    private func sensorToggle(_ title: String, _ key: String, _ path: WritableKeyPath<MobileSensorConfiguration, Bool>) -> some View {
+        Toggle(title, isOn: Binding(get: {
+            (recorder.configuration.mobileSensors ?? MobileSensorConfiguration())[keyPath: path]
+        }, set: { value in
+            var config = recorder.configuration.mobileSensors ?? MobileSensorConfiguration()
+            config[keyPath: path] = value
+            recorder.configuration.mobileSensors = config
+        })).disabled(recorder.sensorAvailability[key] != true)
+    }
+#endif
 }
