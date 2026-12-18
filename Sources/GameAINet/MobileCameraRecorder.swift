@@ -27,6 +27,7 @@ final class MobileCameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBuffer
     private var metrics: RecordingMetrics?
     private var startedAt: TimeInterval = 0
     private var failure: ((String) -> Void)?
+    private var observers: [NSObjectProtocol] = []
 
     private static func discovery() -> AVCaptureDevice.DiscoverySession {
         AVCaptureDevice.DiscoverySession(deviceTypes: [.builtInWideAngleCamera, .builtInUltraWideCamera,
@@ -127,6 +128,14 @@ final class MobileCameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBuffer
             throw error
         }
         capture.commitConfiguration()
+        let center = NotificationCenter.default
+        observers.append(center.addObserver(forName: AVCaptureSession.runtimeErrorNotification, object: capture, queue: nil) { [weak self] notification in
+            let message = (notification.userInfo?[AVCaptureSessionErrorKey] as? Error)?.localizedDescription ?? "Camera runtime error."
+            self?.queue.async { [weak self] in self?.failure?(message) }
+        })
+        observers.append(center.addObserver(forName: AVCaptureSession.wasInterruptedNotification, object: capture, queue: nil) { [weak self] _ in
+            self?.queue.async { [weak self] in self?.failure?("Camera capture was interrupted.") }
+        })
         capture.startRunning()
         guard capture.isRunning else { throw error("Camera session failed to start.") }
     }
@@ -137,7 +146,7 @@ final class MobileCameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBuffer
         guard var stream = streams[key], let buffer = CMSampleBufferGetImageBuffer(sampleBuffer) else { return }
         let time = CMSampleBufferGetPresentationTimeStamp(sampleBuffer).seconds
         guard time.isFinite, time >= startedAt else { return }
-        let fps = max(0.1, configuration.framesPerSecond)
+        let fps = min(120, max(0.1, configuration.framesPerSecond.isFinite ? configuration.framesPerSecond : 5))
         guard time - stream.lastTime >= 1 / fps - 0.0001 else { return }
         let image = CIImage(cvPixelBuffer: buffer)
         let size = configuration.outputDimensions(for: image.extent.size)
@@ -174,6 +183,8 @@ final class MobileCameraRecorder: NSObject, AVCaptureVideoDataOutputSampleBuffer
     }
 
     private func cleanup() {
+        for observer in observers { NotificationCenter.default.removeObserver(observer) }
+        observers.removeAll()
         session?.stopRunning()
         session = nil
         for stream in streams.values { stream.log.close() }
