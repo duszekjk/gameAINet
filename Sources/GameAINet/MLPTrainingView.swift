@@ -408,24 +408,31 @@ struct MLPTrainingView: View {
                 controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
             }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running).workspaceCell(.tiny)
             WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right", action: openEpochSignal).workspaceCell(.tiny)
-            WorkspacePanel(title: "Initial weights", icon: "slider.horizontal.3", infoTopic: "checkpoint", settingsColumns: true) {
-                if !trainer.resumeTraining {
-                    Toggle("Initialize from compatible checkpoint", isOn: Binding(
-                        get: { trainer.initializationMode == "full" },
-                        set: { trainer.initializationMode = $0 ? "full" : "imagenet" }))
+            if !trainer.resumeTraining {
+                Group {
                     if trainer.initializationMode == "full" {
-                        TextField("Checkpoint path", text: $trainer.initializationCheckpoint)
-                        Button("Choose checkpoint…") {
-                            let panel = NSOpenPanel()
-                            panel.canChooseFiles = true
-                            panel.canChooseDirectories = false
-                            if panel.runModal() == .OK, let url = panel.url {
-                                trainer.initializationCheckpoint = url.path
+                        WorkspacePanel(title: "Initial weights", icon: "slider.horizontal.3", infoTopic: "checkpoint", compact: true) {
+                            Toggle("Initialize from compatible checkpoint", isOn: Binding(
+                                get: { trainer.initializationMode == "full" },
+                                set: { trainer.initializationMode = $0 ? "full" : "imagenet" }))
+                            TextField("Checkpoint path", text: $trainer.initializationCheckpoint)
+                                .textFieldStyle(.roundedBorder)
+                            Button("Choose checkpoint…") {
+                                let panel = NSOpenPanel()
+                                panel.canChooseFiles = true
+                                panel.canChooseDirectories = false
+                                if panel.runModal() == .OK, let url = panel.url {
+                                    trainer.initializationCheckpoint = url.path
+                                }
                             }
                         }
+                    } else {
+                        WorkspaceAction(title: "Initial weights", icon: "slider.horizontal.3") {
+                            trainer.initializationMode = "full"
+                        }.help("Initialize from a compatible checkpoint")
                     }
-                }
-            }.workspaceCell(.medium)
+                }.workspaceCell(trainer.initializationMode == "full" ? .small : .tiny)
+            }
             WorkspacePanel(title: "Dataset and output", icon: "folder", compact: true) {
                 TrainingDirectoryRow(title: "Dataset", path: $trainer.dataset)
                 TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
