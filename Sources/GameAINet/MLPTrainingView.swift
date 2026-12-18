@@ -475,7 +475,7 @@ struct MLPTrainingView: View {
                 if !trainer.dataset.isEmpty {
                     WorkspacePanel(title: "Dataset input distribution", icon: "chart.xyaxis.line") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: controller.selectedSimpleKeys)
-                    }.workspaceCell(.large)
+                    }.workspaceCell(.medium)
                 }
             }
             if !simple {
