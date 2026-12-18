@@ -38,8 +38,31 @@ final class ProjectStore: ObservableObject {
     init() {
         let recent = UserDefaults.standard.stringArray(forKey: key) ?? []
         let active = UserDefaults.standard.string(forKey: "GameAINet.folderProject.active") ?? ""
+        #if os(iOS)
+        mainPath = ProjectStore.defaultProjectsPath
+        UserDefaults.standard.set(mainPath, forKey: "GameAINet.folderProject.root")
+        let base = URL(fileURLWithPath: mainPath, isDirectory: true)
+        do {
+            try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+            let folders = try FileManager.default.contentsOfDirectory(at: base, includingPropertiesForKeys: [.isDirectoryKey], options: [.skipsHiddenFiles])
+            for folder in folders where FileManager.default.fileExists(atPath: folder.appendingPathComponent("project.json").path) {
+                do { try load(folder, select: false) } catch { self.error = error.localizedDescription }
+            }
+            for path in recent.reversed() {
+                let folder = base.appendingPathComponent(URL(fileURLWithPath: path).lastPathComponent)
+                if FileManager.default.fileExists(atPath: folder.appendingPathComponent("project.json").path) {
+                    try? load(folder, select: false)
+                }
+            }
+            if !active.isEmpty {
+                let name = URL(fileURLWithPath: active).lastPathComponent
+                if let p = projects.first(where: { $0.root.lastPathComponent == name }) { selectedProjectID = p.id }
+            }
+        } catch { self.error = error.localizedDescription }
+        #else
         for path in recent.reversed() { try? load(URL(fileURLWithPath: path), select: false) }
         if projects.contains(where: { $0.id == active }) { selectedProjectID = active }
+        #endif
     }
     func project(id: String) -> RecordingProject? { projects.first { $0.id == id } }
     private func persist() { UserDefaults.standard.set(projects.map(\.id), forKey: key) }
@@ -58,7 +81,7 @@ final class ProjectStore: ObservableObject {
         let manifestURL = root.appendingPathComponent("project.json")
         let manifest = FileManager.default.fileExists(atPath: manifestURL.path) ? try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: manifestURL)) : Manifest(name: root.lastPathComponent, configuration: RecorderConfiguration())
         let p = RecordingProject(id: root.path, name: manifest.name, configuration: manifest.configuration, destinationPath: root.appendingPathComponent("recordings").path, lastUsed: Date())
-        try write(p)
+        if !FileManager.default.fileExists(atPath: manifestURL.path) { try write(p) }
         projects.removeAll { $0.id == p.id }
         projects.insert(p, at: 0)
         if select { selectedProjectID = p.id }
@@ -76,6 +99,9 @@ final class ProjectStore: ObservableObject {
     func create(_ raw: String) {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard validName(name) else { error = "Invalid project name."; return }
+        #if os(iOS)
+        mainPath = ProjectStore.defaultProjectsPath
+        #endif
         let root = URL(fileURLWithPath: mainPath).appendingPathComponent(name)
         guard !FileManager.default.fileExists(atPath: root.path) else { error = "Project folder already exists."; return }
         do {
