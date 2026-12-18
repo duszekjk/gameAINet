@@ -16,7 +16,6 @@ struct PlayView: View {
     @State private var hotkeyError: String?
     @State private var lastStartRequest = "No start request yet"
     @State private var requestingStart = false
-    @State private var showAllScheduledActions = false
     @Namespace private var controlGlass
     @State private var speedSessionPath = ""
     private var speedPreferenceKey: String { "GameAINet.play.speedSession." + projectID }
@@ -171,7 +170,6 @@ struct PlayView: View {
 
     private var playingDashboard: some View {
         GeometryReader { area in
-            let wide = area.size.width >= 760
             WorkspaceSurface {
                 WorkspaceHeading(title: "Play studio", subtitle: "Run trained models and monitor gameplay", icon: "gamecontroller")
             GlassEffectContainer(spacing: 12) {
@@ -184,17 +182,6 @@ struct PlayView: View {
                         Task { await startControl(fromButton: true) }
                     }.disabled(player.stopping).workspaceCell(.tiny)
                 }
-                WorkspacePanel(title: "Playback", icon: "slider.horizontal.3") {
-                    VStack(alignment: .leading, spacing: 6) {
-                    Label(player.humanTakeover ? "Human correction recording" : "AI playing",
-                          systemImage: player.humanTakeover ? "record.circle" : "gamecontroller.fill")
-                        .font(.headline)
-                    Text(player.status).lineLimit(1).foregroundStyle(.secondary)
-                    if player.humanTakeover { ShortcutKeyHint(key: "F1", action: "Resume AI") }
-                    ShortcutKeyHint(key: "F12", action: "Stop AI")
-
-                }
-                }.workspaceCell(.small)
                 WorkspacePanel(title: "Playback statistics and diagnostics", icon: "chart.bar") {
                     HStack(alignment: .top, spacing: 20) {
                         VStack(alignment: .leading, spacing: 8) {
@@ -214,13 +201,14 @@ struct PlayView: View {
                         diagnostics.frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }.workspaceCell(.medium)
-                if player.captureConfiguration.captureKeyboard || player.captureConfiguration.captureMouseButtons { liveKeyboardPanel.workspaceCell(.medium) }
+                if player.captureConfiguration.captureKeyboard || player.captureConfiguration.captureMouseButtons { WorkspacePanel(title: "Executed controls", icon: "keyboard", compact: true) { liveKeyboardPanel }.workspaceCell(.small) }
                 if player.captureConfiguration.captureMouseMovement { mouseTrajectoryPanel.workspaceCell(.large) }
-                    HStack(spacing: 24) {
+                WorkspacePanel(title: "Driving telemetry", icon: "speedometer") {
+                    HStack(spacing: 12) {
                         DrivingSpeedDial(speed: player.speedKmh, limit: modelMode == "mlp" && player.speedLimiterEnabled ? player.speedLimit : nil)
-                            .frame(width: wide ? 300 : 220, height: wide ? 300 : 220)
+                            .aspectRatio(1, contentMode: .fit)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
                         VStack(alignment: .leading, spacing: 8) {
-                            Label("Driving telemetry", systemImage: "speedometer").font(.headline)
                             Text(speedSessionPath.isEmpty ? "No speedometer configured" : player.speedStatus).foregroundStyle(.secondary)
                             if modelMode == "mlp" && player.speedLimiterEnabled && player.speedLimit > 0 {
                                 ZStack {
@@ -237,12 +225,9 @@ struct PlayView: View {
                                 Text(modelMode == "mlp" ? "Limiter off" : "Limiter unavailable for this model").foregroundStyle(.secondary)
                             }
                         }
-                        Spacer()
                     }
-                    .padding(20)
-                    .glassEffect(in: .rect(cornerRadius: 28))
-                    .workspaceCell(.large)
-                WorkspacePanel(title: "Scheduled actions", icon: "slider.horizontal.3") { scheduledActions }.workspaceCell(.medium)
+                }.workspaceCell(.medium)
+                WorkspacePanel(title: "Scheduled actions", icon: "slider.horizontal.3") { scheduledActions }.workspaceCell(.small)
             }
             }
             }
@@ -250,44 +235,35 @@ struct PlayView: View {
     }
 
     private var liveKeyboardPanel: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Label("Executed controls", systemImage: "keyboard").font(.headline)
-                Spacer()
-                if player.captureConfiguration.captureKeyboard { Text("\(player.activeKeys.count) keys held").font(.caption).foregroundStyle(.secondary) }
-            }
+        VStack(alignment: .leading, spacing: 5) {
             if player.captureConfiguration.captureKeyboard {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 64), spacing: 8)], alignment: .leading, spacing: 8) {
-                ForEach(Array(Set(player.activeKeys)).sorted(), id: \.self) { code in
-                    let held = player.activeKeys.contains(code)
-                    VStack(spacing: 4) {
-                        Text(keyLabel(code)).font(.system(.title3, design: .rounded).weight(.semibold))
-                        Text(held ? "HELD" : "UP").font(.caption2.weight(.medium))
-                        if held, let confidence = player.heldKeyConfidence[code] {
-                            Text(confidenceLabel(confidence)).font(.caption2.monospacedDigit())
+                Text("\(player.activeKeys.count) keys held").font(.caption).foregroundStyle(.secondary)
+                ScrollView {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 42), spacing: 4)], alignment: .leading, spacing: 4) {
+                        ForEach(player.activeKeys.sorted(), id: \.self) { code in
+                            VStack(spacing: 2) {
+                                Text(keyLabel(code)).font(.caption.weight(.semibold))
+                                if let confidence = player.heldKeyConfidence[code] {
+                                    Text(confidenceLabel(confidence)).font(.caption2.monospacedDigit())
+                                }
+                            }.frame(maxWidth: .infinity, minHeight: 30)
+                                .foregroundStyle(Color.white)
+                                .background(Color.teal, in: .rect(cornerRadius: 6))
                         }
                     }
-                    .frame(maxWidth: .infinity, minHeight: 64)
-                    .foregroundStyle(held ? Color.white : Color.secondary)
-                    .background(held ? Color.teal : Color.secondary.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
-                    .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.secondary.opacity(0.18)))
-                    .accessibilityLabel(keyLabel(code) + (held ? " held" : " released"))
+                    if player.activeKeys.isEmpty { Text("No keys held").font(.caption).foregroundStyle(.secondary) }
                 }
-            }
             }
             if player.captureConfiguration.captureMouseButtons {
-            HStack {
-                ForEach(Array(Set([0, 1, 2] + Array(player.activeButtons))).sorted(), id: \.self) { button in
-                    Label("Mouse \(button)", systemImage: "computermouse")
-                        .font(.caption.weight(.medium))
-                        .padding(8)
-                        .background(player.activeButtons.contains(button) ? Color.teal.opacity(0.3) : Color.secondary.opacity(0.10), in: Capsule())
+                HStack(spacing: 4) {
+                    ForEach([0, 1, 2], id: \.self) { button in
+                        Text(["Left", "Right", "Middle"][button])
+                            .font(.caption2).padding(4)
+                            .background(player.activeButtons.contains(button) ? Color.teal.opacity(0.3) : Color.secondary.opacity(0.10), in: Capsule())
+                    }
                 }
             }
-            }
         }
-        .padding(16)
-        .glassEffect(in: .rect(cornerRadius: 24))
     }
 
     private var mouseTrajectoryPanel: some View {
@@ -362,37 +338,26 @@ struct PlayView: View {
     }
 
     private var scheduledActions: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Spacer()
-                Text("\(player.plannedActions.count) pending").font(.caption).foregroundStyle(.secondary)
-            }
+        VStack(alignment: .leading, spacing: 4) {
+            Text("\(player.plannedActions.count) pending").font(.caption).foregroundStyle(.secondary)
             if player.plannedActions.isEmpty {
-                Text("No actions currently scheduled.").foregroundStyle(.secondary)
+                Text("No actions scheduled").font(.caption).foregroundStyle(.secondary)
             } else {
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 8) {
-                        ForEach(Array((showAllScheduledActions ? player.plannedActions : Array(player.plannedActions.prefix(12))).enumerated()), id: \.offset) { entry in
-                            HStack(spacing: 12) {
-                                Text(String(format: "+%.3f s", entry.element.delay)).monospacedDigit()
-                                Text(actionLabel(entry.element)).lineLimit(1).minimumScaleFactor(0.7)
-                                Spacer(minLength: 0)
-                            }.font(.callout)
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 4)], alignment: .leading, spacing: 4) {
+                        ForEach(Array(player.plannedActions.enumerated()), id: \.offset) { entry in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(String(format: "+%.2f s", entry.element.delay)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
+                                Text(actionLabel(entry.element)).font(.caption2.weight(.medium)).lineLimit(1).minimumScaleFactor(0.7)
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(4)
+                                .background(Color.secondary.opacity(0.08), in: .rect(cornerRadius: 5))
+                                .help(actionLabel(entry.element))
                         }
                     }
                 }
-                if player.plannedActions.count > 12 {
-                    Button(showAllScheduledActions ? "Show fewer" : "Show all \(player.plannedActions.count) actions") {
-                        showAllScheduledActions.toggle()
-                    }
-                    .buttonStyle(.link)
-                }
             }
-            Spacer(minLength: 0)
-            Text("F12 stops AI control and releases held inputs.").font(.caption).foregroundStyle(.secondary)
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private func restoreSpeedSession() {
