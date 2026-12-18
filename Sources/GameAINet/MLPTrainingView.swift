@@ -445,7 +445,7 @@ struct MLPTrainingView: View {
                 }.workspaceCell(.medium).disabled(controller.running)
                 WorkspacePanel(title: "Select keyboard inputs to include", icon: "keyboard", infoTopic: "keyboard-classes") {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
-                }.workspaceCell(keyboardCount <= 18 ? .medium : .large).disabled(controller.running)
+                }.workspaceCell(.keyboard(count: keyboardCount)).disabled(controller.running)
             } else {
             WorkspacePanel(title: "Detector and feature preprocessing", icon: "slider.horizontal.3", infoTopic: "detector", settingsColumns: true) {
                 Picker("Detector", selection: $controller.detector) {
@@ -550,7 +550,7 @@ struct MLPTrainingView: View {
                 }
                 Text(simple ? "Uses existing PyTorch training dependencies." : "Run once: .venv/bin/python -m pip install -r training/mlp-requirements.txt. On Apple Silicon, PyTorch uses MPS when available.")
                     .font(.caption).foregroundStyle(.secondary)
-            }.workspaceCell(.medium)
+            }.workspaceCell(.small)
             if !simple && !controller.previews.isEmpty {
                 WorkspacePanel(title: "YOLO detection examples", icon: "photo") {
                     Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge.")
