@@ -580,8 +580,11 @@ struct TrainingView: View {
                     }
                     if !data.detectionPreviews.isEmpty { detectionGallery(data.detectionPreviews).workspaceCell(.large) }
                     if !trainer.dataset.isEmpty {
-                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
-                            .padding(12).glassEffect(in: .rect(cornerRadius: 20)).workspaceCell(.large)
+                        chartCard("Input event frequencies") {
+                            ScrollView(.vertical) {
+                                InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil), showsTitle: false)
+                            }
+                        }.workspaceCell(.large)
                     }
                     if !data.distributions.isEmpty {
                         chartCard("Keyboard held-state distribution · recorded vs predicted") {
