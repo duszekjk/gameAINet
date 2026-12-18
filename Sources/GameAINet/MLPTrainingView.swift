@@ -469,13 +469,29 @@ struct MLPTrainingView: View {
                     .disabled(controller.running)
             }.workspaceCell(.medium)
             }
-            if !simple {
+            if simple {
+                SharedCachePrefetchPanel(total: $trainer.totalCacheGiB, validation: $trainer.validationCacheGiB, workers: $trainer.prefetchWorkers, steps: $trainer.prefetchSteps, maximum: TrainingController.maximumCacheGiB).disabled(controller.running)
                 SharedTrainingAugmentationPanel(colorAugmentation: $trainer.colorAugmentation, brightnessAugmentation: $trainer.brightnessAugmentation, contrastAugmentation: $trainer.contrastAugmentation, saturationAugmentation: $trainer.saturationAugmentation, sharpnessAugmentation: $trainer.sharpnessAugmentation, hueAugmentation: $trainer.hueAugmentation, dataset: trainer.dataset, flipProbability: $controller.flipProbability, flipLeft: $controller.flipLeft, flipRight: $controller.flipRight).disabled(controller.running)
                 if !trainer.dataset.isEmpty {
                     WorkspacePanel(title: "Dataset input distribution", icon: "chart.xyaxis.line") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: controller.selectedSimpleKeys)
                     }.workspaceCell(.large)
                 }
+            }
+            if !simple {
+                Group {
+                    if trainer.colorAugmentation {
+                        WorkspacePanel(title: "Image augmentation", icon: "photo.badge.plus", infoTopic: "augmentation") {
+                            Toggle("Enable image augmentation", isOn: $trainer.colorAugmentation)
+                            Slider(value: $controller.flipProbability, in: 0...1, step: 0.05) {
+                                Text("Horizontal flip: \(controller.flipProbability, format: .percent)")
+                            }
+                            Text("Uses left and right from driving keys.").font(.caption)
+                        }
+                    } else {
+                        WorkspaceAction(title: "Image augmentation", icon: "photo.badge.plus") { trainer.colorAugmentation = true }
+                    }
+                }.workspaceCell(trainer.colorAugmentation ? .small : .tiny).disabled(controller.running)
             }
             if controller.running {
                 WorkspacePanel(title: "Progress", icon: "clock", compact: true) {
