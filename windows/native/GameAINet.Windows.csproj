@@ -23,4 +23,5 @@
     <Compile Remove="**/._*.cs" />
   </ItemGroup>
   <ItemGroup><None Update="knowledge-topics.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
+  <ItemGroup><None Include="..\..\Sources\GameAINet\default-gameplay.jpg" Link="default-gameplay.jpg" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" /></ItemGroup>
 </Project>

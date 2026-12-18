@@ -32,6 +32,7 @@
 		0000000000000000000000DD /* TrainingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000079 /* TrainingView.swift */; };
 		0000000000000000000000DE /* WorkspaceDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007A /* WorkspaceDesign.swift */; };
 		000000000000000000000301 /* GameAINet-icons/Icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000300 /* GameAINet-icons/Icon.icon */; };
+		000000000000000000000304 /* default-gameplay.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000305 /* default-gameplay.jpg */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -61,6 +62,7 @@
 		000000000000000000000079 /* TrainingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingView.swift; sourceTree = "<group>"; };
 		00000000000000000000007A /* WorkspaceDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceDesign.swift; sourceTree = "<group>"; };
 		000000000000000000000300 /* GameAINet-icons/Icon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = "GameAINet-icons/Icon.icon"; sourceTree = SOURCE_ROOT; };
+		000000000000000000000305 /* default-gameplay.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = "default-gameplay.jpg"; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -110,6 +112,7 @@
 				000000000000000000000078 /* TrainingRunModePicker.swift */,
 				000000000000000000000079 /* TrainingView.swift */,
 				00000000000000000000007A /* WorkspaceDesign.swift */,
+				000000000000000000000305 /* default-gameplay.jpg */,
 			);
 			name = GameAINet;
 			path = Sources/GameAINet;
@@ -176,6 +179,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				000000000000000000000301 /* GameAINet-icons/Icon.icon in Resources */,
+				000000000000000000000304 /* default-gameplay.jpg in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

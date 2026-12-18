@@ -8,7 +8,8 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "GameAINet",
-            path: "Sources/GameAINet"
+            path: "Sources/GameAINet",
+            resources: [.process("default-gameplay.jpg")]
         )
     ],
     swiftLanguageModes: [.v5]
