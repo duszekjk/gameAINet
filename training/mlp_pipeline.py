@@ -1167,8 +1167,13 @@ def train(args):
             accuracy = (decode(val_logits) == val_y.bool()).all(dim=1).float().mean().item()
             from common_metrics import record_metrics
             val_probabilities = val_logits.softmax(dim=1)[:,offset:] if single else val_logits.sigmoid()
+            from common_metrics import temporal_keyboard_accuracy
+            validation_rows = [preview_frames[int(index)] for index in val_idx]
+            temporal_accuracy = temporal_keyboard_accuracy(
+                (decode(val_logits) if single else val_probabilities >= .5).cpu().numpy(),
+                val_y.cpu().numpy(), [row[1] for row in validation_rows], [row[0] for row in validation_rows])
             record_metrics(directory, epoch, 'train', announce, keyboard_mae=probability_error/(count*key_count))
-            record_metrics(directory, epoch, 'validation', announce, keyboard_mae=float((val_probabilities-val_y).abs().mean()))
+            record_metrics(directory, epoch, 'validation', announce, keyboard_mae=float((val_probabilities-val_y).abs().mean()), temporal_keyboard_accuracy=temporal_accuracy)
             announce("distribution", keys=metadata["keys"], series={
                 "train_recorded": (recorded*100/count).tolist(),
                 "train_predicted": (predicted*100/count).tolist(),
