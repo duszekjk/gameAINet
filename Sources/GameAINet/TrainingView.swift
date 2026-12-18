@@ -180,28 +180,7 @@ struct TrainingView: View {
                             .frame(width: 100)
                     }
                     }.workspaceCell(.small)
-                WorkspacePanel(title: "Loss function", icon: "slider.horizontal.3", infoTopic: "loss", compact: true) {
-                    Picker("Objective", selection: $trainer.lossMode) {
-                        Text("Frequency-weighted MSE (one-hot)").tag("mse")
-                        Text("Frequency-weighted MAE (one-hot)").tag("mae")
-                        Text("Composite (CE / BCE / Huber)").tag("composite")
-                    }
-                    Picker("Keyboard weight", selection: $trainer.actionLossScale) {
-                        Text("1×").tag(1.0)
-                        Text("10×").tag(10.0)
-                        Text("25×").tag(25.0)
-                        Text("100× (default)").tag(100.0)
-                        Text("200×").tag(200.0)
-                    }
-                    Picker("Mouse weight", selection: $trainer.mouseLossScale) {
-                        Text("1×").tag(1.0)
-                        Text("10×").tag(10.0)
-                        Text("100×").tag(100.0)
-                        Text("250×").tag(250.0)
-                        Text("500× (default)").tag(500.0)
-                        Text("1000×").tag(1000.0)
-                    }
-                    }.workspaceCell(.small)
+                SharedTrainingLossPanel(lossMode: $trainer.lossMode, actionLossScale: $trainer.actionLossScale, mouseLossScale: $trainer.mouseLossScale)
                 SharedTrainingBatchPanels(resumeTraining: $trainer.resumeTraining, epochs: $trainer.epochs, batchSize: $trainer.batchSize, videoStreams: $trainer.videoStreams, tbpttFrames: $trainer.tbpttFrames)
                 WorkspacePanel(title: "Image cache", icon: "slider.horizontal.3", compact: true) {
                     Slider(value: $trainer.totalCacheGiB, in: 0...TrainingController.maximumCacheGiB, step: 4) {
@@ -223,21 +202,8 @@ struct TrainingView: View {
                     Stepper("Profiling steps: \(trainer.profileSteps)", value: $trainer.profileSteps, in: 0...64)
                     Stepper("Gradient accumulation frames: \(trainer.sequenceLength)", value: $trainer.sequenceLength, in: 2...32)
                     }.workspaceCell(.small)
-                WorkspacePanel(title: "Optimizer and Python", icon: "slider.horizontal.3", compact: true) {
-                    HStack {
-                        EducationLabel(title: "Learning rate", topic: "learning-rate")
-                        TextField("Learning rate", text: $learningRateText)
-                            .onChange(of: learningRateText) { _, text in
-                                if let value = Double(text.replacingOccurrences(of: ",", with: ".")), value.isFinite && value > 0 { trainer.learningRate = value }
-                            }
-                            .textFieldStyle(.roundedBorder)
-                    }
-                    HStack {
-                        Text("Python executable")
-                        TextField("python3", text: $trainer.python)
-                            .textFieldStyle(.roundedBorder)
-                    }
-                }.workspaceCell(.small)
+                SharedTrainingOptimizerPanel(learningRate: $trainer.learningRate, learningRateText: $learningRateText, python: $trainer.python)
+
 
             }
             if !trainer.galleryPreviews.isEmpty {
@@ -1070,6 +1036,10 @@ import SwiftUI
 import Combine
 
 @MainActor private final class MobileTrainingSettings: ObservableObject {
+    @Published var mouseLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.mouseLossScale") as? Double ?? 500.0 { didSet { UserDefaults.standard.set(mouseLossScale, forKey: "GameAINet.training.mouseLossScale") } }
+    @Published var actionLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.actionLossScale") as? Double ?? 100.0 { didSet { UserDefaults.standard.set(actionLossScale, forKey: "GameAINet.training.actionLossScale") } }
+    @Published var lossMode = UserDefaults.standard.string(forKey: "GameAINet.training.lossMode") ?? "mse" { didSet { UserDefaults.standard.set(lossMode, forKey: "GameAINet.training.lossMode") } }
+    @Published var learningRate = UserDefaults.standard.object(forKey: "GameAINet.training.learningRate") as? Double ?? 0.0001 { didSet { UserDefaults.standard.set(learningRate, forKey: "GameAINet.training.learningRate") } }
     @Published var colorAugmentation = UserDefaults.standard.bool(forKey: "GameAINet.training.colorAugmentation") { didSet { UserDefaults.standard.set(colorAugmentation, forKey: "GameAINet.training.colorAugmentation") } }
     @Published var brightnessAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.brightnessAugmentation") as? Double ?? 0.2 { didSet { UserDefaults.standard.set(brightnessAugmentation, forKey: "GameAINet.training.brightnessAugmentation") } }
     @Published var contrastAugmentation = UserDefaults.standard.object(forKey: "GameAINet.training.contrastAugmentation") as? Double ?? 0.2 { didSet { UserDefaults.standard.set(contrastAugmentation, forKey: "GameAINet.training.contrastAugmentation") } }
@@ -1099,6 +1069,8 @@ struct TrainingView: View {
     @ObservedObject var projects: ProjectStore
     @StateObject private var trainer = MobileTrainingSettings()
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
+    @State private var learningRateText = ""
+    @State private var unusedPython = ""
     var body: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
@@ -1118,7 +1090,9 @@ struct TrainingView: View {
                     }.workspaceCell(.small)
                     SharedTrainingAugmentationPanel(colorAugmentation: $trainer.colorAugmentation, brightnessAugmentation: $trainer.brightnessAugmentation, contrastAugmentation: $trainer.contrastAugmentation, saturationAugmentation: $trainer.saturationAugmentation, sharpnessAugmentation: $trainer.sharpnessAugmentation, hueAugmentation: $trainer.hueAugmentation, dataset: projects.project(id: projects.selectedProjectID)?.destinationPath ?? "")
                     SharedTrainingBatchPanels(resumeTraining: $trainer.resumeTraining, epochs: $trainer.epochs, batchSize: $trainer.batchSize, videoStreams: $trainer.videoStreams, tbpttFrames: $trainer.tbpttFrames)
+                    SharedTrainingOptimizerPanel(learningRate: $trainer.learningRate, learningRateText: $learningRateText, python: $unusedPython)
                     if modelMode == "vision" {
+                        SharedTrainingLossPanel(lossMode: $trainer.lossMode, actionLossScale: $trainer.actionLossScale, mouseLossScale: $trainer.mouseLossScale)
                         SharedTrainingDropoutPanel(currentFrameDropout: $trainer.currentFrameDropout, controlHistoryDropout: $trainer.controlHistoryDropout)
                         SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: $trainer.resumeTraining, initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: false, chooseCheckpoint: {})
                     } else {
@@ -1328,5 +1302,59 @@ private struct SharedTrainingAugmentationPanel: View {
                         }.help("Enable image augmentation")
                     }
                 }.workspaceCell(colorAugmentation ? .large : .tiny)
+    }
+}
+
+private struct SharedTrainingLossPanel: View {
+    @Binding var lossMode: String
+    @Binding var actionLossScale: Double
+    @Binding var mouseLossScale: Double
+    var body: some View {
+                WorkspacePanel(title: "Loss function", icon: "slider.horizontal.3", infoTopic: "loss", compact: true) {
+                    Picker("Objective", selection: $lossMode) {
+                        Text("Frequency-weighted MSE (one-hot)").tag("mse")
+                        Text("Frequency-weighted MAE (one-hot)").tag("mae")
+                        Text("Composite (CE / BCE / Huber)").tag("composite")
+                    }
+                    Picker("Keyboard weight", selection: $actionLossScale) {
+                        Text("1×").tag(1.0)
+                        Text("10×").tag(10.0)
+                        Text("25×").tag(25.0)
+                        Text("100× (default)").tag(100.0)
+                        Text("200×").tag(200.0)
+                    }
+                    Picker("Mouse weight", selection: $mouseLossScale) {
+                        Text("1×").tag(1.0)
+                        Text("10×").tag(10.0)
+                        Text("100×").tag(100.0)
+                        Text("250×").tag(250.0)
+                        Text("500× (default)").tag(500.0)
+                        Text("1000×").tag(1000.0)
+                    }
+                    }.workspaceCell(.small)
+    }
+}
+private struct SharedTrainingOptimizerPanel: View {
+    @Binding var learningRate: Double
+    @Binding var learningRateText: String
+    @Binding var python: String
+    var body: some View {
+        WorkspacePanel(title: "Optimizer", icon: "slider.horizontal.3", compact: true) {
+                    HStack {
+                        EducationLabel(title: "Learning rate", topic: "learning-rate")
+                        TextField("Learning rate", text: $learningRateText)
+                            .onChange(of: learningRateText) { _, text in
+                                if let value = Double(text.replacingOccurrences(of: ",", with: ".")), value.isFinite && value > 0 { learningRate = value }
+                            }
+                            .textFieldStyle(.roundedBorder)
+                    }
+#if os(macOS)
+            HStack {
+                Text("Python executable")
+                TextField("python3", text: $python).textFieldStyle(.roundedBorder)
+            }
+#endif
+        }.workspaceCell(.small)
+        .onAppear { learningRateText = String(learningRate) }
     }
 }
