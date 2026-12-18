@@ -154,8 +154,7 @@ struct TrainingView: View {
                     Text("Probability: \(trainer.flipProbability, format: .percent)")
                     Slider(value: $trainer.flipProbability, in: 0...1, step: 0.05)
                     DirectionalKeyPresets(left: $trainer.flipLeft, right: $trainer.flipRight)
-                    TextField("Left key code", text: $trainer.flipLeft)
-                    TextField("Right key code", text: $trainer.flipRight)
+
                 }.workspaceCell(.medium)
                 WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
                     Picker("Metric", selection: $trainer.qualityMetric) {
@@ -1008,12 +1007,29 @@ struct DirectionalKeyPresets: View {
     @Binding var left: String
     @Binding var right: String
 
+    private func preset(_ title: String, leftCode: String, rightCode: String) -> some View {
+        let selected = left == leftCode && right == rightCode
+        return Button {
+            left = leftCode
+            right = rightCode
+        } label: {
+            Label(title, systemImage: selected ? "checkmark.circle.fill" : "circle")
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
     var body: some View {
-        HStack {
-            Button("Arrow keys") { left = "123"; right = "124" }
-            Button("WASD") { left = "0"; right = "2" }
-            Button("IJKL") { left = "38"; right = "37" }
-        }.buttonStyle(.glass)
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                preset("Arrow keys", leftCode: "123", rightCode: "124")
+                preset("WASD", leftCode: "0", rightCode: "2")
+                preset("IJKL", leftCode: "38", rightCode: "37")
+            }.buttonStyle(.glass)
+            if ![("123", "124"), ("0", "2"), ("38", "37")].contains(where: { $0.0 == left && $0.1 == right }) {
+                Text("Custom mapping — choose a preset to replace it.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
     }
 }
 
