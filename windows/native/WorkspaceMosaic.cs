@@ -24,9 +24,8 @@ internal sealed class WorkspaceMosaic : Panel
     private double Build(double width, bool measure)
     {
         width = Math.Max(1, width);
-        int columns = Math.Clamp((int)((width + Gap) / (Unit + Gap)), 1, 16);
-        // Keep cells wide enough for compact controls; do not force eight columns at narrow widths.
-        if (width >= 1120) columns = Math.Max(8, columns);
+        int columns = Math.Clamp((int)((width + Gap) / (Unit + Gap)), 8, 16);
+        // Keep the canonical spans even at narrow widths; scale the common lattice.
         double cell = Math.Max(1, (width - Gap * (columns - 1)) / columns);
         var occupied = new HashSet<(int x,int y)>();
         _layout.Clear();
@@ -34,11 +33,12 @@ internal sealed class WorkspaceMosaic : Panel
         double offset = 0;
         foreach (var child in Children) {
             if (child.Visibility == Visibility.Collapsed) continue;
-            int size = child is FrameworkElement f && f.Tag is int n ? n : 8;
+            int size = child is FrameworkElement f && f.Tag is int n ? n : 2;
             if (_filter.Length > 0 && size != -1 && !Matches(child,_filter)) continue;
-            int span = Math.Min(columns, size switch { -2 or -1 or 8 => columns, 0 => 1, 1 => 2, 2 => 4, _ => 8 });
+            if (size != -1 && size != -2 && size != 0 && size != 1 && size != 2 && size != 3 && size != 4) size = 2;
+            int span = size switch { -2 or -1 => columns, 0 => 1, 1 => 2, 2 => 4, _ => 8 };
             double panelWidth = cell * span + Gap * (span - 1);
-            if (size is -1 or -2 or 8) {
+            if (size is -1 or -2) {
                 if (measure) child.Measure(new global::Windows.Foundation.Size(panelWidth, double.PositiveInfinity));
                 double height = Math.Max(size == -1 ? 76 : 1, child.DesiredSize.Height);
                 int rows = Math.Max(1, (int)Math.Ceiling((height + Gap)/(cell+Gap)));
