@@ -135,7 +135,7 @@ struct TrainingView: View {
                     TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
                 }.workspaceCell(.small)
                 if !trainer.dataset.isEmpty {
-                    WorkspacePanel(title: "Select keyboard keys to include", icon: "keyboard", infoTopic: "keyboard-classes", compact: true) {
+                    WorkspacePanel(title: "", icon: "keyboard", compact: true) {
                         
                         if trainer.resumeTraining || trainer.initializationMode == "full" {
                             Label("Keyboard vocabulary locked", systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary)
