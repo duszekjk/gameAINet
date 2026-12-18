@@ -19,7 +19,7 @@ namespace GameAINet.Native;
 /// </summary>
 public sealed class SpeedometerWizard : Window
 {
-    private sealed record Session(string Folder, string Image, int Width, int Height, JsonObject? Region);
+    private sealed record Session(string Folder, string Image, int Width, int Height, JsonObject? Region, string[] Images);
     private readonly MainWindow _shell;
     private readonly List<Session> _sessions = new();
     private readonly TextBlock _title = Ui.Text("Loading sessions...", 18, true);
@@ -51,6 +51,12 @@ public sealed class SpeedometerWizard : Window
     private int _cropVersion;
     private readonly Image _ocrInput = new() { Width = 310, Height = 150, Stretch = Stretch.Uniform };
     private int _index;
+    private int _frameIndex;
+    private string CurrentImage => _sessions[_index].Images[_frameIndex];
+    private readonly TextBlock _frameLabel = Ui.Text("");
+    private readonly CheckBox _issuesOnly = new() { Content = "Unconfigured or problematic sessions only" };
+    private bool Problem(Session session) { try { return JsonNode.Parse(File.ReadAllText(Path.Combine(session.Folder,"speed_quality.json")))?["needs_correction"]?.GetValue<bool>() == true; } catch { return false; } }
+    private void MoveFrame(int delta) { if (_sessions.Count == 0) return; _frameIndex = Math.Clamp(_frameIndex + delta, 0, _sessions[_index].Images.Length-1); DisplaySession(false); }
     private double[]? _box;
     private Point? _anchor;
     private bool _colorPickMode;
@@ -82,6 +88,8 @@ public sealed class SpeedometerWizard : Window
             Ui.Button("Close", (_, _) => Close())
         );
         body.Children.Add(navigation);
+        body.Children.Add(_issuesOnly);
+        body.Children.Add(Ui.Row(Ui.Button("Previous frame", (_,_) => MoveFrame(-1)), _frameLabel, Ui.Button("Next frame", (_,_) => MoveFrame(1)), Ui.Button("Random frame", (_,_) => { if (_sessions.Count > 0) { _frameIndex = Random.Shared.Next(_sessions[_index].Images.Length); DisplaySession(false); } })));
         var imagePanel = Ui.Stack(8);
         imagePanel.Children.Add(_canvas);
         body.Children.Add(Ui.Card(imagePanel));
@@ -104,7 +112,7 @@ public sealed class SpeedometerWizard : Window
             Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto
         };
         Closed += (_,_) => _closed = true;
-        body.Loaded += async (_,_) => { if (_loaded) return; _loaded = true; try { AppWindow.Resize(new SizeInt32(1190,900)); } catch (Exception ex) { App.Log(ex.ToString()); } await LoadAsync(); };
+        body.Loaded += async (_,_) => { if (_loaded) return; _loaded = true; try { AppWindow.Resize(new SizeInt32(1785,1350)); } catch (Exception ex) { App.Log(ex.ToString()); } await LoadAsync(); };
         App.Log("Speedometer wizard content ready");
     }
 
@@ -124,7 +132,8 @@ public sealed class SpeedometerWizard : Window
                         Ui.Value(item["image"], ""),
                         Ui.Integer(item["width"], 960),
                         Ui.Integer(item["height"], 540),
-                        item["region"] as JsonObject
+                        item["region"] as JsonObject,
+                        (item["images"] as JsonArray)?.Select(x => Ui.Value(x)).ToArray() ?? new[] { Ui.Value(item["image"]) }
                     ));
                 }
             if (_sessions.Count == 0)
@@ -138,9 +147,12 @@ public sealed class SpeedometerWizard : Window
     {
         if (_sessions.Count == 0) return;
         var session = _sessions[_index];
+        if (loadSaved) _frameIndex = session.Images.Length / 2;
+        _frameLabel.Text = $"Frame {_frameIndex+1} / {session.Images.Length}";
         _title.Text = "Session " + (_index + 1) + " / " + _sessions.Count + " · " +
-                      Path.GetFileName(session.Folder);
-        try { _screenshot.Source = new BitmapImage(new Uri(Path.GetFullPath(session.Image))); } catch (Exception ex) { _status.Text = ex.Message; App.Log(ex.ToString()); return; }
+                      Path.GetFileName(session.Folder) + (Problem(session) ? " · Needs correction" : "");
+        _title.Foreground = new SolidColorBrush(Problem(session) ? Colors.Red : Colors.Gray);
+        try { _screenshot.Source = new BitmapImage(new Uri(Path.GetFullPath(CurrentImage))); } catch (Exception ex) { _status.Text = ex.Message; App.Log(ex.ToString()); return; }
         _canvas.Width = 850;
         _canvas.Height = Math.Clamp(850.0 * session.Height / Math.Max(1, session.Width), 150, 750);
         _screenshot.Width = _canvas.Width;
@@ -187,7 +199,7 @@ public sealed class SpeedometerWizard : Window
         int version = ++_cropVersion;
         if (_sessions.Count == 0 || _box is not { Length: 4 } box || box[2] < .003 || box[3] < .003) { _cropPreview.Source = null; return; }
         var coords = box.ToArray();
-        var file = _sessions[_index].Image;
+        var file = CurrentImage;
         try {
             await Task.Delay(80);
             if (_closed || version != _cropVersion) return;
@@ -286,6 +298,7 @@ public sealed class SpeedometerWizard : Window
             File.WriteAllText(output, region.ToJsonString(new JsonSerializerOptions {
                 WriteIndented = true
             }) + Environment.NewLine);
+            File.Delete(Path.Combine(_sessions[index].Folder, "speed_quality.json"));
             return true;
         }
         catch (IOException ex) { _status.Text = ex.Message; return false; }
@@ -295,7 +308,7 @@ public sealed class SpeedometerWizard : Window
     {
         if (!Save(_index)) return;
         if (_index == _sessions.Count - 1) Close();
-        else { _index++; DisplaySession(loadSaved: true); }
+        else { Move(1); }
     }
 
     private void Skip()
@@ -315,7 +328,7 @@ public sealed class SpeedometerWizard : Window
         if (_sessions.Count == 0 || !Save(_index)) return;
         int remaining = _sessions.Count - _index - 1;
         for (int i = _index + 1; i < _sessions.Count; i++)
-            if (!Save(i)) return;
+            if (!File.Exists(Path.Combine(_sessions[i].Folder,"speed_region.json")) && !Save(i)) return;
         _status.Text = "Applied to " + (remaining + 1) + " sessions.";
         Close();
     }
@@ -323,6 +336,7 @@ public sealed class SpeedometerWizard : Window
     private void Move(int delta)
     {
         int next = _index + delta;
+        while (_issuesOnly.IsChecked == true && next >= 0 && next < _sessions.Count && File.Exists(Path.Combine(_sessions[next].Folder,"speed_region.json")) && !Problem(_sessions[next])) next += delta;
         if (next < 0 || next >= _sessions.Count) return;
         _index = next;
         DisplaySession(loadSaved: true);
@@ -334,7 +348,7 @@ public sealed class SpeedometerWizard : Window
         try
         {
             var response = await _shell.SendAsync("speed_pick_color", new {
-                image = _sessions[_index].Image,
+                image = CurrentImage,
                 x = Math.Clamp(point.X / _canvas.Width, 0, .99999),
                 y = Math.Clamp(point.Y / _canvas.Height, 0, .99999)
             });
@@ -354,7 +368,7 @@ public sealed class SpeedometerWizard : Window
         {
             _ocrResult.Text = "Running OCR...";
             var response = await _shell.SendAsync("speed_test", new {
-                image = _sessions[_index].Image, region
+                image = CurrentImage, region
             });
             _ocrResult.Text = response["speed_kmh"] is { } value
                 ? Ui.Number(value).ToString("F1") + " km/h" : "No valid speed detected";
