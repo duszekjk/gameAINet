@@ -10,9 +10,21 @@ struct SpeedometerView: View {
         FileManager.default.fileExists(atPath: sample.folder.appendingPathComponent("speed_region.json").path)
     }
     private var remainingIndices: [Int] { samples.indices.filter { $0 >= index && !configured(samples[$0]) } }
-    private var visibleIndices: [Int] { samples.indices.filter { !unconfiguredOnly || !configured(samples[$0]) } }
+    private struct Quality: Decodable { let total: Int; let valid: Int; let needs_correction: Bool }
+    private func quality(_ sample: Sample) -> Quality? {
+        guard configured(sample), let data = try? Data(contentsOf: sample.folder.appendingPathComponent("speed_quality.json")) else { return nil }
+        return try? JSONDecoder().decode(Quality.self, from: data)
+    }
+    private var visibleIndices: [Int] { samples.indices.filter { !unconfiguredOnly || !configured(samples[$0]) || quality(samples[$0])?.needs_correction == true } }
     @Environment(\.dismiss) private var dismiss
-    private struct Sample { let folder: URL; let image: URL }
+    private struct Sample { let folder: URL; let images: [URL] }
+    @State private var frameIndex = 0
+    private var currentImage: URL { samples[index].images[frameIndex] }
+    private func switchFrame(_ target: Int) {
+        frameIndex = min(max(0,target),samples[index].images.count-1)
+        bitmap = (try? Data(contentsOf: currentImage)).flatMap { NSBitmapImageRep(data: $0) }
+        refreshPreview()
+    }
     private struct Region: Codable {
         var box: [Double]
         var unit: String
@@ -91,7 +103,21 @@ struct SpeedometerView: View {
                             Text("Speedometer setup").font(.title2.bold())
                             ProgressView(value: Double(index + 1), total: Double(samples.count))
                             Text("Session \((visibleIndices.firstIndex(of: index) ?? 0) + 1) / \(visibleIndices.count)").font(.subheadline.bold())
-                            Text(configured(samples[index]) ? "Configured" : "Not configured").font(.caption).foregroundStyle(.secondary)
+                            if let q = quality(samples[index]), q.total > 0 {
+                                Text("\(q.needs_correction ? "Needs correction" : "Configured") · \(q.valid * 100 / q.total)% readable")
+                                    .padding(6).background(q.needs_correction ? Color.red.opacity(0.2) : Color.clear, in: .rect(cornerRadius: 6))
+                            } else {
+                                Text(configured(samples[index]) ? "Configured · not evaluated" : "Not configured").font(.caption)
+                            }
+                            if samples[index].images.count > 1 {
+                                Text("Frame \(frameIndex + 1) / \(samples[index].images.count)").monospacedDigit()
+                                Slider(value: Binding(get: { Double(frameIndex) }, set: { switchFrame(Int($0)) }), in: 0...Double(samples[index].images.count-1), step: 1).disabled(testing)
+                                HStack {
+                                    Button("Previous frame") { switchFrame(frameIndex-1) }
+                                    Button("Next frame") { switchFrame(frameIndex+1) }
+                                    Button("Random") { switchFrame(Int.random(in: samples[index].images.indices)) }
+                                }.disabled(testing)
+                            }
                             Text(samples[index].folder.lastPathComponent).font(.caption).textSelection(.enabled)
                             Text(picking ? "Click a digit to sample its color." : "Drag a rectangle tightly around the speed digits.").foregroundStyle(.secondary)
                             Divider()
@@ -129,7 +155,7 @@ struct SpeedometerView: View {
                 }
             }
         }
-        .padding(20).frame(minWidth: 850, idealWidth: 1400, minHeight: 650, idealHeight: 900)
+        .padding(20).frame(minWidth: 850, idealWidth: min(2100, NSScreen.main?.visibleFrame.width ?? 2100), minHeight: 650, idealHeight: min(1350, NSScreen.main?.visibleFrame.height ?? 1350))
         .confirmationDialog("Apply current configuration to all remaining sessions?", isPresented: $confirmRemaining, titleVisibility: .visible) {
             Button("Apply to \(remainingIndices.count) sessions") { applyRemaining() }
             Button("Cancel", role: .cancel) {}
@@ -168,7 +194,7 @@ struct SpeedometerView: View {
         return Region(box: [Double(b.minX),Double(b.minY),Double(min(b.width,1-b.minX)),Double(min(b.height,1-b.minY))], unit: unit, color: filter ? hex : nil, tolerance: Int(tolerance))
     }
     private func discover() {
-        if let screenshot { samples = [Sample(folder: dataset, image: screenshot)]; index = 0; load(); return }
+        if let screenshot { samples = [Sample(folder: dataset, images: [screenshot])]; index = 0; load(); return }
         let fm = FileManager.default
         var files: [URL] = []
         let direct = dataset.appendingPathComponent("frames.csv")
@@ -188,7 +214,7 @@ struct SpeedometerView: View {
                 return fm.fileExists(atPath: url.path) ? url : nil
             }
             guard !paths.isEmpty else { return nil }
-            return Sample(folder: folder, image: paths[paths.count/2])
+            return Sample(folder: folder, images: paths)
         }
         if samples.isEmpty { error = "No recording sessions with saved screenshots in \(dataset.path)" }
         else {
@@ -208,8 +234,9 @@ struct SpeedometerView: View {
     }
     private func load() {
         error = ""; reading = ""
-        bitmap = (try? Data(contentsOf: samples[index].image)).flatMap { NSBitmapImageRep(data: $0) }
-        if bitmap == nil { error = "Cannot open screenshot: \(samples[index].image.path)" }
+        frameIndex = samples[index].images.count / 2
+        bitmap = (try? Data(contentsOf: currentImage)).flatMap { NSBitmapImageRep(data: $0) }
+        if bitmap == nil { error = "Cannot open screenshot: \(currentImage.path)" }
         let url = samples[index].folder.appendingPathComponent("speed_region.json")
         if let data = try? Data(contentsOf: url), let r = try? JSONDecoder().decode(Region.self, from: data), r.box.count == 4 {
             box = CGRect(x:r.box[0],y:r.box[1],width:r.box[2],height:r.box[3])
@@ -260,7 +287,7 @@ struct SpeedometerView: View {
 
     private func save() {
         guard let r = region else { return }
-        do { try JSONEncoder().encode(r).write(to:samples[index].folder.appendingPathComponent("speed_region.json"),options:.atomic); next() }
+        do { try JSONEncoder().encode(r).write(to:samples[index].folder.appendingPathComponent("speed_region.json"),options:.atomic); try? FileManager.default.removeItem(at: samples[index].folder.appendingPathComponent("speed_quality.json")); next() }
         catch { self.error = error.localizedDescription }
     }
     private func applyRemaining() {
@@ -294,7 +321,7 @@ struct SpeedometerView: View {
         guard let r = region, let data = try? JSONEncoder().encode(r), let json = String(data:data,encoding:.utf8) else { return }
         let root = URL(fileURLWithPath:FileManager.default.currentDirectoryPath)
         let python = root.appendingPathComponent(".venv/bin/python")
-        let path = samples[index].image.path
+        let path = currentImage.path
         testing = true; reading = "Testing…"
         Task {
             let result = await Task.detached { () -> String in
