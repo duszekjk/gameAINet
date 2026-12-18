@@ -187,6 +187,18 @@ def report_classifier_epoch(args, directory, epoch, train_loss, val_loss, accura
         plots = loss_plot(directory / "metrics.csv", directory, epoch)
     except Exception as exc:
         _monitor_message("info", message=f"EpochSignal visualization failed: {exc}")
+    common = {}
+    try:
+        import csv
+        with (directory / "common_metrics.csv").open(newline="") as stream:
+            for row in csv.DictReader(stream):
+                if int(row["epoch"]) != epoch:
+                    continue
+                for name in ("keyboard_mae", "temporal_keyboard_accuracy", "mouse_mae"):
+                    if row.get(name):
+                        common[row["phase"]+"_"+name] = float(row[name])
+    except (OSError, ValueError, KeyError) as exc:
+        _monitor_message("info", message=f"Common metrics unavailable: {exc}")
     args.monitor.update(epoch, {"train_loss": train_loss, "val_loss": val_loss,
-                               "val_accuracy": accuracy}, epoch_seconds=epoch_seconds,
+                               "val_accuracy": accuracy, **common}, epoch_seconds=epoch_seconds,
                         preview=preview, plots=plots, reset=(epoch == 1))
