@@ -780,9 +780,7 @@ def prepare(args):
         metadata.setdefault("detector_feature_count", metadata["feature_count"])
         metadata.setdefault("speed_features", 0)
         announce("info", message="Reusing preprocessed detection cache", frames=len(frames))
-        if metadata["speed_features"] == 2:
-            with np.load(cache_file, allow_pickle=False) as data:
-                write_speed_quality(frames, data["x"][:, metadata["detector_feature_count"]:][:,:2], regions)
+        # Quality is persisted from raw OCR during fresh preprocessing.
         # Older caches have no previews: reconstruct the original class channels
         # from compact features, without running the detector again.
         if {p.name for p in preview_dir.glob("*.jpg")} != {f"{i:08d}.jpg" for i in preview_indices}:
@@ -902,6 +900,14 @@ def prepare(args):
                 for filename, t, pair in readings:
                     writer.writerow((filename, t, round(float(pair[0])*200.0, 3) if pair[1] else "", int(pair[1])))
             temporary_csv.replace(session / "speed.csv")
+        from speed_ocr import correct_speed_sequence
+        session_indices = {}
+        for index, item in enumerate(frames):
+            session_indices.setdefault(item[2].parent.parent, []).append(index)
+        for indices in session_indices.values():
+            corrected = correct_speed_sequence([float(speed_vectors[i][0])*200 if speed_vectors[i][1] else None for i in indices])
+            for i, value in zip(indices, corrected):
+                speed_vectors[i] = speed_features(value)
         found = sum(1 for pair in speed_vectors if pair[1])
         announce("info", message=f"Speed OCR: {found}/{len(speed_vectors)} frames readable")
     # Retain only class channels observed in the top-15 slots of any frame.
@@ -1229,10 +1235,15 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
     stationary_since = None
     pulse_until = 0.0
     last_reading = None
+    from speed_ocr import TemporalSpeedFilter
+    speed_filter = TemporalSpeedFilter()
+    filter_session = None
     for line in sys.stdin:
         try:
             request = json.loads(line)
             if request.get("kind") == "reset":
+                speed_filter = TemporalSpeedFilter()
+                filter_session = None
                 stationary_since = last_reading = None
                 pulse_until = 0.0
                 announce("reset")
@@ -1266,6 +1277,12 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
                 print(f"Speed OCR failed: {error}", file=sys.stderr, flush=True)
                 speed = None
                 speed_status = "OCR failed"
+            current_session = request.get("speed_session")
+            if current_session != filter_session:
+                speed_filter = TemporalSpeedFilter()
+                filter_session = current_session
+            raw_speed = speed
+            speed = speed_filter.update(speed) if current_session else None
             if metadata.get("speed_features", 0):
                 features = np.concatenate((features, speed_features(speed)))
             with torch.no_grad():
