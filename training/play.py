@@ -49,7 +49,7 @@ def main():
                 visual_projection=checkpoint.get("visual_projection",False),
                 unified_controls=checkpoint.get("unified_controls",False),
                 fusion_width=widths.get("fusion",4096),action_width=widths.get("action",1024),
-                summary_width=widths.get("summary",1024),speed_input=checkpoint.get("speed_input",False)).to(device)
+                summary_width=widths.get("summary",1024),speed_input=checkpoint.get("speed_input",False),speed_output=checkpoint.get("speed_output",False)).to(device)
     try:
         model.load_state_dict(checkpoint["model"])
     except RuntimeError as error:
@@ -178,7 +178,7 @@ def main():
                 mouse_count+=1
                 actions.append({"kind":"move","dx":float(torch.tanh(row[1]).item()),
                                 "dy":float(torch.tanh(row[2]).item()),"delay":elapsed})
-            print(json.dumps({"kind":"prediction","speed_kmh":speed,"speed_status":"OCR valid" if speed is not None else "Speed unavailable","actions":actions,"key_probabilities":key_scores,"desired_keys":[a["code"] for a in actions if a["kind"]=="key" and a["down"]],"mouse_probability":mouse_first_probability,"mouse_raw_delay":mouse_first_delay,"mouse_count":mouse_count}),flush=True)
+            print(json.dumps({"kind":"prediction","speed_kmh":speed,"predicted_speed_kmh":float(model.predicted_speed[0].item()*200) if model.predicted_speed is not None else None,"speed_status":"OCR valid" if speed is not None else "Speed unavailable","actions":actions,"key_probabilities":key_scores,"desired_keys":[a["code"] for a in actions if a["kind"]=="key" and a["down"]],"mouse_probability":mouse_first_probability,"mouse_raw_delay":mouse_first_delay,"mouse_count":mouse_count}),flush=True)
         except Exception as error:
             print(json.dumps({"kind":"error","message":str(error)}),flush=True)
 
