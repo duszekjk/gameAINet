@@ -6,6 +6,9 @@ import math
 import random
 import sys
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+from collections import deque
+import threading
 
 import torch
 from torch import nn
@@ -146,16 +149,60 @@ def transform(pretrained, augmentation=None):
         steps.append(transforms.Normalize((.485,.456,.406),(.229,.224,.225)))
     return transforms.Compose(steps)
 
+class ImageCache:
+    """Bounded shared cache of resized RGB bytes, before random augmentation."""
+    def __init__(self, gib):
+        self.limit = int(gib * 1024**3)
+        self.used = 0
+        self.images = {}
+        self.lock = threading.Lock()
+
+    def get(self, path):
+        with self.lock:
+            data = self.images.get(path)
+        if data is None:
+            with Image.open(path) as image:
+                data = image.convert("RGB").resize((224, 224), Image.Resampling.BILINEAR).tobytes()
+            with self.lock:
+                if path not in self.images and self.used + len(data) + 256 <= self.limit:
+                    self.images[path] = data
+                    self.used += len(data) + 256
+        return Image.frombytes("RGB", (224, 224), data)
+
+
+def prefetched(loader, workers, steps):
+    if steps == 0:
+        yield from loader
+        return
+    # DataLoader batches are indexed in the main thread; worker threads load
+    # individual batches concurrently without duplicating the image cache.
+    dataset = loader.dataset
+    def load(indices):
+        return torch.utils.data.default_collate([dataset[i] for i in indices])
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        pending = deque()
+        for indices in loader.batch_sampler:
+            pending.append(pool.submit(load, indices))
+            if len(pending) >= steps:
+                yield pending.popleft().result()
+        while pending:
+            yield pending.popleft().result()
+
+
 class Frames(Dataset):
-    def __init__(self, pairs, keys, pretrained, flip=0, pair=None, augmentation=None):
+    def __init__(self, pairs, keys, pretrained, flip=0, pair=None, augmentation=None, cache=None):
+        self.cache = cache
         self.flip, self.flip_pair = flip, pair
         self.pairs, self.keys, self.transform = pairs, keys, transform(pretrained, augmentation)
     def __len__(self):
         return len(self.pairs)
     def __getitem__(self, i):
         path, states = self.pairs[i]
-        with Image.open(path) as image:
-            x = self.transform(image.convert("RGB"))
+        if self.cache is not None:
+            x = self.transform(self.cache.get(path))
+        else:
+            with Image.open(path) as image:
+                x = self.transform(image.convert("RGB"))
         y = torch.tensor([float(k in states) for k in self.keys])
         if self.flip_pair is not None and random.random() < self.flip:
             x = x.flip(-1)
@@ -269,8 +316,8 @@ def train(args):
         if args.flip_left == args.flip_right or args.flip_left not in keys or args.flip_right not in keys:
             raise ValueError('Horizontal flip requires two distinct selected directional keys')
         pair = (keys.index(args.flip_left), keys.index(args.flip_right))
-    train_data = Frames(pairs, keys, args.pretrained, args.horizontal_flip, pair, args if args.color_augmentation else None)
-    val_loader = DataLoader(Frames(validation, keys, args.pretrained), batch_size=args.batch, shuffle=False)
+    train_data = Frames(pairs, keys, args.pretrained, args.horizontal_flip, pair, args if args.color_augmentation else None, ImageCache(args.training_cache_gib) if args.training_cache_gib else None)
+    val_loader = DataLoader(Frames(validation, keys, args.pretrained, cache=ImageCache(args.validation_cache_gib) if args.validation_cache_gib else None), batch_size=args.batch, shuffle=False)
     best = math.inf
     start_epoch = 0
     checkpoint = out / "latest.pt" if args.resume else Path(args.init_checkpoint) if args.init_checkpoint else None
@@ -313,7 +360,7 @@ def train(args):
             actual = torch.zeros(len(keys))
             predicted = torch.zeros(len(keys))
             with torch.set_grad_enabled(i==0):
-                for step,(x,y) in enumerate(loader,1):
+                for step,(x,y) in enumerate(prefetched(loader, args.prefetch_workers, args.prefetch_steps),1):
                     x,y = x.to(d),y.to(d)
                     if i==0: opt.zero_grad(set_to_none=True)
                     logits = net(x)
@@ -415,6 +462,10 @@ if __name__=="__main__":
     p.add_argument("--lr",type=float,default=.001)
     p.add_argument('--resume', action='store_true')
     p.add_argument('--init-checkpoint', default='')
+    p.add_argument('--prefetch-workers', type=int, default=2)
+    p.add_argument('--prefetch-steps', type=int, default=4)
+    p.add_argument('--training-cache-gib', type=float, default=0)
+    p.add_argument('--validation-cache-gib', type=float, default=0)
     p.add_argument('--color-augmentation', action='store_true')
     p.add_argument('--brightness', type=float, default=.2)
     p.add_argument('--contrast', type=float, default=.2)
@@ -428,6 +479,7 @@ if __name__=="__main__":
     args=p.parse_args()
     if not all(math.isfinite(v) and v >= 0 for v in (args.brightness, args.contrast, args.saturation, args.sharpness, args.hue)) or args.hue > .5: p.error('Invalid color augmentation range')
     if not 0 <= args.horizontal_flip <= 1: p.error('Invalid horizontal flip probability')
+    if args.prefetch_workers < 1 or args.prefetch_steps < 0 or not all(math.isfinite(v) and v >= 0 for v in (args.training_cache_gib, args.validation_cache_gib)): p.error('Invalid prefetch or cache settings')
     if args.balance_top < 1: p.error("balance-top must be positive")
     if min(args.epochs,args.batch,args.lr)<=0: p.error("Positive epochs, batch and learning rate required")
     try:
