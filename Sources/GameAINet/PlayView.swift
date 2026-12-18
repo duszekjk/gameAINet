@@ -231,11 +231,9 @@ struct PlayView: View {
                 }.workspaceCell(.medium)
                 if player.captureConfiguration.captureKeyboard || player.captureConfiguration.captureMouseButtons { WorkspacePanel(title: "Executed controls", icon: "keyboard", compact: true) { liveKeyboardPanel }.workspaceCell(.small) }
                 if player.captureConfiguration.captureMouseMovement { mouseTrajectoryPanel.workspaceCell(.large) }
-                WorkspacePanel(title: "Driving telemetry", icon: "speedometer") {
-                    HStack(spacing: 12) {
+                WorkspacePanel(title: "Driving telemetry", icon: "speedometer", edgeToEdge: true) {
+                    HStack(spacing: 4) {
                         DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
-                            .aspectRatio(1, contentMode: .fit)
-                            .scaleEffect(0.75)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         VStack(alignment: .leading, spacing: 8) {
                             Text(!speedSessionConfigured ? "No speedometer configured" : player.speedStatus).foregroundStyle(.secondary)
@@ -376,7 +374,7 @@ struct PlayView: View {
             Text("Click a key to send a 250 ms test press to the game. AI predictions remain visible.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Adaptive threshold", isOn: $player.dynamicThresholdEnabled)
-            Text("Current global threshold: \(player.dynamicThreshold.formatted(.percent.precision(.fractionLength(1))))").font(.caption.monospacedDigit())
+            Text("Current global threshold: \(player.predictionThreshold.formatted(.percent.precision(.fractionLength(1))))").font(.caption.monospacedDigit())
             if let idle = player.noKeyProbability {
                 Text("No action: \(idle.formatted(.percent.precision(.fractionLength(1))))").font(.caption)
             }
@@ -387,6 +385,7 @@ struct PlayView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: 8) {
                     ForEach(player.modelKeys.sorted(), id: \.self) { key in
                         let probability = player.keyProbabilities[String(key)]
+                        let threshold = player.dynamicThresholdEnabled ? player.predictionThreshold : (player.keyThresholds[String(key)] ?? player.keyConfidenceThreshold)
                         let held = player.activeKeys.contains(key)
                         let desired = player.desiredKeys.contains(key)
                         Button { player.testKey(key) } label: {
@@ -396,11 +395,20 @@ struct PlayView: View {
                                     Spacer()
                                     Text(probability.map { $0.formatted(.percent.precision(.fractionLength(1))) } ?? "—").monospacedDigit()
                                 }
-                                ProgressView(value: probability ?? 0)
+                                GeometryReader { geo in
+                                    let p = min(1, max(0, probability ?? 0))
+                                    let t = min(1, max(0, threshold))
+                                    ZStack(alignment: .leading) {
+                                        Capsule().fill(Color.secondary.opacity(0.20))
+                                        Capsule().fill(Color.accentColor).frame(width: geo.size.width * p)
+                                        Rectangle().fill(Color.red).frame(width: 2, height: geo.size.height)
+                                            .offset(x: max(0, min(geo.size.width - 2, geo.size.width * t - 1)))
+                                    }
+                                }.frame(height: 9)
+                                    .accessibilityLabel("Prediction confidence and threshold")
+                                    .accessibilityValue("Confidence " + (probability?.formatted(.percent) ?? "unknown") + ", threshold " + threshold.formatted(.percent))
                                 Text(held ? "Held" : desired ? "AI selected" : "Idle").font(.caption2)
-                                if let threshold = player.keyThresholds[String(key)] {
-                                    Text("Threshold \(threshold.formatted(.percent.precision(.fractionLength(0))))").font(.caption2)
-                                }
+                                Text("Threshold \(threshold.formatted(.percent.precision(.fractionLength(0))))").font(.caption2)
                             }.padding(5)
                         }.buttonStyle(.glass).tint(held ? .green : desired ? .blue : .gray)
                     }
@@ -562,7 +570,7 @@ private struct DrivingSpeedDial: View {
     }
     var body: some View {
         GeometryReader { geo in
-            let d = min(geo.size.width, geo.size.height)
+            let d = min(geo.size.width, geo.size.height) * 0.60
             ZStack {
                 Circle().fill(.quaternary)
                 Circle().trim(from: 0, to: 0.75)
