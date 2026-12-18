@@ -1,6 +1,8 @@
 import SwiftUI
 import Charts
+#if os(macOS)
 import AppKit
+#endif
 import CoreImage
 import CoreImage.CIFilterBuiltins
 import UniformTypeIdentifiers
@@ -514,9 +516,17 @@ private struct EducationInteractiveFigure: View {
     var body: some View {
         Group {
             if topicID == "segmentation" {
+#if os(macOS)
                 EducationSegmentationExperiment()
+#else
+                Text("Interactive image experiment is not yet available on iOS.").foregroundStyle(.secondary)
+#endif
             } else if topicID == "augmentation" {
+#if os(macOS)
                 EducationAugmentationExperiment()
+#else
+                Text("Interactive image experiment is not yet available on iOS.").foregroundStyle(.secondary)
+#endif
             } else if ["f1", "precision", "recall", "accuracy", "balanced-accuracy", "threshold", "frequency-mae", "distribution"].contains(topicID) {
                 ClassificationExperiment()
             } else if ["bce", "ce"].contains(topicID) {
@@ -528,7 +538,9 @@ private struct EducationInteractiveFigure: View {
             } else if ["batch-size", "gradient-accumulation", "dropout", "gru", "tbptt", "latency", "fps", "resolution", "cache", "balancing", "initialization", "mlp"].contains(topicID) {
                 EducationParameterExperiment(topicID: topicID)
             }
+#if os(macOS)
             if topicID == "resolution" { EducationResolutionPreview() }
+#endif
             if topicID == "accuracy" || topicID == "balanced-accuracy" { EducationImbalancePreview() }
             if topicID == "fps" { EducationFPSPreview() }
         }
@@ -795,6 +807,7 @@ private struct EducationParameterExperiment: View {
 }
 
 
+#if os(macOS)
 private struct EducationAugmentationExperiment: View {
     private struct Parameters {
         var brightness = 0.0, contrast = 1.0, saturation = 1.0, hue = 0.0
@@ -1163,6 +1176,7 @@ private struct EducationSegmentationExperiment: View {
 }
 
 
+#endif
 private struct EducationImbalancePreview: View {
     @State private var majority = 99.0
     var body: some View {
@@ -1254,6 +1268,7 @@ private struct EducationFPSPreview: View {
     }
 }
 
+#if os(macOS)
 private struct EducationResolutionPreview: View {
     @State private var source: NSImage?
     @State private var width = 64.0
@@ -1338,3 +1353,5 @@ private struct EducationResolutionPreview: View {
         }
     }
 }
+
+#endif
