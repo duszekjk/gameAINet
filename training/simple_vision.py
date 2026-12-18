@@ -358,6 +358,7 @@ def train(args):
                 net.eval()
                 head.train()
             loss_sum = correct = total = 0
+            probability_error = 0.0
             actual = torch.zeros(len(keys))
             predicted = torch.zeros(len(keys))
             with torch.set_grad_enabled(i==0):
@@ -375,6 +376,8 @@ def train(args):
                     if i==0:
                         loss.backward()
                         opt.step()
+                    probabilities = logits.detach().softmax(dim=1)[:,offset:] if single else logits.detach().sigmoid()
+                    probability_error += float((probabilities-y).abs().sum())
                     loss_sum += float(loss.detach())*len(x)
                     correct += int((prediction == (y>=.5)).all(dim=1).sum())
                     total += len(y)
@@ -382,6 +385,8 @@ def train(args):
                     predicted += prediction.sum(0).cpu()
                     if step == 1 or step % 10 == 0 or step == len(loader):
                         emit("batch",epoch=epoch,phase="train" if i==0 else "val",completed=step,total=len(loader))
+            from common_metrics import record_metrics
+            record_metrics(out, epoch, 'train' if i==0 else 'validation', emit, keyboard_mae=probability_error/(total*len(keys)))
             results.append((loss_sum/len(loader.dataset),correct/total))
             split = "train" if i==0 else "validation"
             distributions[split+"_recorded"] = (actual*100/len(loader.dataset)).tolist()
