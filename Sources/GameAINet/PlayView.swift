@@ -238,7 +238,10 @@ struct PlayView: View {
                         DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
                             .frame(width: max(1, geo.size.width - detailsWidth - 4), height: geo.size.height)
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(!speedSessionConfigured ? "No speedometer configured" : player.speedStatus)
+                            if let predicted = player.predictedSpeedKmh {
+                                 Text("AI estimate: \(predicted, specifier: "%.0f") km/h").font(.caption).monospacedDigit()
+                             }
+                             Text(!speedSessionConfigured ? "No speedometer configured" : player.speedStatus)
                                 .font(.caption).foregroundStyle(.secondary)
                                 .lineLimit(3, reservesSpace: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
