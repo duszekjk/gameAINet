@@ -7,8 +7,15 @@ import Charts
 struct RecorderView: View {
     @ObservedObject var recorder: Recorder
     @ObservedObject var projects: ProjectStore
-    @State private var destination: URL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+    @State private var destination: URL = FileManager.default.urls(for: Self.defaultDestinationDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("GameAINet", isDirectory: true)
+    private static var defaultDestinationDirectory: FileManager.SearchPathDirectory {
+#if os(macOS)
+        .moviesDirectory
+#else
+        .documentDirectory
+#endif
+    }
 
 
     private var selectedProjectID: String { projects.selectedProjectID }
