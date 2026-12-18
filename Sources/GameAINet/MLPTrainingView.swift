@@ -473,8 +473,8 @@ struct MLPTrainingView: View {
                 SharedCachePrefetchPanel(total: $trainer.totalCacheGiB, validation: $trainer.validationCacheGiB, workers: $trainer.prefetchWorkers, steps: $trainer.prefetchSteps, maximum: TrainingController.maximumCacheGiB).disabled(controller.running)
                 SharedTrainingAugmentationPanel(colorAugmentation: $trainer.colorAugmentation, brightnessAugmentation: $trainer.brightnessAugmentation, contrastAugmentation: $trainer.contrastAugmentation, saturationAugmentation: $trainer.saturationAugmentation, sharpnessAugmentation: $trainer.sharpnessAugmentation, hueAugmentation: $trainer.hueAugmentation, dataset: trainer.dataset, flipProbability: $controller.flipProbability, flipLeft: $controller.flipLeft, flipRight: $controller.flipRight).disabled(controller.running)
                 if !trainer.dataset.isEmpty {
-                    WorkspacePanel(title: "Dataset input distribution", icon: "chart.xyaxis.line") {
-                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: controller.selectedSimpleKeys)
+                    WorkspacePanel(title: "", icon: "chart.xyaxis.line") {
+                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: controller.selectedSimpleKeys, compact: true)
                     }.workspaceCell(.medium)
                 }
             }
