@@ -32,6 +32,8 @@
 		0000000000000000000000DD /* TrainingView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000079 /* TrainingView.swift */; };
 		0000000000000000000000DE /* WorkspaceDesign.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00000000000000000000007A /* WorkspaceDesign.swift */; };
 		000000000000000000000301 /* GameAINet-icons/Icon.icon in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000300 /* GameAINet-icons/Icon.icon */; };
+		000000000000000000000400 /* MobileCameraRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000401; };
+		000000000000000000000402 /* MobileSensorRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000403; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -61,6 +63,8 @@
 		000000000000000000000079 /* TrainingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TrainingView.swift; sourceTree = "<group>"; };
 		00000000000000000000007A /* WorkspaceDesign.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkspaceDesign.swift; sourceTree = "<group>"; };
 		000000000000000000000300 /* GameAINet-icons/Icon.icon */ = {isa = PBXFileReference; lastKnownFileType = folder.iconcomposer.icon; path = "GameAINet-icons/Icon.icon"; sourceTree = SOURCE_ROOT; };
+		000000000000000000000401 /* MobileCameraRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileCameraRecorder.swift; sourceTree = "<group>"; };
+		000000000000000000000403 /* MobileSensorRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileSensorRecorder.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -102,6 +106,8 @@
 				000000000000000000000070 /* PlayView.swift */,
 				000000000000000000000071 /* ProjectStore.swift */,
 				000000000000000000000072 /* Recorder.swift */,
+				000000000000000000000403 /* MobileSensorRecorder.swift */,
+				000000000000000000000401 /* MobileCameraRecorder.swift */,
 				000000000000000000000073 /* RecorderView.swift */,
 				000000000000000000000074 /* RecordingMetrics.swift */,
 				000000000000000000000075 /* ShortcutKeyHint.swift */,
@@ -202,6 +208,8 @@
 				0000000000000000000000D4 /* PlayView.swift in Sources */,
 				0000000000000000000000D5 /* ProjectStore.swift in Sources */,
 				0000000000000000000000D6 /* Recorder.swift in Sources */,
+				000000000000000000000402 /* MobileSensorRecorder.swift in Sources */,
+				000000000000000000000400 /* MobileCameraRecorder.swift in Sources */,
 				0000000000000000000000D7 /* RecorderView.swift in Sources */,
 				0000000000000000000000D8 /* RecordingMetrics.swift in Sources */,
 				0000000000000000000000D9 /* ShortcutKeyHint.swift in Sources */,
@@ -223,6 +231,7 @@
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_TESTABILITY = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				SDKROOT = macosx;
 				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
 				SWIFT_VERSION = 5.0;
@@ -234,6 +243,7 @@
 			buildSettings = {
 				CLANG_ENABLE_MODULES = YES;
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_VERSION = 5.0;
@@ -257,6 +267,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duszekjk.gameAINet;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				SUPPORTS_MACCATALYST = NO;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Record camera frames for machine learning datasets.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Record selected location, speed and heading measurements alongside camera frames.";
+				INFOPLIST_KEY_NSMotionUsageDescription = "Record selected device motion sensors alongside camera frames.";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Debug;
@@ -278,6 +295,13 @@
 				MARKETING_VERSION = 1.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.duszekjk.gameAINet;
 				PRODUCT_NAME = "$(TARGET_NAME)";
+				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
+				TARGETED_DEVICE_FAMILY = "1,2";
+				SUPPORTS_MACCATALYST = NO;
+				INFOPLIST_KEY_NSCameraUsageDescription = "Record camera frames for machine learning datasets.";
+				INFOPLIST_KEY_NSLocationWhenInUseUsageDescription = "Record selected location, speed and heading measurements alongside camera frames.";
+				INFOPLIST_KEY_NSMotionUsageDescription = "Record selected device motion sensors alongside camera frames.";
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Release;
