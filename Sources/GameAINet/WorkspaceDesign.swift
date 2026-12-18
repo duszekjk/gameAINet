@@ -1,12 +1,18 @@
 import SwiftUI
+#if os(macOS)
 import AppKit
+typealias WorkspaceImage = NSImage
+#else
+import UIKit
+typealias WorkspaceImage = UIImage
+#endif
 import UniformTypeIdentifiers
 
 private struct WorkspaceScreenshotKey: EnvironmentKey {
-    static let defaultValue: NSImage? = nil
+    static let defaultValue: WorkspaceImage? = nil
 }
 extension EnvironmentValues {
-    var workspaceScreenshot: NSImage? {
+    var workspaceScreenshot: WorkspaceImage? {
         get { self[WorkspaceScreenshotKey.self] }
         set { self[WorkspaceScreenshotKey.self] = newValue }
     }
@@ -103,7 +109,9 @@ private struct WorkspaceFittedContent<Content: View>: View {
 struct WorkspacePanel<Content: View>: View {
     @Environment(\.workspaceCellBounds) private var cellBounds
     @Environment(\.workspaceCellSpan) private var cellSpan
+#if os(macOS)
     @State private var presentationWindow: NSWindow?
+#endif
     let title: String
     let icon: String
     var kind: WorkspacePanelKind = .settings
@@ -124,12 +132,14 @@ struct WorkspacePanel<Content: View>: View {
                 .minimumScaleFactor(0.6)
                 .foregroundStyle(.secondary)
                 if let infoTopic { EducationInfoButton(topic: infoTopic) }
+#if os(macOS)
                 if kind == .chart {
                     Spacer()
                     Button { presentVisualization() } label: { Image(systemName: "arrow.up.left.and.arrow.down.right") }.buttonStyle(.glass).help("Full screen")
                     Menu { Button("Export PNG…") { exportVisualization(pdf: false) }; Button("Export PDF…") { exportVisualization(pdf: true) } } label: { Image(systemName: "square.and.arrow.up") }.menuStyle(.borderlessButton).fixedSize()
                 }
             }
+#endif
             }
             if settingsColumns || formColumns != nil {
                 WorkspaceSettingsFlow(columns: max(1, min(3, formColumns ?? (cellSpan == .large ? 3 : cellSpan == .medium ? 2 : 1))), spacing: 3) { content() }
@@ -137,6 +147,7 @@ struct WorkspacePanel<Content: View>: View {
         }
     }
 
+#if os(macOS)
     private func presentVisualization() {
         let window = NSWindow(contentRect: NSScreen.main?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1200, height: 800),
                               styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -198,6 +209,7 @@ struct WorkspacePanel<Content: View>: View {
         }
     }
 
+#endif
     var body: some View {
         Group {
             if let cellBounds, edgeToEdge {
@@ -227,6 +239,14 @@ struct WorkspacePanel<Content: View>: View {
     }
 }
 
+private func platformImage(_ image: WorkspaceImage) -> Image {
+#if os(macOS)
+    Image(nsImage: image)
+#else
+    Image(uiImage: image)
+#endif
+}
+
 struct WorkspaceBackground: View {
     @Environment(\.workspaceScreenshot) private var screenshot
     @Environment(\.colorScheme) private var colorScheme
@@ -235,7 +255,7 @@ struct WorkspaceBackground: View {
             (colorScheme == .dark ? Color.black : Color.white)
             if let screenshot {
                 GeometryReader { proxy in
-                    Image(nsImage: screenshot).resizable().scaledToFill().saturation(1.3)
+                    platformImage(screenshot).resizable().scaledToFill().saturation(1.3)
                         .frame(width: proxy.size.width, height: proxy.size.height)
                         .clipped()
                         .overlay(Color.white.opacity(colorScheme == .dark ? 0.06 : 0.22))
@@ -389,6 +409,11 @@ struct WorkspaceMosaic<Content: View>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+#if os(iOS)
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: min(300, max(140, viewport.width - 40))), spacing: 12)], alignment: .leading, spacing: 12) {
+            content()
+        }
+#else
         WorkspaceMosaicLayout(viewport: viewport, spacing: spacing) {
             content()
         }
@@ -396,6 +421,7 @@ struct WorkspaceMosaic<Content: View>: View {
         // Apply the transaction to the entire layout, so neighbouring cells
         // move together even when only one cell changes its span.
         .animation(reduceMotion ? nil : .easeInOut(duration: 1.0))
+#endif
     }
 }
 
@@ -625,6 +651,7 @@ struct TrainingDirectoryRow: View {
             HStack(spacing: 4) {
             Text(path.isEmpty ? "Not selected" : path).lineLimit(1).truncationMode(.middle).help(path)
             Spacer(minLength: 0)
+#if os(macOS)
             Button {
                 let panel = NSOpenPanel()
                 panel.canChooseDirectories = true
@@ -634,6 +661,7 @@ struct TrainingDirectoryRow: View {
                 if panel.runModal() == .OK, let url = panel.url { path = url.path }
             } label: { Image(systemName: "folder") }
             .buttonStyle(.glass).controlSize(.small).help("Choose \(title.lowercased()) directory")
+#endif
             }
         }
     }
