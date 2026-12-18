@@ -1329,6 +1329,7 @@ def main():
         emit(kind="info",message="Memory checkpoint "+label+": "+json.dumps(stats,sort_keys=True))
 
     key_distribution = {}
+    common_epoch_metrics = {}
     distribution_keys = [int(v[1:]) for v in vocab if v.startswith("k")]
     distribution_indices = {key:i for i,key in enumerate(distribution_keys)}
     def run_phase(phase, initial_states=None):
@@ -1371,6 +1372,8 @@ def main():
         predicted_counts = [0]*len(distribution_keys)
         distribution_frames = 0
         common_predictions, common_targets, common_probabilities, common_times, common_sessions = [], [], [], [], []
+        mouse_error_sum = 0.0
+        mouse_error_count = 0
         # Draw once per session stream per epoch, not once per frame. Thus
         # cached historical CNN features and the current frame see identical
         # augmentation even when a frame is revisited later.
@@ -1566,6 +1569,19 @@ def main():
                             add_sample("forward_and_loss",time.perf_counter()-tick)
                             add_sample("loss_and_diagnostics",time.perf_counter()-loss_start)
                             for name,duration in model_profile.items(): add_sample(name,duration)
+                        # Compare continuous cumulative normalized mouse displacement over 50 ms.
+                        with torch.no_grad():
+                            mouse_rows = m.detach()
+                            mouse_delay = nn.functional.softplus(mouse_rows[:,:,0]) if args.loss=="composite" else mouse_rows[:,:,0].sigmoid()*10
+                            mouse_delta = mouse_rows[:,:,1:3] if args.loss=="composite" else mouse_rows[:,:,1:3].tanh()
+                            active = (mouse_rows[:,:,3].sigmoid() >= .5).to(mouse_delta.dtype).cumprod(dim=1)
+                            predicted_delta = (mouse_delta * (active * (mouse_delay.cumsum(dim=1)<=.05)).unsqueeze(-1)).sum(dim=1)
+                            target_mouse, target_mask = batch[13], batch[14]
+                            actual_delta = (target_mouse[:,:,1:3] * (target_mask * (target_mouse[:,:,0].cumsum(dim=1)<=.05)).unsqueeze(-1)).sum(dim=1)
+                            mouse_indices = [j for j,(_,index) in enumerate(usable) if ds.has_controls[index] and ds.items[index][4]]
+                            if mouse_indices:
+                                mouse_error_sum += float((predicted_delta[mouse_indices]-actual_delta[mouse_indices]).abs().sum())
+                                mouse_error_count += 2*len(mouse_indices)
                         # Replay predicted key transitions up to the next recorded screenshot.
                         # Match the playback decoder's action ordering and confidence threshold.
                         if distribution_keys:
@@ -1778,9 +1794,11 @@ def main():
             emit(kind="info",message=f"{phase} speed MAE: OCR retained={a/n if n else float('nan'):.2f} km/h (n={int(n)}), OCR masked={b/m if m else float('nan'):.2f} km/h (n={int(m)})")
         if common_targets:
             from common_metrics import keyboard_mae, temporal_keyboard_accuracy, record_metrics
-            record_metrics(out, active_epoch, split, lambda kind, **values: emit(kind=kind, **values),
-                keyboard_mae=keyboard_mae(common_probabilities, common_targets),
-                temporal_keyboard_accuracy=temporal_keyboard_accuracy(common_predictions, common_targets, common_times, common_sessions))
+            metrics = dict(keyboard_mae=keyboard_mae(common_probabilities, common_targets),
+                temporal_keyboard_accuracy=temporal_keyboard_accuracy(common_predictions, common_targets, common_times, common_sessions),
+                mouse_mae=mouse_error_sum/mouse_error_count if mouse_error_count else None)
+            common_epoch_metrics.update({split+"_"+key:value for key,value in metrics.items() if value is not None})
+            record_metrics(out, active_epoch, split, lambda kind, **values: emit(kind=kind, **values), **metrics)
         return totals[:8].tolist(),final_states,previews
 
     def benchmark_inference():
@@ -1941,6 +1959,7 @@ def main():
                 "train_mse": train_result[5],
                 "val_mse": val_result[5],
                 "future_loss": val_result[4],
+                **common_epoch_metrics,
             }, epoch_seconds=time.perf_counter()-epoch_wall_start,
                 preview=remote_preview, plots=remote_plot,
                 reset=(epoch == 1 and start_epoch == 0))
