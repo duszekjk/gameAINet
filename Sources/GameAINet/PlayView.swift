@@ -232,11 +232,16 @@ struct PlayView: View {
                 if player.captureConfiguration.captureKeyboard || player.captureConfiguration.captureMouseButtons { WorkspacePanel(title: "Executed controls", icon: "keyboard", compact: true) { liveKeyboardPanel }.workspaceCell(.small) }
                 if player.captureConfiguration.captureMouseMovement { mouseTrajectoryPanel.workspaceCell(.large) }
                 WorkspacePanel(title: "Driving telemetry", icon: "speedometer", edgeToEdge: true) {
+                    GeometryReader { geo in
+                    let detailsWidth = max(1, geo.size.width * 0.40)
                     HStack(spacing: 4) {
                         DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .frame(width: max(1, geo.size.width - detailsWidth - 4), height: geo.size.height)
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(!speedSessionConfigured ? "No speedometer configured" : player.speedStatus).foregroundStyle(.secondary)
+                            Text(!speedSessionConfigured ? "No speedometer configured" : player.speedStatus)
+                                .font(.caption).foregroundStyle(.secondary)
+                                .lineLimit(3, reservesSpace: true)
+                                .frame(maxWidth: .infinity, alignment: .leading)
                             if !speedSessionConfigured {
                                 Button("Configure speedometer…") { Task { await captureSpeedometerSetup() } }.disabled(capturingSpeedometer)
                                 if !speedSetupError.isEmpty { Text(speedSetupError).font(.caption).foregroundStyle(.red) }
@@ -256,6 +261,8 @@ struct PlayView: View {
                                 Text("Limiter off").foregroundStyle(.secondary)
                             }
                         }
+                        .frame(width: detailsWidth, height: geo.size.height, alignment: .topLeading)
+                    }
                     }
                 }.workspaceCell(.medium)
                 WorkspacePanel(title: "Live keyboard predictions", icon: "keyboard") { keyboardInspector }.workspaceCell(.keyboard(count: player.modelKeys.count))
