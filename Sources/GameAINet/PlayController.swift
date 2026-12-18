@@ -57,6 +57,10 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     }
     var singleFramePlayback = false
     private var unlockedPlayback = false
+    private let maximumInferenceFPS = 60.0
+    private let minimumKeyStateDuration = 0.5
+    private var lastKeyTransition: [Int: TimeInterval] = [:]
+    @Published private(set) var deferredKeyTransitions = 0
     private var lastPreRollCapture = 0.0
     @Published var speedLimiterEnabled = UserDefaults.standard.object(forKey: "GameAINet.play.speedLimiterEnabled") as? Bool ?? true {
         didSet { UserDefaults.standard.set(speedLimiterEnabled, forKey: "GameAINet.play.speedLimiterEnabled") }
@@ -303,6 +307,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         unlockedPlayback = singleFramePlayback && unlimitedInferenceFPS
         lastPreRollCapture = 0
         lastCapture = 0
+        lastKeyTransition.removeAll(); deferredKeyTransitions = 0
         let foreground = NSWorkspace.shared.frontmostApplication
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
@@ -341,7 +346,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             let outputSize = settings.outputDimensions(for: size)
             config.width = max(1, Int(outputSize.width))
             config.height = max(1, Int(outputSize.height))
-            config.minimumFrameInterval = unlockedPlayback ? .zero : CMTime(seconds: 1.0 / max(0.1, settings.framesPerSecond), preferredTimescale: 60000)
+            config.minimumFrameInterval = CMTime(seconds: 1.0 / (unlockedPlayback ? maximumInferenceFPS : min(maximumInferenceFPS, max(0.1, settings.framesPerSecond))), preferredTimescale: 60000)
             config.pixelFormat = kCVPixelFormatType_32BGRA
             config.showsCursor = false
             config.capturesAudio = false
@@ -535,7 +540,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         }
         guard workerReady, !waitingForPrediction, process?.isRunning == true else { return }
         let now = ProcessInfo.processInfo.systemUptime
-        guard unlockedPlayback || now-lastCapture >= 1.0 / max(0.1, captureConfiguration.framesPerSecond) else { return }
+        guard now-lastCapture >= 1.0 / (unlockedPlayback ? maximumInferenceFPS : min(maximumInferenceFPS, max(0.1, captureConfiguration.framesPerSecond))) else { return }
         lastCapture = now
         capturedFrames += 1
         waitingForPrediction = true
@@ -825,10 +830,18 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         let source = CGEventSource(stateID: .hidSystemState)
         if action.kind == "key", let code = action.code, (0...127).contains(code), let down = action.down {
             if down == heldKeys.contains(code) { duplicateActions += 1; return }
+            let now = ProcessInfo.processInfo.systemUptime
+            let safetyRelease = !down && code == accelerationKey && speedLimiterEnabled && (speedKmh.map { $0.isFinite && $0 >= speedLimit } ?? false)
+            if singleFramePlayback && manualTestTask == nil && !safetyRelease,
+               let previous = lastKeyTransition[code], now - previous < minimumKeyStateDuration {
+                deferredKeyTransitions += 1
+                return
+            }
             if let event = CGEvent(keyboardEventSource: source, virtualKey: CGKeyCode(code), keyDown: down) {
                 event.setIntegerValueField(.eventSourceUserData, value: InputMonitor.aiEventMarker)
                 event.post(tap: .cghidEventTap)
                 executedActions += 1
+                lastKeyTransition[code] = now
                 lastExecuted = "Key \(code) \(down ? "down" : "up")"
                 if down { heldKeys.insert(code); heldKeyConfidence[code] = action.confidence }
                 else { heldKeys.remove(code); heldKeyConfidence.removeValue(forKey: code) }
@@ -894,6 +907,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             }
         }
         heldKeys.removeAll()
+        lastKeyTransition.removeAll()
         heldButtons.removeAll()
         activeKeys = []
         activeButtons = []
