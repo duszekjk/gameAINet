@@ -422,13 +422,23 @@ struct PlayView: View {
     }
 
     private var scheduledActions: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text("\(player.plannedActions.count) pending").font(.caption).foregroundStyle(.secondary)
-            if player.plannedActions.isEmpty {
+        let transitioningKeys = Set(player.plannedActions.compactMap { $0.kind == "key" ? $0.code : nil })
+        let sustainedKeys = player.activeKeys.filter { player.desiredKeys.contains($0) && !transitioningKeys.contains($0) }
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("\(player.plannedActions.count) pending · \(sustainedKeys.count) held").font(.caption).foregroundStyle(.secondary)
+            if player.plannedActions.isEmpty && sustainedKeys.isEmpty {
                 Text("No actions scheduled").font(.caption).foregroundStyle(.secondary)
             } else {
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 92), spacing: 4)], alignment: .leading, spacing: 4) {
+                        ForEach(sustainedKeys, id: \.self) { key in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Continuous").font(.caption2).foregroundStyle(.secondary)
+                                Text(keyLabel(key) + " pressed").font(.caption2.weight(.medium))
+                            }.frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(4)
+                                .background(Color.green.opacity(0.12), in: .rect(cornerRadius: 5))
+                        }
                         ForEach(Array(player.plannedActions.enumerated()), id: \.offset) { entry in
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(String(format: "+%.2f s", entry.element.delay)).font(.caption2.monospacedDigit()).foregroundStyle(.secondary)
