@@ -1,6 +1,8 @@
 import Foundation
 import SwiftUI
+#if os(macOS)
 import AppKit
+#endif
 
 struct RecordingProject: Codable, Identifiable {
     var id: String
@@ -18,12 +20,20 @@ final class ProjectStore: ObservableObject {
     @Published var selectedProjectID = "" {
         didSet { UserDefaults.standard.set(selectedProjectID, forKey: "GameAINet.folderProject.active") }
     }
-    @Published var mainPath = UserDefaults.standard.string(forKey: "GameAINet.folderProject.root") ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("GameAINet/Projects").path {
+    @Published var mainPath = UserDefaults.standard.string(forKey: "GameAINet.folderProject.root") ?? Self.defaultProjectsPath {
         didSet { UserDefaults.standard.set(mainPath, forKey: "GameAINet.folderProject.root") }
     }
     @Published var error = ""
     private let key = "GameAINet.folderProject.recents"
     private struct Manifest: Codable { var name: String; var configuration: RecorderConfiguration }
+
+    private static var defaultProjectsPath: String {
+        #if os(macOS)
+        return FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("GameAINet/Projects").path
+        #else
+        return FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].appendingPathComponent("GameAINet/Projects").path
+        #endif
+    }
 
     init() {
         let recent = UserDefaults.standard.stringArray(forKey: key) ?? []
@@ -55,11 +65,13 @@ final class ProjectStore: ObservableObject {
         persist()
     }
     func open(_ url: URL) { do { try load(url); error = "" } catch { self.error = error.localizedDescription } }
+    #if os(macOS)
     func openPanel() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false
         if panel.runModal() == .OK, let url = panel.url { open(url) }
     }
+    #endif
     private func validName(_ name: String) -> Bool { !name.isEmpty && name != "." && name != ".." && !name.contains("/") && !name.contains(":") }
     func create(_ raw: String) {
         let name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -91,13 +103,16 @@ final class ProjectStore: ObservableObject {
         do { try write(p); if let i = projects.firstIndex(where: { $0.id == id }) { projects[i] = p } }
         catch { self.error = error.localizedDescription }
     }
+    #if os(macOS)
     func promptNew() {
         let alert = NSAlert(); alert.messageText = "New Project"; alert.addButton(withTitle: "Create"); alert.addButton(withTitle: "Cancel")
         let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 280, height: 24)); alert.accessoryView = field
         if alert.runModal() == .alertFirstButtonReturn { create(field.stringValue) }
     }
+    #endif
 }
 
+#if os(macOS)
 struct ProjectManagementView: View {
     @ObservedObject var store: ProjectStore
     @State private var selected = ""
@@ -130,3 +145,5 @@ struct ProjectManagementView: View {
         }.padding().frame(minWidth: 650, minHeight: 420)
     }
 }
+
+#endif
