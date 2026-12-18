@@ -281,6 +281,7 @@ struct TrainingView: View {
                 WorkspacePanel(title: "Horizontal flip", icon: "arrow.left.and.right", settingsColumns: true) {
                     Text("Probability: \(trainer.flipProbability, format: .percent)")
                     Slider(value: $trainer.flipProbability, in: 0...1, step: 0.05)
+                    DirectionalKeyPresets(left: $trainer.flipLeft, right: $trainer.flipRight)
                     TextField("Left key code", text: $trainer.flipLeft)
                     TextField("Right key code", text: $trainer.flipRight)
                 }.workspaceCell(.medium)
@@ -572,7 +573,7 @@ struct TrainingView: View {
                         }
                     }
                     if data.classification, let path = mlp.predictionPreview, let image = NSImage(contentsOfFile: path) {
-                        chartCard("YOLO · recorded vs predicted keyboard state") {
+                        chartCard(modelMode == "simple" ? "Simple Vision · recorded vs predicted keyboard state" : "YOLO · recorded vs predicted keyboard state") {
                             Image(nsImage: image).resizable().scaledToFit()
                         }.workspaceCell(.large)
                     }
@@ -1024,7 +1025,7 @@ private struct EpochMetricChart: View {
     }
 }
 
-private struct AugmentationPreviewGrid: View {
+struct AugmentationPreviewGrid: View {
     @Environment(\.workspaceCellBounds) private var cellBounds
     let dataset: String
     let brightness: Double
@@ -1177,5 +1178,19 @@ private struct AugmentationPreviewGrid: View {
             image.addRepresentation(output)
             return image
         }
+    }
+}
+
+
+struct DirectionalKeyPresets: View {
+    @Binding var left: String
+    @Binding var right: String
+
+    var body: some View {
+        HStack {
+            Button("Arrow keys") { left = "123"; right = "124" }
+            Button("WASD") { left = "0"; right = "2" }
+            Button("IJKL") { left = "38"; right = "37" }
+        }.buttonStyle(.glass)
     }
 }
