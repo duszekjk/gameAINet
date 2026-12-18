@@ -149,13 +149,7 @@ struct TrainingView: View {
                 }
                 SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: $trainer.resumeTraining, initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: true, chooseCheckpoint: { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } })
                 SharedTrainingDropoutPanel(currentFrameDropout: $trainer.currentFrameDropout, controlHistoryDropout: $trainer.controlHistoryDropout)
-                SharedTrainingAugmentationPanel(colorAugmentation: $trainer.colorAugmentation, brightnessAugmentation: $trainer.brightnessAugmentation, contrastAugmentation: $trainer.contrastAugmentation, saturationAugmentation: $trainer.saturationAugmentation, sharpnessAugmentation: $trainer.sharpnessAugmentation, hueAugmentation: $trainer.hueAugmentation, dataset: trainer.dataset)
-                WorkspacePanel(title: "Horizontal flip", icon: "arrow.left.and.right", settingsColumns: true) {
-                    Text("Probability: \(trainer.flipProbability, format: .percent)")
-                    Slider(value: $trainer.flipProbability, in: 0...1, step: 0.05)
-                    DirectionalKeyPresets(left: $trainer.flipLeft, right: $trainer.flipRight)
-
-                }.workspaceCell(.small)
+                SharedTrainingAugmentationPanel(colorAugmentation: $trainer.colorAugmentation, brightnessAugmentation: $trainer.brightnessAugmentation, contrastAugmentation: $trainer.contrastAugmentation, saturationAugmentation: $trainer.saturationAugmentation, sharpnessAugmentation: $trainer.sharpnessAugmentation, hueAugmentation: $trainer.hueAugmentation, dataset: trainer.dataset, flipProbability: $trainer.flipProbability, flipLeft: $trainer.flipLeft, flipRight: $trainer.flipRight)
                 WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
                     Picker("Metric", selection: $trainer.qualityMetric) {
                         Text("Unweighted MSE").tag("mse")
@@ -181,22 +175,7 @@ struct TrainingView: View {
                     }.workspaceCell(.small)
                 SharedTrainingLossPanel(lossMode: $trainer.lossMode, actionLossScale: $trainer.actionLossScale, mouseLossScale: $trainer.mouseLossScale)
                 SharedTrainingBatchPanels(resumeTraining: $trainer.resumeTraining, epochs: $trainer.epochs, batchSize: $trainer.batchSize, videoStreams: $trainer.videoStreams, tbpttFrames: $trainer.tbpttFrames)
-                WorkspacePanel(title: "Image cache", icon: "slider.horizontal.3", compact: true) {
-                    Slider(value: $trainer.totalCacheGiB, in: 0...TrainingController.maximumCacheGiB, step: 4) {
-                        Text("Total: \(Int(trainer.totalCacheGiB)) GiB")
-                    }
-                    Slider(value: $trainer.validationCacheGiB, in: 0...trainer.totalCacheGiB, step: 1) {
-                        Text("Validation: \(Int(trainer.validationCacheGiB)) GiB")
-                    }
-                    .onChange(of: trainer.totalCacheGiB) { _, total in
-                        if trainer.validationCacheGiB > total { trainer.validationCacheGiB = total }
-                    }
-                    Text("Training: \(Int(trainer.totalCacheGiB - trainer.validationCacheGiB)) GiB · max \(Int(TrainingController.maximumCacheGiB)) GiB").font(.caption2).foregroundStyle(.secondary)
-                    }.workspaceCell(.small)
-                WorkspacePanel(title: "Prefetch", icon: "slider.horizontal.3", infoTopic: "prefetch", compact: true) {
-                    Stepper("Prefetch workers: \(trainer.prefetchWorkers)", value: $trainer.prefetchWorkers, in: 1...32)
-                    Stepper("Prefetch steps: \(trainer.prefetchSteps)", value: $trainer.prefetchSteps, in: 0...32)
-                    }.workspaceCell(.small)
+                SharedCachePrefetchPanel(total: $trainer.totalCacheGiB, validation: $trainer.validationCacheGiB, workers: $trainer.prefetchWorkers, steps: $trainer.prefetchSteps, maximum: TrainingController.maximumCacheGiB)
                 WorkspacePanel(title: "Profiling and gradients", icon: "slider.horizontal.3", infoTopic: "gradient-accumulation", compact: true) {
                     Stepper("Profiling steps: \(trainer.profileSteps)", value: $trainer.profileSteps, in: 0...64)
                     Stepper("Gradient accumulation frames: \(trainer.sequenceLength)", value: $trainer.sequenceLength, in: 2...32)
@@ -854,6 +833,7 @@ struct AugmentationPreviewGrid: View {
     let saturation: Double
     let sharpness: Double
     let hue: Double
+    var flipProbability: Double = 0
     @State private var source: NSImage?
     @State private var previews: [NSImage] = []
 
@@ -881,6 +861,7 @@ struct AugmentationPreviewGrid: View {
                         Group {
                             if previews.indices.contains(index) {
                                 Image(nsImage: previews[index]).resizable().scaledToFit()
+                                    .scaleEffect(x: Double(index) + 0.5 <= flipProbability * 4 ? -1 : 1, y: 1)
                             } else {
                                 ProgressView().controlSize(.small)
                             }
@@ -1339,7 +1320,7 @@ private struct SharedTrainingBatchPanels: View {
     }
 }
 
-private struct SharedTrainingAugmentationPanel: View {
+struct SharedTrainingAugmentationPanel: View {
     @Binding var colorAugmentation: Bool
     @Binding var brightnessAugmentation: Double
     @Binding var contrastAugmentation: Double
@@ -1347,13 +1328,16 @@ private struct SharedTrainingAugmentationPanel: View {
     @Binding var sharpnessAugmentation: Double
     @Binding var hueAugmentation: Double
     let dataset: String
+    var flipProbability: Binding<Double>? = nil
+    var flipLeft: Binding<String>? = nil
+    var flipRight: Binding<String>? = nil
     var body: some View {
                 Group {
                     if colorAugmentation {
                         WorkspacePanel(title: "Image augmentation", icon: "slider.horizontal.3", infoTopic: "augmentation", compact: true) {
                         HStack(alignment: .top, spacing: 10) {
                             VStack(alignment: .leading, spacing: 4) {
-                                Toggle("Color and sharpness", isOn: $colorAugmentation)
+                                Toggle("Enable image augmentation", isOn: $colorAugmentation)
                         HStack {
                             Text("Brightness ±\(Int(brightnessAugmentation * 100))%")
                             Slider(value: $brightnessAugmentation, in: 0...0.5, step: 0.05)
@@ -1375,9 +1359,21 @@ private struct SharedTrainingAugmentationPanel: View {
                             Slider(value: $hueAugmentation, in: 0...0.05, step: 0.005)
                         }
 
+                                if let probability = flipProbability {
+                                    Divider()
+                                    Text("Horizontal flip").font(.headline)
+                                    Slider(value: probability, in: 0...1, step: 0.05) {
+                                        Text("Probability: \(probability.wrappedValue, format: .percent)")
+                                    }
+#if os(macOS)
+                                    if let left = flipLeft, let right = flipRight {
+                                        DirectionalKeyPresets(left: left, right: right)
+                                    }
+#endif
+                                }
                             }.frame(maxWidth: .infinity, alignment: .leading)
 #if os(macOS)
-                            AugmentationPreviewGrid(dataset: dataset, brightness: brightnessAugmentation, contrast: contrastAugmentation, saturation: saturationAugmentation, sharpness: sharpnessAugmentation, hue: hueAugmentation)
+                            AugmentationPreviewGrid(dataset: dataset, brightness: brightnessAugmentation, contrast: contrastAugmentation, saturation: saturationAugmentation, sharpness: sharpnessAugmentation, hue: hueAugmentation, flipProbability: flipProbability?.wrappedValue ?? 0)
                                 .frame(maxWidth: .infinity, maxHeight: .infinity)
 #endif
                         }
@@ -1442,5 +1438,29 @@ private struct SharedTrainingOptimizerPanel: View {
 #endif
         }.workspaceCell(.small)
         .onAppear { learningRateText = String(learningRate) }
+    }
+}
+
+struct SharedCachePrefetchPanel: View {
+    @Binding var total: Double
+    @Binding var validation: Double
+    @Binding var workers: Int
+    @Binding var steps: Int
+    let maximum: Double
+    private var training: Double { max(0, total - validation) }
+    var body: some View {
+        WorkspacePanel(title: "Image cache and prefetch", icon: "slider.horizontal.3", infoTopic: "prefetch", compact: true) {
+            Slider(value: Binding(get: { training }, set: { total = $0 + validation }), in: 0...max(0.001, maximum - validation), step: 1) {
+                Text("Training: \(Int(training)) GiB")
+            }
+            Slider(value: Binding(get: { validation }, set: { let oldTraining = training; validation = $0; total = oldTraining + $0 }), in: 0...max(0.001, maximum - training), step: 1) {
+                Text("Validation: \(Int(validation)) GiB")
+            }
+            HStack(spacing: 4) {
+                Text("Prefetch").font(.caption)
+                Stepper("Workers: \(workers)", value: $workers, in: 1...32)
+                Stepper("Steps: \(steps)", value: $steps, in: 0...32)
+            }.controlSize(.small)
+        }.workspaceCell(.small)
     }
 }
