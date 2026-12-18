@@ -402,6 +402,7 @@ struct MLPTrainingView: View {
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
+                        TrainingSpeedometerPanel(dataset: trainer.dataset).workspaceCell(.small)
             WorkspaceAction(title: "Start training", icon: "play.fill") {
                 controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
             }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running).workspaceCell(.tiny)
