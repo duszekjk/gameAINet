@@ -2,6 +2,7 @@
 """GameAINet sequence imitation trainer. Requires torch, torchvision, pillow."""
 import argparse, csv, json, math, random, sys, time, threading, os, uuid, statistics, gc, tracemalloc
 from pathlib import Path
+from speed_ocr import load_region, read_speed, speed_features
 from epochsignal import EpochSignalUploader
 from epochsignal_visuals import comparison as epochsignal_comparison, loss_plot as epochsignal_loss_plot
 from bisect import bisect_right
@@ -123,6 +124,8 @@ def mouse_diagnostic(events):
 class Sessions(Dataset):
     def __init__(self, sessions, vocab, mouse_mode, image_size=224, horizon=30):
         self.items = []
+        self.speed_cache = {}
+        self.speed_regions = {}
         self.session_ranges = []
         self.vocab = {v:i for i,v in enumerate(vocab)}
         self.mouse_mode = mouse_mode
@@ -384,6 +387,21 @@ class Sessions(Dataset):
                           .reshape(32,32,3).permute(2,0,1).float().div_(255.))
         return torch.cat((torch.cat(images[:2],dim=2),torch.cat(images[2:],dim=2)),dim=1)
     def __len__(self): return len(self.items)
+    def speed_for(self, root, path):
+        key = str(path)
+        with self._cache_lock:
+            if key in self.speed_cache: return self.speed_cache[key]
+            if root not in self.speed_regions:
+                self.speed_regions[root] = load_region(root)
+            region = self.speed_regions[root]
+        value = None
+        if region is not None:
+            with Image.open(path) as image:
+                value = read_speed(np.asarray(image.convert("RGB")), region)
+        result = torch.from_numpy(speed_features(value))
+        with self._cache_lock: self.speed_cache[key] = result
+        return result
+
     def __getitem__(self, index):
         root, previous, current, keyboard, mouse, keyboard_times, mouse_times = self.items[index]
         half2,half3,long_paths=self.context_frames[index]
@@ -431,7 +449,7 @@ class Sessions(Dataset):
         return (torch.empty(3,1,1),self.image_tensor(root / current["file"],self.image_size),*context,history_vector.flatten(),
                 held,torch.tensor([num(current_mouse,"normalized_x",0.5),num(current_mouse,"normalized_y",0.5)],dtype=torch.float32),
                 kt,kid,kup,kd,kmask,
-                mt,mmask,mouse_history.flatten())
+                mt,mmask,mouse_history.flatten(),self.speed_for(root, root / current["file"]))
 
 class SequenceDataset(Dataset):
     """Contiguous within-session windows; never cross recording boundaries."""
@@ -451,7 +469,7 @@ class SequenceDataset(Dataset):
 
 
 class Model(nn.Module):
-    def __init__(self, backbone, vocab_size, horizon=30, pretrained=False, load_pretrained=False, visual_projection=True, unified_controls=True, fusion_width=4096, action_width=1024, summary_width=1024):
+    def __init__(self, backbone, vocab_size, horizon=30, pretrained=False, load_pretrained=False, visual_projection=True, unified_controls=True, fusion_width=4096, action_width=1024, summary_width=1024, speed_input=False):
         super().__init__()
         self.architecture_widths={"fusion":fusion_width,"action":action_width,"summary":summary_width}
         encoders = {
@@ -500,6 +518,8 @@ class Model(nn.Module):
             fusion_input=2048+1024+summary_width+512+8192+3*1024
         else:
             fusion_input=2048+1024+summary_width+512+vocab_size+2+1+8192+3*1024
+        self.speed_input = speed_input
+        fusion_input += 2 if speed_input else 0
         self.fusion=nn.Sequential(nn.Linear(fusion_input,fusion_width),nn.ReLU(),nn.Dropout(0.01),nn.Linear(fusion_width,fusion_width),nn.ReLU(),nn.Dropout(0.01))
         self.state=nn.Linear(fusion_width,8192)
         self.future_head=nn.Sequential(nn.Linear(fusion_width,fusion_width),nn.ReLU(),nn.Linear(fusion_width,3*64*64))
@@ -524,7 +544,7 @@ class Model(nn.Module):
             image = (image - mean) / std
         return self.visual_projection(self.encoder(image))
 
-    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None,current_frame_keep=None,control_history_keep=None,profile_timing=None,historical_features=None):
+    def forward(self,previous,current,older2,older3,long_images,history,held,dimensions,state,older_states,frame_keys=None,control_available=None,mouse_history=None,previous_keyboard=None,previous_mouse=None,current_frame_keep=None,control_history_keep=None,profile_timing=None,historical_features=None,speed=None):
         def mark(name, start):
             if profile_timing is not None:
                 if current.device.type == 'mps': torch.mps.synchronize()
@@ -607,6 +627,8 @@ class Model(nn.Module):
             fusion_parts=[a,b,c,d,long_summary,controller,state]
         else:
             fusion_parts=[a,b,c,d,long_summary,controls,held,dimensions,control_available,state]
+        if self.speed_input:
+            fusion_parts.append(state.new_zeros(state.size(0),2) if speed is None else speed)
         fused=self.fusion(torch.cat(fusion_parts+[
             layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)],dim=-1))
         clock=mark('feature_fusion',clock)
@@ -1042,7 +1064,7 @@ def main():
                 load_pretrained=init_mode=="imagenet" and checkpoint is None,
                 visual_projection=checkpoint.get("visual_projection",False) if checkpoint is not None else (source.get("visual_projection",True) if source is not None else True),
                 unified_controls=checkpoint.get("unified_controls",False) if checkpoint is not None else True,
-                fusion_width=widths["fusion"],action_width=widths["action"],summary_width=widths["summary"]).to(device)
+                fusion_width=widths["fusion"],action_width=widths["action"],summary_width=widths["summary"],speed_input=(checkpoint if checkpoint is not None else source).get("speed_input",False) if checkpoint is not None or source is not None else True).to(device)
     if source is not None:
         if not source.get("unified_controls",False):
             raise ValueError("Transfer requires a unified-controller checkpoint; legacy checkpoints can still resume")
@@ -1434,7 +1456,7 @@ def main():
                                 control_available=availability,mouse_history=batch[15],
                                 previous_keyboard=prior_k,previous_mouse=prior_m,
                                 current_frame_keep=current_keep,control_history_keep=control_keep,
-                                profile_timing=model_profile)
+                                profile_timing=model_profile,speed=batch[16])
                             if profiling:
                                 synchronize()
                                 loss_start=time.perf_counter()
@@ -1665,7 +1687,7 @@ def main():
                 for iteration in range(15):
                     sync()
                     start=time.perf_counter()
-                    _,_,next_memory,_=model(*row[:8],memory,older_memory)
+                    _,_,next_memory,_=model(*row[:8],memory,older_memory,speed=row[16])
                     sync()
                     if iteration>=3: durations.append((time.perf_counter()-start)*1000)
                     memory=next_memory.detach()
@@ -1809,7 +1831,7 @@ def main():
                 reset=(epoch == 1 and start_epoch == 0))
         memory_probe(f"epoch {epoch} before checkpoint save")
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
-                    "epoch":epoch,"vocab":vocab,"backbone":args.backbone,"pretrained":pretrained,
+                    "speed_input":model.speed_input,"epoch":epoch,"vocab":vocab,"backbone":args.backbone,"pretrained":pretrained,
                      "visual_projection":not isinstance(model.visual_projection,nn.Identity),"architecture_widths":widths,
                     "mouse_mode":mode,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","unified_controls":model.unified_controls,"action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
         torch.save(checkpoint,out/"latest.pt")
