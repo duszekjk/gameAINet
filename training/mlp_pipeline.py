@@ -745,6 +745,22 @@ def epoch_prediction_preview(directory, epoch, samples, model, x, y, metadata, d
     return path
 
 
+def write_speed_quality(frames, pairs, regions):
+    counts = {}
+    for item, pair in zip(frames, pairs):
+        session = item[2].parent.parent
+        if regions.get(session) is None:
+            continue
+        count = counts.setdefault(session, [0, 0])
+        count[0] += 1
+        count[1] += int(bool(pair[1]))
+    for session, (total, valid) in counts.items():
+        path = session / "speed_quality.json"
+        temporary = path.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps({"total": total, "valid": valid, "needs_correction": valid * 2 < total}), encoding="utf-8")
+        temporary.replace(path)
+
+
 def prepare(args):
     directory = Path(args.dataset).expanduser()
     if not directory.is_dir():
@@ -764,6 +780,9 @@ def prepare(args):
         metadata.setdefault("detector_feature_count", metadata["feature_count"])
         metadata.setdefault("speed_features", 0)
         announce("info", message="Reusing preprocessed detection cache", frames=len(frames))
+        if metadata["speed_features"] == 2:
+            with np.load(cache_file, allow_pickle=False) as data:
+                write_speed_quality(frames, data["x"][:, metadata["detector_feature_count"]:][:,:2], regions)
         # Older caches have no previews: reconstruct the original class channels
         # from compact features, without running the detector again.
         if {p.name for p in preview_dir.glob("*.jpg")} != {f"{i:08d}.jpg" for i in preview_indices}:
@@ -869,6 +888,7 @@ def prepare(args):
     # Persist frame-aligned OCR readings for diagnostics without changing frames.csv.
     # The MLP still consumes the same values through the feature cache.
     if uses_speed:
+        write_speed_quality(frames, speed_vectors, regions)
         import csv as _csv
         by_session = {}
         for item, speed_pair in zip(frames, speed_vectors):
