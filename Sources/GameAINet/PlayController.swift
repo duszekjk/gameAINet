@@ -478,6 +478,35 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
         Task { @MainActor in self.capture(pixelBuffer) }
     }
 
+    func captureSpeedometerScreenshot(targetID: String, settings: RecorderConfiguration) async throws -> Data {
+        if running, let frameURL, let data = try? Data(contentsOf: frameURL) { return data }
+        let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+        let filter: SCContentFilter
+        let config = SCStreamConfiguration()
+        let size: CGSize
+        if settings.area == .window, let window = content.windows.first(where: { "window:\($0.windowID)" == targetID }) {
+            filter = SCContentFilter(desktopIndependentWindow: window)
+            let scale = NSScreen.screens.map(\.backingScaleFactor).max() ?? 1
+            size = CGSize(width: ceil(window.frame.width * scale), height: ceil(window.frame.height * scale))
+        } else if settings.area != .window, let display = content.displays.first(where: { "display:\($0.displayID)" == targetID }) {
+            filter = SCContentFilter(display: display, excludingWindows: [])
+            let full = CGSize(width: display.width, height: display.height)
+            let rect = settings.area == .center ? settings.centerCrop(for: full) : CGRect(origin: .zero, size: full)
+            if settings.area == .center { config.sourceRect = rect }
+            size = rect.size
+        } else {
+            throw NSError(domain: "GameAINet", code: 1, userInfo: [NSLocalizedDescriptionKey: "Select an available capture source first."])
+        }
+        let output = settings.outputDimensions(for: size)
+        config.width = max(1, Int(output.width)); config.height = max(1, Int(output.height))
+        config.showsCursor = false
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        guard let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
+            throw NSError(domain: "GameAINet", code: 2, userInfo: [NSLocalizedDescriptionKey: "Could not encode screenshot."])
+        }
+        return data
+    }
+
     private func capture(_ buffer: CVPixelBuffer) {
         guard running else { return }
         if humanTakeover {
