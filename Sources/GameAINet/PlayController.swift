@@ -585,6 +585,11 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             pending.removeSubrange(...end)
             guard let response = try? JSONDecoder().decode(PlayResponse.self, from: line) else {
                 workerError = String(String(decoding: line, as: UTF8.self).suffix(600))
+                if let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any], object["kind"] as? String == "prediction" {
+                    waitingForPrediction = false
+                    status = "Invalid prediction response: " + workerError
+                    inferenceState = "Prediction decoding failed"
+                }
                 continue
             }
             if response.kind == "ready" {
@@ -645,6 +650,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             } else if response.kind == "error" {
                 waitingForPrediction = false
                 status = response.message ?? "Inference error"
+                workerError = status
                 inferenceState = "Model error"
             }
         }
