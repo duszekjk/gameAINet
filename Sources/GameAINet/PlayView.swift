@@ -19,6 +19,9 @@ struct PlayView: View {
     @Namespace private var controlGlass
     @State private var speedSessionPath = ""
     @State private var showSpeedometerSetup = false
+    @State private var liveSetupFolder: URL?
+    @State private var capturingSpeedometer = false
+    @State private var speedSetupError = ""
     private var speedSessionConfigured: Bool {
         !speedSessionPath.isEmpty && FileManager.default.fileExists(atPath: URL(fileURLWithPath: speedSessionPath).appendingPathComponent("speed_region.json").path)
     }
@@ -28,10 +31,14 @@ struct PlayView: View {
         Group {
             if player.running { playingDashboard } else { configurationForm }
         }
-        .sheet(isPresented: $showSpeedometerSetup) {
+        .sheet(isPresented: $showSpeedometerSetup, onDismiss: finishSpeedometerSetup) {
+            if let folder = liveSetupFolder {
+                SpeedometerView(dataset: folder, screenshot: folder.appendingPathComponent("screenshot.png"))
+            } else {
             let session = URL(fileURLWithPath: speedSessionPath)
             let root = projects.project(id: projectID).map { URL(fileURLWithPath: $0.destinationPath) } ?? session
             SpeedometerView(dataset: session.path.hasPrefix(root.path + "/") ? root : session, initialSession: session)
+            }
         }
         .onAppear {
             player.python = trainer.python
@@ -104,6 +111,8 @@ struct PlayView: View {
                     Label("Speedometer not configured", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
                     Button("Configure speedometer…") { showSpeedometerSetup = true }
                 }
+                Button("Configure from current screenshot") { Task { await captureSpeedometerSetup() } }.disabled(capturingSpeedometer)
+                if !speedSetupError.isEmpty { Text(speedSetupError).font(.caption).foregroundStyle(.red) }
                 HStack {
                     Button("Select session…") {
                         let panel = NSOpenPanel()
@@ -229,7 +238,11 @@ struct PlayView: View {
                             .scaleEffect(0.75)
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                         VStack(alignment: .leading, spacing: 8) {
-                            Text(speedSessionPath.isEmpty ? "No speedometer configured" : player.speedStatus).foregroundStyle(.secondary)
+                            Text(!speedSessionConfigured ? "No speedometer configured" : player.speedStatus).foregroundStyle(.secondary)
+                            if !speedSessionConfigured {
+                                Button("Configure speedometer…") { Task { await captureSpeedometerSetup() } }.disabled(capturingSpeedometer)
+                                if !speedSetupError.isEmpty { Text(speedSetupError).font(.caption).foregroundStyle(.red) }
+                            }
                             if player.speedLimiterEnabled && player.speedLimit > 0 {
                                 ZStack {
                                     Circle().fill(Color.white)
@@ -423,6 +436,32 @@ struct PlayView: View {
         }
     }
 
+    private func captureSpeedometerSetup() async {
+        guard !capturingSpeedometer else { return }
+        capturingSpeedometer = true; speedSetupError = ""
+        defer { capturingSpeedometer = false }
+        do {
+            let data = try await player.captureSpeedometerScreenshot(targetID: recorder.selectedTargetID, settings: recorder.configuration)
+            let base = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+            let folder = base.appendingPathComponent("GameAINet/PlaySpeedometer/\(UUID().uuidString)", isDirectory: true)
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            try data.write(to: folder.appendingPathComponent("screenshot.png"), options: .atomic)
+            liveSetupFolder = folder
+            showSpeedometerSetup = true
+        } catch { speedSetupError = error.localizedDescription }
+    }
+
+    private func finishSpeedometerSetup() {
+        if let folder = liveSetupFolder {
+            if FileManager.default.fileExists(atPath: folder.appendingPathComponent("speed_region.json").path) {
+                speedSessionPath = folder.path
+                UserDefaults.standard.set(folder.path, forKey: speedPreferenceKey)
+            } else { try? FileManager.default.removeItem(at: folder) }
+            liveSetupFolder = nil
+        }
+        player.speedSession = speedSessionConfigured ? URL(fileURLWithPath: speedSessionPath) : nil
+    }
+
     private func restoreSpeedSession() {
         speedSessionPath = UserDefaults.standard.string(forKey: speedPreferenceKey) ?? ""
         guard UserDefaults.standard.object(forKey: speedPreferenceKey) == nil,
@@ -457,10 +496,7 @@ struct PlayView: View {
             showSpeedometerSetup = true
             return
         }
-        if (player.speedLimiterEnabled || player.recoveryEnabled) && speedSessionPath.isEmpty {
-            lastStartRequest = "Select a speedometer session to use driving assistance, or disable both assistance features."
-            return
-        }
+        // Driving assistance remains inactive until a valid OCR reading is available.
         player.speedSession = speedSessionPath.isEmpty ? nil : URL(fileURLWithPath: speedSessionPath)
         player.python = trainer.python
         if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
