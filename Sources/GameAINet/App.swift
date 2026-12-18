@@ -109,8 +109,11 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         Button("Close Project") { projects.selectedProjectID = "" }
                         Button("Project Management…") { openManagement() }
                     } label: {
-                        Label(projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder").labelStyle(.titleAndIcon)
-                    }.disabled(busy)
+                        Label(projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder")
+                            .labelStyle(.titleAndIcon)
+                            .font(.title3.bold())
+                            .foregroundStyle(.primary)
+                    }.tint(.primary).disabled(busy)
                 }
                 ToolbarItem(placement: .primaryAction) {
                     HStack(spacing: 5) {
