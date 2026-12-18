@@ -43,7 +43,7 @@ def load_region(session: Path):
     return {"box": [x, y, w, h], "unit": unit, "color": color, "tolerance": tolerance}
 
 
-OCR_VERSION = "ppocr-onnx-color-v3"
+OCR_VERSION = "ppocr-onnx-color-v4"
 
 
 def prepare_crop(image, region):
@@ -94,11 +94,11 @@ def read_speed(image, region):
     if not np.isfinite(float(confidence)) or float(confidence) < 0.50:
         return None
     # Ignore surrounding units, gear indicators and other nonnumeric text.
-    # Preserve decimal separators; never concatenate separate numeric groups.
+    # Preserve decimals and select the largest numeric group (e.g. speed vs gear).
     matches = re.findall(r"[0-9]+(?:[.,][0-9]+)?", text)
-    if len(matches) != 1:
+    if not matches:
         return None
-    value = float(matches[0].replace(",", ".")) * (1.609344 if region["unit"] == "mph" else 1.0)
+    value = max(float(match.replace(",", ".")) for match in matches) * (1.609344 if region["unit"] == "mph" else 1.0)
     return float(value) if value <= 400 else None
 
 
