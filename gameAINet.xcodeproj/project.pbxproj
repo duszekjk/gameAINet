@@ -35,6 +35,9 @@
 		000000000000000000000304 /* default-gameplay.jpg in Resources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000305 /* default-gameplay.jpg */; };
 		000000000000000000000400 /* MobileCameraRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000401; };
 		000000000000000000000402 /* MobileSensorRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000403; };
+		A10000000000000000000000 /* RemoteProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000000; };
+		A10000000000000000000001 /* RemoteTransport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000001; };
+		A10000000000000000000002 /* RemoteSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = A20000000000000000000002; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -67,6 +70,9 @@
 		000000000000000000000305 /* default-gameplay.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; path = "default-gameplay.jpg"; sourceTree = "<group>"; };
 		000000000000000000000401 /* MobileCameraRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileCameraRecorder.swift; sourceTree = "<group>"; };
 		000000000000000000000403 /* MobileSensorRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MobileSensorRecorder.swift; sourceTree = "<group>"; };
+		A20000000000000000000000 /* RemoteProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteProtocol.swift; sourceTree = "<group>"; };
+		A20000000000000000000001 /* RemoteTransport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteTransport.swift; sourceTree = "<group>"; };
+		A20000000000000000000002 /* RemoteSession.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RemoteSession.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -93,6 +99,9 @@
 			isa = PBXGroup;
 			children = (
 				000000000000000000000064 /* App.swift */,
+				A20000000000000000000002 /* RemoteSession.swift */,
+				A20000000000000000000001 /* RemoteTransport.swift */,
+				A20000000000000000000000 /* RemoteProtocol.swift */,
 				000000000000000000000065 /* ArchitectureComparisonView.swift */,
 				000000000000000000000066 /* Configuration.swift */,
 				000000000000000000000067 /* DetectorBenchmarkView.swift */,
@@ -197,6 +206,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				0000000000000000000000C8 /* App.swift in Sources */,
+				A10000000000000000000002 /* RemoteSession.swift in Sources */,
+				A10000000000000000000001 /* RemoteTransport.swift in Sources */,
+				A10000000000000000000000 /* RemoteProtocol.swift in Sources */,
 				0000000000000000000000C9 /* ArchitectureComparisonView.swift in Sources */,
 				0000000000000000000000CA /* Configuration.swift in Sources */,
 				0000000000000000000000CB /* DetectorBenchmarkView.swift in Sources */,
