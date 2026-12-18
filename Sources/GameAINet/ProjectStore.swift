@@ -20,7 +20,7 @@ final class ProjectStore: ObservableObject {
     @Published var selectedProjectID = "" {
         didSet { UserDefaults.standard.set(selectedProjectID, forKey: "GameAINet.folderProject.active") }
     }
-    @Published var mainPath = UserDefaults.standard.string(forKey: "GameAINet.folderProject.root") ?? Self.defaultProjectsPath {
+    @Published var mainPath = UserDefaults.standard.string(forKey: "GameAINet.folderProject.root") ?? ProjectStore.defaultProjectsPath {
         didSet { UserDefaults.standard.set(mainPath, forKey: "GameAINet.folderProject.root") }
     }
     @Published var error = ""
