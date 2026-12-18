@@ -1126,6 +1126,11 @@ def train(args):
         args.monitor.update(start_epoch, {}, status="running")
 
     preview_frames = recording_data(Path(args.dataset).expanduser(), metadata["keys"])
+    target_times = {}
+    for session in sessions_under(Path(args.dataset).expanduser()):
+        chronological = sorted(rows(session / 'frames.csv'), key=lambda row: float(row['t']))
+        for current, following in zip(chronological, chronological[1:]):
+            target_times[session / current['file']] = float(following['t'])
     preview_samples = [(phase, int(i), preview_frames[int(i)][2]) for phase, indices in (("Training",train_idx),("Validation",val_idx)) for i in np.asarray(indices)[np.linspace(0,len(indices)-1,min(3,len(indices)),dtype=int)]]
     for epoch in range(start_epoch+1,end_epoch+1):
         epoch_started = time.perf_counter()
@@ -1176,7 +1181,7 @@ def train(args):
             validation_rows = [preview_frames[int(index)] for index in val_idx]
             temporal_accuracy = temporal_keyboard_accuracy(
                 (decode(val_logits) if single else val_probabilities >= .5).cpu().numpy(),
-                val_y.cpu().numpy(), [row[1] for row in validation_rows], [row[0] for row in validation_rows])
+                val_y.cpu().numpy(), [target_times[row[2]] for row in validation_rows], [row[0] for row in validation_rows])
             record_metrics(directory, epoch, 'train', announce, keyboard_mae=probability_error/(count*key_count))
             record_metrics(directory, epoch, 'validation', announce, keyboard_mae=float((val_probabilities-val_y).abs().mean()), temporal_keyboard_accuracy=temporal_accuracy)
             announce("distribution", keys=metadata["keys"], series={
