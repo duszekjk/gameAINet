@@ -1065,7 +1065,64 @@ import Combine
     @Published var initializationMode = UserDefaults.standard.string(forKey: "GameAINet.training.initializationMode") ?? (UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true ? "imagenet" : "random") { didSet { UserDefaults.standard.set(initializationMode, forKey: "GameAINet.training.initializationMode") } }
     @Published var initializationCheckpoint = UserDefaults.standard.string(forKey: "GameAINet.training.initializationCheckpoint") ?? "" { didSet { UserDefaults.standard.set(initializationCheckpoint, forKey: "GameAINet.training.initializationCheckpoint") } }
 }
+@MainActor private final class MobileClassifierSettings: ObservableObject {
+    @Published var simpleBackbone = UserDefaults.standard.string(forKey: "GameAINet.simple.backbone") ?? "mobilenet" {
+        didSet { UserDefaults.standard.set(simpleBackbone, forKey: "GameAINet.simple.backbone") }
+    }
+    @Published var simplePretrained = UserDefaults.standard.object(forKey: "GameAINet.simple.pretrained") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(simplePretrained, forKey: "GameAINet.simple.pretrained") }
+    }
+    @Published var simpleFreeze = UserDefaults.standard.object(forKey: "GameAINet.simple.freeze") as? Bool ?? false {
+        didSet { UserDefaults.standard.set(simpleFreeze, forKey: "GameAINet.simple.freeze") }
+    }
+    @Published var simpleBatch = UserDefaults.standard.object(forKey: "GameAINet.simple.batch") as? Int ?? 32 {
+        didSet { UserDefaults.standard.set(simpleBatch, forKey: "GameAINet.simple.batch") }
+    }
+    @Published var simpleLR = UserDefaults.standard.object(forKey: "GameAINet.simple.lr") as? Double ?? 0.001 {
+        didSet { UserDefaults.standard.set(simpleLR, forKey: "GameAINet.simple.lr") }
+    }
+    @Published var simpleBalance = UserDefaults.standard.object(forKey: "GameAINet.simple.balance") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(simpleBalance, forKey: "GameAINet.simple.balance") }
+    }
+    @Published var simpleBalanceTop = UserDefaults.standard.object(forKey: "GameAINet.simple.balanceTop") as? Int ?? 4 {
+        didSet { UserDefaults.standard.set(simpleBalanceTop, forKey: "GameAINet.simple.balanceTop") }
+    }
+    @Published var detector = UserDefaults.standard.string(forKey: "GameAINet.mlp.detector.v2") ?? "yolo26roadft" {
+        didSet { UserDefaults.standard.set(detector, forKey: "GameAINet.mlp.detector.v2") }
+    }
+    @Published var customWeights = UserDefaults.standard.string(forKey: "GameAINet.mlp.weights") ?? "" {
+        didSet { UserDefaults.standard.set(customWeights, forKey: "GameAINet.mlp.weights") }
+    }
+    @Published var confidence = UserDefaults.standard.object(forKey: "GameAINet.mlp.confidence") as? Double ?? 0.25 {
+        didSet { UserDefaults.standard.set(confidence, forKey: "GameAINet.mlp.confidence") }
+    }
+    @Published var detectionWorkers = UserDefaults.standard.object(forKey: "GameAINet.mlp.workers") as? Int ?? 20 {
+        didSet { UserDefaults.standard.set(detectionWorkers, forKey: "GameAINet.mlp.workers") }
+    }
+    @Published var detectionBatch = UserDefaults.standard.object(forKey: "GameAINet.mlp.detectBatch") as? Int ?? 64 {
+        didSet { UserDefaults.standard.set(detectionBatch, forKey: "GameAINet.mlp.detectBatch") }
+    }
+    @Published var hidden = UserDefaults.standard.string(forKey: "GameAINet.mlp.hidden") ?? "256,128" {
+        didSet { UserDefaults.standard.set(hidden, forKey: "GameAINet.mlp.hidden") }
+    }
+    @Published var dropout = UserDefaults.standard.object(forKey: "GameAINet.mlp.dropout") as? Double ?? 0.1 {
+        didSet { UserDefaults.standard.set(dropout, forKey: "GameAINet.mlp.dropout") }
+    }
+    @Published var batch = UserDefaults.standard.object(forKey: "GameAINet.mlp.batch") as? Int ?? 128 {
+        didSet { UserDefaults.standard.set(batch, forKey: "GameAINet.mlp.batch") }
+    }
+    @Published var learningRate = UserDefaults.standard.object(forKey: "GameAINet.mlp.lr") as? Double ?? 0.001 {
+        didSet { UserDefaults.standard.set(learningRate, forKey: "GameAINet.mlp.lr") }
+    }
+    @Published var simpleEpochs = UserDefaults.standard.object(forKey: "GameAINet.simple.epochs") as? Int ?? 20 {
+        didSet { UserDefaults.standard.set(simpleEpochs, forKey: "GameAINet.simple.epochs") }
+    }
+    @Published var epochs = UserDefaults.standard.object(forKey: "GameAINet.mlp.epochs") as? Int ?? 20 {
+        didSet { UserDefaults.standard.set(epochs, forKey: "GameAINet.mlp.epochs") }
+    }
+}
 struct TrainingView: View {
+    @StateObject private var classifier = MobileClassifierSettings()
     @ObservedObject var projects: ProjectStore
     @StateObject private var trainer = MobileTrainingSettings()
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
@@ -1089,14 +1146,25 @@ struct TrainingView: View {
                         Text(projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "").font(.caption)
                     }.workspaceCell(.small)
                     SharedTrainingAugmentationPanel(colorAugmentation: $trainer.colorAugmentation, brightnessAugmentation: $trainer.brightnessAugmentation, contrastAugmentation: $trainer.contrastAugmentation, saturationAugmentation: $trainer.saturationAugmentation, sharpnessAugmentation: $trainer.sharpnessAugmentation, hueAugmentation: $trainer.hueAugmentation, dataset: projects.project(id: projects.selectedProjectID)?.destinationPath ?? "")
+                    if modelMode == "vision" {
                     SharedTrainingBatchPanels(resumeTraining: $trainer.resumeTraining, epochs: $trainer.epochs, batchSize: $trainer.batchSize, videoStreams: $trainer.videoStreams, tbpttFrames: $trainer.tbpttFrames)
                     SharedTrainingOptimizerPanel(learningRate: $trainer.learningRate, learningRateText: $learningRateText, python: $unusedPython)
-                    if modelMode == "vision" {
                         SharedTrainingLossPanel(lossMode: $trainer.lossMode, actionLossScale: $trainer.actionLossScale, mouseLossScale: $trainer.mouseLossScale)
                         SharedTrainingDropoutPanel(currentFrameDropout: $trainer.currentFrameDropout, controlHistoryDropout: $trainer.controlHistoryDropout)
                         SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: $trainer.resumeTraining, initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: false, chooseCheckpoint: {})
                     } else {
-                        Text("Configuration for this training approach is not yet available on mobile.").foregroundStyle(.secondary)
+                        WorkspacePanel(title: "Training duration", icon: "clock", infoTopic: "epochs") {
+                            Picker("Epochs", selection: modelMode == "simple" ? $classifier.simpleEpochs : $classifier.epochs) {
+                                ForEach([5,10,20,50,100,150,200,250,300,500,1000,2000,3000,4000,5000,6000,7000,8000,9000,10000], id: \.self) { Text($0.formatted()).tag($0) }
+                            }
+                        }.workspaceCell(.small)
+                        if modelMode == "simple" {
+                            SharedSimpleClassifierPanel(simpleBackbone: $classifier.simpleBackbone, simplePretrained: $classifier.simplePretrained, simpleFreeze: $classifier.simpleFreeze, simpleBatch: $classifier.simpleBatch, simpleLR: $classifier.simpleLR, running: false)
+                            SharedSimpleBalancePanel(simpleBalance: $classifier.simpleBalance, simpleBalanceTop: $classifier.simpleBalanceTop, running: false)
+                        } else {
+                            SharedDetectorPanel(detector: $classifier.detector, customWeights: $classifier.customWeights, confidence: $classifier.confidence, detectionWorkers: $classifier.detectionWorkers, detectionBatch: $classifier.detectionBatch, running: false)
+                            SharedDenseMLPPanel(hidden: $classifier.hidden, dropout: $classifier.dropout, batch: $classifier.batch, learningRate: $classifier.learningRate, running: false)
+                        }
                     }
                 }
             }
