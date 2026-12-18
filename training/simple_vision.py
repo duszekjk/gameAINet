@@ -318,6 +318,12 @@ def train(args):
             raise ValueError('Horizontal flip requires two distinct selected directional keys')
         pair = (keys.index(args.flip_left), keys.index(args.flip_right))
     train_data = Frames(pairs, keys, args.pretrained, args.horizontal_flip, pair, args if args.color_augmentation else None, ImageCache(args.training_cache_gib) if args.training_cache_gib else None)
+    # Resolve each input screenshot to its next-frame target timestamp.
+    validation_times = {}
+    for session in {p.parent.parent if (p.parent.parent / "frames.csv").is_file() else p.parent for p,_ in validation}:
+        frames = sorted(read_rows(session / "frames.csv"), key=lambda row: float(row["t"]))
+        for current, following in zip(frames, frames[1:]):
+            validation_times[session / current["file"]] = (str(session), float(following["t"]))
     val_loader = DataLoader(Frames(validation, keys, args.pretrained, cache=ImageCache(args.validation_cache_gib) if args.validation_cache_gib else None), batch_size=args.batch, shuffle=False)
     best = math.inf
     start_epoch = 0
@@ -359,6 +365,7 @@ def train(args):
                 head.train()
             loss_sum = correct = total = 0
             probability_error = 0.0
+            validation_predictions, validation_targets = [], []
             actual = torch.zeros(len(keys))
             predicted = torch.zeros(len(keys))
             with torch.set_grad_enabled(i==0):
@@ -378,6 +385,9 @@ def train(args):
                         opt.step()
                     probabilities = logits.detach().softmax(dim=1)[:,offset:] if single else logits.detach().sigmoid()
                     probability_error += float((probabilities-y).abs().sum())
+                    if i==1:
+                        validation_predictions.append(prediction.detach().cpu().numpy())
+                        validation_targets.append(y.detach().cpu().numpy())
                     loss_sum += float(loss.detach())*len(x)
                     correct += int((prediction == (y>=.5)).all(dim=1).sum())
                     total += len(y)
@@ -386,7 +396,13 @@ def train(args):
                     if step == 1 or step % 10 == 0 or step == len(loader):
                         emit("batch",epoch=epoch,phase="train" if i==0 else "val",completed=step,total=len(loader))
             from common_metrics import record_metrics
-            record_metrics(out, epoch, 'train' if i==0 else 'validation', emit, keyboard_mae=probability_error/(total*len(keys)))
+            temporal = None
+            if i==1:
+                import numpy as np
+                from common_metrics import temporal_keyboard_accuracy
+                locations = [validation_times[p] for p,_ in validation]
+                temporal = temporal_keyboard_accuracy(np.concatenate(validation_predictions), np.concatenate(validation_targets), [x[1] for x in locations], [x[0] for x in locations])
+            record_metrics(out, epoch, 'train' if i==0 else 'validation', emit, keyboard_mae=probability_error/(total*len(keys)), temporal_keyboard_accuracy=temporal)
             results.append((loss_sum/len(loader.dataset),correct/total))
             split = "train" if i==0 else "validation"
             distributions[split+"_recorded"] = (actual*100/len(loader.dataset)).tolist()
