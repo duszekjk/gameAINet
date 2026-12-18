@@ -26,7 +26,8 @@ internal sealed class WorkspaceMosaic : Panel
     private record Plan(int Columns, List<Placement> Items);
     private readonly Dictionary<string, Plan> _plans = new();
     private string? _lastSignature;
-    private readonly HashSet<string> _pendingKeys = new();
+    private readonly Dictionary<string, System.Threading.CancellationTokenSource> _pendingKeys = new();
+    private readonly HashSet<string> _activeKeys = new();
     private Plan? _lastPlan;
     
 
@@ -92,17 +93,19 @@ internal sealed class WorkspaceMosaic : Panel
         int w=Math.Max(1,(int)(Math.Min(100000,width)/32)*32);
         int h=Math.Max(1,(int)(Math.Min(100000,height)/32)*32);
         string key=$"{w}:{h}:{signature}";
+        _activeKeys.Add(key);
         if(_plans.TryGetValue(key,out var cached)) return cached;
-        if(_pendingKeys.Add(key)) {
+        if(!_pendingKeys.ContainsKey(key)) {
             var cancellation=new System.Threading.CancellationTokenSource();
+            _pendingKeys[key]=cancellation;
             
             var dispatcher=DispatcherQueue;
             _=System.Threading.Tasks.Task.Run(()=>{
                 var plan=Optimize(cells,w,h,cancellation.Token);
-                if(cancellation.IsCancellationRequested) return;
                 dispatcher.TryEnqueue(()=>{
+                    if(!_pendingKeys.TryGetValue(key,out var current) || !ReferenceEquals(current,cancellation)) return;
                     _pendingKeys.Remove(key);
-                    if(cancellation.IsCancellationRequested) return;
+                    if(cancellation.IsCancellationRequested || !_activeKeys.Contains(key)) return;
                     if(_plans.Count>=24) _plans.Clear();
                     _plans[key]=plan; _lastSignature=signature; _lastPlan=plan;
                     InvalidateMeasure();
@@ -127,6 +130,7 @@ internal sealed class WorkspaceMosaic : Panel
         for(DependencyObject? parent=this;parent!=null;parent=VisualTreeHelper.GetParent(parent))
             if(parent is ScrollViewer scroll && scroll.ViewportHeight>0 && double.IsFinite(scroll.ViewportHeight)) { viewportHeight=scroll.ViewportHeight; break; }
         var cells=new List<Cell>();
+        _activeKeys.Clear();
         _layout.Clear();
         double offset=0;
         // Full-width, intrinsically sized Windows headers remain outside the mosaic.
@@ -160,6 +164,10 @@ internal sealed class WorkspaceMosaic : Panel
             }
         }
         Flush();
+        foreach(var key in _pendingKeys.Keys.Where(key=>!_activeKeys.Contains(key)).ToArray()) {
+            _pendingKeys[key].Cancel();
+            _pendingKeys.Remove(key);
+        }
         return offset;
     }
     protected override global::Windows.Foundation.Size MeasureOverride(global::Windows.Foundation.Size available)
