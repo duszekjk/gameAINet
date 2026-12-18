@@ -540,14 +540,19 @@ def recording_data(root: Path, keys: list[int]):
         if not (session / "events.csv").is_file():
             announce("info", message=f"Skipping unlabeled recording {session.name}")
             continue
-        for frame in rows(session / "frames.csv"):
+        frames = sorted(rows(session / "frames.csv"), key=lambda row: float(row["t"]))
+        for frame, following in zip(frames, frames[1:]):
             path = session / frame.get("file", "")
-            if not frame.get("file") or not path.is_file():
+            next_path = session / following.get("file", "")
+            if not frame.get("file") or not following.get("file") or not path.is_file() or not next_path.is_file():
                 continue
-            if "held_keys" not in frame:
+            if float(following["t"]) <= float(frame["t"]):
+                continue
+            if "held_keys" not in following:
                 raise ValueError(f"{session}/frames.csv has no held_keys column")
-            held = {int(k) for k in frame["held_keys"].split(";") if k.strip()}
+            held = {int(k) for k in (following["held_keys"] or "").replace("|", ";").split(";") if k.strip()}
             target = np.array([int(key in held) for key in keys], dtype=np.float32)
+            # Input is the current screenshot; supervision is the next recorded state.
             result.append((str(session.relative_to(root)), float(frame["t"]), path, target))
     result.sort(key=lambda x: (x[0], x[1]))
     if len(result) < 10:
@@ -565,7 +570,7 @@ def cache_signature(source, frames, preset, custom, conf, keys):
     """Dataset changed? Invalidate only the MLP cache, never original frames."""
     digest = hashlib.sha256()
     digest.update(json.dumps({
-        "schema": SCHEMA, "group_schema": 2, "source": str(source.resolve()), "preset": preset,
+        "schema": SCHEMA, "group_schema": 3, "source": str(source.resolve()), "preset": preset,
         "custom": custom, "confidence": conf, "keys": keys
     }, sort_keys=True).encode())
     if preset in ("yolopv2", "pidnet", "yolo26road", "yolo26roadft"):
@@ -924,7 +929,7 @@ def prepare(args):
     announce("info", message=f"Retained {len(active_ids)} of {full_count} detected classes")
     cache_file.parent.mkdir(parents=True, exist_ok=True)
     metadata = {
-        "schema": SCHEMA, "slots": SLOTS, "classes": classes,
+        "schema": SCHEMA, "target_alignment": "next_frame", "slots": SLOTS, "classes": classes,
         "active_class_ids": active_ids,
         "active_classes": [classes[i] for i in active_ids],
         "road_features": ROAD_FEATURES if has_road else 0,
