@@ -9,6 +9,7 @@ from bisect import bisect_right
 from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
 from PIL import Image
+import numpy as np
 import torch
 from torch import nn
 from torch.utils.data import Dataset, DataLoader
@@ -469,7 +470,7 @@ class SequenceDataset(Dataset):
 
 
 class Model(nn.Module):
-    def __init__(self, backbone, vocab_size, horizon=30, pretrained=False, load_pretrained=False, visual_projection=True, unified_controls=True, fusion_width=4096, action_width=1024, summary_width=1024, speed_input=False):
+    def __init__(self, backbone, vocab_size, horizon=30, pretrained=False, load_pretrained=False, visual_projection=True, unified_controls=True, fusion_width=4096, action_width=1024, summary_width=1024, speed_input=False, speed_output=False):
         super().__init__()
         self.architecture_widths={"fusion":fusion_width,"action":action_width,"summary":summary_width}
         encoders = {
@@ -519,6 +520,8 @@ class Model(nn.Module):
         else:
             fusion_input=2048+1024+summary_width+512+vocab_size+2+1+8192+3*1024
         self.speed_input = speed_input
+        self.speed_output = speed_output
+        self.speed_head = nn.Sequential(nn.Linear(fusion_width, 128), nn.ReLU(), nn.Linear(128, 1), nn.Softplus()) if speed_output else None
         fusion_input += 2 if speed_input else 0
         self.fusion=nn.Sequential(nn.Linear(fusion_input,fusion_width),nn.ReLU(),nn.Dropout(0.01),nn.Linear(fusion_width,fusion_width),nn.ReLU(),nn.Dropout(0.01))
         self.state=nn.Linear(fusion_width,8192)
@@ -631,6 +634,7 @@ class Model(nn.Module):
             fusion_parts.append(state.new_zeros(state.size(0),2) if speed is None else speed)
         fused=self.fusion(torch.cat(fusion_parts+[
             layer(older.clamp(-self.state_clip,self.state_clip)) for layer,older in zip(self.delayed_memory,older_states)],dim=-1))
+        self.predicted_speed = self.speed_head(fused).squeeze(-1) if self.speed_head is not None else None
         clock=mark('feature_fusion',clock)
         action_state=self.action_initial(fused)
         feedback=fused.new_zeros(fused.size(0),3+self.vocab_size+2+4)
@@ -1064,7 +1068,7 @@ def main():
                 load_pretrained=init_mode=="imagenet" and checkpoint is None,
                 visual_projection=checkpoint.get("visual_projection",False) if checkpoint is not None else (source.get("visual_projection",True) if source is not None else True),
                 unified_controls=checkpoint.get("unified_controls",False) if checkpoint is not None else True,
-                fusion_width=widths["fusion"],action_width=widths["action"],summary_width=widths["summary"],speed_input=(checkpoint if checkpoint is not None else source).get("speed_input",False) if checkpoint is not None or source is not None else True).to(device)
+                fusion_width=widths["fusion"],action_width=widths["action"],summary_width=widths["summary"],speed_input=(checkpoint if checkpoint is not None else source).get("speed_input",False) if checkpoint is not None or source is not None else True,speed_output=(checkpoint if checkpoint is not None else source).get("speed_output",False) if checkpoint is not None or source is not None else True).to(device)
     if source is not None:
         if not source.get("unified_controls",False):
             raise ValueError("Transfer requires a unified-controller checkpoint; legacy checkpoints can still resume")
@@ -1452,11 +1456,13 @@ def main():
                             current_keep=(torch.rand(len(usable),1,device=device)>=args.current_frame_dropout).to(batch[0].dtype) if training and args.current_frame_dropout else None
                             control_keep=(torch.rand(len(usable),1,device=device)>=args.control_history_dropout).to(batch[0].dtype) if training and args.control_history_dropout else None
                             model_profile={} if profiling else None
+                            speed_target = batch[16]
+                            speed_keep = (torch.rand_like(speed_target[:, :1]) >= 0.5).to(speed_target.dtype) if training and model.speed_output else torch.ones_like(speed_target[:, :1])
                             k,m,next_states,future_preds=model(*batch[:8],current,delayed,frame_keys=keys,
                                 control_available=availability,mouse_history=batch[15],
                                 previous_keyboard=prior_k,previous_mouse=prior_m,
                                 current_frame_keep=current_keep,control_history_keep=control_keep,
-                                profile_timing=model_profile,speed=batch[16])
+                                profile_timing=model_profile,speed=speed_target * speed_keep)
                             if profiling:
                                 synchronize()
                                 loss_start=time.perf_counter()
@@ -1471,6 +1477,10 @@ def main():
                             else:
                                 loss=torch.zeros((),device=device)
                                 kl=ml=el=loss.detach()
+                            if model.predicted_speed is not None:
+                                valid_speed = speed_target[:,1]
+                                speed_error = nn.functional.smooth_l1_loss(model.predicted_speed, speed_target[:,0], reduction="none", beta=0.05)
+                                loss = loss + (speed_error * valid_speed).sum() / valid_speed.sum().clamp(min=1)
                             # Comparable diagnostic: unweighted MSE on identical predictions/targets.
                             with torch.no_grad():
                                 raw_mse=(mse_loss(k[controlled_indices].detach(),m[controlled_indices].detach(),controlled_batch,len(vocab))[0]
@@ -1831,7 +1841,7 @@ def main():
                 reset=(epoch == 1 and start_epoch == 0))
         memory_probe(f"epoch {epoch} before checkpoint save")
         checkpoint={"model":model.state_dict(),"optimizer":optimizer.state_dict(),
-                    "speed_input":model.speed_input,"epoch":epoch,"vocab":vocab,"backbone":args.backbone,"pretrained":pretrained,
+                    "speed_input":model.speed_input,"speed_output":model.speed_output,"epoch":epoch,"vocab":vocab,"backbone":args.backbone,"pretrained":pretrained,
                      "visual_projection":not isinstance(model.visual_projection,nn.Identity),"architecture_widths":widths,
                     "mouse_mode":mode,"action_decoder":"joint_gru_v1","control_history_encoder":"joint_512_v1","unified_controls":model.unified_controls,"action_loss_scale":args.action_loss_scale,"mouse_loss_scale":args.mouse_loss_scale,"gradient_accumulation_frames":args.sequence,"memory_gradient_across_frames":False,"future_frames":args.future_frames,"loss":args.loss,"state_clip":args.state_clip,"recurrent_state_size":8192,"visual_context_resolutions":[224,224,112,112,56,56]}
         torch.save(checkpoint,out/"latest.pt")
