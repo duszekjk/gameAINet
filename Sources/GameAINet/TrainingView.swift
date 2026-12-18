@@ -140,7 +140,7 @@ struct TrainingView: View {
                         }
                         KeyboardSelectionView(directory: trainer.dataset, selection: $trainer.selectedAdvancedKeys, selectionDataset: $trainer.advancedSelectionDataset, onCount: { keyboardCount = $0 })
                             .disabled(trainer.resumeTraining || trainer.initializationMode == "full")
-                    }.workspaceCell(keyboardCount <= 18 ? .medium : .large)
+                    }.workspaceCell(.keyboard(count: keyboardCount))
                     WorkspacePanel(title: "Dataset input distribution", icon: "chart.xyaxis.line") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil))
                     }.workspaceCell(.large)
@@ -277,7 +277,7 @@ struct TrainingView: View {
                             trainer.colorAugmentation = true
                         }.help("Enable image augmentation")
                     }
-                }.workspaceCell(trainer.colorAugmentation ? .medium : .tiny)
+                }.workspaceCell(trainer.colorAugmentation ? .large : .tiny)
                 WorkspacePanel(title: "Horizontal flip", icon: "arrow.left.and.right", settingsColumns: true) {
                     Text("Probability: \(trainer.flipProbability, format: .percent)")
                     Slider(value: $trainer.flipProbability, in: 0...1, step: 0.05)
