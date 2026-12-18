@@ -342,6 +342,8 @@ struct PlayView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Click a key to send a 250 ms test press to the game. AI predictions remain visible.")
                 .font(.caption).foregroundStyle(.secondary)
+            Toggle("Adaptive threshold", isOn: $player.dynamicThresholdEnabled)
+            Text("Current global threshold: \(player.dynamicThreshold.formatted(.percent.precision(.fractionLength(1))))").font(.caption.monospacedDigit())
             if let idle = player.noKeyProbability {
                 Text("No action: \(idle.formatted(.percent.precision(.fractionLength(1))))").font(.caption)
             }
