@@ -136,6 +136,32 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     @Published var plannedActions: [PlayAction] = []
     @Published var activeKeys: [Int] = []
     @Published var modelKeys: [Int] = []
+    @Published var dynamicThresholdEnabled = true
+    @Published var dynamicThreshold: Double = 0.7
+    private var inactivePredictionFrames = 2
+    private func adaptiveActions(_ actions: [PlayAction]) -> [PlayAction] {
+        guard dynamicThresholdEnabled else { dynamicThreshold = keyConfidenceThreshold; return actions }
+        let base = keyConfidenceThreshold
+        let age = inactivePredictionFrames
+        dynamicThreshold = max(0, min(1, age < 2 ? base + 0.10 * (1 - Double(age)/2) : base - 0.01 * Double(age-2)))
+        inactivePredictionFrames = min(age + 1, 10000)
+        let candidates = keyProbabilities.compactMap { entry -> (Int, Double)? in
+            guard let code = Int(entry.key), (0...127).contains(code), entry.value.isFinite else { return nil }
+            return (code, entry.value)
+        }.sorted { $0.1 > $1.1 }
+        var result = actions.filter { action in
+            if action.down == false { return true }
+            return (action.confidence ?? 0) >= dynamicThreshold
+        }
+        // Recover candidates omitted by the worker's fixed threshold. Only
+        // synthesize one key when idle, preserving existing simultaneous actions.
+        if heldKeys.isEmpty && heldButtons.isEmpty &&
+            !result.contains(where: { $0.down == true || $0.kind == "move" }),
+            let best = candidates.first, best.1 >= dynamicThreshold {
+            result.append(PlayAction(kind: "key", confidence: best.1, code: best.0, down: true, delay: 0, dx: nil, dy: nil))
+        }
+        return result
+    }
     @Published var keyProbabilities: [String: Double] = [:]
     @Published var keyThresholds: [String: Double] = [:]
     @Published var desiredKeys: [Int] = []
@@ -325,7 +351,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             waitingForPrediction = false
             workerReady = false
             predictions = 0
-            modelKeys = []; keyProbabilities = [:]; keyThresholds = [:]; desiredKeys = []; noKeyProbability = nil; manualTestStatus = ""
+            inactivePredictionFrames = 2; dynamicThreshold = keyConfidenceThreshold; modelKeys = []; keyProbabilities = [:]; keyThresholds = [:]; desiredKeys = []; noKeyProbability = nil; manualTestStatus = ""
             latestLatencyMs = 0
             meanLatencyMs = 0
             maxLatencyMs = 0
@@ -547,7 +573,7 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
                 predictionAge = "Just now"
                 // A single key/button cannot transition both ways at the same timestamp.
                 // Keep the last prediction for each control at that timestamp.
-                let actions = Self.resolveSimultaneousControlTransitions(actions.filter { mouseMode != "disabled" || $0.kind == "key" })
+                let actions = Self.resolveSimultaneousControlTransitions(adaptiveActions(actions.filter { mouseMode != "disabled" || $0.kind == "key" }))
                 plannedActions = actions
                 let signature = predictionSignature(actions)
                 if signature != previousPredictionSignature {
@@ -681,6 +707,13 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
             suppressedActions += 1
             focusState = "Game not focused — input blocked"
             return
+        }
+        let previousExecuted = executedActions
+        defer {
+            if executedActions > previousExecuted && action.down != false && dynamicThresholdEnabled {
+                inactivePredictionFrames = 0
+                dynamicThreshold = min(1, keyConfidenceThreshold + 0.10)
+            }
         }
         let source = CGEventSource(stateID: .hidSystemState)
         if action.kind == "key", let code = action.code, (0...127).contains(code), let down = action.down {
