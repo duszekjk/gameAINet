@@ -1224,7 +1224,11 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
             if metadata.get("speed_features", 0) or request.get("speed_session") or speed_limit > 0 or recovery_wait > 0:
                 session = request.get("speed_session", "")
                 if session not in region_cache:
-                    region_cache[session] = load_region(Path(session)) if session else None
+                    try:
+                        region_cache[session] = load_region(Path(session)) if session else None
+                    except Exception as error:
+                        print(f"Speed OCR configuration failed: {error}", file=sys.stderr, flush=True)
+                        region_cache[session] = None
                 if region_cache[session] is not None:
                     speed_future = ocr_pool.submit(read_speed, frame, region_cache[session])
                     speed_status = "OCR unreadable"
@@ -1236,7 +1240,12 @@ def worker(checkpoint, threshold=0.5, exclusive=False, force_key=False, speed_li
                 features, len(classes), metadata["active_class_ids"],
                 road=bool(metadata["road_features"])
             )
-            speed = speed_future.result() if speed_future is not None else None
+            try:
+                speed = speed_future.result() if speed_future is not None else None
+            except Exception as error:
+                print(f"Speed OCR failed: {error}", file=sys.stderr, flush=True)
+                speed = None
+                speed_status = "OCR failed"
             if metadata.get("speed_features", 0):
                 features = np.concatenate((features, speed_features(speed)))
             with torch.no_grad():
