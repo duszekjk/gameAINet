@@ -414,9 +414,11 @@ struct WorkspaceMosaic<Content: View>: View {
             content()
         }
         .clipped()
-        // Apply the transaction to the entire layout, so neighbouring cells
-        // move together even when only one cell changes its span.
-        .animation(reduceMotion ? nil : .easeInOut(duration: 1.0))
+        // Do not animate geometry changes or asynchronous layout publication.
+        .transaction { transaction in
+            transaction.animation = nil
+            transaction.disablesAnimations = true
+        }
     }
 }
 
@@ -455,7 +457,10 @@ private final class MosaicOptimizer: ObservableObject {
         if pending != request {
             pending = request
             task?.cancel()
-            task = Task { [weak self] in
+            task = Task { @MainActor [weak self] in
+                // Coalesce intermediate geometry proposals during sidebar transitions.
+                do { try await Task.sleep(for: .milliseconds(120)) } catch { return }
+                guard !Task.isCancelled else { return }
                 let worker = Task.detached(priority: .userInitiated) {
                     MosaicPacking.optimize(request)
                 }
