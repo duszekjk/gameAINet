@@ -415,7 +415,8 @@ public sealed class PlayPage : UserControl
         if (eventObject["captured_frames"] is { } frames) _frames.Text = frames.ToString();
         if (eventObject["predictions"] is { } predictions) { _predictions.Text = predictions.ToString(); long predictionCount = (long)Ui.Number(predictions); if (predictionCount > _predictionCount) _lastPredictionAt = DateTimeOffset.UtcNow; _predictionCount = predictionCount; }
         if (eventObject["applied_actions"] is { } count) _actions.Text = count.ToString();
-        if (eventObject["speed_kmh"] is { } speed) _speed.Text = Ui.Number(speed).ToString("F0") + " km/h";
+        _speed.Text = eventObject["speed_kmh"] is { } speed ? "OCR: " + Ui.Number(speed).ToString("F0") + " km/h" : "OCR: unavailable";
+        if (eventObject["predicted_speed_kmh"] is { } estimate) _speed.Text += " · AI: " + Ui.Number(estimate).ToString("F0") + " km/h";
         if (eventObject["last_action"] is { } last) _lastAction.Text = last.ToString();
         if (eventObject["held_keys"] is JsonArray keys)
         {
