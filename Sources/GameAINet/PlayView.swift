@@ -18,11 +18,20 @@ struct PlayView: View {
     @State private var requestingStart = false
     @Namespace private var controlGlass
     @State private var speedSessionPath = ""
+    @State private var showSpeedometerSetup = false
+    private var speedSessionConfigured: Bool {
+        !speedSessionPath.isEmpty && FileManager.default.fileExists(atPath: URL(fileURLWithPath: speedSessionPath).appendingPathComponent("speed_region.json").path)
+    }
     private var speedPreferenceKey: String { "GameAINet.play.speedSession." + projectID }
 
     var body: some View {
         Group {
             if player.running { playingDashboard } else { configurationForm }
+        }
+        .sheet(isPresented: $showSpeedometerSetup) {
+            let session = URL(fileURLWithPath: speedSessionPath)
+            let root = projects.project(id: projectID).map { URL(fileURLWithPath: $0.destinationPath) } ?? session
+            SpeedometerView(dataset: session.path.hasPrefix(root.path + "/") ? root : session, initialSession: session)
         }
         .onAppear {
             player.python = trainer.python
@@ -91,6 +100,10 @@ struct PlayView: View {
             WorkspacePanel(title: "Speedometer OCR (optional, YOLO + MLP)", icon: "slider.horizontal.3", infoTopic: "ocr", compact: true) {
                 Text(speedSessionPath.isEmpty ? "No speedometer configured" : URL(fileURLWithPath: speedSessionPath).lastPathComponent)
                     .lineLimit(1).truncationMode(.middle)
+                if !speedSessionPath.isEmpty && !speedSessionConfigured {
+                    Label("Speedometer not configured", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
+                    Button("Configure speedometer…") { showSpeedometerSetup = true }
+                }
                 HStack {
                     Button("Select session…") {
                         let panel = NSOpenPanel()
@@ -100,6 +113,7 @@ struct PlayView: View {
                         if panel.runModal() == .OK, let url = panel.url {
                             speedSessionPath = url.path
                             UserDefaults.standard.set(url.path, forKey: speedPreferenceKey)
+                            if !speedSessionConfigured { showSpeedometerSetup = true }
                         }
                     }
                     Button("Clear") { speedSessionPath = ""; UserDefaults.standard.set("", forKey: speedPreferenceKey) }.disabled(speedSessionPath.isEmpty)
@@ -434,6 +448,7 @@ struct PlayView: View {
         player.correctionDestination = projects.project(id: projectID).map { URL(fileURLWithPath: $0.destinationPath) }
         if !speedSessionPath.isEmpty && !FileManager.default.fileExists(atPath: URL(fileURLWithPath: speedSessionPath).appendingPathComponent("speed_region.json").path) {
             lastStartRequest = "Selected session has no speed_region.json. Configure its speedometer first or clear the selection."
+            showSpeedometerSetup = true
             return
         }
         if modelMode == "mlp" && (player.speedLimiterEnabled || player.recoveryEnabled) && speedSessionPath.isEmpty {
