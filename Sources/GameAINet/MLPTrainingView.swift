@@ -474,8 +474,7 @@ struct MLPTrainingView: View {
                 Slider(value: $controller.flipProbability, in: 0...1, step: 0.05)
                 if simple {
                     DirectionalKeyPresets(left: $controller.flipLeft, right: $controller.flipRight)
-                    TextField("Left key code", text: $controller.flipLeft)
-                    TextField("Right key code", text: $controller.flipRight)
+
                 } else {
                     Text("Uses left and right from driving keys.")
                 }
