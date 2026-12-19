@@ -454,10 +454,11 @@ final class MLPTrainingController: ObservableObject {
             status = "Native color augmentation is not available yet. Set its strengths to zero for MLX."
             return
         }
-        guard simpleBackbone == "native-baseline-v1" else {
-            status = "MLX currently supports only Native CNN baseline. Select it from Backbone."
+        guard ["native-baseline-v1", "resnet18", "resnet34"].contains(simpleBackbone) else {
+            status = "MLX currently supports Native CNN baseline, ResNet-18 and ResNet-34."
             return
         }
+        let backbone = simpleBackbone
         let epochCount = simpleEpochs, batchSize = simpleBatch
         let rate = Float(simpleLR), exclusive = !simpleSimultaneous
         let idle = simpleIncludeNone, selected = selectedSimpleKeys
@@ -501,7 +502,7 @@ final class MLPTrainingController: ObservableObject {
                 let dataset = try NativeVisionDataset(root: root, selectedKeys: selected,
                     exclusive: exclusive, forceKey: exclusive && !idle)
                 let model = NativeVisionBaselineTrainer(output: dataset.keys.count + (exclusive && idle ? 1 : 0),
-                    learningRate: rate, exclusive: exclusive)
+                    learningRate: rate, exclusive: exclusive, backbone: backbone)
                 let cache = NativeVisionImageCache(budgetBytes: cacheBudget)
                 try model.run(dataset: dataset, cache: cache, epochs: epochCount,
                     batchSize: batchSize, balanceTopN: balancing, includeIdle: idle,
@@ -837,7 +838,7 @@ struct MLPTrainingView: View {
                 #if os(macOS)
                 if !session.isRemote && UserDefaults.standard.string(forKey: "GameAINet.training.backend") == "mlx" {
                     WorkspacePanel(title: "MLX architecture", icon: "cpu", compact: true) {
-                        Text("Experimental native CNN baseline (not MobileNet, ResNet or EfficientNet). Pretrained weights and freezing are not supported.")
+                        Text("Experimental native CNN baseline, ResNet-18 and ResNet-34. Pretrained weights and freezing are not supported.")
                             .font(.caption)
                         Button("Use native CNN baseline") {
                             controller.simpleBackbone = "native-baseline-v1"
