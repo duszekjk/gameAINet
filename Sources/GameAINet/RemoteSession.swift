@@ -16,6 +16,8 @@ final class RemoteSession: ObservableObject {
     private var peers: [UUID: RemoteProtocol.Device] = [:]
     private var completed: [UUID: [UUID: RemoteProtocol.CommandResult]] = [:]
     private var requests: [UUID: UUID] = [:]
+    private var completedOrder: [UUID: [UUID]] = [:]
+    private let completedLimit = 4096
     private var local: RemoteProtocol.Device?
     private var lastSent: [UUID: RemoteProtocol.Snapshot] = [:]
     var execute: ((RemoteProtocol.Command, Bool) -> RemoteProtocol.CommandResult)?
@@ -75,6 +77,7 @@ final class RemoteSession: ObservableObject {
         peers.removeAll()
         lastSent.removeAll()
         completed.removeAll()
+        completedOrder.removeAll()
         snapshots.removeAll()
         pending.removeAll()
         requests.removeAll()
@@ -116,6 +119,7 @@ final class RemoteSession: ObservableObject {
             return nil
         }
         let command = RemoteProtocol.Command(id: UUID(), projectID: projectID, action: action, arguments: arguments)
+        lastError = nil
         pending.insert(command.id)
         requests[command.id] = link
         if !open, arguments.isEmpty, criticalActions.contains(action),
@@ -129,6 +133,15 @@ final class RemoteSession: ObservableObject {
             }
         } else {
             transport.send(open ? .openProject(command) : .command(command), to: link)
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self, self.requests.removeValue(forKey: command.id) != nil else { return }
+            self.fastRequests.removeValue(forKey: command.id)
+            self.pending.remove(command.id)
+            self.lastError = "Host acknowledgement timed out; command outcome unknown."
+            if let current = self.peers[link]?.activeProjectID {
+                self.transport.send(.requestSnapshot(current), to: link)
+            }
         }
         return command.id
     }
@@ -217,7 +230,7 @@ final class RemoteSession: ObservableObject {
             if let cached = completed[peer]?[command.id] { result = cached }
             else {
                 result = execute?(command, false) ?? .init(id: command.id, accepted: false, error: "Host action unavailable.")
-                completed[peer, default: [:]][command.id] = result
+                remember(result, for: peer)
             }
             fast.send(.result(result), to: link)
             if result.accepted, let state = snapshot?(command.projectID) { publish(state) }
@@ -231,13 +244,22 @@ final class RemoteSession: ObservableObject {
         }
     }
 
+    private func remember(_ result: RemoteProtocol.CommandResult, for peer: UUID) {
+        completed[peer, default: [:]][result.id] = result
+        completedOrder[peer, default: []].append(result.id)
+        if let count = completedOrder[peer]?.count, count > completedLimit {
+            let expired = completedOrder[peer, default: []].removeFirst()
+            completed[peer]?.removeValue(forKey: expired)
+        }
+    }
+
     private func handle(_ command: RemoteProtocol.Command, peer: UUID, link: UUID, open: Bool) {
         if let result = completed[peer]?[command.id] {
             transport.send(.result(result), to: link)
             return
         }
         let result = execute?(command, open) ?? .init(id: command.id, accepted: false, error: "Host action unavailable.")
-        completed[peer, default: [:]][command.id] = result
+        remember(result, for: peer)
         transport.send(.result(result), to: link)
         if result.accepted, let state = snapshot?(command.projectID) { publish(state) }
     }
