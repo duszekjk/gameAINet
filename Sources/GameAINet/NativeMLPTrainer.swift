@@ -440,24 +440,62 @@ final class NativeResidualBlock: Module, UnaryLayer {
     }
 }
 
+/// ResNet bottleneck, with the torchvision v1.5 stride in the 3x3 convolution.
+final class NativeResidualBottleneck: Module, UnaryLayer {
+    let conv1: Conv2d
+    let conv2: Conv2d
+    let conv3: Conv2d
+    let bn1: BatchNorm
+    let bn2: BatchNorm
+    let bn3: BatchNorm
+    let projection: Sequential?
+
+    init(input: Int, width: Int, stride: Int) {
+        let output = width * 4
+        conv1 = Conv2d(inputChannels: input, outputChannels: width, kernelSize: 1, bias: false)
+        conv2 = Conv2d(inputChannels: width, outputChannels: width, kernelSize: 3, stride: stride, padding: 1, bias: false)
+        conv3 = Conv2d(inputChannels: width, outputChannels: output, kernelSize: 1, bias: false)
+        bn1 = BatchNorm(featureCount: width)
+        bn2 = BatchNorm(featureCount: width)
+        bn3 = BatchNorm(featureCount: output)
+        projection = input != output || stride != 1 ? Sequential(layers: [
+            Conv2d(inputChannels: input, outputChannels: output, kernelSize: 1, stride: stride, bias: false),
+            BatchNorm(featureCount: output)
+        ]) : nil
+    }
+
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        let y = relu(bn1(conv1(x)))
+        let z = relu(bn2(conv2(y)))
+        return relu(bn3(conv3(z)) + (projection?(x) ?? x))
+    }
+}
+
 final class NativeVisionBaseline: Module {
     let features: Sequential
     let classifier: Linear
 
     init(output: Int, backbone: String = "native-baseline-v1") {
-        if backbone == "resnet18" || backbone == "resnet34" {
+        if ["resnet18", "resnet34", "resnet50", "resnet101"].contains(backbone) {
             var layers: [UnaryLayer] = [Conv2d(inputChannels: 3, outputChannels: 64, kernelSize: 7, stride: 2, padding: 3, bias: false), BatchNorm(featureCount: 64), ReLU(), MaxPool2d(kernelSize: 3, stride: 2, padding: 1)]
-            let depths = backbone == "resnet18" ? [2, 2, 2, 2] : [3, 4, 6, 3]
+            let depths = backbone == "resnet18" ? [2, 2, 2, 2] : (backbone == "resnet101" ? [3, 4, 23, 3] : [3, 4, 6, 3])
+            let bottleneck = backbone == "resnet50" || backbone == "resnet101"
             var input = 64
             for (stage, depth) in depths.enumerated() {
                 let width = 64 << stage
                 for block in 0..<depth {
-                    layers.append(NativeResidualBlock(input: input, output: width, stride: stage > 0 && block == 0 ? 2 : 1))
-                    input = width
+                    let stride = stage > 0 && block == 0 ? 2 : 1
+                    if bottleneck {
+                        layers.append(NativeResidualBottleneck(input: input, width: width, stride: stride))
+                        input = width * 4
+                    } else {
+                        layers.append(NativeResidualBlock(input: input, output: width, stride: stride))
+                        input = width
+                    }
                 }
             }
             features = Sequential(layers: layers)
-            classifier = Linear(512, output)
+            classifier = Linear(input, output)
             return
         }
         features = Sequential(layers: [
