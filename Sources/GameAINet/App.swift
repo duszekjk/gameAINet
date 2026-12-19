@@ -399,17 +399,22 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     Text("Vision Simple").tag("simple")
                     Text("YOLO / MLP").tag("mlp")
                 }.disabled(state.fields["host.busy"] == .bool(true))
-                RemoteTrainingParameters(state: state, mode: mode) { arguments in
-                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID,
-                                action: "training.parameters", arguments: arguments)
-                }.id(selection.projectID + mode)
-                ForEach(mode == "vision" ? ["training.resume"] : mode == "simple" ? ["training.simple.balance", "training.simple.includeNone", "training.simple.simultaneous"] : [], id: \.self) { key in
-                    if case .bool(let value)? = state.fields[key] {
-                        Toggle(key == "training.resume" ? "Resume training" : key.hasSuffix(".balance") ? "Balance classes" : key.hasSuffix(".includeNone") ? "Include no-key frames" : "Allow simultaneous keys", isOn: Binding(get: { value }, set: { updated in
-                            remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "training.option", arguments: ["key": .text(key), "value": .bool(updated)])
-                        })).disabled(state.fields["host.busy"] == .bool(true))
+                let bindings = ProjectSessionBindings(
+                    remoteState: { remote.snapshots[selection.deviceID] },
+                    remoteAction: { action, arguments in
+                        remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
+                    })
+                let epochKey = mode == "vision" ? "training.epochs" : "training." + mode + ".epochs"
+                let batchKey = mode == "vision" ? "training.batchSize" : "training." + mode + ".batch"
+                let rateKey = mode == "vision" ? "training.learningRate" : "training." + mode + ".learningRate"
+                WorkspacePanel(title: "Training parameters", icon: "slider.horizontal.3") {
+                    TextField("Epochs", value: bindings.integer(.constant(1), field: epochKey), format: .number)
+                    TextField("Batch size", value: bindings.integer(.constant(1), field: batchKey), format: .number)
+                    TextField("Learning rate", value: bindings.number(.constant(0.001), field: rateKey), format: .number)
+                    ForEach(mode == "vision" ? ["training.resume"] : mode == "simple" ? ["training.simple.balance", "training.simple.includeNone", "training.simple.simultaneous"] : [], id: \.self) { key in
+                        Toggle(key == "training.resume" ? "Resume training" : key.hasSuffix(".balance") ? "Balance classes" : key.hasSuffix(".includeNone") ? "Include no-key frames" : "Allow simultaneous keys", isOn: bindings.toggle(.constant(false), field: key))
                     }
-                }
+                }.disabled(state.fields["host.busy"] == .bool(true))
                 let classifier = mode != "vision"
                 let prefix = classifier ? "training.classifier." : "training."
                 if case .text(let status)? = state.fields[prefix + "status"] { Text(status) }

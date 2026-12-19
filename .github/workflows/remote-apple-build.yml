@@ -1,12 +1,5 @@
 name: Apple remote workspace build
 on:
-  push:
-    branches: [Jacek]
-    paths:
-      - "Sources/GameAINet/**"
-      - "Package.swift"
-      - "gameAINet.xcodeproj/**"
-      - ".github/workflows/remote-apple-build.yml"
   workflow_dispatch:
 jobs:
   macos:
