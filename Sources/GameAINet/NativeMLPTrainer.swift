@@ -730,12 +730,16 @@ extension NativeVisionBaselineTrainer {
         let accuracy: Double
         let trainingSamples: Int
         let validationSamples: Int
+        let thresholds: [Float]
+        let recordedCounts: [Int]
+        let predictedCounts: [Int]
     }
     enum RunError: Error { case invalidConfiguration }
 
     func run(dataset: NativeVisionDataset, cache: NativeVisionImageCache, epochs: Int,
              batchSize: Int, balanceTopN: Int? = nil, includeIdle: Bool = true,
              flipProbability: Double = 0, flipKeys: (Int, Int)? = nil,
+             checkpointDirectory: URL? = nil,
              cancelled: () -> Bool, onEpoch: (Epoch) -> Void) throws {
         guard epochs > 0, batchSize > 0, (0...1).contains(flipProbability) else { throw RunError.invalidConfiguration }
         if flipProbability > 0 {
@@ -743,6 +747,7 @@ extension NativeVisionBaselineTrainer {
         }
         let validation = balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.validation) } ?? Array(dataset.validation.indices)
         guard !validation.isEmpty else { throw RunError.invalidConfiguration }
+        var best = Double.infinity
         for epoch in 1...epochs {
             if cancelled() { return }
             let training = balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.training) } ?? dataset.training.indices.shuffled()
@@ -755,6 +760,9 @@ extension NativeVisionBaselineTrainer {
                     exclusive: exclusive, includeIdle: includeIdle, flipProbability: flipProbability, flipKeys: flipKeys)
                 trainLoss += Double(trainBatch(images: x, targets: y)) * Double(indices.count)
             }
+            var probabilities: [Float] = [], targets: [Float] = []
+            var recordedCounts = Array(repeating: 0, count: dataset.keys.count)
+            var predictedCounts = recordedCounts
             model.train(false)
             for start in stride(from: 0, to: validation.count, by: batchSize) {
                 if cancelled() { return }
@@ -770,16 +778,59 @@ extension NativeVisionBaselineTrainer {
                     let recorded = y.asArray(Int32.self)
                     correct += zip(predicted, recorded).filter { $0.0 == $0.1 }.count
                     total += recorded.count
+                    let offset = includeIdle ? 1 : 0
+                    for value in recorded { let k = Int(value) - offset; if recordedCounts.indices.contains(k) { recordedCounts[k] += 1 } }
+                    for value in predicted { let k = Int(value) - offset; if predictedCounts.indices.contains(k) { predictedCounts[k] += 1 } }
                 } else {
-                    let predicted = logits.asArray(Float.self), recorded = y.asArray(Float.self)
-                    correct += zip(predicted, recorded).filter { ($0.0 >= 0) == ($0.1 > 0) }.count
-                    total += recorded.count
+                    probabilities += sigmoid(logits).asArray(Float.self)
+                    targets += y.asArray(Float.self)
+                }
+            }
+            let thresholds = exclusive ? [] : NativeMLPTrainer.calibrate(probabilities: probabilities, targets: targets, keys: dataset.keys.count)
+            if !exclusive {
+                for i in targets.indices {
+                    let k = i % dataset.keys.count
+                    let actual = targets[i] > 0, predicted = probabilities[i] >= thresholds[k]
+                    if actual { recordedCounts[k] += 1 }
+                    if predicted { predictedCounts[k] += 1 }
+                    if actual == predicted { correct += 1 }
+                }
+                total = targets.count
+            }
+            let meanValidation = valLoss / Double(validation.count)
+            if let directory = checkpointDirectory {
+                try saveWeights(to: directory.appendingPathComponent("latest.safetensors"), keys: dataset.keys,
+                    includeIdle: includeIdle, epoch: epoch, validationLoss: meanValidation, thresholds: thresholds, imageSide: cache.side)
+                if meanValidation < best {
+                    try saveWeights(to: directory.appendingPathComponent("best.safetensors"), keys: dataset.keys,
+                        includeIdle: includeIdle, epoch: epoch, validationLoss: meanValidation, thresholds: thresholds, imageSide: cache.side)
+                    best = meanValidation
                 }
             }
             onEpoch(Epoch(number: epoch, trainingLoss: trainLoss / Double(training.count),
                 validationLoss: valLoss / Double(validation.count), accuracy: Double(correct) / Double(max(1, total)),
-                trainingSamples: training.count, validationSamples: validation.count))
+                trainingSamples: training.count, validationSamples: validation.count, thresholds: thresholds, recordedCounts: recordedCounts, predictedCounts: predictedCounts))
         }
+    }
+}
+
+extension NativeVisionBaselineTrainer {
+    func saveWeights(to url: URL, keys: [Int], includeIdle: Bool, epoch: Int,
+                     validationLoss: Double, thresholds: [Float], imageSide: Int) throws {
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let temporary = directory.appendingPathComponent(UUID().uuidString + ".safetensors")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        try MLX.save(arrays: Dictionary(uniqueKeysWithValues: model.parameters().flattened()), metadata: [
+            "backend": "mlx-swift", "mode": "simple", "backbone": "native-baseline-v1",
+            "keys": keys.map { String($0) }.joined(separator: ","), "exclusive": String(exclusive),
+            "includeIdle": String(includeIdle), "imageSide": String(imageSide), "normalized": "false",
+            "epoch": String(epoch), "validationLoss": String(validationLoss),
+            "thresholds": thresholds.map { String($0) }.joined(separator: ","), "optimizerIncluded": "false"
+        ], url: temporary)
+        if FileManager.default.fileExists(atPath: url.path) {
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+        } else { try FileManager.default.moveItem(at: temporary, to: url) }
     }
 }
 #endif
