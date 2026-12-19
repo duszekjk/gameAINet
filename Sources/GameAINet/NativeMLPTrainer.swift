@@ -717,7 +717,7 @@ final class NativeVisionBaselineTrainer {
 
 /// Bounded cache of resized RGB bytes, shared by training batches.
 /// Random transforms are applied after lookup, never persisted in the cache.
-final class NativeVisionImageCache {
+final class NativeVisionImageCache: @unchecked Sendable {
     enum ImageError: Error { case unreadable(URL), invalidSize, invalidBatch }
     let side: Int
     private let limit: Int
@@ -764,25 +764,56 @@ final class NativeVisionImageCache {
         return result
     }
 
-    func batch(urls: [URL], flips: [Bool], normalize: Bool) throws -> MLXArray {
+    /// Decode and transform on CPU in bounded parallel chunks. MLX arrays
+    /// are constructed only on the training thread, in original sample order.
+    func batch(urls: [URL], flips: [Bool], normalize: Bool, workers: Int = 4) throws -> MLXArray {
         guard !urls.isEmpty, urls.count == flips.count else { throw ImageError.invalidBatch }
         let means: [Float] = [0.485, 0.456, 0.406]
         let deviations: [Float] = [0.229, 0.224, 0.225]
+        let count = side * side * 3
         var values: [Float] = []
-        values.reserveCapacity(urls.count * side * side * 3)
-        for (url, flip) in zip(urls, flips) {
-            let bytes = try rgb(url)
-            for y in 0..<side {
-                for x in 0..<side {
-                    let offset = (y * side + (flip ? side - 1 - x : x)) * 3
-                    for c in 0..<3 {
-                        let value = Float(bytes[offset + c]) / 255
-                        values.append(normalize ? (value - means[c]) / deviations[c] : value)
+        values.reserveCapacity(urls.count * count)
+        let parallelism = max(1, min(workers, 16))
+        for start in stride(from: 0, to: urls.count, by: parallelism) {
+            let length = min(parallelism, urls.count - start)
+            let results = NativeVisionDecodeResults(count: length)
+            DispatchQueue.concurrentPerform(iterations: length) { offset in
+                let index = start + offset
+                results.store(offset, Result {
+                    let bytes = try self.rgb(urls[index])
+                    var pixels = [Float](repeating: 0, count: count)
+                    for y in 0..<self.side {
+                        for x in 0..<self.side {
+                            let source = (y * self.side + (flips[index] ? self.side - 1 - x : x)) * 3
+                            let target = (y * self.side + x) * 3
+                            for c in 0..<3 {
+                                let value = Float(bytes[source + c]) / 255
+                                pixels[target + c] = normalize ? (value - means[c]) / deviations[c] : value
+                            }
+                        }
                     }
-                }
+                    return pixels
+                })
             }
+            for result in results.ordered() { values.append(contentsOf: try result.get()) }
         }
         return MLXArray(values, [urls.count, side, side, 3])
+    }
+
+}
+
+/// Lock-protected result slots for concurrent CPU decoding.
+private final class NativeVisionDecodeResults: @unchecked Sendable {
+    private let lock = NSLock()
+    private var slots: [Result<[Float], Error>?]
+    init(count: Int) { slots = Array(repeating: nil, count: count) }
+    func store(_ index: Int, _ result: Result<[Float], Error>) {
+        lock.lock(); defer { lock.unlock() }
+        slots[index] = result
+    }
+    func ordered() -> [Result<[Float], Error>] {
+        lock.lock(); defer { lock.unlock() }
+        return slots.map { $0 ?? .failure(NativeVisionImageCache.ImageError.invalidBatch) }
     }
 }
 
