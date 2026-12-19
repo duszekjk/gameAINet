@@ -544,7 +544,10 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
 #if os(macOS)
         session.isRemote ? !remoteTargets.isEmpty : !recorder.availableTargets.isEmpty
 #else
-        if session.isRemote { return session.value("record.targets") != nil }
+        if session.isRemote {
+            guard case .array(let options)? = session.value("record.targets") else { return false }
+            return !options.isEmpty
+        }
         return !(displayConfig.mobileCameraIDs ?? []).isEmpty
 #endif
     }

@@ -316,7 +316,8 @@ struct ProjectSessionBindings {
         return v
     }
     func string(_ field: String, fallback: String) -> String {
-        guard isRemote, case .text(let v)? = value(field) else { return fallback }
+        guard isRemote else { return fallback }
+        guard case .text(let v)? = value(field) else { return "" }
         return v
     }
     func integerValue(_ field: String, fallback: Int) -> Int {
