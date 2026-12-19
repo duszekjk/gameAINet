@@ -46,7 +46,7 @@ struct GameAINetApp: App {
     @Environment(\.scenePhase) private var scenePhase
 #endif
     @FocusState private var searchFocused: Bool
-    private var searchEnabled: Bool { !busy }
+    private var searchEnabled: Bool { remoteSelection != nil || !busy }
     private var searchToolbarPlacement: ToolbarItemPlacement {
 #if os(iOS)
         .topBarTrailing
@@ -87,8 +87,14 @@ struct GameAINetApp: App {
             } detail: {
             VStack(spacing: 12) {
 
-            if selectedTab == 6 { EducationLibrary().frame(maxWidth: .infinity, maxHeight: .infinity) } else if let selection = remoteSelection {
-                remoteWorkspace(selection)
+            if let selection = remoteSelection {
+                if selectedTab == 6 {
+                    EducationLibrary().frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    remoteWorkspace(selection)
+                }
+            } else if selectedTab == 6 {
+                EducationLibrary().frame(maxWidth: .infinity, maxHeight: .infinity)
             } else if projects.selectedProjectID.isEmpty {
                 VStack(spacing: 20) {
                     Image(systemName: "gamecontroller.fill").font(.system(size: 64)).foregroundStyle(.tint)
