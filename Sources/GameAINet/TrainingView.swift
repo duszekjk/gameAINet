@@ -20,7 +20,11 @@ struct TrainingView: View {
     @State private var summaryMode: String? = nil
     @State private var selectedDetectionPreview: String?
     @State private var previewExportError: String?
-    private var isTraining: Bool { trainer.running || mlp.running }
+    private var activeMode: String { session.string("training.mode", fallback: modelMode) }
+    private var advancedRunning: Bool { session.bool("training.running", fallback: trainer.running) }
+    private var classifierRunning: Bool { session.bool("training.classifier.running", fallback: mlp.running) }
+    private var isTraining: Bool { advancedRunning || classifierRunning }
+    private var remotePreprocessing: Bool { classifierRunning && session.string("training.classifier.phase", fallback: mlp.phase) == "preprocess" }
     private var summaryCheckpoint: String {
         let folder = URL(fileURLWithPath: trainer.output)
         let mode = summaryMode ?? modelMode
@@ -30,15 +34,15 @@ struct TrainingView: View {
     var body: some View {
         VStack(spacing: 0) {
             Group {
-                if mlp.running && mlp.phase == "preprocess" {
+                if remotePreprocessing {
                     preprocessingDashboard
                 } else if isTraining || summaryMode != nil {
                     trainingDashboard
-                } else if modelMode == "simple" {
+                } else if activeMode == "simple" {
                     MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp, trainer: trainer, session: session, simple: true)
-                } else if modelMode == "mlp" {
+                } else if activeMode == "mlp" {
                     MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp, trainer: trainer, session: session)
-                } else if trainer.running {
+                } else if advancedRunning {
                     trainingDashboard
                 } else {
                     configurationForm
@@ -46,10 +50,10 @@ struct TrainingView: View {
             }
         }
         .onChange(of: trainer.running) { _, running in
-            if running { summaryMode = "vision" }
+            if running && !session.isRemote { summaryMode = "vision" }
         }
         .onChange(of: mlp.running) { _, running in
-            if running { summaryMode = modelMode }
+            if running && !session.isRemote { summaryMode = modelMode }
             else if mlp.currentEpoch == 0 { summaryMode = nil }
         }
         .onChange(of: modelMode) {  if !isTraining { summaryMode = nil } }
@@ -117,7 +121,7 @@ struct TrainingView: View {
 
         }
         .onChange(of: selectedProjectID) { _, id in
-            applyActiveProject()
+            if !session.isRemote { applyActiveProject() }
         }
     }
 
@@ -131,7 +135,7 @@ struct TrainingView: View {
                         TrainingSpeedometerPanel(dataset: trainer.dataset).workspaceCell(.tiny)
             WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.workspaceCell(.tiny)
             if !trainer.running {
-                WorkspaceAction(title: "Start training", icon: "play.fill") { trainer.start() }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty).workspaceCell(.tiny)
+                WorkspaceAction(title: "Start training", icon: "play.fill") { session.action("training.start") { trainer.start() } }.disabled((!session.isRemote && (trainer.dataset.isEmpty || trainer.output.isEmpty)) || isTraining).workspaceCell(.tiny)
                 WorkspacePanel(title: "Dataset and checkpoints", icon: "folder", compact: true) {
                     TrainingDirectoryRow(title: "Dataset", path: $trainer.dataset)
                     TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
@@ -277,7 +281,7 @@ struct TrainingView: View {
                             subtitle: "\(mlp.preprocessCompleted) / \(mlp.preprocessTotal) frames · ETA \(etaText(mlp.preprocessETA))").workspaceCell(.wide)
                         WorkspacePanel(title: "Preprocessing", icon: "clock", compact: true) {
                             Text("\(mlp.preprocessFPS, specifier: "%.1f") FPS · Elapsed \(etaText(mlp.preprocessElapsed))").font(.caption)
-                            Button("Stop preprocessing") { mlp.stop() }.buttonStyle(.glass).tint(.red)
+                            Button("Stop preprocessing") { session.action("training.stop") { mlp.stop() } }.buttonStyle(.glass).tint(.red)
                         }.workspaceCell(.small)
                         if !mlp.previews.isEmpty { detectionGallery(mlp.previews).workspaceCell(.large) }
                         logCard.workspaceCell(.large)
@@ -342,7 +346,7 @@ struct TrainingView: View {
                         Text(isTraining ? "Training in progress" : "Training summary").font(.caption)
                         Text(data.status).lineLimit(1).foregroundStyle(.secondary)
                         if isTraining {
-                            Button("Stop training") { if mlp.running { mlp.stop() } else { trainer.stop() } }
+                            Button("Stop training") { session.action("training.stop") { if mlp.running { mlp.stop() } else { trainer.stop() } } }
                                 .buttonStyle(.glassProminent).controlSize(.large).tint(.red)
                         } else {
                             Button("Back to training settings") { summaryMode = nil }

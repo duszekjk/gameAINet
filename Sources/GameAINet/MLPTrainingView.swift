@@ -394,6 +394,7 @@ struct MLPTrainingView: View {
     @ObservedObject var trainer: TrainingController
     var session: ProjectSessionBindings = .local
     var simple = false
+    private var isRunning: Bool { session.bool("training.classifier.running", fallback: controller.running) }
     @State private var keyboardCount = 0
     @State private var selectedPreview: String? = nil
 
@@ -406,8 +407,8 @@ struct MLPTrainingView: View {
                         WorkspaceSharedControls()
                         TrainingSpeedometerPanel(dataset: trainer.dataset).workspaceCell(.tiny)
             WorkspaceAction(title: "Start training", icon: "play.fill") {
-                controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
-            }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running).workspaceCell(.tiny)
+                session.action("training.start") { controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer) }
+            }.disabled((!session.isRemote && (trainer.dataset.isEmpty || trainer.output.isEmpty)) || isRunning).workspaceCell(.tiny)
             WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right", action: openEpochSignal).workspaceCell(.tiny)
             if !trainer.resumeTraining {
                 Group {
@@ -504,18 +505,18 @@ struct MLPTrainingView: View {
             WorkspacePanel(title: "Preprocessing and training", icon: "slider.horizontal.3", settingsColumns: true) {
                 HStack {
                     Button("Preprocess dataset") {
-                        controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
+                        session.action("training.prepare") { controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer) }
                     }
                     if !simple {
                         Button("Rebuild preprocessing") {
-                            controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: false, monitor: trainer, forcePreprocess: true)
+                            session.action("training.prepare") { controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: false, monitor: trainer, forcePreprocess: true) }
                         }
                     }
 
                 }
                 .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running)
                 if controller.running {
-                    Button("Stop preprocessing/training") { controller.stop() }
+                    Button("Stop preprocessing/training") { session.action("training.stop") { controller.stop() } }
                 }
                 Text(controller.status).font(.caption)
                 if let loss = controller.validationLoss, let train = controller.trainLoss {
@@ -530,11 +531,11 @@ struct MLPTrainingView: View {
             }.workspaceCell(.small)
             } else {
                 WorkspaceAction(title: "Preprocess dataset", icon: "gearshape") {
-                    controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
+                    session.action("training.prepare") { controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer) }
                 }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty).workspaceCell(.tiny)
                 if !simple {
                     WorkspaceAction(title: "Rebuild preprocessing", icon: "arrow.clockwise") {
-                        controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: false, monitor: trainer, forcePreprocess: true)
+                        session.action("training.prepare") { controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: false, monitor: trainer, forcePreprocess: true) }
                     }.disabled(trainer.dataset.isEmpty || trainer.output.isEmpty).workspaceCell(.tiny)
                 }
             }

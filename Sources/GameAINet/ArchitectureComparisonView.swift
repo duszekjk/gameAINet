@@ -8,10 +8,11 @@ struct ArchitectureComparisonView: View {
     let trainer: TrainingController
     let mlp: MLPTrainingController
     @ObservedObject var controller: ArchitectureGenerationController
+    var session: ProjectSessionBindings = .local
     var body: some View {
         GeometryReader { viewport in
         WorkspaceSurface {
-                WorkspaceHeading(title: "Network architecture", subtitle: controller.status, icon: "point.3.connected.trianglepath.dotted", trailing: AnyView(HStack { if controller.isGenerating { ProgressView().controlSize(.small) }; Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { controller.generate(outputPath: trainer.output) }.buttonStyle(.glass).disabled(controller.isGenerating) }))
+                WorkspaceHeading(title: "Network architecture", subtitle: controller.status, icon: "point.3.connected.trianglepath.dotted", trailing: AnyView(HStack { if controller.isGenerating { ProgressView().controlSize(.small) }; Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { session.action("architecture.generate") { controller.generate(outputPath: trainer.output) } }.buttonStyle(.glass).disabled(controller.isGenerating) }))
         GlassEffectContainer(spacing: 12) {
         WorkspaceMosaic(viewport: viewport.size) {
             if let generationError = controller.generationError {

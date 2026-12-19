@@ -9,6 +9,10 @@ struct PlayView: View {
     @ObservedObject var trainer: TrainingController
     @ObservedObject var projects: ProjectStore
     @ObservedObject var recorder: Recorder
+    var session: ProjectSessionBindings = .local
+    private var isPlaying: Bool { session.bool("play.running", fallback: player.running) }
+    private var isStarting: Bool { session.bool("play.starting", fallback: player.starting) }
+    private var isStopping: Bool { session.bool("play.stopping", fallback: player.stopping) }
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     private var projectID: String { projects.selectedProjectID }
     @State private var startHotkey: GlobalHotkey?
@@ -29,7 +33,7 @@ struct PlayView: View {
 
     var body: some View {
         Group {
-            if player.running { playingDashboard } else { configurationForm }
+            if isPlaying { playingDashboard } else { configurationForm }
         }
         .sheet(isPresented: $showSpeedometerSetup, onDismiss: finishSpeedometerSetup) {
             if let folder = liveSetupFolder {
@@ -41,6 +45,7 @@ struct PlayView: View {
             }
         }
         .onAppear {
+            if session.isRemote { return }
             player.python = trainer.python
             restoreSpeedSession()
             chooseCheckpoint("best.pt")
@@ -71,14 +76,17 @@ struct PlayView: View {
             stopHotkey = nil
         }
         .onChange(of: projectID) { 
+            if session.isRemote { return }
             restoreSpeedSession()
             chooseCheckpoint("best.pt")
             Task { await refreshProjectWindow() }
         }
         .onChange(of: modelMode) { 
+            if session.isRemote { return }
             if !player.running { chooseCheckpoint("best.pt") }
         }
         .onChange(of: trainer.output) { 
+            if session.isRemote { return }
             chooseCheckpoint("best.pt")
         }
 
@@ -95,13 +103,13 @@ struct PlayView: View {
             WorkspaceAction(title: "Start AI", icon: "play.fill") {
                 lastStartRequest = "Start AI button clicked"
                 Task { await startControl(fromButton: true) }
-            }.disabled(requestingStart || player.starting || player.stopping).workspaceCell(.tiny)
+            }.disabled(requestingStart || isStarting || isStopping || (session.isRemote && session.bool("host.busy", fallback: false))).workspaceCell(.tiny)
             WorkspacePanel(title: "", icon: "keyboard") {
                 ShortcutKeyHint(key: "F1", action: "Start AI control")
                     .help("F1 starts or resumes AI control. When automatic human override is enabled, keyboard or mouse input starts a correction recording. Use Fn if required.")
                 ShortcutKeyHint(key: "F12", action: "Emergency stop")
                     .help("Stops AI control. Use Fn if required.")
-                Toggle("Automatic human override", isOn: $player.automaticHumanOverride)
+                Toggle("Automatic human override", isOn: session.toggle($player.automaticHumanOverride, field: "play.automaticHumanOverride"))
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Speedometer OCR (optional)", icon: "slider.horizontal.3", infoTopic: "ocr", compact: true) {
@@ -130,24 +138,24 @@ struct PlayView: View {
             }.workspaceCell(.small)
             WorkspacePanel(title: "Driving assistance", icon: "slider.horizontal.3", infoTopic: "driving-assistance", settingsColumns: true) {
                 Button(expandedDriving ? "Show less" : "More settings", systemImage: expandedDriving ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedDriving.toggle() } }.buttonStyle(.borderless)
-                Toggle("Virtual speed limiter", isOn: $player.speedLimiterEnabled)
+                Toggle("Virtual speed limiter", isOn: session.toggle(session.number($player.speedLimit, field: "play.speedLimit")erEnabled, field: "play.speedLimiterEnabled"))
                 if expandedDriving {
                 Picker("Driving keys", selection: $player.accelerationKey) {
                     Text("Arrow keys").tag(126)
                     Text("WASD").tag(13)
                     Text("IJKL").tag(34)
                 }.onChange(of: player.accelerationKey) { player.brakeKey = player.accelerationKey == 13 ? 1 : player.accelerationKey == 34 ? 40 : 125 }
-                Slider(value: $player.speedLimit, in: 5...400, step: 5).disabled(!player.speedLimiterEnabled)
-                Stepper(value: $player.speedLimit, in: 5...400, step: 5) {
+                Slider(value: session.number($player.speedLimit, field: "play.speedLimit"), in: 5...400, step: 5).disabled(!player.speedLimiterEnabled)
+                Stepper(value: session.number($player.speedLimit, field: "play.speedLimit"), in: 5...400, step: 5) {
                     Text("Maximum speed: \(player.speedLimit, specifier: "%.0f") km/h")
                 }.disabled(!player.speedLimiterEnabled)
                 }
-                Toggle("Automatic standstill recovery", isOn: $player.recoveryEnabled)
+                Toggle("Automatic standstill recovery", isOn: session.toggle($player.recoveryEnabled, field: "play.recoveryEnabled"))
                 if expandedDriving {
-                Stepper(value: $player.recoveryWait, in: 1...300, step: 1) {
+                Stepper(value: session.number($player.recoveryWait, field: "play.recoveryWait"), in: 1...300, step: 1) {
                     Text("Standstill duration: \(player.recoveryWait, specifier: "%.0f") s")
                 }.disabled(!player.recoveryEnabled)
-                Stepper(value: $player.recoveryPulse, in: 0.1...5, step: 0.1) {
+                Stepper(value: session.number($player.recoveryPulse, field: "play.recoveryPulse"), in: 0.1...5, step: 0.1) {
                     Text("Acceleration pulse: \(player.recoveryPulse, specifier: "%.1f") s")
                 }.disabled(!player.recoveryEnabled)
                 }
@@ -178,7 +186,7 @@ struct PlayView: View {
             WorkspacePanel(title: "Keyboard prediction", icon: "keyboard", infoTopic: "threshold", compact: true) {
                 HStack {
                     Text("Confidence")
-                    Slider(value: $player.keyConfidenceThreshold, in: 0.5...0.99, step: 0.01)
+                    Slider(value: session.number($player.keyConfidenceThreshold, field: "play.keyConfidenceThreshold"), in: 0.5...0.99, step: 0.01)
                     Text(player.keyConfidenceThreshold.formatted(.percent.precision(.fractionLength(0))))
                         .monospacedDigit().frame(width: 48)
                 }
@@ -203,8 +211,8 @@ struct PlayView: View {
             GlassEffectContainer(spacing: 12) {
             WorkspaceMosaic(viewport: area.size) {
                 WorkspaceAction(title: "Stop AI", icon: "stop.fill") {
-                    Task { await player.stop() }
-                }.disabled(player.stopping).workspaceCell(.tiny)
+                    session.action("play.stop") { Task { await player.stop() } }
+                }.disabled(isStopping).workspaceCell(.tiny)
                 if player.humanTakeover {
                     WorkspaceAction(title: "Resume AI", icon: "play.fill") {
                         Task { await startControl(fromButton: true) }
@@ -383,7 +391,7 @@ struct PlayView: View {
         VStack(alignment: .leading, spacing: 8) {
             Text("Click a key to send a 250 ms test press to the game. AI predictions remain visible.")
                 .font(.caption).foregroundStyle(.secondary)
-            Toggle("Adaptive threshold", isOn: $player.dynamicThresholdEnabled)
+            Toggle("Adaptive threshold", isOn: session.toggle($player.dynamicThresholdEnabled, field: "play.dynamicThresholdEnabled"))
             Text("Current global threshold: \(player.predictionThreshold.formatted(.percent.precision(.fractionLength(1))))").font(.caption.monospacedDigit())
             if let idle = player.noKeyProbability {
                 Text("No action: \(idle.formatted(.percent.precision(.fractionLength(1))))").font(.caption)
@@ -507,6 +515,7 @@ struct PlayView: View {
     }
 
     private func startControl(fromButton: Bool = false) async {
+        if session.isRemote { session.action(isPlaying && session.bool("play.humanTakeover", fallback: false) ? "play.resume" : "play.start") {}; return }
         if player.running && player.humanTakeover {
             if fromButton { player.activateGame() }
             player.resumeAfterTakeover(); return

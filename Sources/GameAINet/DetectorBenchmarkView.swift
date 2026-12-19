@@ -10,6 +10,7 @@ struct DetectorBenchmarkView: View {
     let busy: Bool
     let monitor: TrainingController
     @ObservedObject var controller: DetectorBenchmarkController
+    var session: ProjectSessionBindings = .local
     @State private var selected = 0
     @State private var automatic = true
     var body: some View {
@@ -21,11 +22,11 @@ struct DetectorBenchmarkView: View {
                         WorkspaceSharedControls()
 
             WorkspacePanel(title: "Benchmark and fine-tuning", icon: "slider.horizontal.3", compact: true) {
-                Button("Benchmark 200 frames", systemImage: "speedometer") { controller.start(dataset: dataset, output: output, python: python, confidence: confidence, monitor: monitor) }.buttonStyle(.glassProminent).disabled(controller.process != nil || busy || dataset.isEmpty)
-                Stepper("Fine-tune frames: \(controller.fineTuneCount)", value: $controller.fineTuneCount, in: 500...10_000, step: 500).disabled(controller.process != nil)
+                Button("Benchmark 200 frames", systemImage: "speedometer") { session.action("benchmark.start") { controller.start(dataset: dataset, output: output, python: python, confidence: confidence, monitor: monitor) } }.buttonStyle(.glassProminent).disabled(controller.process != nil || (session.isRemote ? session.bool("host.busy", fallback: false) : busy || dataset.isEmpty))
+                Stepper("Fine-tune frames: \(controller.fineTuneCount)", value: session.integer($controller.fineTuneCount, field: "benchmark.fineTuneCount"), in: 500...10_000, step: 500).disabled(controller.process != nil)
                 HStack {
-                Button("Fine-tune detector") { controller.start(dataset: dataset, output: output, python: python, confidence: confidence, monitor: monitor, fineTune: true) }.buttonStyle(.glass).disabled(controller.process != nil || busy || dataset.isEmpty)
-                Button("Stop", systemImage: "stop.fill") { controller.process?.terminate() }.buttonStyle(.glass).tint(.red).disabled(controller.process == nil)
+                Button("Fine-tune detector") { session.action("benchmark.fineTune") { controller.start(dataset: dataset, output: output, python: python, confidence: confidence, monitor: monitor, fineTune: true) } }.buttonStyle(.glass).disabled(controller.process != nil || busy || dataset.isEmpty)
+                Button("Stop", systemImage: "stop.fill") { session.action("benchmark.stop") { controller.process?.terminate() } }.buttonStyle(.glass).tint(.red).disabled(controller.process == nil)
                             }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Preview navigation", icon: "photo", compact: true) {

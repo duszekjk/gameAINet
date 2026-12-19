@@ -377,6 +377,25 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 RecorderView(recorder: recorder, session: bindings, projects: projects)
                 .id(selection.deviceID.uuidString + selection.projectID)
 
+#if os(macOS)
+            } else if selectedTab == 1, device?.presentationPlatform == .mac {
+                TrainingView(trainer: trainer, session: bindings, projects: projects, mlp: mlp, selectedTab: $selectedTab)
+                    .id(selection.deviceID.uuidString + selection.projectID)
+            } else if selectedTab == 2, device?.presentationPlatform == .mac {
+                PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder, session: bindings)
+                    .id(selection.deviceID.uuidString + selection.projectID)
+            } else if selectedTab == 4, device?.presentationPlatform == .mac {
+                DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer, controller: benchmark, session: bindings)
+                    .id(selection.deviceID.uuidString + selection.projectID)
+            } else if selectedTab == 3, device?.presentationPlatform == .mac {
+                ArchitectureComparisonView(trainer: trainer, mlp: mlp, controller: architecture, session: bindings)
+                    .id(selection.deviceID.uuidString + selection.projectID)
+#endif
+#if os(iOS)
+            } else if selectedTab == 1, device?.presentationPlatform != .mac {
+                TrainingView(session: bindings, projects: projects)
+                    .id(selection.deviceID.uuidString + selection.projectID)
+#endif
             } else if selectedTab == 2, let state, state.fields["play.running"] != nil {
                 ScrollView { VStack(alignment: .leading, spacing: 12) {
                 if case .text(let status)? = state.fields["play.status"] { Text(status) }
