@@ -27,6 +27,14 @@ jobs:
         run: xcodebuild -version
       - name: Build GameAINet (iOS Simulator)
         run: xcodebuild -project gameAINet.xcodeproj -scheme GameAINet -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+  ios-device:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Inspect physical iOS target build settings
+        run: xcodebuild -project gameAINet.xcodeproj -scheme GameAINet -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' -showBuildSettings
+      - name: Build GameAINet (physical iPhone and iPad)
+        run: xcodebuild -project gameAINet.xcodeproj -scheme GameAINet -configuration Debug -sdk iphoneos -destination 'generic/platform=iOS' CODE_SIGNING_ALLOWED=NO clean build
   swift-package:
     runs-on: macos-26
     steps:
