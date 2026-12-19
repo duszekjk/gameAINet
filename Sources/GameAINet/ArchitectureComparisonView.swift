@@ -9,13 +9,19 @@ struct ArchitectureComparisonView: View {
     let mlp: MLPTrainingController
     @ObservedObject var controller: ArchitectureGenerationController
     var session: ProjectSessionBindings = .local
+    private var isGenerating: Bool { session.bool("architecture.running", fallback: controller.isGenerating) }
+    private var status: String { session.string("architecture.status", fallback: controller.status) }
+    private var generationError: String? {
+        if session.isRemote { let error = session.string("architecture.error", fallback: ""); return error.isEmpty ? nil : error }
+        return controller.generationError
+    }
     var body: some View {
         GeometryReader { viewport in
         WorkspaceSurface {
-                WorkspaceHeading(title: "Network architecture", subtitle: controller.status, icon: "point.3.connected.trianglepath.dotted", trailing: AnyView(HStack { if controller.isGenerating { ProgressView().controlSize(.small) }; Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { session.action("architecture.generate") { controller.generate(outputPath: trainer.output) } }.buttonStyle(.glass).disabled(controller.isGenerating) }))
+                WorkspaceHeading(title: "Network architecture", subtitle: status, icon: "point.3.connected.trianglepath.dotted", trailing: AnyView(HStack { if isGenerating { ProgressView().controlSize(.small) }; Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { session.action("architecture.generate") { controller.generate(outputPath: trainer.output) } }.buttonStyle(.glass).disabled(isGenerating || (session.isRemote && session.bool("host.busy", fallback: true))) }))
         GlassEffectContainer(spacing: 12) {
         WorkspaceMosaic(viewport: viewport.size) {
-            if let generationError = controller.generationError {
+            if let generationError {
                 WorkspacePanel(title: "Generation error", icon: "exclamationmark.triangle", kind: .chart) {
                     HStack {
                         Spacer()
@@ -29,7 +35,7 @@ struct ArchitectureComparisonView: View {
                             .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: .infinity)
                 }.workspaceCell(.large)
-            } else if let documentURL = controller.documentURL {
+            } else if !session.isRemote, let documentURL = controller.documentURL {
                 ForEach(["mlp", "simple", "advanced", "alexnet"].filter { FileManager.default.fileExists(atPath: documentURL.appendingPathComponent($0 + ".svg").path) }, id: \.self) { name in
                     WorkspacePanel(title: ["mlp": "MLP", "simple": "Simple Vision", "advanced": "Advanced Vision", "alexnet": "AlexNet · torchvision"][name] ?? name, icon: "point.3.connected.trianglepath.dotted", kind: .chart) {
                         ArchitectureWebView(url: documentURL.appendingPathComponent(name + ".html"))
@@ -40,7 +46,7 @@ struct ArchitectureComparisonView: View {
                 VStack(spacing: 10) {
                     Image(systemName: "point.3.connected.trianglepath.dotted").font(.largeTitle)
                     Text("Generate graphs from the current models").font(.headline)
-                    Text("Requires torchview and Graphviz.").foregroundStyle(.secondary)
+                    Text(session.isRemote ? "Graph rendering remains on the host." : "Requires torchview and Graphviz.").foregroundStyle(.secondary)
                 }.frame(maxWidth: .infinity, maxHeight: .infinity).workspaceCell(.large)
             }
         }

@@ -13,6 +13,15 @@ struct DetectorBenchmarkView: View {
     var session: ProjectSessionBindings = .local
     @State private var selected = 0
     @State private var automatic = true
+    private var running: Bool { session.bool("benchmark.running", fallback: controller.process != nil) }
+    private var fineTuning: Bool { session.bool("benchmark.fineTuning", fallback: controller.fineTuning) }
+    private var status: String { session.string("benchmark.status", fallback: controller.status) }
+    private var latest: Int { session.integerValue("benchmark.latest", fallback: controller.latest) }
+    private var total: Int { session.integerValue("benchmark.total", fallback: controller.total) }
+    private var trainingEpoch: Int { session.integerValue("benchmark.trainingEpoch", fallback: controller.trainingEpoch) }
+    private var trainingTotal: Int { session.integerValue("benchmark.trainingTotal", fallback: controller.trainingTotal) }
+    private var annotationCount: Int { session.integerValue("benchmark.annotationCount", fallback: controller.annotationCount) }
+    private var metrics: [String: Double] { session.numbers("benchmark.trainingMetrics", local: controller.trainingMetrics) }
     var body: some View {
         GeometryReader { viewport in
         WorkspaceSurface {
@@ -23,63 +32,63 @@ struct DetectorBenchmarkView: View {
 
             WorkspacePanel(title: "Benchmark and fine-tuning", icon: "slider.horizontal.3", compact: true) {
                 Button("Benchmark 200 frames", systemImage: "speedometer") { session.action("benchmark.start") { controller.start(dataset: dataset, output: output, python: python, confidence: confidence, monitor: monitor) } }.buttonStyle(.glassProminent).disabled(controller.process != nil || (session.isRemote ? session.bool("host.busy", fallback: false) : busy || dataset.isEmpty))
-                Stepper("Fine-tune frames: \(controller.fineTuneCount)", value: session.integer($controller.fineTuneCount, field: "benchmark.fineTuneCount"), in: 500...10_000, step: 500).disabled(controller.process != nil)
+                Stepper("Fine-tune frames: \(session.integerValue("benchmark.fineTuneCount", fallback: controller.fineTuneCount))", value: session.integer($controller.fineTuneCount, field: "benchmark.fineTuneCount"), in: 500...10_000, step: 500).disabled(running)
                 HStack {
-                Button("Fine-tune detector") { session.action("benchmark.fineTune") { controller.start(dataset: dataset, output: output, python: python, confidence: confidence, monitor: monitor, fineTune: true) } }.buttonStyle(.glass).disabled(controller.process != nil || busy || dataset.isEmpty)
-                Button("Stop", systemImage: "stop.fill") { session.action("benchmark.stop") { controller.process?.terminate() } }.buttonStyle(.glass).tint(.red).disabled(controller.process == nil)
+                Button("Fine-tune detector") { session.action("benchmark.fineTune") { controller.start(dataset: dataset, output: output, python: python, confidence: confidence, monitor: monitor, fineTune: true) } }.buttonStyle(.glass).disabled((session.isRemote ? session.bool("host.busy", fallback: true) : controller.process != nil || busy || dataset.isEmpty))
+                Button("Stop", systemImage: "stop.fill") { session.action("benchmark.stop") { controller.process?.terminate() } }.buttonStyle(.glass).tint(.red).disabled(!running)
                             }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Preview navigation", icon: "photo", compact: true) {
                 HStack {
-                    Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { _, value in if value { selected = max(0,controller.latest) } }
+                    Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { _, value in if value { selected = max(0,latest) } }
                     Spacer()
-                    Text("\(controller.latest < 0 ? 0 : selected+1) / \(controller.total)")
+                    Text("\(latest < 0 ? 0 : selected+1) / \(total)")
                 }
                 HStack {
                     Button("Previous", systemImage: "chevron.left") { automatic = false; selected -= 1 }.buttonStyle(.glass).disabled(selected <= 0)
-                    Button("Next", systemImage: "chevron.right") { automatic = false; selected += 1 }.buttonStyle(.glass).disabled(selected >= controller.latest)
+                    Button("Next", systemImage: "chevron.right") { automatic = false; selected += 1 }.buttonStyle(.glass).disabled(selected >= latest)
                 }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Progress", icon: "clock") {
-            Text(controller.status).font(.callout).foregroundStyle(.secondary)
-            if controller.fineTuning {
-                ProgressView(value: Double(controller.trainingTotal > 0 ? controller.trainingEpoch : controller.annotationCount), total: Double(max(1,controller.trainingTotal > 0 ? controller.trainingTotal : controller.fineTuneCount)))
+            Text(status).font(.callout).foregroundStyle(.secondary)
+            if fineTuning {
+                ProgressView(value: Double(trainingTotal > 0 ? trainingEpoch : annotationCount), total: Double(max(1,trainingTotal > 0 ? trainingTotal : controller.fineTuneCount)))
             } else {
-                ProgressView(value: Double(max(0,controller.latest+1)), total: Double(max(1,controller.total)))
+                ProgressView(value: Double(max(0,latest+1)), total: Double(max(1,total)))
             }
             }.workspaceCell(.wide)
-            if controller.fineTuning && controller.trainingTotal > 0 {
+            if fineTuning && trainingTotal > 0 {
                 WorkspacePanel(title: "Fine-tuning results", icon: "slider.horizontal.3") {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Epoch \(controller.trainingEpoch) / \(controller.trainingTotal)").font(.title2.bold())
-                        Text(String(format: "Elapsed %.1f min · ETA %.1f min", controller.trainingElapsed / 60, controller.trainingETA / 60))
-                        ForEach(controller.trainingMetrics.keys.sorted(), id: \.self) { key in
+                        Text("Epoch \(trainingEpoch) / \(trainingTotal)").font(.title2.bold())
+                        Text(String(format: "Elapsed %.1f min · ETA %.1f min", session.doubleValue("benchmark.trainingElapsed", fallback: controller.trainingElapsed) / 60, session.doubleValue("benchmark.trainingETA", fallback: controller.trainingETA) / 60))
+                        ForEach(metrics.keys.sorted(), id: \.self) { key in
                             HStack {
                                 Text(key)
                                 Spacer()
-                                Text(String(format: "%.5f", controller.trainingMetrics[key] ?? 0)).monospacedDigit()
+                                Text(String(format: "%.5f", metrics[key] ?? 0)).monospacedDigit()
                             }
                         }
-                        if let image = NSImage(contentsOfFile: controller.trainingPlot) {
+                        if !session.isRemote, let image = NSImage(contentsOfFile: controller.trainingPlot) {
                             Image(nsImage: image).resizable().scaledToFit()
                         }
-                        if let image = NSImage(contentsOfFile: controller.trainingPreview) {
+                        if !session.isRemote, let image = NSImage(contentsOfFile: controller.trainingPreview) {
                             Text("Validation predictions").font(.headline)
                             Image(nsImage: image).resizable().scaledToFit()
                         }
                         DisclosureGroup("Training log") {
-                            Text(controller.consoleLog).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                            Text(session.string("benchmark.consoleLog", fallback: controller.consoleLog)).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                         }
                     }
                 }.workspaceCell(.large)
-            } else if controller.fineTuning {
+            } else if fineTuning {
                 WorkspacePanel(title: "Teacher annotations", icon: "slider.horizontal.3") {
-                Text(controller.teacherStatus).font(.headline)
+                Text(session.string("benchmark.teacherStatus", fallback: controller.teacherStatus)).font(.headline)
                 HStack(alignment: .top) {
                     ForEach(["original","mapillary"], id: \.self) { name in
                         VStack {
                             Text(name == "mapillary" ? "Mapillary · 512 × 512" : "Original").font(.caption.bold())
-                            if !controller.teacherFolder.isEmpty, let image = NSImage(contentsOfFile: URL(fileURLWithPath: controller.teacherFolder).appendingPathComponent(name + ".png").path) {
+                            if !session.isRemote && !controller.teacherFolder.isEmpty, let image = NSImage(contentsOfFile: URL(fileURLWithPath: controller.teacherFolder).appendingPathComponent(name + ".png").path) {
                                 Image(nsImage: image).resizable().interpolation(.none).scaledToFit()
                             } else { Text("Waiting for preview").font(.caption) }
                         }.frame(maxWidth: .infinity)
@@ -101,8 +110,8 @@ struct DetectorBenchmarkView: View {
         }
         }
         }
-        }.onAppear { if automatic { selected = max(0, controller.latest) } }
-        .onChange(of: controller.latest) { _, value in if automatic { selected = max(0, value) } }
+        }.onAppear { if automatic { selected = max(0, latest) } }
+        .onChange(of: latest) { _, value in if automatic { selected = max(0, value) } }
     }
     private func columnTitle(_ name: String) -> String {
         switch name {
@@ -129,7 +138,7 @@ struct DetectorBenchmarkView: View {
             if let error = controller.errors[name] {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
-            if controller.latest >= 0, let image = NSImage(contentsOfFile: URL(fileURLWithPath: controller.folder).appendingPathComponent(String(format: "%04d", selected)).appendingPathComponent(name + ".jpg").path) {
+            if latest >= 0, let image = NSImage(contentsOfFile: URL(fileURLWithPath: controller.folder).appendingPathComponent(String(format: "%04d", selected)).appendingPathComponent(name + ".jpg").path) {
                 Image(nsImage: image).resizable().scaledToFit()
             } else {
                 Text("No result").frame(maxWidth: .infinity, minHeight: 100)

@@ -13,6 +13,20 @@ struct PlayView: View {
     private var isPlaying: Bool { session.bool("play.running", fallback: player.running) }
     private var isStarting: Bool { session.bool("play.starting", fallback: player.starting) }
     private var isStopping: Bool { session.bool("play.stopping", fallback: player.stopping) }
+    private var playbackStatus: String { session.string("play.status", fallback: player.status) }
+    private var humanTakeover: Bool { session.bool("play.humanTakeover", fallback: player.humanTakeover) }
+    private var activeMode: String { session.string("training.mode", fallback: modelMode) }
+    private var playedKeys: [Int] { session.integers("play.activeKeys", fallback: Array(player.activeKeys)) }
+    private var predictedKeys: [Int] { session.integers("play.desiredKeys", fallback: Array(player.desiredKeys)) }
+    private var availableKeys: [Int] { session.integers("play.modelKeys", fallback: Array(player.modelKeys)) }
+    private var pressedButtons: [Int] { session.integers("play.activeButtons", fallback: Array(player.activeButtons)) }
+    private var probabilities: [String: Double] { session.numbers("play.keyProbabilities", local: player.keyProbabilities) }
+    private var thresholds: [String: Double] { session.numbers("play.keyThresholds", local: player.keyThresholds) }
+    private var actualSpeed: Double? { session.optionalNumber("play.speedKmh", local: player.speedKmh) }
+    private var predictedSpeed: Double? { session.optionalNumber("play.predictedSpeedKmh", local: player.predictedSpeedKmh) }
+    private var speedLimit: Double { session.doubleValue("play.speedLimit", fallback: player.speedLimit) }
+    private func count(_ field: String, local: Int) -> Int { session.integerValue("play." + field, fallback: local) }
+    private func latency(_ field: String, local: Double) -> Double { session.doubleValue("play.latency." + field, fallback: local) }
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     private var projectID: String { projects.selectedProjectID }
     @State private var startHotkey: GlobalHotkey?
@@ -96,7 +110,7 @@ struct PlayView: View {
     private var configurationForm: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
-                WorkspaceHeading(title: "Play studio", subtitle: player.humanTakeover ? "Human correction recording · F1 to resume · F12 to stop" : "AI playing · F12 to stop", icon: "gamecontroller", status: player.status, running: player.running)
+                WorkspaceHeading(title: "Play studio", subtitle: humanTakeover ? "Human correction recording · F1 to resume · F12 to stop" : "AI playing · F12 to stop", icon: "gamecontroller", status: playbackStatus, running: isPlaying)
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
@@ -119,7 +133,7 @@ struct PlayView: View {
                     Label("Speedometer not configured", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
                     Button("Configure speedometer…") { showSpeedometerSetup = true }
                 }
-                Button("Configure from current screenshot") { Task { await captureSpeedometerSetup() } }.disabled(capturingSpeedometer)
+                Button("Configure from current screenshot") { Task { await captureSpeedometerSetup() } }.disabled(capturingSpeedometer || session.isRemote)
                 if !speedSetupError.isEmpty { Text(speedSetupError).font(.caption).foregroundStyle(.red) }
                 HStack {
                     Button("Select session…") {
@@ -130,21 +144,21 @@ struct PlayView: View {
                         if panel.runModal() == .OK, let url = panel.url {
                             speedSessionPath = url.path
                             UserDefaults.standard.set(url.path, forKey: speedPreferenceKey)
-                            if !speedSessionConfigured { showSpeedometerSetup = true }
+                            if !session.isRemote && !speedSessionConfigured { showSpeedometerSetup = true }
                         }
                     }
-                    Button("Clear") { speedSessionPath = ""; UserDefaults.standard.set("", forKey: speedPreferenceKey) }.disabled(speedSessionPath.isEmpty)
+                    Button("Clear") { speedSessionPath = ""; UserDefaults.standard.set("", forKey: speedPreferenceKey) }.disabled(speedSessionPath.isEmpty || session.isRemote)
                 }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Driving assistance", icon: "slider.horizontal.3", infoTopic: "driving-assistance", settingsColumns: true) {
                 Button(expandedDriving ? "Show less" : "More settings", systemImage: expandedDriving ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedDriving.toggle() } }.buttonStyle(.borderless)
                 Toggle("Virtual speed limiter", isOn: session.toggle($player.speedLimiterEnabled, field: "play.speedLimiterEnabled"))
                 if expandedDriving {
-                Picker("Driving keys", selection: $player.accelerationKey) {
+                Picker("Driving keys", selection: session.integer($player.accelerationKey, field: "play.accelerationKey")) {
                     Text("Arrow keys").tag(126)
                     Text("WASD").tag(13)
                     Text("IJKL").tag(34)
-                }.onChange(of: player.accelerationKey) { player.brakeKey = player.accelerationKey == 13 ? 1 : player.accelerationKey == 34 ? 40 : 125 }
+                }.onChange(of: player.accelerationKey) { if !session.isRemote { player.brakeKey = player.accelerationKey == 13 ? 1 : player.accelerationKey == 34 ? 40 : 125 } }
                 Slider(value: session.number($player.speedLimit, field: "play.speedLimit"), in: 5...400, step: 5).disabled(!player.speedLimiterEnabled)
                 Stepper(value: session.number($player.speedLimit, field: "play.speedLimit"), in: 5...400, step: 5) {
                     Text("Maximum speed: \(player.speedLimit, specifier: "%.0f") km/h")
@@ -162,12 +176,12 @@ struct PlayView: View {
             }.workspaceCell(expandedDriving ? .medium : .small)
             WorkspacePanel(title: "Project and model", icon: "brain.head.profile", compact: true) {
                 HStack {
-                    Text(player.checkpoint.isEmpty ? "No checkpoint selected" : player.checkpoint)
+                    Text(session.isRemote ? session.string("play.checkpointName", fallback: "No checkpoint selected") : (player.checkpoint.isEmpty ? "No checkpoint selected" : player.checkpoint))
                         .lineLimit(1).truncationMode(.middle)
                 }
                 HStack {
-                    Button("Best") { chooseCheckpoint("best.pt") }
-                    Button("Latest") { chooseCheckpoint("latest.pt") }
+                    Button("Best") { session.action("play.checkpoint", arguments: ["value": .text("best.pt")]) { chooseCheckpoint("best.pt") } }
+                    Button("Latest") { session.action("play.checkpoint", arguments: ["value": .text("latest.pt")]) { chooseCheckpoint("latest.pt") } }
                     Button("Browse…") {
                         let panel = NSOpenPanel()
                         panel.allowedContentTypes = [UTType(filenameExtension: "pt") ?? .data]
@@ -175,26 +189,27 @@ struct PlayView: View {
                         if panel.runModal() == .OK, let url = panel.url {
                             player.checkpoint = url.path
                         }
-                    }
+                    }.disabled(session.isRemote)
                 }
             }.workspaceCell(.small)
-            if modelMode == "simple" || modelMode == "mlp" {
-                WorkspaceAction(title: "Unlimited inference FPS", icon: player.unlimitedInferenceFPS ? "checkmark.circle.fill" : "circle", infoTopic: "fps") {
-                    player.unlimitedInferenceFPS.toggle()
+            if activeMode == "simple" || activeMode == "mlp" {
+                WorkspaceAction(title: "Unlimited inference FPS", icon: session.bool("play.unlimitedInferenceFPS", fallback: player.unlimitedInferenceFPS) ? "checkmark.circle.fill" : "circle", infoTopic: "fps") {
+                    let value = !session.bool("play.unlimitedInferenceFPS", fallback: player.unlimitedInferenceFPS)
+                    session.set("play.unlimitedInferenceFPS", .bool(value)) { player.unlimitedInferenceFPS = value }
                 }.workspaceCell(.tiny)
             }
             WorkspacePanel(title: "Keyboard prediction", icon: "keyboard", infoTopic: "threshold", compact: true) {
                 HStack {
                     Text("Confidence")
                     Slider(value: session.number($player.keyConfidenceThreshold, field: "play.keyConfidenceThreshold"), in: 0.5...0.99, step: 0.01)
-                    Text(player.keyConfidenceThreshold.formatted(.percent.precision(.fractionLength(0))))
+                    Text(session.doubleValue("play.keyConfidenceThreshold", fallback: player.keyConfidenceThreshold).formatted(.percent.precision(.fractionLength(0))))
                         .monospacedDigit().frame(width: 48)
                 }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Playback status", icon: "slider.horizontal.3") {
-                Text(player.status).textSelection(.enabled)
+                Text(playbackStatus).textSelection(.enabled)
                 Text(lastStartRequest).font(.caption).foregroundStyle(.secondary)
-                if player.starting || player.stopping { ProgressView() }
+                if isStarting || isStopping { ProgressView() }
             }.workspaceCell(.small)
 
         }
@@ -213,43 +228,43 @@ struct PlayView: View {
                 WorkspaceAction(title: "Stop AI", icon: "stop.fill") {
                     session.action("play.stop") { Task { await player.stop() } }
                 }.disabled(isStopping).workspaceCell(.tiny)
-                if player.humanTakeover {
+                if humanTakeover {
                     WorkspaceAction(title: "Resume AI", icon: "play.fill") {
                         Task { await startControl(fromButton: true) }
-                    }.disabled(player.stopping).workspaceCell(.tiny)
+                    }.disabled(isStopping).workspaceCell(.tiny)
                 }
                 WorkspacePanel(title: "Playback statistics and diagnostics", icon: "chart.bar") {
                     HStack(alignment: .top, spacing: 20) {
                         VStack(alignment: .leading, spacing: 8) {
-                            detail("Frames", String(player.capturedFrames))
-                            detail("Predictions", String(player.predictions))
-                            detail("Actions sent", String(player.executedActions))
-                            detail("Last prediction", player.predictionAge)
-                            detail("Latest latency", latencyLabel(player.latestLatencyMs))
+                            detail("Frames", String(count("capturedFrames", local: player.capturedFrames)))
+                            detail("Predictions", String(count("predictions", local: player.predictions)))
+                            detail("Actions sent", String(count("executedActions", local: player.executedActions)))
+                            detail("Last prediction", session.string("play.predictionAge", fallback: player.predictionAge))
+                            detail("Latest latency", latencyLabel(latency("latest", local: player.latestLatencyMs)))
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         VStack(alignment: .leading, spacing: 8) {
-                            detail("Mean latency", latencyLabel(player.meanLatencyMs))
-                            detail("Max latency", latencyLabel(player.maxLatencyMs))
-                            detail("P95 latency", latencyLabel(player.p95LatencyMs))
-                            detail("Processing FPS", player.meanLatencyMs > 0 ? String(format: "%.1f", 1000 / player.meanLatencyMs) : "—")
-                            detail("Actual FPS (5 s)", String(format: "%.1f", player.actualInferenceFPS))
+                            detail("Mean latency", latencyLabel(latency("mean", local: player.meanLatencyMs)))
+                            detail("Max latency", latencyLabel(latency("max", local: player.maxLatencyMs)))
+                            detail("P95 latency", latencyLabel(latency("p95", local: player.p95LatencyMs)))
+                            detail("Processing FPS", latency("mean", local: player.meanLatencyMs) > 0 ? String(format: "%.1f", 1000 / latency("mean", local: player.meanLatencyMs)) : "—")
+                            detail("Actual FPS (5 s)", String(format: "%.1f", session.doubleValue("play.fps", fallback: player.actualInferenceFPS)))
                         }.frame(maxWidth: .infinity, alignment: .leading)
                         diagnostics.frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }.workspaceCell(.medium)
-                if player.captureConfiguration.captureKeyboard || player.captureConfiguration.captureMouseButtons { WorkspacePanel(title: "Executed controls", icon: "keyboard", compact: true) { liveKeyboardPanel }.workspaceCell(.small) }
-                if player.captureConfiguration.captureMouseMovement { mouseTrajectoryPanel.workspaceCell(.large) }
+                if session.bool("play.captureKeyboard", fallback: player.captureConfiguration.captureKeyboard) || session.bool("play.captureMouseButtons", fallback: player.captureConfiguration.captureMouseButtons) { WorkspacePanel(title: "Executed controls", icon: "keyboard", compact: true) { liveKeyboardPanel }.workspaceCell(.small) }
+                if !session.isRemote && player.captureConfiguration.captureMouseMovement { mouseTrajectoryPanel.workspaceCell(.large) }
                 WorkspacePanel(title: "Driving telemetry", icon: "speedometer", edgeToEdge: true) {
                     GeometryReader { geo in
                     let detailsWidth = max(1, geo.size.width * 0.40)
                     HStack(spacing: 4) {
-                        DrivingSpeedDial(speed: player.speedKmh, limit: player.speedLimiterEnabled ? player.speedLimit : nil)
+                        DrivingSpeedDial(speed: actualSpeed, limit: session.bool("play.speedLimiterEnabled", fallback: player.speedLimiterEnabled) ? speedLimit : nil)
                             .frame(width: max(1, geo.size.width - detailsWidth - 4), height: geo.size.height)
                         VStack(alignment: .leading, spacing: 8) {
-                            if let predicted = player.predictedSpeedKmh {
+                            if let predicted = predictedSpeed {
                                  Text("AI estimate: \(predicted, specifier: "%.0f") km/h").font(.caption).monospacedDigit()
                              }
-                             Text(!speedSessionConfigured ? "No speedometer configured" : player.speedStatus)
+                             Text(session.isRemote ? session.string("play.speedStatus", fallback: "") : (!speedSessionConfigured ? "No speedometer configured" : player.speedStatus))
                                 .font(.caption).foregroundStyle(.secondary)
                                 .lineLimit(3, reservesSpace: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -257,11 +272,11 @@ struct PlayView: View {
                                 Button("Configure speedometer…") { Task { await captureSpeedometerSetup() } }.disabled(capturingSpeedometer)
                                 if !speedSetupError.isEmpty { Text(speedSetupError).font(.caption).foregroundStyle(.red) }
                             }
-                            if player.speedLimiterEnabled && player.speedLimit > 0 {
+                            if session.bool("play.speedLimiterEnabled", fallback: player.speedLimiterEnabled) && speedLimit > 0 {
                                 ZStack {
                                     Circle().fill(Color.white)
                                     Circle().strokeBorder(Color.red, lineWidth: 7)
-                                    Text(player.speedLimit, format: .number.precision(.fractionLength(0)))
+                                    Text(speedLimit, format: .number.precision(.fractionLength(0)))
                                         .font(.system(size: 27, weight: .bold)).monospacedDigit()
                                         .foregroundStyle(Color.black)
                                 }
@@ -286,11 +301,11 @@ struct PlayView: View {
 
     private var liveKeyboardPanel: some View {
         VStack(alignment: .leading, spacing: 5) {
-            if player.captureConfiguration.captureKeyboard {
-                Text("\(player.activeKeys.count) keys held").font(.caption).foregroundStyle(.secondary)
+            if session.bool("play.captureKeyboard", fallback: player.captureConfiguration.captureKeyboard) {
+                Text("\(playedKeys.count) keys held").font(.caption).foregroundStyle(.secondary)
                 ScrollView {
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 42), spacing: 4)], alignment: .leading, spacing: 4) {
-                        ForEach(player.activeKeys.sorted(), id: \.self) { code in
+                        ForEach(playedKeys.sorted(), id: \.self) { code in
                             VStack(spacing: 2) {
                                 Text(keyLabel(code)).font(.caption.weight(.semibold))
                                 if let confidence = player.heldKeyConfidence[code] {
@@ -301,15 +316,15 @@ struct PlayView: View {
                                 .background(Color.teal, in: .rect(cornerRadius: 6))
                         }
                     }
-                    if player.activeKeys.isEmpty { Text("No keys held").font(.caption).foregroundStyle(.secondary) }
+                    if playedKeys.isEmpty { Text("No keys held").font(.caption).foregroundStyle(.secondary) }
                 }
             }
-            if player.captureConfiguration.captureMouseButtons {
+            if session.bool("play.captureMouseButtons", fallback: player.captureConfiguration.captureMouseButtons) {
                 HStack(spacing: 4) {
                     ForEach([0, 1, 2], id: \.self) { button in
                         Text(["Left", "Right", "Middle"][button])
                             .font(.caption2).padding(4)
-                            .background(player.activeButtons.contains(button) ? Color.teal.opacity(0.3) : Color.secondary.opacity(0.10), in: Capsule())
+                            .background(pressedButtons.contains(button) ? Color.teal.opacity(0.3) : Color.secondary.opacity(0.10), in: Capsule())
                     }
                 }
             }
@@ -366,22 +381,22 @@ struct PlayView: View {
 
     private var diagnostics: some View {
         VStack(alignment: .leading, spacing: 9) {
-            detail("Game focus", player.focusState)
-            detail("Inference", player.inferenceState)
-            detail("Stuck detection", player.stuckStatus)
-            detail("Recovery movements", String(player.recoveryActions))
-            detail("Blocked by focus", String(player.suppressedActions))
-            detail("Cancelled actions", String(player.cancelledActions))
-            detail("Duplicate actions", String(player.duplicateActions))
-            detail("Last action", player.lastExecuted)
-            if player.captureConfiguration.captureKeyboard {
-                detail("Keys held", player.activeKeys.map { keyLabel($0) }.joined(separator: ", "))
+            detail("Game focus", session.string("play.focusState", fallback: player.focusState))
+            detail("Inference", session.string("play.inferenceState", fallback: player.inferenceState))
+            detail("Stuck detection", session.string("play.stuckStatus", fallback: player.stuckStatus))
+            detail("Recovery movements", String(count("recoveryActions", local: player.recoveryActions)))
+            detail("Blocked by focus", String(count("suppressedActions", local: player.suppressedActions)))
+            detail("Cancelled actions", String(count("cancelledActions", local: player.cancelledActions)))
+            detail("Duplicate actions", String(count("duplicateActions", local: player.duplicateActions)))
+            detail("Last action", session.string("play.lastExecuted", fallback: player.lastExecuted))
+            if session.bool("play.captureKeyboard", fallback: player.captureConfiguration.captureKeyboard) {
+                detail("Keys held", playedKeys.map { keyLabel($0) }.joined(separator: ", "))
             }
-            if player.captureConfiguration.captureMouseButtons {
-                detail("Mouse buttons", player.activeButtons.map { String($0) }.joined(separator: ", "))
+            if session.bool("play.captureMouseButtons", fallback: player.captureConfiguration.captureMouseButtons) {
+                detail("Mouse buttons", pressedButtons.map { String($0) }.joined(separator: ", "))
             }
-            if player.captureConfiguration.captureMouseMovement {
-                detail("Mouse prediction", player.mousePredictionStatus)
+            if session.bool("play.captureMouseMovement", fallback: player.captureConfiguration.captureMouseMovement) {
+                detail("Mouse prediction", session.string("play.mousePredictionStatus", fallback: player.mousePredictionStatus))
             }
             Spacer(minLength: 0)
         }
@@ -392,21 +407,21 @@ struct PlayView: View {
             Text("Click a key to send a 250 ms test press to the game. AI predictions remain visible.")
                 .font(.caption).foregroundStyle(.secondary)
             Toggle("Adaptive threshold", isOn: session.toggle($player.dynamicThresholdEnabled, field: "play.dynamicThresholdEnabled"))
-            Text("Current global threshold: \(player.predictionThreshold.formatted(.percent.precision(.fractionLength(1))))").font(.caption.monospacedDigit())
-            if let idle = player.noKeyProbability {
+            Text("Current global threshold: \(session.doubleValue("play.predictionThreshold", fallback: player.predictionThreshold).formatted(.percent.precision(.fractionLength(1))))").font(.caption.monospacedDigit())
+            if let idle = session.optionalNumber("play.noKeyProbability", local: player.noKeyProbability) {
                 Text("No action: \(idle.formatted(.percent.precision(.fractionLength(1))))").font(.caption)
             }
-            if player.modelKeys.isEmpty {
+            if availableKeys.isEmpty {
                 Text("Waiting for model keyboard vocabulary…").foregroundStyle(.secondary)
             }
             ScrollView {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: 8) {
-                    ForEach(player.modelKeys.sorted(), id: \.self) { key in
-                        let probability = player.keyProbabilities[String(key)]
+                    ForEach(availableKeys.sorted(), id: \.self) { key in
+                        let probability = probabilities[String(key)]
                         let threshold = player.dynamicThresholdEnabled ? player.predictionThreshold : (player.keyThresholds[String(key)] ?? player.keyConfidenceThreshold)
-                        let held = player.activeKeys.contains(key)
-                        let desired = player.desiredKeys.contains(key)
-                        Button { player.testKey(key) } label: {
+                        let held = playedKeys.contains(key)
+                        let desired = predictedKeys.contains(key)
+                        Button { session.action("play.testKey", arguments: ["key": .integer(key)]) { player.testKey(key) } } label: {
                             VStack(alignment: .leading, spacing: 4) {
                                 HStack {
                                     Text(keyLabel(key)).font(.headline)
@@ -432,7 +447,7 @@ struct PlayView: View {
                     }
                 }
             }
-            Text(player.manualTestStatus).font(.caption)
+            Text(session.isRemote ? "Test actions execute on the host." : player.manualTestStatus).font(.caption)
             if modelMode == "vision" {
                 Text("Advanced Vision: estimated key-down event scores, not held-state probabilities.").font(.caption2).foregroundStyle(.secondary)
             }

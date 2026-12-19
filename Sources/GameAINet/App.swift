@@ -243,6 +243,13 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }
                 publishRemoteState()
             }
+            .onReceive(mobileTrainer.objectWillChange) { _ in
+                DispatchQueue.main.async { publishRemoteState() }
+            }
+            .onReceive(mobileClassifier.objectWillChange) { _ in
+                DispatchQueue.main.async { publishRemoteState() }
+            }
+            .onChange(of: modelMode) { publishRemoteState() }
             .onReceive(recorder.objectWillChange) { _ in
                 DispatchQueue.main.async { publishRemoteState() }
             }
@@ -251,7 +258,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     Text("Remote Control").font(.title2.bold())
                     Toggle("Enable remote control", isOn: $remoteEnabled)
                     TextField("Username", text: $remoteUsername)
-                    Text("Use only on a trusted network. Username matching is not authentication; connections are currently unencrypted.")
+                    Text("Use only on a trusted network. Connections are encrypted, but username matching does not authenticate peers.")
                         .font(.caption).foregroundStyle(.secondary)
                     if let error = remote.lastError { Text(error).foregroundStyle(.secondary) }
                     Button("Done") { remoteSettings = false }
@@ -909,6 +916,12 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         guard remoteStartingAction == "play", projects.selectedProjectID == project.id else { return }
                         await player.start(activateSelectedGame: true)
                     }
+                case "play.testKey":
+                    guard player.running, case .integer(let key)? = command.arguments["key"],
+                          (0...255).contains(key), player.modelKeys.contains(key) else {
+                        return .init(id: command.id, accepted: false, error: "Keyboard test unavailable.")
+                    }
+                    player.testKey(key)
                 case "play.resume":
                     guard player.running, player.humanTakeover else { return .init(id: command.id, accepted: false, error: "No active human takeover.") }
                     player.resumeAfterTakeover()
@@ -1129,6 +1142,9 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         fields["play.humanTakeover"] = .bool(player.humanTakeover)
         fields["play.checkpointName"] = .text(URL(fileURLWithPath: player.checkpoint).lastPathComponent)
         fields["play.checkpointSelected"] = .bool(!player.checkpoint.isEmpty)
+        fields["play.captureKeyboard"] = .bool(player.captureConfiguration.captureKeyboard)
+        fields["play.captureMouseButtons"] = .bool(player.captureConfiguration.captureMouseButtons)
+        fields["play.captureMouseMovement"] = .bool(player.captureConfiguration.captureMouseMovement)
         fields["play.checkpointOptions"] = .array(["best.pt", "latest.pt"].filter { name in
             guard let project = projects.project(id: projectID) else { return false }
             let root = URL(fileURLWithPath: project.checkpointPath)

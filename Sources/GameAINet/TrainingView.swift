@@ -1176,6 +1176,8 @@ struct MobileTrainingView: View {
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     @State private var learningRateText = ""
     @State private var unusedPython = ""
+    private var activeMode: String { session.string("training.mode", fallback: modelMode) }
+    private var active: Bool { session.bool("training.running", fallback: false) || session.bool("training.classifier.running", fallback: false) }
     var body: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
@@ -1188,33 +1190,43 @@ struct MobileTrainingView: View {
                             Text("YOLO + MLP").tag("mlp")
                         }
                     }.workspaceCell(.small)
+                    if active {
+                        WorkspacePanel(title: "Training progress", icon: "clock") {
+                            let classifierMode = activeMode != "vision"
+                            let prefix = classifierMode ? "training.classifier." : "training."
+                            Text(session.string(prefix + "status", fallback: ""))
+                            LabeledContent("Epoch", value: "\(session.integerValue(prefix + "currentEpoch", fallback: 0)) / \(session.integerValue(prefix + "targetEpoch", fallback: 0))")
+                            ProgressView(value: max(0, min(1, session.doubleValue(prefix + "phaseProgress", fallback: 0))))
+                            Button("Stop training") { session.action("training.stop") {} }.buttonStyle(.glassProminent)
+                        }.workspaceCell(.wide)
+                    }
                     WorkspaceAction(title: "Start training", icon: "play.fill") { session.action("training.start") {} }
-                        .disabled(!session.isRemote || session.bool("host.busy", fallback: true)).workspaceCell(.tiny)
+                        .disabled(!session.isRemote || active || session.bool("host.busy", fallback: true)).workspaceCell(.tiny)
                     WorkspacePanel(title: "Dataset and checkpoints", icon: "folder", compact: true) {
                         Text(session.string("training.dataset", fallback: projects.project(id: projects.selectedProjectID)?.destinationPath ?? "No project")).font(.caption)
                         Text(session.string("training.output", fallback: projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "")).font(.caption)
                     }.workspaceCell(.small)
-                    SharedTrainingAugmentationPanel(colorAugmentation: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"), brightnessAugmentation: session.number($trainer.brightnessAugmentation, field: "training.brightnessAugmentation"), contrastAugmentation: session.number($trainer.contrastAugmentation, field: "training.contrastAugmentation"), saturationAugmentation: session.number($trainer.saturationAugmentation, field: "training.saturationAugmentation"), sharpnessAugmentation: session.number($trainer.sharpnessAugmentation, field: "training.sharpnessAugmentation"), hueAugmentation: session.number($trainer.hueAugmentation, field: "training.hueAugmentation"), dataset: projects.project(id: projects.selectedProjectID)?.destinationPath ?? "")
-                    if modelMode == "vision" {
+                    SharedTrainingAugmentationPanel(colorAugmentation: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"), brightnessAugmentation: session.number($trainer.brightnessAugmentation, field: "training.brightnessAugmentation"), contrastAugmentation: session.number($trainer.contrastAugmentation, field: "training.contrastAugmentation"), saturationAugmentation: session.number($trainer.saturationAugmentation, field: "training.saturationAugmentation"), sharpnessAugmentation: session.number($trainer.sharpnessAugmentation, field: "training.sharpnessAugmentation"), hueAugmentation: session.number($trainer.hueAugmentation, field: "training.hueAugmentation"), dataset: session.isRemote ? "" : (projects.project(id: projects.selectedProjectID)?.destinationPath ?? ""))
+                    if activeMode == "vision" {
                     SharedTrainingBatchPanels(resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), epochs: session.integer($trainer.epochs, field: "training.epochs"), batchSize: session.integer($trainer.batchSize, field: "training.batchSize"), videoStreams: session.integer($trainer.videoStreams, field: "training.videoStreams"), tbpttFrames: session.integer($trainer.tbpttFrames, field: "training.tbpttFrames"))
                     SharedTrainingOptimizerPanel(learningRate: session.number($trainer.learningRate, field: "training.learningRate"), learningRateText: $learningRateText, python: $unusedPython)
                         SharedTrainingLossPanel(lossMode: session.text($trainer.lossMode, field: "training.lossMode"), actionLossScale: session.number($trainer.actionLossScale, field: "training.actionLossScale"), mouseLossScale: session.number($trainer.mouseLossScale, field: "training.mouseLossScale"))
                         SharedTrainingDropoutPanel(currentFrameDropout: session.number($trainer.currentFrameDropout, field: "training.currentFrameDropout"), controlHistoryDropout: session.number($trainer.controlHistoryDropout, field: "training.controlHistoryDropout"))
                         SharedTrainingArchitecturePanel(backbone: session.text($trainer.backbone, field: "training.backbone"), initializationMode: session.text($trainer.initializationMode, field: "training.initializationMode"), resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: session.integer($trainer.fusionWidth, field: "training.fusionWidth"), actionWidth: session.integer($trainer.actionWidth, field: "training.actionWidth"), summaryWidth: session.integer($trainer.summaryWidth, field: "training.summaryWidth"), predictFutureFrames: session.toggle($trainer.predictFutureFrames, field: "training.predictFutureFrames"), futureDiversityWeight: session.number($trainer.futureDiversityWeight, field: "training.futureDiversityWeight"), futureDiversityThreshold: session.number($trainer.futureDiversityThreshold, field: "training.futureDiversityThreshold"), futureDiversityPixels: session.integer($trainer.futureDiversityPixels, field: "training.futureDiversityPixels"), mouseMode: session.text($trainer.mouseMode, field: "training.mouseMode"), canChooseCheckpoint: false, chooseCheckpoint: {})
                     } else {
-                        if modelMode != "simple" {
+                        if activeMode != "simple" {
                         WorkspacePanel(title: "Training duration", icon: "clock", infoTopic: "epochs") {
-                            Picker("Epochs", selection: $classifier.epochs) {
+                            Picker("Epochs", selection: session.integer($classifier.epochs, field: "training.mlp.epochs")) {
                                 ForEach([5,10,20,50,100,150,200,250,300,500,1000,2000,3000,4000,5000,6000,7000,8000,9000,10000], id: \.self) { Text($0.formatted()).tag($0) }
                             }
                         }.workspaceCell(.small)
                         }
-                        if modelMode == "simple" {
-                            SharedSimpleClassifierPanel(simpleBackbone: $classifier.simpleBackbone, simplePretrained: $classifier.simplePretrained, simpleFreeze: $classifier.simpleFreeze, simpleBatch: $classifier.simpleBatch, simpleLR: $classifier.simpleLR, epochs: $classifier.simpleEpochs, resumeTraining: trainer.resumeTraining, running: false)
-                            SharedSimpleBalancePanel(simpleBalance: $classifier.simpleBalance, simpleBalanceTop: $classifier.simpleBalanceTop, running: false)
+                        if activeMode == "simple" {
+                            SharedSimpleClassifierPanel(simpleBackbone: session.text($classifier.simpleBackbone, field: "training.simple.backbone"), simplePretrained: session.toggle($classifier.simplePretrained, field: "training.simple.simplePretrained"), simpleFreeze: session.toggle($classifier.simpleFreeze, field: "training.simple.simpleFreeze"), simpleBatch: session.integer($classifier.simpleBatch, field: "training.simple.batch"), simpleLR: session.number($classifier.simpleLR, field: "training.simple.learningRate"), epochs: session.integer($classifier.simpleEpochs, field: "training.simple.epochs"), resumeTraining: trainer.resumeTraining, running: false)
+                            SharedSimpleBalancePanel(simpleBalance: session.toggle($classifier.simpleBalance, field: "training.simple.balance"), simpleBalanceTop: session.toggle($classifier.simpleBalance, field: "training.simple.balance")Top, running: false)
                         } else {
-                            SharedDetectorPanel(detector: $classifier.detector, customWeights: $classifier.customWeights, confidence: $classifier.confidence, detectionWorkers: $classifier.detectionWorkers, detectionBatch: $classifier.detectionBatch, running: false)
-                            SharedDenseMLPPanel(hidden: $classifier.hidden, dropout: $classifier.dropout, batch: $classifier.batch, learningRate: $classifier.learningRate, running: false)
+                            SharedDetectorPanel(detector: session.text($classifier.detector, field: "training.mlp.detector"), customWeights: $classifier.customWeights, confidence: session.number($classifier.confidence, field: "training.mlp.confidence"), detectionWorkers: session.integer($classifier.detectionWorkers, field: "training.mlp.detectionWorkers"), detectionBatch: session.integer($classifier.detectionBatch, field: "training.mlp.detectionBatch"), running: false)
+                            SharedDenseMLPPanel(hidden: session.text($classifier.hidden, field: "training.mlp.hidden"), dropout: session.number($classifier.dropout, field: "training.mlp.dropout"), batch: session.integer($classifier.batch, field: "training.mlp.batch"), learningRate: session.number($classifier.learningRate, field: "training.mlp.learningRate"), running: false)
                         }
                     }
                 }
