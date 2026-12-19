@@ -146,18 +146,24 @@ struct TrainingView: View {
                         TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
                     }
                 }.workspaceCell(.small)
-                if !trainer.dataset.isEmpty {
+                if session.isRemote || !trainer.dataset.isEmpty {
                     WorkspacePanel(title: "", icon: "keyboard", compact: true) {
                         
                         if trainer.resumeTraining || trainer.initializationMode == "full" {
                             Label("Keyboard vocabulary locked", systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary)
                         }
-                        KeyboardSelectionView(directory: trainer.dataset, selection: session.keySelection($trainer.selectedAdvancedKeys, field: "training.advanced.keys"), selectionDataset: $trainer.advancedSelectionDataset, onCount: { keyboardCount = $0 })
-                            .disabled(trainer.resumeTraining || trainer.initializationMode == "full")
+                        if session.isRemote {
+                            SharedRemoteKeySelectionPanel(session: session, field: "training.advanced.keys", choicesField: "training.distributionKeys", selection: session.keySelection($trainer.selectedAdvancedKeys, field: "training.advanced.keys"))
+                        } else {
+                            KeyboardSelectionView(directory: trainer.dataset, selection: session.keySelection($trainer.selectedAdvancedKeys, field: "training.advanced.keys"), selectionDataset: $trainer.advancedSelectionDataset, onCount: { keyboardCount = $0 })
+                                .disabled(trainer.resumeTraining || trainer.initializationMode == "full")
+                        }
                     }.workspaceCell(.keyboard(count: keyboardCount))
-                    WorkspacePanel(title: "", icon: "chart.xyaxis.line") {
-                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil), compact: true)
-                    }.workspaceCell(.medium)
+                    if !session.isRemote {
+                        WorkspacePanel(title: "", icon: "chart.xyaxis.line") {
+                            InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil), compact: true)
+                        }.workspaceCell(.medium)
+                    }
                 }
                 SharedTrainingArchitecturePanel(backbone: session.text($trainer.backbone, field: "training.backbone"), initializationMode: session.text($trainer.initializationMode, field: "training.initializationMode"), resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: session.integer($trainer.fusionWidth, field: "training.fusionWidth"), actionWidth: session.integer($trainer.actionWidth, field: "training.actionWidth"), summaryWidth: session.integer($trainer.summaryWidth, field: "training.summaryWidth"), predictFutureFrames: session.toggle($trainer.predictFutureFrames, field: "training.predictFutureFrames"), futureDiversityWeight: session.number($trainer.futureDiversityWeight, field: "training.futureDiversityWeight"), futureDiversityThreshold: session.number($trainer.futureDiversityThreshold, field: "training.futureDiversityThreshold"), futureDiversityPixels: session.integer($trainer.futureDiversityPixels, field: "training.futureDiversityPixels"), mouseMode: session.text($trainer.mouseMode, field: "training.mouseMode"), canChooseCheckpoint: true, chooseCheckpoint: { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } })
                 SharedTrainingDropoutPanel(currentFrameDropout: session.number($trainer.currentFrameDropout, field: "training.currentFrameDropout"), controlHistoryDropout: session.number($trainer.controlHistoryDropout, field: "training.controlHistoryDropout"))
@@ -1237,6 +1243,34 @@ struct MobileTrainingView: View {
 #if os(iOS)
 typealias TrainingView = MobileTrainingView
 #endif
+
+struct SharedRemoteKeySelectionPanel: View {
+    let session: ProjectSessionBindings
+    let field: String
+    let choicesField: String
+    @Binding var selection: Set<Int>?
+    var body: some View {
+        let available = session.integers(choicesField, fallback: []).sorted()
+        VStack(alignment: .leading, spacing: 8) {
+            if available.isEmpty {
+                Text("Waiting for host keyboard vocabulary").foregroundStyle(.secondary)
+            } else {
+                Button("All detected keys") { selection = nil }.buttonStyle(.glass)
+                ScrollView {
+                    ForEach(available, id: \.self) { key in
+                        Toggle("Key \(key)", isOn: Binding(
+                            get: { selection?.contains(key) ?? true },
+                            set: { included in
+                                var next = selection ?? Set(available)
+                                if included { next.insert(key) } else { next.remove(key) }
+                                selection = next
+                            }))
+                    }
+                }
+            }
+        }
+    }
+}
 
 struct SharedTrainingArchitecturePanel: View {
     @Binding var backbone: String

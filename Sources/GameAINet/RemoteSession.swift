@@ -311,19 +311,27 @@ struct ProjectSessionBindings {
     }
 
     func toggle(_ local: Binding<Bool>, field: String) -> Binding<Bool> {
-        binding(local, field: field, decode: { if case .bool(let value) = $0 { return value }; return nil }, encode: { .bool($0) })
+        guard let remoteAction else { return local }
+        return Binding(get: { if case .bool(let value)? = remoteState?()?.fields[field] { return value }; return false },
+                       set: { remoteAction("setting.set", ["field": .text(field), "value": .bool($0)]) })
     }
 
     func integer(_ local: Binding<Int>, field: String) -> Binding<Int> {
-        binding(local, field: field, decode: { if case .integer(let value) = $0 { return value }; return nil }, encode: { .integer($0) })
+        guard let remoteAction else { return local }
+        return Binding(get: { if case .integer(let value)? = remoteState?()?.fields[field] { return value }; return 0 },
+                       set: { remoteAction("setting.set", ["field": .text(field), "value": .integer($0)]) })
     }
 
     func number(_ local: Binding<Double>, field: String) -> Binding<Double> {
-        binding(local, field: field, decode: { if case .number(let value) = $0, value.isFinite { return value }; return nil }, encode: { $0.isFinite ? .number($0) : .null })
+        guard let remoteAction else { return local }
+        return Binding(get: { if case .number(let value)? = remoteState?()?.fields[field], value.isFinite { return value }; return 0 },
+                       set: { remoteAction("setting.set", ["field": .text(field), "value": $0.isFinite ? .number($0) : .null]) })
     }
 
     func text(_ local: Binding<String>, field: String) -> Binding<String> {
-        binding(local, field: field, decode: { if case .text(let value) = $0 { return value }; return nil }, encode: { .text($0) })
+        guard let remoteAction else { return local }
+        return Binding(get: { if case .text(let value)? = remoteState?()?.fields[field] { return value }; return "" },
+                       set: { remoteAction("setting.set", ["field": .text(field), "value": .text($0)]) })
     }
 
     func trainingMode(_ local: Binding<String>) -> Binding<String> {

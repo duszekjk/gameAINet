@@ -121,17 +121,32 @@ struct GameAINetApp: App {
 #if os(macOS)
             .environment(\.workspaceSharedControls, [1, 2, 4].contains(selectedTab) ? WorkspaceSharedControlsData(
                 source: AnyView(WorkspaceSettingsColumns(expanded: false) {
-                    Picker("Area", selection: $recorder.configuration.area) {
+                    Picker("Area", selection: activeRemoteBindings.binding($recorder.configuration.area, field: "record.area", decode: { value in
+                        guard case .text(let raw) = value else { return nil }
+                        return CaptureArea.allCases.first { $0.rawValue == raw }
+                    }, encode: { .text($0.rawValue) })) {
                         ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
                     }
                     HStack {
-Picker("Window or display", selection: $recorder.selectedTargetID) {
-                        Text("Choose a source").tag("")
-                        ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
-                    }
-Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
+if activeRemoteBindings.isRemote {
+    Picker("Window or display", selection: Binding<String>(
+        get: { activeRemoteBindings.string("record.target", fallback: "") },
+        set: { value in activeRemoteBindings.action("record.target", arguments: ["value": .text(value)]) {} })) {
+        Text("Choose a source").tag("")
+        ForEach(activeRemoteBindings.objects("record.targets").compactMap { item -> RemoteCaptureOption? in
+            guard case .text(let id)? = item["id"], case .text(let name)? = item["name"] else { return nil }
+            return RemoteCaptureOption(id: id, name: name)
+        }) { option in Text(option.name).tag(option.id) }
+    }
+} else {
+    Picker("Window or display", selection: $recorder.selectedTargetID) {
+        Text("Choose a source").tag("")
+        ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
+    }
+    Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
 }
-                }.disabled(busy)),
+}
+                }.disabled(editableProjectBusy)),
                 approach: AnyView(VStack(alignment: .leading, spacing: 3) {
                     Picker("Training approach", selection: activeRemoteBindings.trainingMode($modelMode)) {
                     Text("Advanced Vision").tag("vision")
@@ -139,14 +154,14 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     Text("YOLO + MLP").tag("mlp")
                 }.pickerStyle(.menu).disabled(editableProjectBusy)
                     if selectedTab == 1 {
-                        TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: modelMode == "vision" ? "advanced" : modelMode)
+                        TrainingRunModePicker(resume: activeRemoteBindings.toggle($trainer.resumeTraining, field: "training.resume"), output: trainer.output, folder: modelMode == "vision" ? "advanced" : modelMode)
                     }
                 }),
                 keyboard: selectedTab == 4 ? nil : AnyView(VStack(alignment: .leading, spacing: 6) {
-                    Toggle("Allow simultaneous keys", isOn: $simultaneous)
-                    Toggle("Include no-key class", isOn: $includeNone)
-                }.disabled(busy).help("Use the same keyboard settings as the trained checkpoint during playback.")),
-                keyboardAction: simultaneous && selectedTab != 4 ? AnyView(WorkspaceAction(title: "Simultaneous keys", icon: "checkmark.circle.fill") { simultaneous = false }.disabled(busy)) : nil
+                    Toggle("Allow simultaneous keys", isOn: activeRemoteBindings.isRemote ? activeRemoteBindings.toggle($simultaneous, field: activeRemoteBindings.string("training.mode", fallback: modelMode) == "simple" ? "training.simple.simultaneous" : "training.mlp.mlpSimultaneous") : $simultaneous)
+                    Toggle("Include no-key class", isOn: activeRemoteBindings.isRemote ? activeRemoteBindings.toggle($includeNone, field: "training.simple.includeNone") : $includeNone)
+                }.disabled(editableProjectBusy).help("Use the same keyboard settings as the trained checkpoint during playback.")),
+                keyboardAction: !activeRemoteBindings.isRemote && simultaneous && selectedTab != 4 ? AnyView(WorkspaceAction(title: "Simultaneous keys", icon: "checkmark.circle.fill") { simultaneous = false }.disabled(busy)) : nil
             ) : nil)
 #endif
             .background { WorkspaceBackground() }
@@ -365,6 +380,10 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
 #endif
     }
 
+    private struct RemoteCaptureOption: Identifiable {
+        let id: String
+        let name: String
+    }
     private var activeRemoteBindings: ProjectSessionBindings {
         guard let selection = remoteSelection else { return .local }
         return ProjectSessionBindings(
@@ -611,7 +630,6 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 Text("Remote controls for this view are not yet available.").foregroundStyle(.secondary)
             }
             if let error = remote.lastError { Text(error).foregroundStyle(.red) }
-            Button("Return to local project") { remoteSelection = nil }
         }.frame(maxWidth: .infinity, alignment: .leading) }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -777,6 +795,16 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         fraction("training.mlp.dropout", $mlp.dropout, 0...1)
         integer("training.mlp.detectionWorkers", $mlp.detectionWorkers, 1...256)
         integer("training.mlp.detectionBatch", $mlp.detectionBatch, 1...4096)
+        func validKeys(_ text: String) -> Bool {
+            let keys = text.split(separator: ",")
+            return !keys.isEmpty && keys.count <= 16 && keys.allSatisfy {
+                Int($0.trimmingCharacters(in: .whitespaces)).map { (0...255).contains($0) } ?? false
+            }
+        }
+        for (field, binding) in [("training.flipLeft", $trainer.flipLeft),
+                                 ("training.flipRight", $trainer.flipRight)] {
+            registry.register(field, binding: binding, decode: { if case .text(let value) = $0 { return value }; return nil }, encode: { .text($0) }, validate: validKeys)
+        }
 #else
         func mobileInteger(_ key: String, _ binding: Binding<Int>, _ range: ClosedRange<Int>) {
             registry.register(key, binding: binding, decode: { if case .integer(let value) = $0 { return value }; return nil }, encode: { .integer($0) }, validate: { range.contains($0) })
