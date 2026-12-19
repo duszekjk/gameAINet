@@ -4,6 +4,8 @@ import Foundation
 import MLX
 import MLXNN
 import MLXOptimizers
+import CoreGraphics
+import ImageIO
 
 /// Numerical training core. Dataset preparation and UI integration are separate.
 final class NativeMLP: Module {
@@ -470,6 +472,77 @@ final class NativeVisionBaselineTrainer {
         let value = loss(model, images, targets)
         eval(value)
         return value.item(Float.self)
+    }
+}
+
+/// Bounded cache of resized RGB bytes, shared by training batches.
+/// Random transforms are applied after lookup, never persisted in the cache.
+final class NativeVisionImageCache {
+    enum ImageError: Error { case unreadable(URL), invalidSize, invalidBatch }
+    let side: Int
+    private let limit: Int
+    private var used = 0
+    private var images: [URL: [UInt8]] = [:]
+    private let lock = NSLock()
+
+    init(side: Int = 224, budgetBytes: Int = 0) {
+        self.side = max(1, min(side, 4096))
+        self.limit = max(0, budgetBytes)
+    }
+
+    func rgb(_ url: URL) throws -> [UInt8] {
+        lock.lock()
+        let cached = images[url]
+        lock.unlock()
+        if let cached { return cached }
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else {
+            throw ImageError.unreadable(url)
+        }
+        var rgba = [UInt8](repeating: 0, count: side * side * 4)
+        let rendered = rgba.withUnsafeMutableBytes { bytes -> Bool in
+            guard let context = CGContext(data: bytes.baseAddress, width: side, height: side,
+                bitsPerComponent: 8, bytesPerRow: side * 4, space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue) else { return false }
+            context.interpolationQuality = .medium
+            context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
+            return true
+        }
+        guard rendered else { throw ImageError.unreadable(url) }
+        var result = [UInt8]()
+        result.reserveCapacity(side * side * 3)
+        for i in stride(from: 0, to: rgba.count, by: 4) {
+            result.append(contentsOf: rgba[i..<(i + 3)])
+        }
+        lock.lock()
+        defer { lock.unlock() }
+        let cost = result.count + 256
+        if images[url] == nil && cost <= limit - used {
+            images[url] = result
+            used += cost
+        }
+        return result
+    }
+
+    func batch(urls: [URL], flips: [Bool], normalize: Bool) throws -> MLXArray {
+        guard !urls.isEmpty, urls.count == flips.count else { throw ImageError.invalidBatch }
+        let means: [Float] = [0.485, 0.456, 0.406]
+        let deviations: [Float] = [0.229, 0.224, 0.225]
+        var values: [Float] = []
+        values.reserveCapacity(urls.count * side * side * 3)
+        for (url, flip) in zip(urls, flips) {
+            let bytes = try rgb(url)
+            for y in 0..<side {
+                for x in 0..<side {
+                    let offset = (y * side + (flip ? side - 1 - x : x)) * 3
+                    for c in 0..<3 {
+                        let value = Float(bytes[offset + c]) / 255
+                        values.append(normalize ? (value - means[c]) / deviations[c] : value)
+                    }
+                }
+            }
+        }
+        return MLXArray(values, [urls.count, side, side, 3])
     }
 }
 #endif
