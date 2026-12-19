@@ -452,7 +452,7 @@ struct MLPTrainingView: View {
                 SharedSimpleClassifierPanel(simpleBackbone: session.text($controller.simpleBackbone, field: "training.simple.backbone"), simplePretrained: session.toggle($controller.simplePretrained, field: "training.simple.simplePretrained"), simpleFreeze: session.toggle($controller.simpleFreeze, field: "training.simple.simpleFreeze"), simpleBatch: session.integer($controller.simpleBatch, field: "training.simple.batch"), simpleLR: session.number($controller.simpleLR, field: "training.simple.learningRate"), epochs: session.integer($controller.simpleEpochs, field: "training.simple.epochs"), resumeTraining: trainer.resumeTraining, running: controller.running)
                 SharedSimpleBalancePanel(simpleBalance: session.toggle($controller.simpleBalance, field: "training.simple.balance"), simpleBalanceTop: session.integer($controller.simpleBalanceTop, field: "training.simple.simpleBalanceTop"), running: controller.running)
                 WorkspacePanel(title: "", icon: "keyboard") {
-                    KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
+                    KeyboardSelectionView(directory: trainer.dataset, selection: session.keySelection($controller.selectedSimpleKeys, field: "training.simple.keys"), selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
                 }.workspaceCell(.keyboard(count: keyboardCount)).disabled(controller.running)
             } else {
             SharedDetectorPanel(detector: session.text($controller.detector, field: "training.mlp.detector"), customWeights: $controller.customWeights, confidence: session.number($controller.confidence, field: "training.mlp.confidence"), detectionWorkers: session.integer($controller.detectionWorkers, field: "training.mlp.detectionWorkers"), detectionBatch: session.integer($controller.detectionBatch, field: "training.mlp.detectionBatch"), running: controller.running)
@@ -465,7 +465,7 @@ struct MLPTrainingView: View {
                 }
                 .buttonStyle(.glass)
                 .disabled(controller.running)
-                TextField("Accelerate, brake, left, right, handbrake (macOS keycodes)", text: $controller.keys)
+                TextField("Accelerate, brake, left, right, handbrake (macOS keycodes)", text: session.text($controller.keys, field: "training.mlp.keys"))
                     .textFieldStyle(.roundedBorder)
                     .disabled(controller.running)
             }.workspaceCell(.medium)

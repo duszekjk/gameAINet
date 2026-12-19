@@ -400,6 +400,17 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     TextField("recovery Pulse", value: bindings.number(.constant(0.0), field: "play.recoveryPulse"), format: .number)
                     TextField("key Confidence Threshold", value: bindings.number(.constant(0.0), field: "play.keyConfidenceThreshold"), format: .number)
                 }.disabled(state.fields["host.busy"] == .bool(true))
+                WorkspacePanel(title: "Host checkpoint", icon: "folder") {
+                    Text(bindings.bool("play.checkpointSelected", fallback: false) ? bindings.string("play.checkpointName", fallback: "") : "No checkpoint selected")
+                    if case .array(let options)? = state.fields["play.checkpointOptions"] {
+                        ForEach(options.compactMap { item -> String? in if case .text(let name) = item { return name }; return nil }, id: \.self) { name in
+                            Button(name) { bindings.action("play.checkpoint", arguments: ["value": .text(name)]) {} }
+                        }
+                    }
+                }.disabled(bindings.bool("host.busy", fallback: true))
+                if bindings.bool("play.humanTakeover", fallback: false) {
+                    Button("Resume AI control") { bindings.action("play.resume") {} }.buttonStyle(.glassProminent)
+                }
                 let running = state.fields["play.running"] == .bool(true) || state.fields["play.starting"] == .bool(true)
                 Button(running ? "Stop Playing" : "Start Playing") {
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: running ? "play.stop" : "play.start")
@@ -447,6 +458,10 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }
                 SharedTrainingAugmentationPanel(colorAugmentation: bindings.toggle(.constant(false), field: "training.colorAugmentation"), brightnessAugmentation: bindings.number(.constant(0.0), field: "training.brightnessAugmentation"), contrastAugmentation: bindings.number(.constant(0.0), field: "training.contrastAugmentation"), saturationAugmentation: bindings.number(.constant(0.0), field: "training.saturationAugmentation"), sharpnessAugmentation: bindings.number(.constant(0.0), field: "training.sharpnessAugmentation"), hueAugmentation: bindings.number(.constant(0.0), field: "training.hueAugmentation"), dataset: "")
                 SharedCachePrefetchPanel(total: bindings.number(.constant(0.0), field: "training.totalCacheGiB"), validation: bindings.number(.constant(0.0), field: "training.validationCacheGiB"), workers: bindings.integer(.constant(1), field: "training.prefetchWorkers"), steps: bindings.integer(.constant(1), field: "training.prefetchSteps"), maximum: bindings.doubleValue("host.maximumCacheGiB", fallback: 0))
+                if mode == "simple" || mode == "mlp" {
+                    RemoteKeyboardSettings(session: bindings, simple: mode == "simple")
+                        .disabled(bindings.bool("host.busy", fallback: true))
+                }
                 let classifier = mode != "vision"
                 let prefix = classifier ? "training.classifier." : "training."
                 if case .text(let status)? = state.fields[prefix + "status"] { Text(status) }
@@ -611,6 +626,21 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         flag("training.simple.includeNone", $mlp.simpleIncludeNone)
         integer("benchmark.fineTuneCount", $benchmark.fineTuneCount, 500...10000)
         flag("training.simple.simultaneous", $mlp.simpleSimultaneous)
+        registry.register("training.simple.keys", binding: $mlp.selectedSimpleKeys,
+            decode: { value -> Set<Int>?? in
+                if case .null = value { return .some(nil) }
+                guard case .array(let items) = value else { return nil }
+                let keys = items.compactMap { item -> Int? in if case .integer(let k) = item, (0...255).contains(k) { return k }; return nil }
+                guard keys.count == items.count, !keys.isEmpty else { return nil }
+                return .some(Set(keys))
+            }, encode: { keys in keys.map { .array($0.sorted().map { .integer($0) }) } ?? .null })
+        registry.register("training.mlp.keys", binding: $mlp.keys,
+            decode: { if case .text(let v) = $0 { return v }; return nil }, encode: { .text($0) },
+            validate: { value in
+                let parts = value.split(separator: ",")
+                return !parts.isEmpty && parts.count <= 256 && parts.allSatisfy { Int($0.trimmingCharacters(in: .whitespaces)).map { (0...255).contains($0) } ?? false }
+            })
+
         func allowedText(_ key: String, _ binding: Binding<String>, _ values: [String]) {
             registry.register(key, binding: binding, decode: { if case .text(let v) = $0 { return v }; return nil }, encode: { .text($0) }, validate: { values.contains($0) })
         }
@@ -740,6 +770,20 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     player.captureConfiguration = recorder.configuration
                     player.selectedTargetID = recorder.selectedTargetID
                     Task { await player.start(activateSelectedGame: true) }
+                case "play.resume":
+                    guard player.running, player.humanTakeover else { return .init(id: command.id, accepted: false, error: "No active human takeover.") }
+                    player.resumeAfterTakeover()
+                case "play.checkpoint":
+                    guard !busy, case .text(let name)? = command.arguments["value"], ["best.pt", "latest.pt"].contains(name) else {
+                        return .init(id: command.id, accepted: false, error: "Invalid checkpoint selection or host is busy.")
+                    }
+                    let root = URL(fileURLWithPath: project.checkpointPath)
+                    let folder = modelMode == "vision" ? "advanced" : modelMode
+                    let candidate = root.appendingPathComponent(folder).appendingPathComponent(name)
+                    let legacy = root.appendingPathComponent(name)
+                    let selected = modelMode == "vision" && !FileManager.default.fileExists(atPath: candidate.path) ? legacy : candidate
+                    guard FileManager.default.fileExists(atPath: selected.path) else { return .init(id: command.id, accepted: false, error: "Checkpoint not found on host.") }
+                    player.checkpoint = selected.path
                 case "play.stop":
                     Task { await player.stop() }
                 case "training.mode":
@@ -925,6 +969,15 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         fields["play.activeKeys"] = .array(player.activeKeys.map { .integer($0) })
         fields["play.executedActions"] = .integer(player.executedActions)
         fields["play.inferenceState"] = .text(player.inferenceState)
+        fields["play.humanTakeover"] = .bool(player.humanTakeover)
+        fields["play.checkpointName"] = .text(URL(fileURLWithPath: player.checkpoint).lastPathComponent)
+        fields["play.checkpointSelected"] = .bool(!player.checkpoint.isEmpty)
+        fields["play.checkpointOptions"] = .array(["best.pt", "latest.pt"].filter { name in
+            guard let project = projects.project(id: projectID) else { return false }
+            let root = URL(fileURLWithPath: project.checkpointPath)
+            return FileManager.default.fileExists(atPath: root.appendingPathComponent(modelMode == "vision" ? "advanced" : modelMode).appendingPathComponent(name).path)
+                || (modelMode == "vision" && FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path))
+        }.map { .text($0) })
         fields["benchmark.running"] = .bool(benchmark.process != nil)
         fields["benchmark.fineTuning"] = .bool(benchmark.fineTuning)
         fields["benchmark.status"] = .text(benchmark.status)
@@ -1412,6 +1465,34 @@ private struct RemoteDistributionChart: View {
                         .foregroundStyle(by: .value("Series", point.series))
                         .position(by: .value("Series", point.series))
                 }.frame(height: 200)
+            }
+        }
+    }
+}
+
+private struct RemoteKeyboardSettings: View {
+    let session: ProjectSessionBindings
+    let simple: Bool
+    @State private var draft = ""
+    var body: some View {
+        WorkspacePanel(title: "Keyboard classes", icon: "keyboard") {
+            if simple {
+                let automatic = session.value("training.simple.keys") == .null
+                Text(automatic ? "All recorded keys" : session.integers("training.simple.keys", fallback: []).map(String.init).joined(separator: ", "))
+                Button("Use all recorded keys") { session.set("training.simple.keys", .null) {} }
+            } else {
+                Text(session.string("training.mlp.keys", fallback: ""))
+            }
+            TextField("Key codes, comma separated", text: $draft)
+            Button("Apply key selection") {
+                let keys = draft.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+                guard !keys.isEmpty, keys.allSatisfy({ (0...255).contains($0) }), keys.count == draft.split(separator: ",").count else { return }
+                if simple { session.set("training.simple.keys", .array(Array(Set(keys)).sorted().map { .integer($0) })) {} }
+                else { session.set("training.mlp.keys", .text(Array(Set(keys)).sorted().map(String.init).joined(separator: ","))) {} }
+            }
+            HStack {
+                Button("Arrows") { draft = "126,125,123,124" }
+                Button("WASD") { draft = "13,0,1,2" }
             }
         }
     }

@@ -349,6 +349,13 @@ struct ProjectSessionBindings {
         guard case .object(let values)? = value(field) else { return [:] }
         return values.compactMapValues { if case .number(let v) = $0, v.isFinite { return v }; return nil }
     }
+    func keySelection(_ local: Binding<Set<Int>?>, field: String) -> Binding<Set<Int>?> {
+        binding(local, field: field, decode: { value -> Set<Int>?? in
+            if case .null = value { return .some(nil) }
+            guard case .array(let values) = value else { return nil }
+            return .some(Set(values.compactMap { if case .integer(let key) = $0 { return key }; return nil }))
+        }, encode: { keys in keys.map { .array($0.sorted().map { .integer($0) }) } ?? .null })
+    }
     func remoteConfiguration(_ fallback: RecorderConfiguration) -> RecorderConfiguration {
         guard isRemote, case .text(let json)? = value("record.configuration"),
               let decoded = try? JSONDecoder().decode(RecorderConfiguration.self, from: Data(json.utf8)) else { return fallback }
