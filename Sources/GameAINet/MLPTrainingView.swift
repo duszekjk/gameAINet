@@ -440,9 +440,21 @@ final class MLPTrainingController: ObservableObject {
             status = "Invalid native Vision Simple configuration."
             return
         }
-        guard !monitor.resumeTraining, monitor.initializationMode != "full" else {
-            status = "MLX baseline does not support PyTorch checkpoint initialization or optimizer resume."
+        guard !monitor.resumeTraining else {
+            status = "Full MLX optimizer resume is not available yet. Use Initial weights for a weight-only warm start."
             return
+        }
+        let initialCheckpoint: URL?
+        if monitor.initializationMode == "full" {
+            let path = monitor.initializationCheckpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !path.isEmpty, URL(fileURLWithPath: path).pathExtension.lowercased() == "safetensors",
+                  FileManager.default.isReadableFile(atPath: path) else {
+                status = "Choose a readable native MLX .safetensors checkpoint."
+                return
+            }
+            initialCheckpoint = URL(fileURLWithPath: path)
+        } else {
+            initialCheckpoint = nil
         }
         guard !simplePretrained && !simpleFreeze else {
             status = "Native baseline requires pretrained and backbone freezing to be disabled."
@@ -504,6 +516,10 @@ final class MLPTrainingController: ObservableObject {
                 let model = NativeVisionBaselineTrainer(output: dataset.keys.count + (exclusive && idle ? 1 : 0),
                     learningRate: rate, exclusive: exclusive, backbone: backbone)
                 let cache = NativeVisionImageCache(budgetBytes: cacheBudget)
+                if let initialCheckpoint {
+                    try model.restoreCheckpoint(from: initialCheckpoint, keys: dataset.keys,
+                        includeIdle: idle, imageSide: cache.side)
+                }
                 try model.run(dataset: dataset, cache: cache, epochs: epochCount,
                     batchSize: batchSize, balanceTopN: balancing, includeIdle: idle,
                     flipProbability: flip,
