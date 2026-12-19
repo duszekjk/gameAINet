@@ -25,6 +25,7 @@ struct GameAINetApp: App {
     @AppStorage("GameAINet.remote.deviceID") private var remoteDeviceID = UUID().uuidString
     @State private var remoteSettings = false
     @State private var remoteRevision: UInt64 = 0
+    @State private var lastStatisticsRefresh = Date.distantPast
     @State private var experimentSnapshot: RemoteProtocol.Value = .array([])
     @State private var experimentSnapshotDate = Date.distantPast
     @State private var experimentSnapshotProject = ""
@@ -233,6 +234,10 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             }
             .onChange(of: projects.selectedProjectID) { publishRemoteCatalog(); publishRemoteState() }
             .onReceive(Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()) { _ in
+                if Date().timeIntervalSince(lastStatisticsRefresh) >= 1 {
+                    lastStatisticsRefresh = Date()
+                    recorder.refreshStatistics()
+                }
                 publishRemoteState()
             }
             .onReceive(recorder.objectWillChange) { _ in
@@ -359,7 +364,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 Text("Reconnecting…").foregroundStyle(.secondary)
             } else if !ready {
                 Text("Waiting for host project…").foregroundStyle(.secondary)
-            } else if selectedTab == 0, let state {
+            } else if selectedTab == 0 {
                 RecorderView(recorder: recorder, session: ProjectSessionBindings(
                     remoteState: { remote.snapshots[selection.deviceID] },
                     remoteAction: { action, arguments in
@@ -369,6 +374,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 .id(selection.deviceID.uuidString + selection.projectID)
 
             } else if selectedTab == 2, let state, state.fields["play.running"] != nil {
+                ScrollView { VStack(alignment: .leading, spacing: 12) {
                 if case .text(let status)? = state.fields["play.status"] { Text(status) }
                 if case .number(let fps)? = state.fields["play.fps"] { LabeledContent("Inference FPS", value: String(format: "%.1f", fps)) }
                 if case .number(let latency)? = state.fields["play.latency.mean"] { LabeledContent("Mean latency", value: String(format: "%.1f ms", latency)) }
@@ -416,7 +422,9 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: running ? "play.stop" : "play.start")
                 }.buttonStyle(.borderedProminent)
                     .disabled(state.fields["play.stopping"] == .bool(true) || (!running && state.fields["host.busy"] == .bool(true)))
+                } }
             } else if selectedTab == 1, let state, state.fields["training.running"] != nil {
+                ScrollView { VStack(alignment: .leading, spacing: 12) {
                 let mode: String = {
                     if case .text(let value)? = state.fields["training.mode"] { return value }
                     return "vision"
@@ -458,8 +466,8 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }
                 SharedTrainingAugmentationPanel(colorAugmentation: bindings.toggle(.constant(false), field: "training.colorAugmentation"), brightnessAugmentation: bindings.number(.constant(0.0), field: "training.brightnessAugmentation"), contrastAugmentation: bindings.number(.constant(0.0), field: "training.contrastAugmentation"), saturationAugmentation: bindings.number(.constant(0.0), field: "training.saturationAugmentation"), sharpnessAugmentation: bindings.number(.constant(0.0), field: "training.sharpnessAugmentation"), hueAugmentation: bindings.number(.constant(0.0), field: "training.hueAugmentation"), dataset: "")
                 SharedCachePrefetchPanel(total: bindings.number(.constant(0.0), field: "training.totalCacheGiB"), validation: bindings.number(.constant(0.0), field: "training.validationCacheGiB"), workers: bindings.integer(.constant(1), field: "training.prefetchWorkers"), steps: bindings.integer(.constant(1), field: "training.prefetchSteps"), maximum: bindings.doubleValue("host.maximumCacheGiB", fallback: 0))
-                if mode == "simple" || mode == "mlp" {
-                    RemoteKeyboardSettings(session: bindings, simple: mode == "simple")
+                if ["vision", "simple", "mlp"].contains(mode) {
+                    RemoteKeyboardSettings(session: bindings, mode: mode)
                         .disabled(bindings.bool("host.busy", fallback: true))
                 }
                 let classifier = mode != "vision"
@@ -489,6 +497,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: running ? "training.stop" : "training.start")
                 }.buttonStyle(.borderedProminent)
                     .disabled(!running && state.fields["host.busy"] == .bool(true))
+                } }
             } else if selectedTab == 5, ready {
                 ExperimentComparisonView(output: "", session: ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID] }, remoteAction: { action, arguments in
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
@@ -627,6 +636,14 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         integer("benchmark.fineTuneCount", $benchmark.fineTuneCount, 500...10000)
         flag("training.simple.simultaneous", $mlp.simpleSimultaneous)
         registry.register("training.simple.keys", binding: $mlp.selectedSimpleKeys,
+            decode: { value -> Set<Int>?? in
+                if case .null = value { return .some(nil) }
+                guard case .array(let items) = value else { return nil }
+                let keys = items.compactMap { item -> Int? in if case .integer(let k) = item, (0...255).contains(k) { return k }; return nil }
+                guard keys.count == items.count, !keys.isEmpty else { return nil }
+                return .some(Set(keys))
+            }, encode: { keys in keys.map { .array($0.sorted().map { .integer($0) }) } ?? .null })
+        registry.register("training.advanced.keys", binding: $trainer.selectedAdvancedKeys,
             decode: { value -> Set<Int>?? in
                 if case .null = value { return .some(nil) }
                 guard case .array(let items) = value else { return nil }
@@ -1472,14 +1489,16 @@ private struct RemoteDistributionChart: View {
 
 private struct RemoteKeyboardSettings: View {
     let session: ProjectSessionBindings
-    let simple: Bool
+    let mode: String
+    private var simple: Bool { mode != "mlp" }
+    private var keyField: String { mode == "vision" ? "training.advanced.keys" : "training.simple.keys" }
     @State private var draft = ""
     var body: some View {
         WorkspacePanel(title: "Keyboard classes", icon: "keyboard") {
             if simple {
-                let automatic = session.value("training.simple.keys") == .null
-                Text(automatic ? "All recorded keys" : session.integers("training.simple.keys", fallback: []).map(String.init).joined(separator: ", "))
-                Button("Use all recorded keys") { session.set("training.simple.keys", .null) {} }
+                let automatic = session.value(keyField) == .null
+                Text(automatic ? "All recorded keys" : session.integers(keyField, fallback: []).map(String.init).joined(separator: ", "))
+                Button("Use all recorded keys") { session.set(keyField, .null) {} }
             } else {
                 Text(session.string("training.mlp.keys", fallback: ""))
             }
@@ -1487,7 +1506,7 @@ private struct RemoteKeyboardSettings: View {
             Button("Apply key selection") {
                 let keys = draft.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
                 guard !keys.isEmpty, keys.allSatisfy({ (0...255).contains($0) }), keys.count == draft.split(separator: ",").count else { return }
-                if simple { session.set("training.simple.keys", .array(Array(Set(keys)).sorted().map { .integer($0) })) {} }
+                if simple { session.set(keyField, .array(Array(Set(keys)).sorted().map { .integer($0) })) {} }
                 else { session.set("training.mlp.keys", .text(Array(Set(keys)).sorted().map(String.init).joined(separator: ","))) {} }
             }
             HStack {

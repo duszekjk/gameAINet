@@ -142,7 +142,7 @@ struct TrainingView: View {
                         if trainer.resumeTraining || trainer.initializationMode == "full" {
                             Label("Keyboard vocabulary locked", systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary)
                         }
-                        KeyboardSelectionView(directory: trainer.dataset, selection: $trainer.selectedAdvancedKeys, selectionDataset: $trainer.advancedSelectionDataset, onCount: { keyboardCount = $0 })
+                        KeyboardSelectionView(directory: trainer.dataset, selection: session.keySelection($trainer.selectedAdvancedKeys, field: "training.advanced.keys"), selectionDataset: $trainer.advancedSelectionDataset, onCount: { keyboardCount = $0 })
                             .disabled(trainer.resumeTraining || trainer.initializationMode == "full")
                     }.workspaceCell(.keyboard(count: keyboardCount))
                     WorkspacePanel(title: "", icon: "chart.xyaxis.line") {

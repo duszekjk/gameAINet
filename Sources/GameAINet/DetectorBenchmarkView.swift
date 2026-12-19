@@ -100,7 +100,8 @@ struct DetectorBenchmarkView: View {
         }
         }
         }
-        }.onChange(of: controller.latest) { _, value in if automatic { selected = max(0, value) } }
+        }.onAppear { if automatic { selected = max(0, controller.latest) } }
+        .onChange(of: controller.latest) { _, value in if automatic { selected = max(0, value) } }
     }
     private func columnTitle(_ name: String) -> String {
         switch name {

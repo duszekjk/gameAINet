@@ -299,7 +299,7 @@ struct ProjectSessionBindings {
     }
 
     func number(_ local: Binding<Double>, field: String) -> Binding<Double> {
-        binding(local, field: field, decode: { if case .number(let value) = $0 { return value }; return nil }, encode: { .number($0) })
+        binding(local, field: field, decode: { if case .number(let value) = $0, value.isFinite { return value }; return nil }, encode: { $0.isFinite ? .number($0) : .null })
     }
 
     func text(_ local: Binding<String>, field: String) -> Binding<String> {

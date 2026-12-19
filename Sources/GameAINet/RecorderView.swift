@@ -105,10 +105,7 @@ struct RecorderView: View {
         .task {
             guard !session.isRemote else { return }
             await recorder.refreshTargets()
-            while !Task.isCancelled {
-                recorder.refreshStatistics()
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
-            }
+
         }
         .onAppear {
             if !session.isRemote { restoreActiveProject() }
