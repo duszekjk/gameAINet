@@ -436,12 +436,12 @@ if activeRemoteBindings.isRemote {
                 TrainingView(session: bindings, classifier: mobileClassifier, projects: projects, trainer: mobileTrainer)
                     .id(selection.deviceID.uuidString + selection.projectID)
 #endif
-            } else if selectedTab == 2, useNativeMacViews {
+            } else if selectedTab == 2, device?.presentationPlatform == .mac {
 #if os(macOS)
                 PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder, session: bindings)
                     .id(selection.deviceID.uuidString + selection.projectID)
 #else
-                EmptyView()
+                PlayView(session: bindings).id(selection.deviceID.uuidString + selection.projectID)
 #endif
             } else if selectedTab == 4, useNativeMacViews {
 #if os(macOS)
@@ -1274,6 +1274,9 @@ if activeRemoteBindings.isRemote {
         fields["play.executedActions"] = .integer(player.executedActions)
         fields["play.inferenceState"] = .text(player.inferenceState)
         fields["play.humanTakeover"] = .bool(player.humanTakeover)
+        let remoteSpeedPath = UserDefaults.standard.string(forKey: "GameAINet.play.speedSession." + projectID) ?? ""
+        fields["play.speedSessionName"] = .text(remoteSpeedPath.isEmpty ? "No speedometer configured" : URL(fileURLWithPath: remoteSpeedPath).lastPathComponent)
+        fields["play.speedConfigured"] = .bool(!remoteSpeedPath.isEmpty && FileManager.default.fileExists(atPath: URL(fileURLWithPath: remoteSpeedPath).appendingPathComponent("speed_region.json").path))
         fields["play.checkpointName"] = .text(URL(fileURLWithPath: player.checkpoint).lastPathComponent)
         fields["play.checkpointSelected"] = .bool(!player.checkpoint.isEmpty)
         fields["play.captureKeyboard"] = .bool(player.captureConfiguration.captureKeyboard)

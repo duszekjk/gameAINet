@@ -1,14 +1,20 @@
+#if os(macOS)
 import AppKit
 import Carbon
+#endif
 import Charts
 import SwiftUI
 import UniformTypeIdentifiers
 
 struct PlayView: View {
+#if os(macOS)
     @ObservedObject var player: PlayController
     @ObservedObject var trainer: TrainingController
     @ObservedObject var projects: ProjectStore
     @ObservedObject var recorder: Recorder
+#else
+    @StateObject private var player = RemotePlayDefaults()
+#endif
     var session: ProjectSessionBindings = .local
     private var isPlaying: Bool { session.bool("play.running", fallback: player.running) }
     private var isStarting: Bool { session.bool("play.starting", fallback: player.starting) }
@@ -28,9 +34,11 @@ struct PlayView: View {
     private func count(_ field: String, local: Int) -> Int { session.integerValue("play." + field, fallback: local) }
     private func latency(_ field: String, local: Double) -> Double { session.doubleValue("play.latency." + field, fallback: local) }
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
+#if os(macOS)
     private var projectID: String { projects.selectedProjectID }
     @State private var startHotkey: GlobalHotkey?
     @State private var stopHotkey: GlobalHotkey?
+#endif
     @State private var hotkeyError: String?
     @State private var lastStartRequest = "No start request yet"
     @State private var requestingStart = false
@@ -41,14 +49,18 @@ struct PlayView: View {
     @State private var capturingSpeedometer = false
     @State private var speedSetupError = ""
     private var speedSessionConfigured: Bool {
-        !speedSessionPath.isEmpty && FileManager.default.fileExists(atPath: URL(fileURLWithPath: speedSessionPath).appendingPathComponent("speed_region.json").path)
+        if session.isRemote { return session.bool("play.speedConfigured", fallback: false) }
+        return !speedSessionPath.isEmpty && FileManager.default.fileExists(atPath: URL(fileURLWithPath: speedSessionPath).appendingPathComponent("speed_region.json").path)
     }
+#if os(macOS)
     private var speedPreferenceKey: String { "GameAINet.play.speedSession." + projectID }
+#endif
 
     var body: some View {
         Group {
             if isPlaying { playingDashboard } else { configurationForm }
         }
+#if os(macOS)
         .sheet(isPresented: $showSpeedometerSetup, onDismiss: finishSpeedometerSetup) {
             if let folder = liveSetupFolder {
                 SpeedometerView(dataset: folder, screenshot: folder.appendingPathComponent("screenshot.png"))
@@ -104,6 +116,7 @@ struct PlayView: View {
             chooseCheckpoint("best.pt")
         }
 
+ #endif
     }
 
     @State private var expandedDriving = false
@@ -127,7 +140,7 @@ struct PlayView: View {
                 if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Speedometer OCR (optional)", icon: "slider.horizontal.3", infoTopic: "ocr", compact: true) {
-                Text(speedSessionPath.isEmpty ? "No speedometer configured" : URL(fileURLWithPath: speedSessionPath).lastPathComponent)
+                Text(session.isRemote ? session.string("play.speedSessionName", fallback: "No speedometer configured") : (speedSessionPath.isEmpty ? "No speedometer configured" : URL(fileURLWithPath: speedSessionPath).lastPathComponent))
                     .lineLimit(1).truncationMode(.middle)
                 if !speedSessionPath.isEmpty && !speedSessionConfigured {
                     Label("Speedometer not configured", systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.orange)
@@ -137,6 +150,7 @@ struct PlayView: View {
                 if !speedSetupError.isEmpty { Text(speedSetupError).font(.caption).foregroundStyle(.red) }
                 HStack {
                     Button("Select session…") {
+#if os(macOS)
                         let panel = NSOpenPanel()
                         panel.canChooseDirectories = true
                         panel.canChooseFiles = false
@@ -146,8 +160,13 @@ struct PlayView: View {
                             UserDefaults.standard.set(url.path, forKey: speedPreferenceKey)
                             if !session.isRemote && !speedSessionConfigured { showSpeedometerSetup = true }
                         }
-                    }
-                    Button("Clear") { speedSessionPath = ""; UserDefaults.standard.set("", forKey: speedPreferenceKey) }.disabled(speedSessionPath.isEmpty || session.isRemote)
+#endif
+                    }.disabled(session.isRemote)
+                    Button("Clear") {
+#if os(macOS)
+                        speedSessionPath = ""; UserDefaults.standard.set("", forKey: speedPreferenceKey)
+#endif
+                    }.disabled(speedSessionPath.isEmpty || session.isRemote)
                 }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Driving assistance", icon: "slider.horizontal.3", infoTopic: "driving-assistance", settingsColumns: true) {
@@ -159,19 +178,19 @@ struct PlayView: View {
                     Text("WASD").tag(13)
                     Text("IJKL").tag(34)
                 }.onChange(of: player.accelerationKey) { if !session.isRemote { player.brakeKey = player.accelerationKey == 13 ? 1 : player.accelerationKey == 34 ? 40 : 125 } }
-                Slider(value: session.number($player.speedLimit, field: "play.speedLimit"), in: 5...400, step: 5).disabled(!player.speedLimiterEnabled)
+                Slider(value: session.number($player.speedLimit, field: "play.speedLimit"), in: 5...400, step: 5).disabled(!session.bool("play.speedLimiterEnabled", fallback: player.speedLimiterEnabled))
                 Stepper(value: session.number($player.speedLimit, field: "play.speedLimit"), in: 5...400, step: 5) {
-                    Text("Maximum speed: \(player.speedLimit, specifier: "%.0f") km/h")
-                }.disabled(!player.speedLimiterEnabled)
+                    Text("Maximum speed: \(speedLimit, specifier: "%.0f") km/h")
+                }.disabled(!session.bool("play.speedLimiterEnabled", fallback: player.speedLimiterEnabled))
                 }
                 Toggle("Automatic standstill recovery", isOn: session.toggle($player.recoveryEnabled, field: "play.recoveryEnabled"))
                 if expandedDriving {
                 Stepper(value: session.number($player.recoveryWait, field: "play.recoveryWait"), in: 1...300, step: 1) {
-                    Text("Standstill duration: \(player.recoveryWait, specifier: "%.0f") s")
-                }.disabled(!player.recoveryEnabled)
+                    Text("Standstill duration: \(session.doubleValue("play.recoveryWait", fallback: player.recoveryWait), specifier: "%.0f") s")
+                }.disabled(!session.bool("play.recoveryEnabled", fallback: player.recoveryEnabled))
                 Stepper(value: session.number($player.recoveryPulse, field: "play.recoveryPulse"), in: 0.1...5, step: 0.1) {
-                    Text("Acceleration pulse: \(player.recoveryPulse, specifier: "%.1f") s")
-                }.disabled(!player.recoveryEnabled)
+                    Text("Acceleration pulse: \(session.doubleValue("play.recoveryPulse", fallback: player.recoveryPulse), specifier: "%.1f") s")
+                }.disabled(!session.bool("play.recoveryEnabled", fallback: player.recoveryEnabled))
                 }
             }.workspaceCell(expandedDriving ? .medium : .small)
             WorkspacePanel(title: "Project and model", icon: "brain.head.profile", compact: true) {
@@ -189,6 +208,7 @@ struct PlayView: View {
                         if panel.runModal() == .OK, let url = panel.url {
                             player.checkpoint = url.path
                         }
+#endif
                     }.disabled(session.isRemote)
                 }
             }.workspaceCell(.small)
@@ -269,7 +289,7 @@ struct PlayView: View {
                                 .lineLimit(3, reservesSpace: true)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                             if !speedSessionConfigured {
-                                Button("Configure speedometer…") { Task { await captureSpeedometerSetup() } }.disabled(capturingSpeedometer)
+                                Button("Configure speedometer…") { Task { await captureSpeedometerSetup() } }.disabled(capturingSpeedometer || session.isRemote)
                                 if !speedSetupError.isEmpty { Text(speedSetupError).font(.caption).foregroundStyle(.red) }
                             }
                             if session.bool("play.speedLimiterEnabled", fallback: player.speedLimiterEnabled) && speedLimit > 0 {
@@ -291,7 +311,7 @@ struct PlayView: View {
                     }
                     }
                 }.workspaceCell(.medium)
-                WorkspacePanel(title: "Live keyboard predictions", icon: "keyboard") { keyboardInspector }.workspaceCell(.keyboard(count: player.modelKeys.count))
+                WorkspacePanel(title: "Live keyboard predictions", icon: "keyboard") { keyboardInspector }.workspaceCell(.keyboard(count: availableKeys.count))
                 WorkspacePanel(title: "Scheduled actions", icon: "slider.horizontal.3") { scheduledActions }.workspaceCell(.small)
             }
             }
@@ -418,7 +438,7 @@ struct PlayView: View {
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 110))], spacing: 8) {
                     ForEach(availableKeys.sorted(), id: \.self) { key in
                         let probability = probabilities[String(key)]
-                        let threshold = player.dynamicThresholdEnabled ? player.predictionThreshold : (player.keyThresholds[String(key)] ?? player.keyConfidenceThreshold)
+                        let threshold = session.bool("play.dynamicThresholdEnabled", fallback: player.dynamicThresholdEnabled) ? session.doubleValue("play.predictionThreshold", fallback: player.predictionThreshold) : (thresholds[String(key)] ?? session.doubleValue("play.keyConfidenceThreshold", fallback: player.keyConfidenceThreshold))
                         let held = playedKeys.contains(key)
                         let desired = predictedKeys.contains(key)
                         Button { session.action("play.testKey", arguments: ["key": .integer(key)]) { player.testKey(key) } } label: {
@@ -448,7 +468,7 @@ struct PlayView: View {
                 }
             }
             Text(session.isRemote ? "Test actions execute on the host." : player.manualTestStatus).font(.caption)
-            if modelMode == "vision" {
+            if activeMode == "vision" {
                 Text("Advanced Vision: estimated key-down event scores, not held-state probabilities.").font(.caption2).foregroundStyle(.secondary)
             }
         }
@@ -487,6 +507,7 @@ struct PlayView: View {
         }
     }
 
+ #if os(macOS)
     private func captureSpeedometerSetup() async {
         guard !capturingSpeedometer else { return }
         capturingSpeedometer = true; speedSetupError = ""
@@ -566,6 +587,12 @@ struct PlayView: View {
         // Capture source is selected in the shared header.
     }
 
+#else
+    private func captureSpeedometerSetup() async {}
+    private func startControl(fromButton: Bool = false) async {
+        session.action(isPlaying && humanTakeover ? "play.resume" : "play.start") {}
+    }
+#endif
     private func keyLabel(_ code: Int) -> String {
         let known: [Int: String] = [0:"A",1:"S",2:"D",13:"W",49:"Space",123:"Left",124:"Right",125:"Down",126:"Up"]
         return known[code] ?? "Key \(code)"
@@ -589,6 +616,7 @@ struct PlayView: View {
         }
     }
 
+#if os(macOS)
     private func chooseCheckpoint(_ name: String) {
         let folder = projects.project(id: projectID)?.checkpointPath ?? ""
         guard !folder.isEmpty else {
@@ -600,6 +628,9 @@ struct PlayView: View {
         let legacy = URL(fileURLWithPath: folder).appendingPathComponent(name).path
         player.checkpoint = modelMode == "vision" && !FileManager.default.fileExists(atPath: candidate) && FileManager.default.fileExists(atPath: legacy) ? legacy : candidate
     }
+#else
+    private func chooseCheckpoint(_ name: String) {}
+#endif
 }
 
 private struct DrivingSpeedDial: View {
@@ -672,3 +703,47 @@ private struct DrivingSpeedDial: View {
         .accessibilityValue(speed.map { String(format: "%.1f kilometers per hour", $0) } ?? "Unknown")
     }
 }
+
+#if os(iOS)
+// Inert defaults for shared presentation only. All remote writes go through ProjectSessionBindings.
+private final class RemotePlayDefaults: ObservableObject {
+    @Published var automaticHumanOverride = false
+    @Published var speedLimiterEnabled = false
+    @Published var recoveryEnabled = false
+    @Published var unlimitedInferenceFPS = false
+    @Published var dynamicThresholdEnabled = false
+    @Published var accelerationKey = 126
+    @Published var brakeKey = 125
+    @Published var speedLimit = 50.0
+    @Published var recoveryWait = 15.0
+    @Published var recoveryPulse = 0.5
+    @Published var keyConfidenceThreshold = 0.7
+    let running = false, starting = false, stopping = false, humanTakeover = false
+    let status = "", checkpoint = "", speedStatus = "", focusState = "", inferenceState = "", stuckStatus = "", lastExecuted = "", predictionAge = "", mousePredictionStatus = "", manualTestStatus = ""
+    let activeKeys: [Int] = [], desiredKeys: [Int] = [], modelKeys: [Int] = [], activeButtons: [Int] = []
+    let keyProbabilities: [String: Double] = [:], keyThresholds: [String: Double] = [:]
+    let heldKeyConfidence: [Int: Double] = [:]
+    let speedKmh: Double? = nil, predictedSpeedKmh: Double? = nil, noKeyProbability: Double? = nil
+    let capturedFrames = 0, predictions = 0, executedActions = 0, recoveryActions = 0, suppressedActions = 0, cancelledActions = 0, duplicateActions = 0
+    let latestLatencyMs = 0.0, meanLatencyMs = 0.0, maxLatencyMs = 0.0, p95LatencyMs = 0.0, actualInferenceFPS = 0.0, predictionThreshold = 0.7
+    let captureConfiguration = RecorderConfiguration()
+    let plannedActions: [PlayAction] = []
+    let mouseSamples: [RemotePlayMouseSample] = []
+    func stop() async {}
+    func testKey(_ key: Int) {}
+}
+private struct PlayAction {
+    let kind: String
+    let confidence: Double?
+    let code: Int?
+    let down: Bool?
+    let delay: Double
+    let dx: Double?
+    let dy: Double?
+}
+private struct RemotePlayMouseSample {
+    let timestamp: Double
+    let dx: Double
+    let dy: Double
+}
+#endif

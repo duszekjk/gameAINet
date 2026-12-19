@@ -286,7 +286,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.duszekjk.gameAINet;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
-				"EXCLUDED_SOURCE_FILE_NAMES[sdk=iphone*]" = "ArchitectureComparisonView.swift DetectorBenchmarkView.swift GlobalHotkey.swift InputMonitor.swift PlayController.swift PlayView.swift SpeedometerView.swift TrainingController.swift TrainingRunModePicker.swift ShortcutKeyHint.swift";
+				"EXCLUDED_SOURCE_FILE_NAMES[sdk=iphone*]" = "ArchitectureComparisonView.swift DetectorBenchmarkView.swift GlobalHotkey.swift InputMonitor.swift PlayController.swift SpeedometerView.swift TrainingController.swift TrainingRunModePicker.swift";
 				TARGETED_DEVICE_FAMILY = "1,2";
 				SUPPORTS_MACCATALYST = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Record camera frames for machine learning datasets.";
@@ -317,7 +317,7 @@
 				PRODUCT_BUNDLE_IDENTIFIER = com.duszekjk.gameAINet;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 				SUPPORTED_PLATFORMS = "macosx iphoneos iphonesimulator";
-				"EXCLUDED_SOURCE_FILE_NAMES[sdk=iphone*]" = "ArchitectureComparisonView.swift DetectorBenchmarkView.swift GlobalHotkey.swift InputMonitor.swift PlayController.swift PlayView.swift SpeedometerView.swift TrainingController.swift TrainingRunModePicker.swift ShortcutKeyHint.swift";
+				"EXCLUDED_SOURCE_FILE_NAMES[sdk=iphone*]" = "ArchitectureComparisonView.swift DetectorBenchmarkView.swift GlobalHotkey.swift InputMonitor.swift PlayController.swift SpeedometerView.swift TrainingController.swift TrainingRunModePicker.swift";
 				TARGETED_DEVICE_FAMILY = "1,2";
 				SUPPORTS_MACCATALYST = NO;
 				INFOPLIST_KEY_NSCameraUsageDescription = "Record camera frames for machine learning datasets.";
