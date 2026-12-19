@@ -320,6 +320,13 @@ def train(args):
     if single and any(len(s & set(keys)) > 1 for _, s in pairs + validation):
         raise ValueError("Single-action mode requires at most one selected key per frame. Disable single-action mode or correct overlapping labels.")
     d = device()
+    if args.backbone.startswith("resnet"):
+        # A silent first-epoch stall on ResNet is hard to distinguish from an
+        # uncached weight download or backend deadlock. Dump the Python threads
+        # once when initialization / the first forward pass takes unusually long.
+        import faulthandler
+        faulthandler.dump_traceback_later(90, repeat=False, file=sys.stderr)
+        emit("info", message="ResNet startup watchdog enabled: stack traces will be logged if the first batch stalls for 90 s.")
     emit("info", message=f"Initializing {args.backbone} (pretrained={args.pretrained}) on {d}…")
     build_start = time.perf_counter()
     net, head = build(args.backbone, len(keys) + offset, args.pretrained, args.freeze)
@@ -396,6 +403,8 @@ def train(args):
                     if i==0: opt.zero_grad(set_to_none=True)
                     logits = net(x)
                     if step == 1:
+                        if i == 0 and args.backbone.startswith("resnet"):
+                            faulthandler.cancel_dump_traceback_later()
                         emit("info", message=f"Epoch {epoch}: first {'training' if i == 0 else 'validation'} forward pass completed; computing loss…")
                     if single:
                         target = torch.where(y.any(dim=1), y.argmax(dim=1)+1, 0) if include_none else y.argmax(dim=1)
