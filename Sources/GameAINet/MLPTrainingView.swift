@@ -458,7 +458,8 @@ final class MLPTrainingController: ObservableObject {
             status = "Horizontal flipping requires two distinct directional keys."
             return
         }
-        let cacheGiB = max(0, min(monitor.totalCacheGiB, TrainingController.maximumCacheGiB))
+        let cacheGiB = monitor.totalCacheGiB.isFinite
+            ? max(0, min(monitor.totalCacheGiB, TrainingController.maximumCacheGiB)) : 0
         let cacheBudget = Int(min(cacheGiB * 1024 * 1024 * 1024, Double(Int.max / 2)))
         let root = URL(fileURLWithPath: dataset, isDirectory: true)
         let checkpointDirectory = URL(fileURLWithPath: output, isDirectory: true)
