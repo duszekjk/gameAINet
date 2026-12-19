@@ -1,7 +1,7 @@
 import SwiftUI
 import Combine
-#if os(macOS)
 import Charts
+#if os(macOS)
 import AppKit
 
 struct TrainingView: View {
@@ -265,46 +265,7 @@ struct TrainingView: View {
     }
 
     private var dashboard: DashboardMetrics {
-        if session.isRemote {
-            let classifier = activeMode != "vision"
-            let prefix = classifier ? "training.classifier." : "training."
-            let historyKey = classifier ? "training.classifier.history" : "training.advanced.history"
-            func scalar(_ value: RemoteProtocol.Value?) -> Double? {
-                if case .number(let n)? = value, n.isFinite { return n }
-                return nil
-            }
-            func number(_ entry: [String: RemoteProtocol.Value], _ key: String) -> Double? { scalar(entry[key]) }
-            let history = session.objects(historyKey).compactMap { row -> DashboardEpoch? in
-                guard case .integer(let epoch)? = row["epoch"],
-                      let train = number(row, "train"), let validation = number(row, "validation") else { return nil }
-                return DashboardEpoch(epoch: epoch, train: train, validation: validation,
-                    accuracy: number(row, "accuracy"), keyboard: number(row, "keyboard"), mouse: number(row, "mouse"),
-                    trainKeyboard: number(row, "trainKeyboard"), trainMouse: number(row, "trainMouse"),
-                    trainMSE: number(row, "trainMSE"), validationMSE: number(row, "validationMSE"))
-            }
-            var distributions: [String: [Double]] = [:]
-            if case .object(let values)? = session.value(prefix + "distributions") {
-                for (name, value) in values {
-                    if case .array(let samples) = value {
-                        distributions[name] = samples.compactMap { scalar($0) }
-                    }
-                }
-            }
-            let logs: [String] = {
-                guard case .array(let entries)? = session.value(prefix + "logs") else { return [] }
-                return entries.compactMap { if case .text(let s) = $0 { return s }; return nil }
-            }()
-            return DashboardMetrics(
-                status: session.string(prefix + "status", fallback: ""),
-                epoch: session.integerValue(prefix + "currentEpoch", fallback: 0),
-                epochs: session.integerValue(prefix + "targetEpoch", fallback: 0),
-                phase: session.string(prefix + "phase", fallback: ""),
-                phaseProgress: session.doubleValue(prefix + "phaseProgress", fallback: 0),
-                overallProgress: session.doubleValue(prefix + "overallProgress", fallback: 0),
-                epochETA: session.optionalNumber(prefix + "epochETA"), totalETA: session.optionalNumber(prefix + "totalETA"),
-                points: history, keys: session.integers(prefix + "distributionKeys", fallback: []),
-                distributions: distributions, logs: logs, detectionPreviews: [], classification: classifier)
-        }
+        if session.isRemote { return remoteDashboardMetrics(session: session, activeMode: activeMode) }
         if mlp.running || (!trainer.running && summaryMode != nil && summaryMode != "vision") {
             return DashboardMetrics(status: mlp.status, epoch: mlp.currentEpoch, epochs: mlp.targetEpoch,
                 phase: mlp.phase, phaseProgress: mlp.phaseProgress, overallProgress: mlp.progress,
@@ -383,50 +344,11 @@ struct TrainingView: View {
 
     private var trainingDashboard: some View {
         let data = dashboard
-        return GeometryReader { area in
-            WorkspaceSurface {
-                WorkspaceHeading(title: "Training studio", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: session.isRemote ? data.status : (trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : (modelMode == "vision" ? trainer.status : mlp.status)), running: isTraining)
-                GlassEffectContainer(spacing: 12) {
-                WorkspaceMosaic(viewport: area.size) {
-                    if isTraining { Group {
-                        progressCard("Current epoch", progress: data.phaseProgress,
-                            subtitle: "Epoch \(data.epoch)/\(data.epochs) · \(data.phase) · ETA \(etaText(data.epochETA))").workspaceCell(.wide)
-                        progressCard("Overall progress", progress: data.overallProgress,
-                            subtitle: "ETA \(etaText(data.totalETA))").workspaceCell(.wide)
-                    } }
-                    WorkspacePanel(title: "Training control", icon: "slider.horizontal.3", compact: true) {
-                        Text(isTraining ? "Training in progress" : "Training summary").font(.caption)
-                        Text(data.status).lineLimit(1).foregroundStyle(.secondary)
-                        if isTraining {
-                            Button("Stop training") { session.action("training.stop") { if mlp.running { mlp.stop() } else { trainer.stop() } } }
-                                .buttonStyle(.glassProminent).controlSize(.large).tint(.red)
-                        } else {
-                            Button("Back to training settings") { summaryMode = nil }
-                            Button("Test model in Play") { selectedTab = 2 }
-                                .buttonStyle(.glassProminent).controlSize(.large)
-                                .disabled(data.points.isEmpty || !FileManager.default.fileExists(atPath: summaryCheckpoint))
-                        }
-                    }.workspaceCell(.small)
-                    if !isTraining {
-                        chartCard("Run summary") {
-                            HStack {
-                                metricValue("Completed epoch", data.points.last.map { Double($0.epoch) })
-                                metricValue("Best validation loss", data.points.map(\.validation).min())
-                                metricValue("Final training loss", data.points.last?.train)
-                                metricValue("Final validation loss", data.points.last?.validation)
-                            }
-                        }.workspaceCell(.medium)
-                    }
-                    Group {
-                        trainingLossCard.workspaceCell(.large)
-                        if data.classification { classifierAccuracyCard.workspaceCell(.large) }
-                        if !data.classification {
-                            actionLossCard.workspaceCell(.large)
-                            mouseLossCard.workspaceCell(.large)
-                            mseCard.workspaceCell(.large)
-                            previewCard.workspaceCell(.large)
-                        }
-                    }
+        return SharedTrainingDashboard(dashboard: data, isTraining: isTraining,
+            canPlay: !data.points.isEmpty && (session.isRemote || FileManager.default.fileExists(atPath: summaryCheckpoint)),
+            stop: { session.action("training.stop") { if mlp.running { mlp.stop() } else { trainer.stop() } } },
+            back: { summaryMode = nil }, play: { selectedTab = 2 },
+            preview: { previewCard }, quality: { qualityCard }, extras: {
                     if !session.isRemote && data.classification, let path = mlp.predictionPreview, let image = NSImage(contentsOfFile: path) {
                         chartCard(modelMode == "simple" ? "Simple Vision · recorded vs predicted keyboard state" : "YOLO · recorded vs predicted keyboard state") {
                             Image(nsImage: image).resizable().scaledToFit()
@@ -440,18 +362,8 @@ struct TrainingView: View {
                             }
                         }.workspaceCell(.large)
                     }
-                    if !data.distributions.isEmpty {
-                        chartCard("Keyboard held-state distribution · recorded vs predicted") {
-                            KeyboardDistributionChart(keys: data.keys, series: data.distributions)
-                        }.workspaceCell(.large)
-                    }
-                    latestMetricsCard.workspaceCell(.small)
-                    if !data.classification { qualityCard.workspaceCell(.small) }
-                    logCard.workspaceCell(.large)
-                }
-                }
-            }
-        }
+
+            })
     }
 
     private func progressCard(_ title: String, progress: Double, subtitle: String) -> some View {
@@ -752,132 +664,6 @@ private struct KeyboardDistributionChart: View {
                         LabeledContent(name.replacingOccurrences(of: "_", with: " "), value: String(format: "%.2f%%", values[index]))
                     }
                 }
-            }
-        }
-    }
-}
-
-private struct DashboardEpoch: Identifiable {
-    var id: Int { epoch }
-    let epoch: Int
-    let train: Double
-    let validation: Double
-    var accuracy: Double? = nil
-    var keyboard: Double? = nil
-    var mouse: Double? = nil
-    var trainKeyboard: Double? = nil
-    var trainMouse: Double? = nil
-    var trainMSE: Double? = nil
-    var validationMSE: Double? = nil
-}
-
-private struct DashboardMetrics {
-    let status: String
-    let epoch: Int
-    let epochs: Int
-    let phase: String
-    let phaseProgress: Double
-    let overallProgress: Double
-    let epochETA: Double?
-    let totalETA: Double?
-    let points: [DashboardEpoch]
-    let keys: [Int]
-    let distributions: [String: [Double]]
-    let logs: [String]
-    let detectionPreviews: [String]
-    let classification: Bool
-}
-
-private struct EpochMetricChart: View {
-    let points: [DashboardEpoch]
-    let training: (DashboardEpoch) -> Double?
-    let validation: (DashboardEpoch) -> Double?
-    let unit: String
-    var percentage = false
-    @State private var selectedEpoch: Int?
-    @State private var logarithmic = false
-    private struct Sample: Identifiable {
-        let epoch: Int
-        let value: Double
-        let series: String
-        let segment: Int
-        var id: String { "\(series)-\(epoch)" }
-    }
-    private var samples: [Sample] {
-        var result: [Sample] = []
-        for (name, getter) in [("Training", training), ("Validation", validation)] {
-            var segment = 0
-            var previous: Int?
-            for point in points.sorted(by: { $0.epoch < $1.epoch }) {
-                guard let value = getter(point), value.isFinite else { segment += 1; previous = nil; continue }
-                if let previous, point.epoch != previous + 1 { segment += 1 }
-                result.append(Sample(epoch: point.epoch, value: value, series: name, segment: segment))
-                previous = point.epoch
-            }
-        }
-        return result
-    }
-    private func number(_ value: Double) -> String { String(format: "%.6g", value) }
-    var body: some View {
-        let data = samples
-        let canLog = !percentage && !data.isEmpty && data.allSatisfy { $0.value > 0 }
-        let useLog = logarithmic && canLog
-        let epoch = selectedEpoch.flatMap { target in data.min(by: { abs($0.epoch - target) < abs($1.epoch - target) })?.epoch } ?? data.map(\.epoch).max()
-        let current = data.filter { $0.epoch == epoch }
-        let best = data.filter { $0.series == "Validation" }.min { percentage ? $0.value > $1.value : $0.value < $1.value }
-        let values = data.map { useLog ? log10($0.value) : $0.value }
-        let low = values.min() ?? 0
-        let high = values.max() ?? 1
-        let margin = max((high - low) * 0.08, abs(high) * 0.02, 0.000001)
-        let domain = percentage ? 0.0...100.0 : (low - margin)...(high + margin)
-        VStack(alignment: .leading, spacing: 10) {
-            if data.isEmpty {
-                ContentUnavailableView("No measurements yet", systemImage: "chart.xyaxis.line")
-            } else {
-                HStack {
-                    Text("Epoch \(epoch ?? 0)").font(.caption.weight(.semibold))
-                    ForEach(current) { sample in
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(sample.series).font(.caption2).foregroundStyle(.secondary)
-                            Text(number(sample.value)).font(.system(.title3, design: .rounded).monospacedDigit())
-                                .foregroundStyle(sample.series == "Training" ? Color.blue : Color.orange)
-                        }
-                    }
-                    Spacer()
-                    if canLog { Toggle("Log", isOn: $logarithmic).toggleStyle(.switch).controlSize(.small) }
-                }
-                Chart {
-                    ForEach(data) { sample in
-                        LineMark(x: .value("Epoch", sample.epoch), y: .value(unit, useLog ? log10(sample.value) : sample.value), series: .value("Segment", "\(sample.series)-\(sample.segment)"))
-                            .foregroundStyle(by: .value("Series", sample.series))
-                            .lineStyle(StrokeStyle(lineWidth: 2.2, dash: sample.series == "Validation" ? [5, 3] : []))
-                            .interpolationMethod(.linear)
-                        if data.count <= 80 || sample.epoch == epoch {
-                            PointMark(x: .value("Epoch", sample.epoch), y: .value(unit, useLog ? log10(sample.value) : sample.value))
-                                .foregroundStyle(by: .value("Series", sample.series))
-                                .symbolSize(sample.epoch == epoch ? 55 : 16)
-                        }
-                    }
-                    if let epoch { RuleMark(x: .value("Selected epoch", epoch)).foregroundStyle(.secondary.opacity(0.5)) }
-                }
-                .chartForegroundStyleScale(["Training": Color.blue, "Validation": Color.orange])
-                .chartLegend(position: .bottom, alignment: .leading)
-                .chartYScale(domain: domain)
-                .chartXAxisLabel("Epoch")
-                .chartYAxisLabel(useLog ? "\(unit) · logarithmic" : unit)
-                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 6)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
-                .chartYAxis {
-                    AxisMarks(values: .automatic(desiredCount: 5)) { value in
-                        AxisGridLine(); AxisTick()
-                        AxisValueLabel {
-                            if let v = value.as(Double.self) { Text(number(useLog ? pow(10, v) : v)) }
-                        }
-                    }
-                }
-                .chartXSelection(value: $selectedEpoch)
-                .id(useLog)
-                .frame(minHeight: 180)
-                if let best { Text("Best validation: \(number(best.value)) · epoch \(best.epoch)").font(.caption).foregroundStyle(.secondary) }
             }
         }
     }
@@ -1186,6 +972,9 @@ struct MobileTrainingView: View {
     private var active: Bool { session.bool("training.running", fallback: false) || session.bool("training.classifier.running", fallback: false) }
     private var isMacHost: Bool { session.isRemote && session.hostPlatform == .mac }
     var body: some View {
+        if isMacHost && active {
+            SharedTrainingDashboard(dashboard: remoteDashboardMetrics(session: session, activeMode: activeMode), isTraining: true, canPlay: false, stop: { session.action("training.stop") {} }, back: {}, play: {}, preview: { WorkspacePanel(title: "Future-frame preview", icon: "photo") { Text("Image transfer deferred") } }, quality: { WorkspacePanel(title: "Target quality", icon: "target") { Text(session.string("training.qualityMetric", fallback: "")); Text(session.doubleValue("training.qualityTarget", fallback: 0).formatted()) } }, extras: { EmptyView() })
+        } else {
         GeometryReader { viewport in
             WorkspaceSurface {
                 WorkspaceHeading(title: "Training studio", subtitle: "Configure models", icon: "brain.head.profile", status: session.isRemote ? session.string("training.status", fallback: "") : "Training execution unavailable on iOS", running: session.bool("training.running", fallback: false) || session.bool("training.classifier.running", fallback: false))
@@ -1197,27 +986,6 @@ struct MobileTrainingView: View {
                             Text("YOLO + MLP").tag("mlp")
                         }
                     }.workspaceCell(.small)
-                    if active {
-                        WorkspacePanel(title: "Training progress", icon: "clock") {
-                            let classifierMode = activeMode != "vision"
-                            let prefix = classifierMode ? "training.classifier." : "training."
-                            Text(session.string(prefix + "status", fallback: ""))
-                            LabeledContent("Epoch", value: "\(session.integerValue(prefix + "currentEpoch", fallback: 0)) / \(session.integerValue(prefix + "targetEpoch", fallback: 0))")
-                            ProgressView(value: max(0, min(1, session.doubleValue(prefix + "phaseProgress", fallback: 0))))
-                            if isMacHost {
-                                if case .array(let epochs)? = session.value(classifierMode ? "training.classifier.history" : "training.advanced.history") {
-                                    Text("Completed epochs: \(epochs.count)").font(.caption.monospacedDigit())
-                                }
-                                if let snapshot = session.remoteState?() {
-                                    RemoteHistoryChart(state: snapshot,
-                                        key: classifierMode ? "training.classifier.history" : "training.advanced.history",
-                                        title: "Training and validation loss", metrics: ["train", "validation"])
-                                        .frame(minHeight: 180)
-                                }
-                            }
-                            Button("Stop training") { session.action("training.stop") {} }.buttonStyle(.glassProminent)
-                        }.workspaceCell(.wide)
-                    }
                     WorkspaceAction(title: "Start training", icon: "play.fill") { session.action("training.start") {} }
                         .disabled(!session.isRemote || active || session.bool("host.busy", fallback: true)).workspaceCell(.tiny)
                     if isMacHost && activeMode != "vision" {
@@ -1281,6 +1049,7 @@ struct MobileTrainingView: View {
                     }
                 }
             }
+        }
         }
     }
 }
@@ -1606,5 +1375,383 @@ struct SharedCachePrefetchPanel: View {
                 Stepper("Steps: \(steps)", value: $steps, in: 0...32)
             }.controlSize(.small)
         }.workspaceCell(.small)
+    }
+}
+
+#if os(iOS)
+import UIKit
+#endif
+private struct DashboardEpoch: Identifiable {
+    var id: Int { epoch }
+    let epoch: Int
+    let train: Double
+    let validation: Double
+    var accuracy: Double? = nil
+    var keyboard: Double? = nil
+    var mouse: Double? = nil
+    var trainKeyboard: Double? = nil
+    var trainMouse: Double? = nil
+    var trainMSE: Double? = nil
+    var validationMSE: Double? = nil
+}
+
+private struct DashboardMetrics {
+    let status: String
+    let epoch: Int
+    let epochs: Int
+    let phase: String
+    let phaseProgress: Double
+    let overallProgress: Double
+    let epochETA: Double?
+    let totalETA: Double?
+    let points: [DashboardEpoch]
+    let keys: [Int]
+    let distributions: [String: [Double]]
+    let logs: [String]
+    let detectionPreviews: [String]
+    let classification: Bool
+}
+
+private struct EpochMetricChart: View {
+    let points: [DashboardEpoch]
+    let training: (DashboardEpoch) -> Double?
+    let validation: (DashboardEpoch) -> Double?
+    let unit: String
+    var percentage = false
+    @State private var selectedEpoch: Int?
+    @State private var logarithmic = false
+    private struct Sample: Identifiable {
+        let epoch: Int
+        let value: Double
+        let series: String
+        let segment: Int
+        var id: String { "\(series)-\(epoch)" }
+    }
+    private var samples: [Sample] {
+        var result: [Sample] = []
+        for (name, getter) in [("Training", training), ("Validation", validation)] {
+            var segment = 0
+            var previous: Int?
+            for point in points.sorted(by: { $0.epoch < $1.epoch }) {
+                guard let value = getter(point), value.isFinite else { segment += 1; previous = nil; continue }
+                if let previous, point.epoch != previous + 1 { segment += 1 }
+                result.append(Sample(epoch: point.epoch, value: value, series: name, segment: segment))
+                previous = point.epoch
+            }
+        }
+        return result
+    }
+    private func number(_ value: Double) -> String { String(format: "%.6g", value) }
+    var body: some View {
+        let data = samples
+        let canLog = !percentage && !data.isEmpty && data.allSatisfy { $0.value > 0 }
+        let useLog = logarithmic && canLog
+        let epoch = selectedEpoch.flatMap { target in data.min(by: { abs($0.epoch - target) < abs($1.epoch - target) })?.epoch } ?? data.map(\.epoch).max()
+        let current = data.filter { $0.epoch == epoch }
+        let best = data.filter { $0.series == "Validation" }.min { percentage ? $0.value > $1.value : $0.value < $1.value }
+        let values = data.map { useLog ? log10($0.value) : $0.value }
+        let low = values.min() ?? 0
+        let high = values.max() ?? 1
+        let margin = max((high - low) * 0.08, abs(high) * 0.02, 0.000001)
+        let domain = percentage ? 0.0...100.0 : (low - margin)...(high + margin)
+        VStack(alignment: .leading, spacing: 10) {
+            if data.isEmpty {
+                ContentUnavailableView("No measurements yet", systemImage: "chart.xyaxis.line")
+            } else {
+                HStack {
+                    Text("Epoch \(epoch ?? 0)").font(.caption.weight(.semibold))
+                    ForEach(current) { sample in
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(sample.series).font(.caption2).foregroundStyle(.secondary)
+                            Text(number(sample.value)).font(.system(.title3, design: .rounded).monospacedDigit())
+                                .foregroundStyle(sample.series == "Training" ? Color.blue : Color.orange)
+                        }
+                    }
+                    Spacer()
+                    if canLog { Toggle("Log", isOn: $logarithmic).toggleStyle(.switch).controlSize(.small) }
+                }
+                Chart {
+                    ForEach(data) { sample in
+                        LineMark(x: .value("Epoch", sample.epoch), y: .value(unit, useLog ? log10(sample.value) : sample.value), series: .value("Segment", "\(sample.series)-\(sample.segment)"))
+                            .foregroundStyle(by: .value("Series", sample.series))
+                            .lineStyle(StrokeStyle(lineWidth: 2.2, dash: sample.series == "Validation" ? [5, 3] : []))
+                            .interpolationMethod(.linear)
+                        if data.count <= 80 || sample.epoch == epoch {
+                            PointMark(x: .value("Epoch", sample.epoch), y: .value(unit, useLog ? log10(sample.value) : sample.value))
+                                .foregroundStyle(by: .value("Series", sample.series))
+                                .symbolSize(sample.epoch == epoch ? 55 : 16)
+                        }
+                    }
+                    if let epoch { RuleMark(x: .value("Selected epoch", epoch)).foregroundStyle(.secondary.opacity(0.5)) }
+                }
+                .chartForegroundStyleScale(["Training": Color.blue, "Validation": Color.orange])
+                .chartLegend(position: .bottom, alignment: .leading)
+                .chartYScale(domain: domain)
+                .chartXAxisLabel("Epoch")
+                .chartYAxisLabel(useLog ? "\(unit) · logarithmic" : unit)
+                .chartXAxis { AxisMarks(values: .automatic(desiredCount: 6)) { AxisGridLine(); AxisTick(); AxisValueLabel() } }
+                .chartYAxis {
+                    AxisMarks(values: .automatic(desiredCount: 5)) { value in
+                        AxisGridLine(); AxisTick()
+                        AxisValueLabel {
+                            if let v = value.as(Double.self) { Text(number(useLog ? pow(10, v) : v)) }
+                        }
+                    }
+                }
+                .chartXSelection(value: $selectedEpoch)
+                .id(useLog)
+                .frame(minHeight: 180)
+                if let best { Text("Best validation: \(number(best.value)) · epoch \(best.epoch)").font(.caption).foregroundStyle(.secondary) }
+            }
+        }
+    }
+}
+
+
+private func remoteDashboardMetrics(session: ProjectSessionBindings, activeMode: String) -> DashboardMetrics {
+            let classifier = activeMode != "vision"
+            let prefix = classifier ? "training.classifier." : "training."
+            let historyKey = classifier ? "training.classifier.history" : "training.advanced.history"
+            func scalar(_ value: RemoteProtocol.Value?) -> Double? {
+                if case .number(let n)? = value, n.isFinite { return n }
+                return nil
+            }
+            func number(_ entry: [String: RemoteProtocol.Value], _ key: String) -> Double? { scalar(entry[key]) }
+            let history = session.objects(historyKey).compactMap { row -> DashboardEpoch? in
+                guard case .integer(let epoch)? = row["epoch"],
+                      let train = number(row, "train"), let validation = number(row, "validation") else { return nil }
+                return DashboardEpoch(epoch: epoch, train: train, validation: validation,
+                    accuracy: number(row, "accuracy"), keyboard: number(row, "keyboard"), mouse: number(row, "mouse"),
+                    trainKeyboard: number(row, "trainKeyboard"), trainMouse: number(row, "trainMouse"),
+                    trainMSE: number(row, "trainMSE"), validationMSE: number(row, "validationMSE"))
+            }
+            var distributions: [String: [Double]] = [:]
+            if case .object(let values)? = session.value(prefix + "distributions") {
+                for (name, value) in values {
+                    if case .array(let samples) = value {
+                        distributions[name] = samples.compactMap { scalar($0) }
+                    }
+                }
+            }
+            let logs: [String] = {
+                guard case .array(let entries)? = session.value(prefix + "logs") else { return [] }
+                return entries.compactMap { if case .text(let s) = $0 { return s }; return nil }
+            }()
+            return DashboardMetrics(
+                status: session.string(prefix + "status", fallback: ""),
+                epoch: session.integerValue(prefix + "currentEpoch", fallback: 0),
+                epochs: session.integerValue(prefix + "targetEpoch", fallback: 0),
+                phase: session.string(prefix + "phase", fallback: ""),
+                phaseProgress: session.doubleValue(prefix + "phaseProgress", fallback: 0),
+                overallProgress: session.doubleValue(prefix + "overallProgress", fallback: 0),
+                epochETA: session.optionalNumber(prefix + "epochETA"), totalETA: session.optionalNumber(prefix + "totalETA"),
+                points: history, keys: session.integers(prefix + "distributionKeys", fallback: []),
+                distributions: distributions, logs: logs, detectionPreviews: [], classification: classifier)
+}
+
+private struct SharedTrainingDashboard<Preview: View, Quality: View, Extras: View>: View {
+    let dashboard: DashboardMetrics
+    let isTraining: Bool
+    let canPlay: Bool
+    let stop: () -> Void
+    let back: () -> Void
+    let play: () -> Void
+    @ViewBuilder let preview: () -> Preview
+    @ViewBuilder let quality: () -> Quality
+    @ViewBuilder let extras: () -> Extras
+    var body: some View {
+        let data = dashboard
+        return GeometryReader { area in
+            WorkspaceSurface {
+                WorkspaceHeading(title: "Training studio", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: data.status, running: isTraining)
+                GlassEffectContainer(spacing: 12) {
+                WorkspaceMosaic(viewport: area.size) {
+                    if isTraining { Group {
+                        progressCard("Current epoch", progress: data.phaseProgress,
+                            subtitle: "Epoch \(data.epoch)/\(data.epochs) · \(data.phase) · ETA \(etaText(data.epochETA))").workspaceCell(.wide)
+                        progressCard("Overall progress", progress: data.overallProgress,
+                            subtitle: "ETA \(etaText(data.totalETA))").workspaceCell(.wide)
+                    } }
+                    WorkspacePanel(title: "Training control", icon: "slider.horizontal.3", compact: true) {
+                        Text(isTraining ? "Training in progress" : "Training summary").font(.caption)
+                        Text(data.status).lineLimit(1).foregroundStyle(.secondary)
+                        if isTraining {
+                            Button("Stop training") { stop() }
+                                .buttonStyle(.glassProminent).controlSize(.large).tint(.red)
+                        } else {
+                            Button("Back to training settings") { back() }
+                            Button("Test model in Play") { play() }
+                                .buttonStyle(.glassProminent).controlSize(.large)
+                                .disabled(!canPlay)
+                        }
+                    }.workspaceCell(.small)
+                    if !isTraining {
+                        chartCard("Run summary") {
+                            HStack {
+                                metricValue("Completed epoch", data.points.last.map { Double($0.epoch) })
+                                metricValue("Best validation loss", data.points.map(\.validation).min())
+                                metricValue("Final training loss", data.points.last?.train)
+                                metricValue("Final validation loss", data.points.last?.validation)
+                            }
+                        }.workspaceCell(.medium)
+                    }
+                    Group {
+                        trainingLossCard.workspaceCell(.large)
+                        if data.classification { classifierAccuracyCard.workspaceCell(.large) }
+                        if !data.classification {
+                            actionLossCard.workspaceCell(.large)
+                            mouseLossCard.workspaceCell(.large)
+                            mseCard.workspaceCell(.large)
+                            preview().workspaceCell(.large)
+                        }
+                    }
+                    extras()
+                    if !data.distributions.isEmpty {
+                        chartCard("Keyboard held-state distribution · recorded vs predicted") {
+                            SharedDashboardDistribution(keys: data.keys, series: data.distributions)
+                        }.workspaceCell(.large)
+                    }
+                    latestMetricsCard.workspaceCell(.small)
+                    if !data.classification { quality().workspaceCell(.small) }
+                    logCard.workspaceCell(.large)
+                }
+                }
+            }
+        }
+    }
+
+
+    private func progressCard(_ title: String, progress: Double, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.headline)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                Text("\(Int(progress * 100))%").monospacedDigit()
+            }
+            ProgressView(value: max(0, min(1, progress.isFinite ? progress : 0)))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .glassEffect(in: .rect(cornerRadius: 16))
+    }
+
+    private func chartCard<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title).font(.title3.weight(.semibold))
+            content().frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .padding(18)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .glassEffect(in: .rect(cornerRadius: 24))
+    }
+
+    private var latestMetricsCard: some View {
+        WorkspacePanel(title: "Latest completed epoch · exact metrics", icon: "chart.bar", compact: true) {
+            if let p = dashboard.points.last {
+                LazyVGrid(columns: Array(repeating: GridItem(.flexible()), count: 3), alignment: .leading, spacing: 2) {
+                    metricValue("Training loss", p.train)
+                    metricValue("Validation loss", p.validation)
+                    if let accuracy = p.accuracy { metricValue("Validation key accuracy (%)", accuracy * 100) }
+                    if let value = p.trainMSE { metricValue("Train MSE", value) }
+                    if let value = p.validationMSE { metricValue("Validation MSE", value) }
+                    if let value = p.trainKeyboard { metricValue("Keyboard · train", value) }
+                    if let value = p.keyboard { metricValue("Keyboard · validation", value) }
+                    if let value = p.trainMouse { metricValue("Mouse · train", value) }
+                    if let value = p.mouse { metricValue("Mouse · validation", value) }
+                }
+            } else { Text("Exact losses available after the first completed epoch").foregroundStyle(.secondary) }
+        }
+    }
+
+    private func metricValue(_ name: String, _ value: Double?) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(name).font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+            Text(value.map { String(format: "%.6g", $0) } ?? "—")
+                .font(.system(.callout, design: .monospaced).weight(.semibold))
+                .lineLimit(1).minimumScaleFactor(0.7)
+                .textSelection(.enabled)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var trainingLossCard: some View {
+        chartCard(dashboard.classification ? "Classification loss" : "Weighted objective") {
+            EpochMetricChart(points: dashboard.points, training: { $0.train }, validation: { $0.validation }, unit: "Loss")
+        }
+    }
+    private var classifierAccuracyCard: some View {
+        chartCard("Keyboard accuracy · validation") {
+            EpochMetricChart(points: dashboard.points, training: { _ in nil }, validation: { $0.accuracy.map { $0 * 100 } }, unit: "Accuracy (%)", percentage: true)
+        }
+    }
+    private var actionLossCard: some View {
+        chartCard("Keyboard loss") {
+            EpochMetricChart(points: dashboard.points, training: { $0.trainKeyboard }, validation: { $0.keyboard }, unit: "Loss")
+        }
+    }
+    private var mouseLossCard: some View {
+        chartCard("Mouse loss") {
+            EpochMetricChart(points: dashboard.points, training: { $0.trainMouse }, validation: { $0.mouse }, unit: "Loss")
+        }
+    }
+    private var mseCard: some View {
+        chartCard("Unweighted MSE · diagnostic") {
+            EpochMetricChart(points: dashboard.points, training: { $0.trainMSE }, validation: { $0.validationMSE }, unit: "MSE")
+        }
+    }
+
+
+    private func etaText(_ seconds: TimeInterval?) -> String {
+        guard let seconds, seconds.isFinite, seconds >= 0 else { return "Calculating…" }
+        let value = Int(seconds.rounded(.up))
+        if value >= 3600 { return "\(value / 3600)h \((value % 3600) / 60)m" }
+        if value >= 60 { return "\(value / 60)m \(value % 60)s" }
+        return "\(value)s"
+    }
+
+
+    private var logCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Process output").font(.headline)
+                Spacer()
+                Button("Copy logs") {
+#if os(macOS)
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(dashboard.logs.joined(separator: "\n"), forType: .string)
+#else
+                    UIPasteboard.general.string = dashboard.logs.joined(separator: "\n")
+#endif
+                }
+                .disabled(dashboard.logs.isEmpty)
+            }
+            ScrollView {
+                Text(dashboard.logs.joined(separator: "\n"))
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .glassEffect(in: .rect(cornerRadius: 20))
+    }
+
+
+}
+
+private struct SharedDashboardDistribution: View {
+    let keys: [Int]
+    let series: [String: [Double]]
+    var body: some View {
+        Chart {
+            ForEach(series.keys.sorted(), id: \.self) { name in
+                ForEach(Array(zip(keys, series[name] ?? []).enumerated()), id: \.offset) { entry in
+                    BarMark(x: .value("Key", String(entry.element.0)), y: .value("Frequency", entry.element.1))
+                        .foregroundStyle(by: .value("Series", name)).position(by: .value("Series", name))
+                }
+            }
+        }
     }
 }
