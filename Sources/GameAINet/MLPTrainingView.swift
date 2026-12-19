@@ -407,7 +407,11 @@ final class MLPTrainingController: ObservableObject {
                     phaseProgress = 1
                     lines.append("Prepared \(json["frames"] ?? 0) frames, \(json["features"] ?? 0) inputs.")
                 case "info", "done", "error":
-                    lines.append(json["message"] as? String ?? message)
+                    let detail = json["message"] as? String ?? message
+                    lines.append(detail)
+                    if simpleRun && running && json["kind"] as? String == "info" {
+                        status = detail
+                    }
                 default: lines.append(message)
                 }
             } else {
