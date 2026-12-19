@@ -1379,6 +1379,7 @@ def cli():
     p.add_argument("--dropout", type=float, default=.1)
     p.add_argument("--checkpoint", default="")
     p.add_argument("--force", action="store_true")
+    p.add_argument("--mlx-export", default="", help="Export prepared features for native Swift training")
     p.add_argument("--workers", type=int, default=20)
     p.add_argument("--detect-batch", type=int, default=128)
     p.add_argument('--single-action', action='store_true')
@@ -1403,7 +1404,12 @@ def cli():
         p.error("Invalid confidence, epochs, batch size or learning rate")
     try:
         if args.command == "prepare":
-            prepare(args)
+            cache, metadata = prepare(args)
+            if args.mlx_export:
+                from export_mlx_mlp import export
+                destination = Path(args.mlx_export)
+                export(cache, cache.with_suffix(".json"), Path(args.dataset).expanduser(), destination)
+                announce("mlx_prepared", path=str(destination))
         elif args.command == "train":
             train(args)
         else:
