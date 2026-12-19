@@ -3,12 +3,22 @@ import Combine
 import Charts
 #if os(macOS)
 import AppKit
+#endif
 
+// Canonical training workspace on all Apple platforms; the backend is platform-specific.
 struct TrainingView: View {
+#if os(macOS)
     @ObservedObject var trainer: TrainingController
+#else
+    @ObservedObject var trainer: MobileTrainingSettings
+#endif
     var session: ProjectSessionBindings = .local
     @ObservedObject var projects: ProjectStore
+#if os(macOS)
     @ObservedObject var mlp: MLPTrainingController
+#else
+    @ObservedObject var mlp: MobileClassifierSettings
+#endif
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     private var selectedProjectID: String { projects.selectedProjectID }
     @State private var learningRateText = ""
@@ -22,15 +32,92 @@ struct TrainingView: View {
     @State private var selectedDetectionPreview: String?
     @State private var previewExportError: String?
     private var activeMode: String { session.string("training.mode", fallback: modelMode) }
-    private var advancedRunning: Bool { session.bool("training.running", fallback: trainer.running) }
-    private var classifierRunning: Bool { session.bool("training.classifier.running", fallback: mlp.running) }
+    private var advancedRunning: Bool {
+#if os(macOS)
+        session.bool("training.running", fallback: trainer.running)
+#else
+        session.bool("training.running", fallback: false)
+#endif
+    }
+    private var classifierRunning: Bool {
+#if os(macOS)
+        session.bool("training.classifier.running", fallback: mlp.running)
+#else
+        session.bool("training.classifier.running", fallback: false)
+#endif
+    }
     private var isTraining: Bool { advancedRunning || classifierRunning }
-    private var remotePreprocessing: Bool { classifierRunning && session.string("training.classifier.phase", fallback: mlp.phase) == "preprocess" }
+    private var remotePreprocessing: Bool {
+#if os(macOS)
+        classifierRunning && session.string("training.classifier.phase", fallback: mlp.phase) == "preprocess"
+#else
+        classifierRunning && session.string("training.classifier.phase", fallback: "") == "preprocess"
+#endif
+    }
+    private var datasetPath: String {
+#if os(macOS)
+        session.string("training.dataset", fallback: trainer.dataset)
+#else
+        session.string("training.dataset", fallback: projects.project(id: projects.selectedProjectID)?.destinationPath ?? "")
+#endif
+    }
+    private var outputPath: String {
+#if os(macOS)
+        session.string("training.output", fallback: trainer.output)
+#else
+        session.string("training.output", fallback: projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "")
+#endif
+    }
+    private var workspaceStatus: String {
+        if session.isRemote { return dashboard.status }
+#if os(macOS)
+        return trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : (modelMode == "vision" ? trainer.status : mlp.status)
+#else
+        return "Training execution unavailable on this device"
+#endif
+    }
+    private var hostCanTrain: Bool {
+#if os(macOS)
+        return !session.isMobileHost
+#else
+        return session.isRemote && session.hostPlatform == .mac
+#endif
+    }
+    private func startTraining() {
+#if os(macOS)
+        session.action("training.start") { trainer.start() }
+#else
+        session.action("training.start") {}
+#endif
+    }
+    private func stopTraining() {
+#if os(macOS)
+        session.action("training.stop") { if mlp.running { mlp.stop() } else { trainer.stop() } }
+#else
+        session.action("training.stop") {}
+#endif
+    }
+    private var localInferenceMedianMs: Double? {
+#if os(macOS)
+        trainer.inferenceMedianMs
+#else
+        nil
+#endif
+    }
+    private var localInferenceP95Ms: Double? {
+#if os(macOS)
+        trainer.inferenceP95Ms
+#else
+        nil
+#endif
+    }
+#if os(macOS)
     private var summaryCheckpoint: String {
         let folder = URL(fileURLWithPath: trainer.output)
         let mode = summaryMode ?? modelMode
         return folder.appendingPathComponent(mode == "vision" ? "advanced" : mode).appendingPathComponent("best.pt").path
     }
+#endif
 
     var body: some View {
         VStack(spacing: 0) {
@@ -40,9 +127,13 @@ struct TrainingView: View {
                 } else if isTraining || summaryMode != nil {
                     trainingDashboard
                 } else if activeMode == "simple" {
-                    MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp, trainer: trainer, session: session, simple: true)
+                    MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp,
+                        trainer: trainer, session: session, simple: true,
+                        mobileDataset: datasetPath, mobileOutput: outputPath)
                 } else if activeMode == "mlp" {
-                    MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp, trainer: trainer, session: session)
+                    MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp,
+                        trainer: trainer, session: session, simple: false,
+                        mobileDataset: datasetPath, mobileOutput: outputPath)
                 } else if advancedRunning {
                     trainingDashboard
                 } else {
@@ -50,6 +141,7 @@ struct TrainingView: View {
                 }
             }
         }
+#if os(macOS)
         .onChange(of: trainer.running) { _, running in
             if running && !session.isRemote { summaryMode = "vision" }
         }
@@ -57,6 +149,7 @@ struct TrainingView: View {
             if running && !session.isRemote { summaryMode = modelMode }
             else if mlp.currentEpoch == 0 { summaryMode = nil }
         }
+#endif
         .onChange(of: isTraining) { wasRunning, nowRunning in
             if session.isRemote && wasRunning && !nowRunning {
                 summaryMode = dashboard.points.isEmpty ? nil : activeMode
@@ -64,6 +157,7 @@ struct TrainingView: View {
         }
         .onChange(of: modelMode) {  if !isTraining { summaryMode = nil } }
         .onChange(of: selectedProjectID) {  if !isTraining { summaryMode = nil } }
+#if os(macOS)
         .sheet(isPresented: $showEpochSignal) {
             VStack(alignment: .leading, spacing: 16) {
                 HStack { Text("EpochSignal · remote training monitor").font(.title2.bold()); Spacer(); Button("Done") { showEpochSignal = false }.buttonStyle(.glassProminent).controlSize(.large) }
@@ -129,29 +223,45 @@ struct TrainingView: View {
         .onChange(of: selectedProjectID) { _, id in
             if !session.isRemote { applyActiveProject() }
         }
+#endif
+    }
+
+    private var maximumCacheGiB: Double {
+#if os(macOS)
+        TrainingController.maximumCacheGiB
+#else
+        session.doubleValue("host.maximumCacheGiB", fallback: 0)
+#endif
     }
 
     private var configurationForm: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
-                WorkspaceHeading(title: "Training studio", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: session.isRemote ? dashboard.status : (trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : (modelMode == "vision" ? trainer.status : mlp.status)), running: isTraining)
+                WorkspaceHeading(title: "Training studio", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: workspaceStatus, running: isTraining)
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
+#if os(macOS)
                         TrainingSpeedometerPanel(dataset: session.isRemote ? "" : trainer.dataset).workspaceCell(.tiny)
-            WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.disabled(session.isRemote).workspaceCell(.tiny)
+                        WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.disabled(session.isRemote).workspaceCell(.tiny)
+#endif
             if !advancedRunning {
-                WorkspaceAction(title: "Start training", icon: "play.fill") { session.action("training.start") { trainer.start() } }.disabled((!session.isRemote && (trainer.dataset.isEmpty || trainer.output.isEmpty)) || isTraining).workspaceCell(.tiny)
+                WorkspaceAction(title: "Start training", icon: "play.fill") { startTraining() }.disabled(!hostCanTrain || (!session.isRemote && (datasetPath.isEmpty || outputPath.isEmpty)) || isTraining).workspaceCell(.tiny)
                 WorkspacePanel(title: "Dataset and checkpoints", icon: "folder", compact: true) {
                     if session.isRemote {
                         LabeledContent("Dataset", value: session.string("training.dataset", fallback: ""))
                         LabeledContent("Checkpoints", value: session.string("training.output", fallback: ""))
                     } else {
+#if os(macOS)
                         TrainingDirectoryRow(title: "Dataset", path: $trainer.dataset)
                         TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
+#else
+                        LabeledContent("Dataset", value: datasetPath)
+                        LabeledContent("Checkpoints", value: outputPath)
+#endif
                     }
                 }.workspaceCell(.small)
-                if session.isRemote || !trainer.dataset.isEmpty {
+                if session.isRemote || !datasetPath.isEmpty {
                     WorkspacePanel(title: "", icon: "keyboard", compact: true) {
                         
                         if session.bool("training.resume", fallback: trainer.resumeTraining) || session.string("training.initializationMode", fallback: trainer.initializationMode) == "full" {
@@ -160,19 +270,30 @@ struct TrainingView: View {
                         if session.isRemote {
                             SharedRemoteKeySelectionPanel(session: session, field: "training.advanced.keys", choicesField: "training.distributionKeys", selection: session.keySelection($trainer.selectedAdvancedKeys, field: "training.advanced.keys"))
                         } else {
+#if os(macOS)
                             KeyboardSelectionView(directory: trainer.dataset, selection: session.keySelection($trainer.selectedAdvancedKeys, field: "training.advanced.keys"), selectionDataset: $trainer.advancedSelectionDataset, onCount: { keyboardCount = $0 })
                                 .disabled(trainer.resumeTraining || trainer.initializationMode == "full")
+#else
+                            Text("Keyboard vocabulary is configured on the training host.").font(.caption).foregroundStyle(.secondary)
+#endif
                         }
                     }.workspaceCell(.keyboard(count: keyboardCount))
+#if os(macOS)
                     if !session.isRemote {
                         WorkspacePanel(title: "", icon: "chart.xyaxis.line") {
                             InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil), compact: true)
                         }.workspaceCell(.medium)
                     }
+#endif
+                    if session.isRemote && !dashboard.keys.isEmpty {
+                        WorkspacePanel(title: "Input event frequencies", icon: "chart.xyaxis.line", kind: .chart) {
+                            SharedDashboardDistribution(keys: dashboard.keys, series: dashboard.distributions)
+                        }.workspaceCell(.medium)
+                    }
                 }
-                SharedTrainingArchitecturePanel(backbone: session.text($trainer.backbone, field: "training.backbone"), initializationMode: session.text($trainer.initializationMode, field: "training.initializationMode"), resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), initializationCheckpoint: session.text($trainer.initializationCheckpoint, field: "training.initializationCheckpoint"), fusionWidth: session.integer($trainer.fusionWidth, field: "training.fusionWidth"), actionWidth: session.integer($trainer.actionWidth, field: "training.actionWidth"), summaryWidth: session.integer($trainer.summaryWidth, field: "training.summaryWidth"), predictFutureFrames: session.toggle($trainer.predictFutureFrames, field: "training.predictFutureFrames"), futureDiversityWeight: session.number($trainer.futureDiversityWeight, field: "training.futureDiversityWeight"), futureDiversityThreshold: session.number($trainer.futureDiversityThreshold, field: "training.futureDiversityThreshold"), futureDiversityPixels: session.integer($trainer.futureDiversityPixels, field: "training.futureDiversityPixels"), mouseMode: session.text($trainer.mouseMode, field: "training.mouseMode"), canChooseCheckpoint: !session.isRemote, chooseCheckpoint: { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } })
+                SharedTrainingArchitecturePanel(backbone: session.text($trainer.backbone, field: "training.backbone"), initializationMode: session.text($trainer.initializationMode, field: "training.initializationMode"), resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), initializationCheckpoint: session.text($trainer.initializationCheckpoint, field: "training.initializationCheckpoint"), fusionWidth: session.integer($trainer.fusionWidth, field: "training.fusionWidth"), actionWidth: session.integer($trainer.actionWidth, field: "training.actionWidth"), summaryWidth: session.integer($trainer.summaryWidth, field: "training.summaryWidth"), predictFutureFrames: session.toggle($trainer.predictFutureFrames, field: "training.predictFutureFrames"), futureDiversityWeight: session.number($trainer.futureDiversityWeight, field: "training.futureDiversityWeight"), futureDiversityThreshold: session.number($trainer.futureDiversityThreshold, field: "training.futureDiversityThreshold"), futureDiversityPixels: session.integer($trainer.futureDiversityPixels, field: "training.futureDiversityPixels"), mouseMode: session.text($trainer.mouseMode, field: "training.mouseMode"), canChooseCheckpoint: !session.isRemote && hostCanTrain, chooseCheckpoint: { chooseInitializationCheckpoint() })
                 SharedTrainingDropoutPanel(currentFrameDropout: session.number($trainer.currentFrameDropout, field: "training.currentFrameDropout"), controlHistoryDropout: session.number($trainer.controlHistoryDropout, field: "training.controlHistoryDropout"))
-                SharedTrainingAugmentationPanel(colorAugmentation: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"), brightnessAugmentation: session.number($trainer.brightnessAugmentation, field: "training.brightnessAugmentation"), contrastAugmentation: session.number($trainer.contrastAugmentation, field: "training.contrastAugmentation"), saturationAugmentation: session.number($trainer.saturationAugmentation, field: "training.saturationAugmentation"), sharpnessAugmentation: session.number($trainer.sharpnessAugmentation, field: "training.sharpnessAugmentation"), hueAugmentation: session.number($trainer.hueAugmentation, field: "training.hueAugmentation"), dataset: session.isRemote ? "" : trainer.dataset, flipProbability: session.number($trainer.flipProbability, field: "training.flipProbability"), flipLeft: session.text($trainer.flipLeft, field: "training.flipLeft"), flipRight: session.text($trainer.flipRight, field: "training.flipRight"))
+                SharedTrainingAugmentationPanel(colorAugmentation: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"), brightnessAugmentation: session.number($trainer.brightnessAugmentation, field: "training.brightnessAugmentation"), contrastAugmentation: session.number($trainer.contrastAugmentation, field: "training.contrastAugmentation"), saturationAugmentation: session.number($trainer.saturationAugmentation, field: "training.saturationAugmentation"), sharpnessAugmentation: session.number($trainer.sharpnessAugmentation, field: "training.sharpnessAugmentation"), hueAugmentation: session.number($trainer.hueAugmentation, field: "training.hueAugmentation"), dataset: session.isRemote ? "" : datasetPath, flipProbability: session.number($trainer.flipProbability, field: "training.flipProbability"), flipLeft: session.text($trainer.flipLeft, field: "training.flipLeft"), flipRight: session.text($trainer.flipRight, field: "training.flipRight"))
                 WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
                     Picker("Metric", selection: session.text($trainer.qualityMetric, field: "training.qualityMetric")) {
                         Text("Unweighted MSE").tag("mse")
@@ -195,7 +316,7 @@ struct TrainingView: View {
                     }.workspaceCell(.small)
                 SharedTrainingLossPanel(lossMode: session.text($trainer.lossMode, field: "training.lossMode"), actionLossScale: session.number($trainer.actionLossScale, field: "training.actionLossScale"), mouseLossScale: session.number($trainer.mouseLossScale, field: "training.mouseLossScale"))
                 SharedTrainingBatchPanels(resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), epochs: session.integer($trainer.epochs, field: "training.epochs"), batchSize: session.integer($trainer.batchSize, field: "training.batchSize"), videoStreams: session.integer($trainer.videoStreams, field: "training.videoStreams"), tbpttFrames: session.integer($trainer.tbpttFrames, field: "training.tbpttFrames"))
-                SharedCachePrefetchPanel(total: session.number($trainer.totalCacheGiB, field: "training.totalCacheGiB"), validation: session.number($trainer.validationCacheGiB, field: "training.validationCacheGiB"), workers: session.integer($trainer.prefetchWorkers, field: "training.prefetchWorkers"), steps: session.integer($trainer.prefetchSteps, field: "training.prefetchSteps"), maximum: TrainingController.maximumCacheGiB)
+                SharedCachePrefetchPanel(total: session.number($trainer.totalCacheGiB, field: "training.totalCacheGiB"), validation: session.number($trainer.validationCacheGiB, field: "training.validationCacheGiB"), workers: session.integer($trainer.prefetchWorkers, field: "training.prefetchWorkers"), steps: session.integer($trainer.prefetchSteps, field: "training.prefetchSteps"), maximum: maximumCacheGiB)
                 WorkspacePanel(title: "Profiling and gradients", icon: "slider.horizontal.3", infoTopic: "gradient-accumulation", compact: true) {
                     Stepper("Profiling steps: \(trainer.profileSteps)", value: session.integer($trainer.profileSteps, field: "training.profileSteps"), in: 0...64)
                     Stepper("Gradient accumulation frames: \(trainer.sequenceLength)", value: session.integer($trainer.sequenceLength, field: "training.sequenceLength"), in: 2...32)
@@ -204,6 +325,7 @@ struct TrainingView: View {
 
 
             }
+#if os(macOS)
             if !session.isRemote && !trainer.galleryPreviews.isEmpty {
                 WorkspacePanel(title: "Preview gallery", icon: "photo") {
                     Button("Open full-screen gallery (\(trainer.galleryPreviews.count) samples)") {
@@ -225,8 +347,9 @@ struct TrainingView: View {
                     futurePreview(input: input, predicted: predicted, difference: difference)
                 }.workspaceCell(.large)
             }
+#endif
             WorkspacePanel(title: "Inference latency (batch 1)", icon: "clock", infoTopic: "latency") {
-                if let median = trainer.inferenceMedianMs, let p95 = trainer.inferenceP95Ms {
+                if let median = session.optionalNumber("training.inferenceMedianMs", local: localInferenceMedianMs), let p95 = session.optionalNumber("training.inferenceP95Ms", local: localInferenceP95Ms) {
                     Text("Median: \(median.formatted(.number.precision(.fractionLength(1)))) ms · P95: \(p95.formatted(.number.precision(.fractionLength(1)))) ms")
                         .monospacedDigit()
                     Text("Model forward pass on the training device, measured after each epoch with GPU synchronization. Excludes screenshot capture, image decoding and keyboard injection.")
@@ -246,8 +369,12 @@ struct TrainingView: View {
                     Text(dashboard.status).foregroundStyle(.secondary)
                     Spacer()
                     Button("Copy all logs") {
+#if os(macOS)
                         NSPasteboard.general.clearContents()
                         NSPasteboard.general.setString(dashboard.logs.joined(separator: "\n"), forType: .string)
+#else
+                        UIPasteboard.general.string = dashboard.logs.joined(separator: "\n")
+#endif
                     }
                     .disabled(dashboard.logs.isEmpty)
                 }
@@ -268,6 +395,7 @@ struct TrainingView: View {
 
     private var dashboard: DashboardMetrics {
         if session.isRemote { return remoteDashboardMetrics(session: session, activeMode: activeMode) }
+#if os(macOS)
         if mlp.running || (!trainer.running && summaryMode != nil && summaryMode != "vision") {
             return DashboardMetrics(status: mlp.status, epoch: mlp.currentEpoch, epochs: mlp.targetEpoch,
                 phase: mlp.phase, phaseProgress: mlp.phaseProgress, overallProgress: mlp.progress,
@@ -284,9 +412,13 @@ struct TrainingView: View {
                 trainMSE: $0.trainMSE, validationMSE: $0.validationMSE) },
             keys: trainer.distributionKeys, distributions: trainer.distributions, logs: trainer.logLines,
             detectionPreviews: [], classification: false)
+#else
+        return remoteDashboardMetrics(session: session, activeMode: activeMode)
+#endif
     }
 
     private var preprocessingDashboard: some View {
+#if os(macOS)
         SharedPreprocessingDashboard(data: dashboard,
             completed: session.integerValue("training.classifier.preprocessCompleted", fallback: mlp.preprocessCompleted),
             total: session.integerValue("training.classifier.preprocessTotal", fallback: mlp.preprocessTotal),
@@ -295,8 +427,18 @@ struct TrainingView: View {
             elapsed: session.optionalNumber("training.classifier.preprocessElapsed", local: mlp.preprocessElapsed),
             stop: { session.action("training.stop") { mlp.stop() } },
             gallery: { if !session.isRemote && !mlp.previews.isEmpty { detectionGallery(mlp.previews).workspaceCell(.large) } })
+#else
+        SharedPreprocessingDashboard(data: dashboard,
+            completed: session.integerValue("training.classifier.preprocessCompleted", fallback: 0),
+            total: session.integerValue("training.classifier.preprocessTotal", fallback: 0),
+            fps: session.doubleValue("training.classifier.preprocessFPS", fallback: 0),
+            eta: session.optionalNumber("training.classifier.preprocessETA"),
+            elapsed: session.optionalNumber("training.classifier.preprocessElapsed"),
+            stop: { stopTraining() }, gallery: { EmptyView() })
+#endif
     }
 
+#if os(macOS)
     private func saveDetectionPreview(_ path: String) {
         let source = URL(fileURLWithPath: path)
         let panel = NSSavePanel()
@@ -335,7 +477,9 @@ struct TrainingView: View {
         }.padding(12).glassEffect(in: .rect(cornerRadius: 20))
     }
 
+#endif
     private var trainingDashboard: some View {
+#if os(macOS)
         let data = dashboard
         return SharedTrainingDashboard(dashboard: data, isTraining: isTraining,
             canPlay: !data.points.isEmpty && (session.isRemote || FileManager.default.fileExists(atPath: summaryCheckpoint)),
@@ -357,6 +501,18 @@ struct TrainingView: View {
                     }
 
             })
+#else
+        SharedTrainingDashboard(dashboard: dashboard, isTraining: isTraining,
+            canPlay: !dashboard.points.isEmpty,
+            stop: { stopTraining() }, back: { summaryMode = nil }, play: { selectedTab = 2 },
+            preview: { EmptyView() },
+            quality: {
+                WorkspacePanel(title: "Target quality", icon: "target", compact: true) {
+                    Text("Goal ≤ \(session.doubleValue("training.qualityTarget", fallback: trainer.qualityTarget))")
+                    Text(session.string("training.qualityMetric", fallback: trainer.qualityMetric))
+                }
+            }, extras: { EmptyView() })
+#endif
     }
 
     private func progressCard(_ title: String, progress: Double, subtitle: String) -> some View {
@@ -439,6 +595,7 @@ struct TrainingView: View {
         }
     }
 
+#if os(macOS)
     private var previewCard: some View {
         chartCard("Future-frame preview") {
             VStack(spacing: 6) {
@@ -621,8 +778,16 @@ struct TrainingView: View {
         panel.canCreateDirectories = true
         if panel.runModal() == .OK, let url = panel.url { update(url) }
     }
+#endif
+    private func chooseInitializationCheckpoint() {
+#if os(macOS)
+        chooseCheckpoint { trainer.initializationCheckpoint = $0.path }
+#endif
+    }
+
 }
 
+#if os(macOS)
 private struct KeyboardDistributionChart: View {
     let keys: [Int]
     let series: [String: [Double]]
@@ -868,6 +1033,22 @@ struct TrainingSpeedometerPanel: View {
 #endif
 
 @MainActor final class MobileTrainingSettings: ObservableObject {
+    // iOS state is a presentation fallback for the canonical TrainingView.
+    // It is not a local Python execution backend.
+    @Published var selectedAdvancedKeys: Set<Int>? = nil
+    @Published var python = ""
+    @Published var flipProbability = UserDefaults.standard.object(forKey: "GameAINet.flip.probability") as? Double ?? 0
+    @Published var flipLeft = UserDefaults.standard.string(forKey: "GameAINet.flip.left") ?? "123"
+    @Published var flipRight = UserDefaults.standard.string(forKey: "GameAINet.flip.right") ?? "124"
+    @Published var qualityMetric = UserDefaults.standard.string(forKey: "GameAINet.training.qualityMetric") ?? "mse"
+    @Published var qualityTarget = UserDefaults.standard.object(forKey: "GameAINet.training.qualityTarget") as? Double ?? 0.02
+    @Published var stateClip = UserDefaults.standard.object(forKey: "GameAINet.training.stateClip") as? Double ?? 1.0
+    @Published var totalCacheGiB = UserDefaults.standard.object(forKey: "GameAINet.training.totalCacheGiB") as? Double ?? 0
+    @Published var validationCacheGiB = UserDefaults.standard.object(forKey: "GameAINet.training.validationCacheGiB") as? Double ?? 0
+    @Published var prefetchWorkers = UserDefaults.standard.object(forKey: "GameAINet.training.prefetchWorkers") as? Int ?? 1
+    @Published var prefetchSteps = UserDefaults.standard.object(forKey: "GameAINet.training.prefetchSteps") as? Int ?? 1
+    @Published var profileSteps = UserDefaults.standard.object(forKey: "GameAINet.training.profileSteps") as? Int ?? 0
+    @Published var sequenceLength = UserDefaults.standard.object(forKey: "GameAINet.training.sequenceLength") as? Int ?? 4
     @Published var mouseLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.mouseLossScale") as? Double ?? 500.0 { didSet { UserDefaults.standard.set(mouseLossScale, forKey: "GameAINet.training.mouseLossScale") } }
     @Published var actionLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.actionLossScale") as? Double ?? 100.0 { didSet { UserDefaults.standard.set(actionLossScale, forKey: "GameAINet.training.actionLossScale") } }
     @Published var lossMode = UserDefaults.standard.string(forKey: "GameAINet.training.lossMode") ?? "mse" { didSet { UserDefaults.standard.set(lossMode, forKey: "GameAINet.training.lossMode") } }
@@ -898,6 +1079,11 @@ struct TrainingSpeedometerPanel: View {
     @Published var initializationCheckpoint = UserDefaults.standard.string(forKey: "GameAINet.training.initializationCheckpoint") ?? "" { didSet { UserDefaults.standard.set(initializationCheckpoint, forKey: "GameAINet.training.initializationCheckpoint") } }
 }
 @MainActor final class MobileClassifierSettings: ObservableObject {
+    @Published var selectedSimpleKeys: Set<Int>? = nil
+    @Published var keys = UserDefaults.standard.string(forKey: "GameAINet.mlp.keys") ?? "126,125,123,124,49"
+    @Published var flipProbability = UserDefaults.standard.object(forKey: "GameAINet.flip.probability") as? Double ?? 0
+    @Published var flipLeft = UserDefaults.standard.string(forKey: "GameAINet.flip.left") ?? "123"
+    @Published var flipRight = UserDefaults.standard.string(forKey: "GameAINet.flip.right") ?? "124"
     @Published var simpleBackbone = UserDefaults.standard.string(forKey: "GameAINet.simple.backbone") ?? "mobilenet" {
         didSet { UserDefaults.standard.set(simpleBackbone, forKey: "GameAINet.simple.backbone") }
     }
@@ -953,6 +1139,10 @@ struct TrainingSpeedometerPanel: View {
         didSet { UserDefaults.standard.set(epochs, forKey: "GameAINet.mlp.epochs") }
     }
 }
+// LEGACY REFERENCE — remove only after validating that the canonical TrainingView
+// presents the same settings, plots, controls and resizing behavior on both platforms.
+// Excluded from every build target; kept temporarily for parity review.
+#if false
 struct MobileTrainingView: View {
     var session: ProjectSessionBindings = .local
     @ObservedObject var classifier: MobileClassifierSettings
@@ -1057,9 +1247,7 @@ struct MobileTrainingView: View {
         .onChange(of: activeMode) { _, _ in showSummary = false }
     }
 }
-#if os(iOS)
-typealias TrainingView = MobileTrainingView
-#endif
+#endif // Legacy MobileTrainingView is a noncompiled reference only.
 
 struct SharedRemoteKeySelectionPanel: View {
     let session: ProjectSessionBindings
@@ -1127,10 +1315,15 @@ struct SharedTrainingArchitecturePanel: View {
                     .disabled(resumeTraining)
                     if !resumeTraining && (initializationMode == "core" || initializationMode == "full") {
                         HStack {
-                            Text(initializationCheckpoint.isEmpty ? "No source checkpoint selected" : initializationCheckpoint)
-                                .lineLimit(1).truncationMode(.middle)
-                            Spacer()
-                            Button("Choose checkpoint…") { chooseCheckpoint() }.disabled(!canChooseCheckpoint)
+                            if canChooseCheckpoint {
+                                Text(initializationCheckpoint.isEmpty ? "No source checkpoint selected" : initializationCheckpoint)
+                                    .lineLimit(1).truncationMode(.middle)
+                                Spacer()
+                                Button("Choose checkpoint…") { chooseCheckpoint() }
+                            } else {
+                                TextField("Checkpoint path on host", text: $initializationCheckpoint)
+                                    .textFieldStyle(.roundedBorder)
+                            }
                         }
                         Text(initializationMode == "core"
                              ? "Loads the visual encoder and shared network. Keyboard and mouse mappings are rebuilt from this project's recordings, and control layers start randomly initialized."
@@ -1745,7 +1938,7 @@ private struct SharedTrainingDashboard<Preview: View, Quality: View, Extras: Vie
 
 }
 
-private struct SharedDashboardDistribution: View {
+struct SharedDashboardDistribution: View {
     let keys: [Int]
     let series: [String: [Double]]
     var body: some View {

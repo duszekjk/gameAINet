@@ -1,5 +1,8 @@
-#if os(macOS)
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
+#if os(macOS)
 import AppKit
 
 // Deliberately separate from TrainingController: never modifies the advanced model
@@ -388,29 +391,144 @@ final class MLPTrainingController: ObservableObject {
     func stopForWindowClose() { if process?.isRunning == true { process?.terminate() } }
 }
 
+#endif // Native Python-backed controller exists on macOS only.
+
+// Shared YOLO/MLP and Simple Vision configuration on all Apple platforms.
 struct MLPTrainingView: View {
     var openEpochSignal: () -> Void = {}
+#if os(macOS)
     @ObservedObject var controller: MLPTrainingController
     @ObservedObject var trainer: TrainingController
+#else
+    @ObservedObject var controller: MobileClassifierSettings
+    @ObservedObject var trainer: MobileTrainingSettings
+#endif
     var session: ProjectSessionBindings = .local
     var simple = false
-    private var isRunning: Bool { session.bool("training.classifier.running", fallback: controller.running) }
-    private var status: String { session.string("training.classifier.status", fallback: controller.status) }
+    var mobileDataset = ""
+    var mobileOutput = ""
+    private var datasetPath: String {
+#if os(macOS)
+        return session.string("training.dataset", fallback: trainer.dataset)
+#else
+        return session.string("training.dataset", fallback: mobileDataset)
+#endif
+    }
+    private var outputPath: String {
+#if os(macOS)
+        return session.string("training.output", fallback: trainer.output)
+#else
+        return session.string("training.output", fallback: mobileOutput)
+#endif
+    }
+    private var isRunning: Bool {
+#if os(macOS)
+        return session.bool("training.classifier.running", fallback: controller.running)
+#else
+        return session.bool("training.classifier.running", fallback: false)
+#endif
+    }
+    private var status: String {
+#if os(macOS)
+        return session.string("training.classifier.status", fallback: controller.status)
+#else
+        return session.string("training.classifier.status", fallback: "")
+#endif
+    }
+    private var availableBackend: Bool {
+#if os(macOS)
+        return !session.isMobileHost
+#else
+        return session.isRemote && session.hostPlatform == .mac
+#endif
+    }
+    private var cachedMaximumGiB: Double {
+#if os(macOS)
+        return TrainingController.maximumCacheGiB
+#else
+        return session.doubleValue("host.maximumCacheGiB", fallback: 0)
+#endif
+    }
+    private var localProgress: Double {
+#if os(macOS)
+        return controller.progress
+#else
+        return 0
+#endif
+    }
+    private var localValidationLoss: Double? {
+#if os(macOS)
+        return controller.validationLoss
+#else
+        return nil
+#endif
+    }
+    private var localTrainLoss: Double? {
+#if os(macOS)
+        return controller.trainLoss
+#else
+        return nil
+#endif
+    }
+    private var localValidationAccuracy: Double? {
+#if os(macOS)
+        return controller.validationAccuracy
+#else
+        return nil
+#endif
+    }
+    private var displayLogs: [String] {
+#if os(macOS)
+        if !session.isRemote { return controller.lines }
+#endif
+        guard case .array(let array)? = session.value("training.classifier.logs") else { return [] }
+        return array.compactMap { if case .text(let str) = $0 { return str }; return nil }
+    }
+    private func startClassifier() {
+#if os(macOS)
+        session.action("training.start") {
+            controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer)
+        }
+#else
+        session.action("training.start") {}
+#endif
+    }
+    private func preprocessClassifier(force: Bool = false) {
+#if os(macOS)
+        session.action("training.prepare", arguments: ["force": .bool(force)]) {
+            controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output,
+                python: trainer.python, simple: simple, monitor: trainer, forcePreprocess: force)
+        }
+#else
+        session.action("training.prepare", arguments: ["force": .bool(force)]) {}
+#endif
+    }
+    private func stopClassifier() {
+#if os(macOS)
+        session.action("training.stop") { controller.stop() }
+#else
+        session.action("training.stop") {}
+#endif
+    }
     @State private var keyboardCount = 0
     @State private var selectedPreview: String? = nil
 
     var body: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
-                WorkspaceHeading(title: simple ? "Simple Vision" : "YOLO + MLP", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: session.isRemote ? status : (trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : controller.status), running: isRunning)
+                WorkspaceHeading(title: simple ? "Simple Vision" : "YOLO + MLP", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: session.isRemote ? status : (datasetPath.isEmpty || outputPath.isEmpty ? "Select dataset and checkpoints" : status), running: isRunning)
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
+#if os(macOS)
                         TrainingSpeedometerPanel(dataset: session.isRemote ? "" : trainer.dataset).workspaceCell(.tiny)
-            WorkspaceAction(title: "Start training", icon: "play.fill") {
-                session.action("training.start") { controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer) }
-            }.disabled((!session.isRemote && (trainer.dataset.isEmpty || trainer.output.isEmpty)) || isRunning).workspaceCell(.tiny)
+#endif
+            WorkspaceAction(title: "Start training", icon: "play.fill") { startClassifier() }
+                .disabled(!availableBackend || (!session.isRemote && (datasetPath.isEmpty || outputPath.isEmpty)) || isRunning).workspaceCell(.tiny)
+#if os(macOS)
             WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right", action: openEpochSignal).disabled(session.isRemote).workspaceCell(.tiny)
+#endif
+#if os(macOS)
             if !trainer.resumeTraining {
                 Group {
                     if trainer.initializationMode == "full" {
@@ -436,37 +554,47 @@ struct MLPTrainingView: View {
                     }
                 }.workspaceCell(trainer.initializationMode == "full" ? .small : .tiny).disabled(session.isRemote)
             }
+#endif
             WorkspacePanel(title: "Dataset and output", icon: "folder", compact: true) {
                 if session.isRemote {
                     LabeledContent("Dataset", value: session.string("training.dataset", fallback: ""))
                     LabeledContent("Checkpoints", value: session.string("training.output", fallback: ""))
                 } else {
+#if os(macOS)
                     TrainingDirectoryRow(title: "Dataset", path: $trainer.dataset)
                     TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
+#else
+                    LabeledContent("Dataset", value: datasetPath)
+                    LabeledContent("Checkpoints", value: outputPath)
+#endif
                 }
             }.workspaceCell(.small)
             if !simple {
             WorkspacePanel(title: "Training duration", icon: "clock", infoTopic: "epochs") {
-                Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: session.integer($controller.epochs, field: "training.mlp.epochs")) {
+                Picker(session.bool("training.resume", fallback: trainer.resumeTraining) ? "Additional epochs" : "Epochs", selection: session.integer($controller.epochs, field: "training.mlp.epochs")) {
                     ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in
                         Text(n.formatted()).tag(n)
                     }
                 }
                 .pickerStyle(.menu)
-            }.workspaceCell(.small).disabled(controller.running)
+            }.workspaceCell(.small).disabled(isRunning)
             }
             if simple {
-                SharedSimpleClassifierPanel(simpleBackbone: session.text($controller.simpleBackbone, field: "training.simple.backbone"), simplePretrained: session.toggle($controller.simplePretrained, field: "training.simple.simplePretrained"), simpleFreeze: session.toggle($controller.simpleFreeze, field: "training.simple.simpleFreeze"), simpleBatch: session.integer($controller.simpleBatch, field: "training.simple.batch"), simpleLR: session.number($controller.simpleLR, field: "training.simple.learningRate"), epochs: session.integer($controller.simpleEpochs, field: "training.simple.epochs"), resumeTraining: trainer.resumeTraining, running: isRunning)
+                SharedSimpleClassifierPanel(simpleBackbone: session.text($controller.simpleBackbone, field: "training.simple.backbone"), simplePretrained: session.toggle($controller.simplePretrained, field: "training.simple.simplePretrained"), simpleFreeze: session.toggle($controller.simpleFreeze, field: "training.simple.simpleFreeze"), simpleBatch: session.integer($controller.simpleBatch, field: "training.simple.batch"), simpleLR: session.number($controller.simpleLR, field: "training.simple.learningRate"), epochs: session.integer($controller.simpleEpochs, field: "training.simple.epochs"), resumeTraining: session.bool("training.resume", fallback: trainer.resumeTraining), running: isRunning)
                 SharedSimpleBalancePanel(simpleBalance: session.toggle($controller.simpleBalance, field: "training.simple.balance"), simpleBalanceTop: session.integer($controller.simpleBalanceTop, field: "training.simple.simpleBalanceTop"), running: isRunning)
                 WorkspacePanel(title: "", icon: "keyboard") {
                     if session.isRemote {
                         SharedRemoteKeySelectionPanel(session: session, field: "training.simple.keys", choicesField: "training.classifier.distributionKeys", selection: session.keySelection($controller.selectedSimpleKeys, field: "training.simple.keys"))
                     } else {
+#if os(macOS)
                         KeyboardSelectionView(directory: trainer.dataset, selection: session.keySelection($controller.selectedSimpleKeys, field: "training.simple.keys"), selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
+#else
+                        Text("Keyboard vocabulary is configured on the training host.").font(.caption).foregroundStyle(.secondary)
+#endif
                     }
-                }.workspaceCell(.keyboard(count: keyboardCount)).disabled(controller.running)
+                }.workspaceCell(.keyboard(count: keyboardCount)).disabled(isRunning)
             } else {
-            SharedDetectorPanel(detector: session.text($controller.detector, field: "training.mlp.detector"), customWeights: $controller.customWeights, confidence: session.number($controller.confidence, field: "training.mlp.confidence"), detectionWorkers: session.integer($controller.detectionWorkers, field: "training.mlp.detectionWorkers"), detectionBatch: session.integer($controller.detectionBatch, field: "training.mlp.detectionBatch"), running: isRunning)
+            SharedDetectorPanel(detector: session.text($controller.detector, field: "training.mlp.detector"), customWeights: session.text($controller.customWeights, field: "training.mlp.customWeights"), confidence: session.number($controller.confidence, field: "training.mlp.confidence"), detectionWorkers: session.integer($controller.detectionWorkers, field: "training.mlp.detectionWorkers"), detectionBatch: session.integer($controller.detectionBatch, field: "training.mlp.detectionBatch"), running: isRunning)
             SharedDenseMLPPanel(hidden: session.text($controller.hidden, field: "training.mlp.hidden"), dropout: session.number($controller.dropout, field: "training.mlp.dropout"), batch: session.integer($controller.batch, field: "training.mlp.batch"), learningRate: session.number($controller.learningRate, field: "training.mlp.learningRate"), running: isRunning)
             WorkspacePanel(title: "Select driving keys (MLP outputs)", icon: "slider.horizontal.3", infoTopic: "driving-keys", settingsColumns: true) {
                 HStack {
@@ -475,18 +603,30 @@ struct MLPTrainingView: View {
                     Button("IJKL") { session.set("training.mlp.keys", .text("34,40,38,37,49")) { controller.keys = "34,40,38,37,49" } }
                 }
                 .buttonStyle(.glass)
-                .disabled(controller.running)
+                .disabled(isRunning)
                 TextField("Accelerate, brake, left, right, handbrake (macOS keycodes)", text: session.text($controller.keys, field: "training.mlp.keys"))
                     .textFieldStyle(.roundedBorder)
-                    .disabled(controller.running)
+                    .disabled(isRunning)
             }.workspaceCell(.medium)
             }
             if simple {
-                SharedCachePrefetchPanel(total: session.number($trainer.totalCacheGiB, field: "training.totalCacheGiB"), validation: session.number($trainer.validationCacheGiB, field: "training.validationCacheGiB"), workers: session.integer($trainer.prefetchWorkers, field: "training.prefetchWorkers"), steps: session.integer($trainer.prefetchSteps, field: "training.prefetchSteps"), maximum: TrainingController.maximumCacheGiB).disabled(controller.running)
-                SharedTrainingAugmentationPanel(colorAugmentation: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"), brightnessAugmentation: session.number($trainer.brightnessAugmentation, field: "training.brightnessAugmentation"), contrastAugmentation: session.number($trainer.contrastAugmentation, field: "training.contrastAugmentation"), saturationAugmentation: session.number($trainer.saturationAugmentation, field: "training.saturationAugmentation"), sharpnessAugmentation: session.number($trainer.sharpnessAugmentation, field: "training.sharpnessAugmentation"), hueAugmentation: session.number($trainer.hueAugmentation, field: "training.hueAugmentation"), dataset: trainer.dataset, flipProbability: session.number($controller.flipProbability, field: "training.flipProbability"), flipLeft: session.text($controller.flipLeft, field: "training.flipLeft"), flipRight: session.text($controller.flipRight, field: "training.flipRight")).disabled(controller.running)
+                SharedCachePrefetchPanel(total: session.number($trainer.totalCacheGiB, field: "training.totalCacheGiB"), validation: session.number($trainer.validationCacheGiB, field: "training.validationCacheGiB"), workers: session.integer($trainer.prefetchWorkers, field: "training.prefetchWorkers"), steps: session.integer($trainer.prefetchSteps, field: "training.prefetchSteps"), maximum: cachedMaximumGiB).disabled(isRunning)
+                SharedTrainingAugmentationPanel(colorAugmentation: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"), brightnessAugmentation: session.number($trainer.brightnessAugmentation, field: "training.brightnessAugmentation"), contrastAugmentation: session.number($trainer.contrastAugmentation, field: "training.contrastAugmentation"), saturationAugmentation: session.number($trainer.saturationAugmentation, field: "training.saturationAugmentation"), sharpnessAugmentation: session.number($trainer.sharpnessAugmentation, field: "training.sharpnessAugmentation"), hueAugmentation: session.number($trainer.hueAugmentation, field: "training.hueAugmentation"), dataset: session.isRemote ? "" : datasetPath, flipProbability: session.number($controller.flipProbability, field: "training.flipProbability"), flipLeft: session.text($controller.flipLeft, field: "training.flipLeft"), flipRight: session.text($controller.flipRight, field: "training.flipRight")).disabled(isRunning)
+#if os(macOS)
                 if !session.isRemote && !trainer.dataset.isEmpty {
                     WorkspacePanel(title: "", icon: "chart.xyaxis.line") {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: controller.selectedSimpleKeys, compact: true)
+                    }.workspaceCell(.medium)
+                }
+#endif
+                if session.isRemote, case .object(let values)? = session.value("training.classifier.distributions") {
+                    let keys = session.integers("training.classifier.distributionKeys", fallback: [])
+                    let groups = values.compactMapValues { element -> [Double]? in
+                        guard case .array(let array) = element else { return nil }
+                        return array.compactMap { if case .number(let v) = $0 { return v }; return nil }
+                    }
+                    WorkspacePanel(title: "Input event frequencies", icon: "chart.xyaxis.line", kind: .chart) {
+                        SharedDashboardDistribution(keys: keys, series: groups)
                     }.workspaceCell(.medium)
                 }
             }
@@ -496,7 +636,7 @@ struct MLPTrainingView: View {
                         WorkspacePanel(title: "Image augmentation", icon: "photo.badge.plus", infoTopic: "augmentation") {
                             Toggle("Enable image augmentation", isOn: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"))
                             Slider(value: session.number($controller.flipProbability, field: "training.flipProbability"), in: 0...1, step: 0.05) {
-                                Text("Horizontal flip: \(controller.flipProbability, format: .percent)")
+                                Text("Horizontal flip: \(session.doubleValue("training.flipProbability", fallback: controller.flipProbability), format: .percent)")
                             }
                             Text("Uses left and right from driving keys.").font(.caption)
                         }
@@ -509,7 +649,7 @@ struct MLPTrainingView: View {
             }
             if isRunning {
                 WorkspacePanel(title: "Progress", icon: "clock", compact: true) {
-                    ProgressView(value: max(0, min(1, session.doubleValue("training.classifier.overallProgress", fallback: controller.progress))))
+                    ProgressView(value: max(0, min(1, session.doubleValue("training.classifier.overallProgress", fallback: localProgress))))
                     Text(status).font(.caption).lineLimit(1)
                 }.workspaceCell(.wide)
             }
@@ -517,26 +657,26 @@ struct MLPTrainingView: View {
             WorkspacePanel(title: "Preprocessing and training", icon: "slider.horizontal.3", settingsColumns: true) {
                 HStack {
                     Button("Preprocess dataset") {
-                        session.action("training.prepare") { controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer) }
+                        preprocessClassifier()
                     }
                     if !simple {
                         Button("Rebuild preprocessing") {
-                            session.action("training.prepare") { controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: false, monitor: trainer, forcePreprocess: true) }
+                            preprocessClassifier(force: true)
                         }
                     }
 
                 }
-                .disabled((!session.isRemote && (trainer.dataset.isEmpty || trainer.output.isEmpty)) || isRunning)
+                .disabled(!availableBackend || (!session.isRemote && (datasetPath.isEmpty || outputPath.isEmpty)) || isRunning)
                 if isRunning {
-                    Button("Stop preprocessing/training") { session.action("training.stop") { controller.stop() } }
+                    Button("Stop preprocessing/training") { stopClassifier() }
                 }
                 Text(status).font(.caption)
-                if let loss = session.optionalNumber("training.classifier.validationLoss", local: controller.validationLoss),
-                   let train = session.optionalNumber("training.classifier.trainLoss", local: controller.trainLoss) {
+                if let loss = session.optionalNumber("training.classifier.validationLoss", local: localValidationLoss),
+                   let train = session.optionalNumber("training.classifier.trainLoss", local: localTrainLoss) {
                     LabeledContent("Training loss", value: String(format: "%.5f", train))
                     LabeledContent("Validation loss", value: String(format: "%.5f", loss))
                 }
-                if let accuracy = session.optionalNumber("training.classifier.validationAccuracy", local: controller.validationAccuracy) {
+                if let accuracy = session.optionalNumber("training.classifier.validationAccuracy", local: localValidationAccuracy) {
                     LabeledContent("Validation key accuracy", value: String(format: "%.1f%%", accuracy * 100))
                 }
                 Text(simple ? "Uses existing PyTorch training dependencies." : "Run once: .venv/bin/python -m pip install -r training/mlp-requirements.txt. On Apple Silicon, PyTorch uses MPS when available.")
@@ -544,15 +684,16 @@ struct MLPTrainingView: View {
             }.workspaceCell(.small)
             } else {
                 WorkspaceAction(title: "Preprocess dataset", icon: "gearshape") {
-                    session.action("training.prepare") { controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer) }
-                }.disabled(!session.isRemote && (trainer.dataset.isEmpty || trainer.output.isEmpty)).workspaceCell(.tiny)
+                    preprocessClassifier()
+                }.disabled(!availableBackend || (!session.isRemote && (datasetPath.isEmpty || outputPath.isEmpty))).workspaceCell(.tiny)
                 if !simple {
                     WorkspaceAction(title: "Rebuild preprocessing", icon: "arrow.clockwise") {
-                        session.action("training.prepare") { controller.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: false, monitor: trainer, forcePreprocess: true) }
-                    }.disabled(!session.isRemote && (trainer.dataset.isEmpty || trainer.output.isEmpty)).workspaceCell(.tiny)
+                        preprocessClassifier(force: true)
+                    }.disabled(!availableBackend || (!session.isRemote && (datasetPath.isEmpty || outputPath.isEmpty))).workspaceCell(.tiny)
                 }
             }
-            if !simple && !controller.previews.isEmpty {
+#if os(macOS)
+            if !simple && !session.isRemote && !controller.previews.isEmpty {
                 WorkspacePanel(title: "YOLO detection examples", icon: "photo") {
                     Text("Green: retained bounding boxes. Cyan: sampled road boundaries. Select an image to enlarge.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -573,13 +714,18 @@ struct MLPTrainingView: View {
                     }
                 }.workspaceCell(.large)
             }
-            if !controller.lines.isEmpty {
+#endif
+            if !displayLogs.isEmpty {
                 WorkspacePanel(title: "Process output", icon: "slider.horizontal.3") {
                     Button("Copy all logs") {
+#if os(macOS)
                         NSPasteboard.general.clearContents()
-                        NSPasteboard.general.setString(controller.lines.joined(separator: "\n"), forType: .string)
+                        NSPasteboard.general.setString(displayLogs.joined(separator: "\n"), forType: .string)
+#else
+                        UIPasteboard.general.string = displayLogs.joined(separator: "\n")
+#endif
                     }
-                    Text(controller.lines.joined(separator: "\n"))
+                    Text(displayLogs.joined(separator: "\n"))
                         .font(.system(.caption, design: .monospaced))
                         .textSelection(.enabled)
                 }.workspaceCell(.large)
@@ -589,6 +735,7 @@ struct MLPTrainingView: View {
         }
         }
 
+#if os(macOS)
         .sheet(isPresented: Binding(get: { selectedPreview != nil }, set: { if !$0 { selectedPreview = nil } })) {
             VStack {
                 if let path = selectedPreview, let image = NSImage(contentsOfFile: path) {
@@ -598,8 +745,10 @@ struct MLPTrainingView: View {
             }
             .padding().frame(minWidth: 700, minHeight: 450)
         }
+#endif
     }
 
+#if os(macOS)
     private func chooseFolder(_ update: (URL) -> Void) {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true
@@ -607,8 +756,10 @@ struct MLPTrainingView: View {
         panel.allowsMultipleSelection = false
         if panel.runModal() == .OK, let url = panel.url { update(url) }
     }
+#endif
 }
 
+#if os(macOS)
 // Keep in-flight reads shared across workspace cell reconstruction.
 private actor KeyboardCountsLoader {
     static let shared = KeyboardCountsLoader()

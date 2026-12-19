@@ -1,5 +1,11 @@
 name: Apple remote workspace build
 on:
+  push:
+    branches: [Jacek]
+    paths:
+      - "Sources/GameAINet/**"
+      - "gameAINet.xcodeproj/**"
+      - ".github/workflows/remote-apple-build.yml"
   workflow_dispatch:
 jobs:
   macos:
@@ -10,6 +16,14 @@ jobs:
         run: xcodebuild -version
       - name: Build GameAINet (macOS)
         run: xcodebuild -project gameAINet.xcodeproj -scheme GameAINet -configuration Debug -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO build
+  ios-simulator:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - name: Xcode version
+        run: xcodebuild -version
+      - name: Build GameAINet (iOS Simulator)
+        run: xcodebuild -project gameAINet.xcodeproj -scheme GameAINet -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
   swift-package:
     runs-on: macos-26
     steps:

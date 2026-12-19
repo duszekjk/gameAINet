@@ -115,7 +115,7 @@ struct GameAINetApp: App {
                 case 3: ArchitectureComparisonView(trainer: trainer, mlp: mlp, controller: architecture)
                 case 5: ExperimentComparisonView(output: trainer.output)
 #else
-                case 1: TrainingView(classifier: mobileClassifier, projects: projects, trainer: mobileTrainer)
+                case 1: TrainingView(trainer: mobileTrainer, projects: projects, mlp: mobileClassifier, selectedTab: $selectedTab)
                 case 5: ExperimentComparisonView(output: projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "")
 #endif
                 case 6: EducationLibrary()
@@ -425,15 +425,10 @@ if activeRemoteBindings.isRemote {
 
             } else if selectedTab == 1 {
 #if os(macOS)
-                if device?.presentationPlatform == .mac {
-                    TrainingView(trainer: trainer, session: bindings, projects: projects, mlp: mlp, selectedTab: $selectedTab)
-                        .id(selection.deviceID.uuidString + selection.projectID)
-                } else {
-                    MobileTrainingView(session: bindings, classifier: mobileClassifier, projects: projects, trainer: mobileTrainer, onPlay: { selectedTab = 2 })
-                        .id(selection.deviceID.uuidString + selection.projectID)
-                }
+                TrainingView(trainer: trainer, session: bindings, projects: projects, mlp: mlp, selectedTab: $selectedTab)
+                    .id(selection.deviceID.uuidString + selection.projectID)
 #else
-                TrainingView(session: bindings, classifier: mobileClassifier, projects: projects, trainer: mobileTrainer, onPlay: { selectedTab = 2 })
+                TrainingView(trainer: mobileTrainer, session: bindings, projects: projects, mlp: mobileClassifier, selectedTab: $selectedTab)
                     .id(selection.deviceID.uuidString + selection.projectID)
 #endif
             } else if selectedTab == 2, device?.presentationPlatform == .mac {
@@ -770,6 +765,14 @@ if activeRemoteBindings.isRemote {
         allowedText("training.qualityMetric", $trainer.qualityMetric, ["mse","weighted"])
         allowedText("training.simple.backbone", $mlp.simpleBackbone, ["mobilenet","mobilenet_large","resnet18","resnet34","resnet50","resnet101","efficientnet","efficientnet_b2","efficientnet_b3","efficientnet_b4"])
         allowedText("training.mlp.detector", $mlp.detector, ["yolo26roadft","yolo26road","yolopv2","pidnet","bdd11n","bdd11s","carla11s","yolo11n","yolo11s","yolov8n","yolov8s","yolo26n","custom"])
+        // Paths refer to files on the host. Remote clients never upload or read these files.
+        for (field, binding) in [("training.initializationCheckpoint", $trainer.initializationCheckpoint),
+                                 ("training.mlp.customWeights", $mlp.customWeights)] {
+            registry.register(field, binding: binding,
+                decode: { if case .text(let value) = $0 { return value }; return nil },
+                encode: { .text($0) },
+                validate: { $0.utf8.count <= 4096 && !$0.contains("\0") })
+        }
         flag("play.automaticHumanOverride", $player.automaticHumanOverride)
         flag("play.speedLimiterEnabled", $player.speedLimiterEnabled)
         flag("play.recoveryEnabled", $player.recoveryEnabled)
@@ -1081,7 +1084,9 @@ if activeRemoteBindings.isRemote {
                     guard !busy, modelMode != "vision", !trainer.dataset.isEmpty, !trainer.output.isEmpty else {
                         return .init(id: command.id, accepted: false, error: "Preprocessing unavailable or host is busy.")
                     }
-                    mlp.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: modelMode == "simple", monitor: trainer)
+                    let force = command.arguments["force"] == .bool(true)
+                    mlp.start(command: "prepare", dataset: trainer.dataset, output: trainer.output,
+                        python: trainer.python, simple: modelMode == "simple", monitor: trainer, forcePreprocess: force)
                 case "training.start":
                     guard !busy, !trainer.dataset.isEmpty, !trainer.output.isEmpty else {
                         return .init(id: command.id, accepted: false, error: "Host is busy or training paths are missing.")
