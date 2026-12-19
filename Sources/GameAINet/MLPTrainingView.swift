@@ -154,6 +154,13 @@ final class MLPTrainingController: ObservableObject {
             return
         }
         }
+        let nativeRequested = !simple && command == "train" &&
+            UserDefaults.standard.string(forKey: "GameAINet.training.backend") == "mlx"
+        let nativeCache = nativeRequested ? URL(fileURLWithPath: output).appendingPathComponent("mlx-cache-" + UUID().uuidString) : nil
+        if nativeRequested && monitor.resumeTraining {
+            status = "Full MLX optimizer resume is not available yet. Select fresh training."
+            return
+        }
         resumeMonitor = monitor
         resumeCheckpointPath = URL(fileURLWithPath: output).appendingPathComponent(simple ? "simple" : "mlp").appendingPathComponent("latest.pt").path
         autoResumePending = command == "train" && !monitor.resumeTraining
@@ -174,7 +181,7 @@ final class MLPTrainingController: ObservableObject {
         let worker = Process()
         let outputPipe = Pipe()
         worker.executableURL = URL(fileURLWithPath: interpreter)
-        worker.arguments = ["-u", script.path, command,
+        worker.arguments = ["-u", script.path, nativeRequested ? "prepare" : command,
                             "--dataset", dataset, "--output", output,
                             "--detector", detector, "--confidence", String(confidence),
                             "--keys", keys, "--hidden", hidden,
@@ -232,6 +239,9 @@ final class MLPTrainingController: ObservableObject {
             environment["EPOCHSIGNAL_TOKEN"] = monitor.epochSignalToken
             worker.environment = environment
         }
+        if let nativeCache {
+            worker.arguments?.append(contentsOf: ["--mlx-export", nativeCache.path])
+        }
         worker.standardOutput = outputPipe
         worker.standardError = outputPipe
         process = worker
@@ -274,6 +284,18 @@ final class MLPTrainingController: ObservableObject {
                     self?.status = finished.terminationStatus == 0 ? "Completed" :
                         "Stopped (exit \(finished.terminationStatus)); see process output"
                     self?.process = nil
+                    if let nativeCache {
+                        #if canImport(MLX) && canImport(MLXNN) && canImport(MLXOptimizers)
+                        if finished.terminationStatus == 0 {
+                            self?.startNativeMLP(cache: nativeCache, output: URL(fileURLWithPath: output), removeCacheAfterRun: true)
+                        } else {
+                            try? FileManager.default.removeItem(at: nativeCache)
+                        }
+                        #else
+                        self?.status = "MLX is unavailable in this build"
+                        try? FileManager.default.removeItem(at: nativeCache)
+                        #endif
+                    }
                 }
             }
         } catch {
@@ -392,7 +414,7 @@ final class MLPTrainingController: ObservableObject {
 
     /// Entry point for an already exported feature cache. The existing Python
     /// start path remains unchanged until preparation and backend routing are wired.
-    func startNativeMLP(cache: URL, output: URL) {
+    func startNativeMLP(cache: URL, output: URL, removeCacheAfterRun: Bool = false) {
         guard !running else { return }
         let widths = hidden.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
         guard !widths.isEmpty, widths.count <= 6, widths.allSatisfy({ (1...2048).contains($0) }),
@@ -428,6 +450,7 @@ final class MLPTrainingController: ObservableObject {
         trainingStarted = Date()
         let directory = output.appendingPathComponent("mlp-mlx", isDirectory: true)
         nativeTask = Task { [weak self] in
+            defer { if removeCacheAfterRun { try? FileManager.default.removeItem(at: cache) } }
             let worker = Task.detached(priority: .userInitiated) {
                 let dataset = try NativeMLPDataset(directory: cache)
                 let trainer = NativeMLPTrainer(input: dataset.manifest.features, hidden: widths,
