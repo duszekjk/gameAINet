@@ -500,6 +500,28 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                      activeProjectID: projects.selectedProjectID.isEmpty ? nil : projects.selectedProjectID)
     }
 
+    private func projectSettings() -> ProjectSettingRegistry {
+        var registry = ProjectSettingRegistry()
+        func flag(_ key: String, _ binding: Binding<Bool>) {
+            registry.register(key, binding: binding, decode: { if case .bool(let v) = $0 { return v }; return nil }, encode: { .bool($0) })
+        }
+        flag("record.keyboard", $recorder.configuration.captureKeyboard)
+        flag("record.mouseMovement", $recorder.configuration.captureMouseMovement)
+        flag("record.mouseButtons", $recorder.configuration.captureMouseButtons)
+        flag("record.scroll", $recorder.configuration.captureScroll)
+        flag("record.audio", $recorder.configuration.captureGameAudio)
+        registry.register("record.fps", binding: $recorder.configuration.framesPerSecond,
+                          decode: { if case .number(let v) = $0 { return v }; return nil },
+                          encode: { .number($0) }, validate: { RecorderConfiguration.frameRateOptions.contains($0) })
+#if os(macOS)
+        flag("training.resume", $trainer.resumeTraining)
+        flag("training.simple.balance", $mlp.simpleBalance)
+        flag("training.simple.includeNone", $mlp.simpleIncludeNone)
+        flag("training.simple.simultaneous", $mlp.simpleSimultaneous)
+#endif
+        return registry
+    }
+
     private func configureRemote() {
         remote.stop()
         guard remoteEnabled, !remoteUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
@@ -513,6 +535,12 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     return .init(id: command.id, accepted: false, error: "Project is not active.")
                 }
                 switch command.action {
+                case "setting.set":
+                    guard !busy, case .text(let field)? = command.arguments["field"],
+                          let value = command.arguments["value"],
+                          projectSettings().set(field, value: value) else {
+                        return .init(id: command.id, accepted: false, error: "Setting unavailable, invalid, or host is busy.")
+                    }
                 case "record.start":
                     guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
                     Task { if !busy { await recorder.start(destination: URL(fileURLWithPath: project.destinationPath)) } }
@@ -729,6 +757,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         fields["play.executedActions"] = .integer(player.executedActions)
         fields["play.inferenceState"] = .text(player.inferenceState)
 #endif
+        fields.merge(projectSettings().fields) { _, registered in registered }
         return .init(projectID: projectID, revision: remoteRevision, fields: fields)
     }
 
