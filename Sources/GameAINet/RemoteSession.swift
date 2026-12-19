@@ -1,5 +1,6 @@
 import Foundation
 import Combine
+import SwiftUI
 
 // Main-queue session coordinator. Host adapters must validate every command.
 final class RemoteSession: ObservableObject {
@@ -263,4 +264,73 @@ final class RemoteSession: ObservableObject {
         transport.send(.result(result), to: link)
         if result.accepted, let state = snapshot?(command.projectID) { publish(state) }
     }
+}
+
+
+// Shared view-facing adapter. Local bindings retain their original behavior;
+// remote bindings read authoritative host state and submit typed field edits.
+struct ProjectSessionBindings {
+    let remoteState: (() -> RemoteProtocol.Snapshot?)?
+    let remoteAction: ((String, [String: RemoteProtocol.Value]) -> Void)?
+
+    static var local: Self { .init(remoteState: nil, remoteAction: nil) }
+    var isRemote: Bool { remoteAction != nil }
+
+    func binding<T>(_ local: Binding<T>, field: String,
+                    decode: @escaping (RemoteProtocol.Value) -> T?,
+                    encode: @escaping (T) -> RemoteProtocol.Value) -> Binding<T> {
+        guard let remoteAction else { return local }
+        return Binding(get: {
+            guard let value = remoteState?()?.fields[field], let decoded = decode(value) else {
+                return local.wrappedValue
+            }
+            return decoded
+        }, set: { value in
+            remoteAction("setting.set", ["field": .text(field), "value": encode(value)])
+        })
+    }
+
+    func toggle(_ local: Binding<Bool>, field: String) -> Binding<Bool> {
+        binding(local, field: field, decode: { if case .bool(let value) = $0 { return value }; return nil }, encode: { .bool($0) })
+    }
+
+    func integer(_ local: Binding<Int>, field: String) -> Binding<Int> {
+        binding(local, field: field, decode: { if case .integer(let value) = $0 { return value }; return nil }, encode: { .integer($0) })
+    }
+
+    func number(_ local: Binding<Double>, field: String) -> Binding<Double> {
+        binding(local, field: field, decode: { if case .number(let value) = $0 { return value }; return nil }, encode: { .number($0) })
+    }
+
+    func text(_ local: Binding<String>, field: String) -> Binding<String> {
+        binding(local, field: field, decode: { if case .text(let value) = $0 { return value }; return nil }, encode: { .text($0) })
+    }
+
+    func action(_ name: String, arguments: [String: RemoteProtocol.Value] = [:], local: () -> Void) {
+        if let remoteAction { remoteAction(name, arguments) } else { local() }
+    }
+}
+
+// Explicit allowlist of typed writable settings. No arbitrary key-path access
+// from the network. The same registration supplies state and applies edits.
+struct ProjectSettingRegistry {
+    private struct Entry {
+        let read: () -> RemoteProtocol.Value
+        let write: (RemoteProtocol.Value) -> Bool
+    }
+    private var entries: [String: Entry] = [:]
+
+    mutating func register<T>(_ field: String, binding: Binding<T>,
+                              decode: @escaping (RemoteProtocol.Value) -> T?,
+                              encode: @escaping (T) -> RemoteProtocol.Value,
+                              validate: @escaping (T) -> Bool = { _ in true }) {
+        entries[field] = Entry(read: { encode(binding.wrappedValue) }, write: { value in
+            guard let decoded = decode(value), validate(decoded) else { return false }
+            binding.wrappedValue = decoded
+            return true
+        })
+    }
+
+    var fields: [String: RemoteProtocol.Value] { entries.mapValues { $0.read() } }
+    func set(_ field: String, value: RemoteProtocol.Value) -> Bool { entries[field]?.write(value) ?? false }
 }
