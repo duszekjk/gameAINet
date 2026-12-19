@@ -7,6 +7,9 @@ on:
       - "gameAINet.xcodeproj/**"
       - ".github/workflows/remote-apple-build.yml"
   workflow_dispatch:
+concurrency:
+  group: apple-remote-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   macos:
     runs-on: macos-26

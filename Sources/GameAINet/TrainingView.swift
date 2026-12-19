@@ -1941,14 +1941,30 @@ private struct SharedTrainingDashboard<Preview: View, Quality: View, Extras: Vie
 struct SharedDashboardDistribution: View {
     let keys: [Int]
     let series: [String: [Double]]
-    var body: some View {
-        Chart {
-            ForEach(series.keys.sorted(), id: \.self) { name in
-                ForEach(Array(zip(keys, series[name] ?? []).enumerated()), id: \.offset) { entry in
-                    BarMark(x: .value("Key", String(entry.element.0)), y: .value("Frequency", entry.element.1))
-                        .foregroundStyle(by: .value("Series", name)).position(by: .value("Series", name))
-                }
+
+    private struct Sample: Identifiable {
+        let series: String
+        let key: Int
+        let value: Double
+        var id: String { "\(series):\(key)" }
+    }
+
+    private var samples: [Sample] {
+        series.keys.sorted().flatMap { name -> [Sample] in
+            let values = series[name] ?? []
+            return keys.indices.compactMap { index -> Sample? in
+                guard index < values.count, values[index].isFinite else { return nil }
+                return Sample(series: name, key: keys[index], value: values[index])
             }
+        }
+    }
+
+    var body: some View {
+        Chart(samples) { point in
+            BarMark(x: .value("Key", String(point.key)),
+                    y: .value("Frequency", point.value))
+                .foregroundStyle(by: .value("Series", point.series))
+                .position(by: .value("Series", point.series))
         }
     }
 }
