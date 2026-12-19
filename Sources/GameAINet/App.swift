@@ -110,7 +110,12 @@ struct GameAINetApp: App {
                     GlassEffectContainer(spacing: 16) {
                         HStack { Button("New Project…", systemImage: "plus") { newProject() }.buttonStyle(.glassProminent); Button("Open Project…", systemImage: "folder") { openProject() }.buttonStyle(.glass) }
                     }
-                }.frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .multilineTextAlignment(.center)
+                .padding(28)
+                .glassEffect(in: .rect(cornerRadius: 18))
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
             Group {
                 switch selectedTab {
