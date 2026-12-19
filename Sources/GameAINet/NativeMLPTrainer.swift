@@ -1009,22 +1009,31 @@ struct NativeVisionPreparedBatch: Sendable {
     }
 }
 
-/// One-batch lookahead, bounded to one outstanding CPU payload.
+/// Ordered, bounded CPU lookahead. Each slot owns its completion signal.
 private final class NativeVisionPrefetch: @unchecked Sendable {
+    private final class Slot: @unchecked Sendable {
+        let ready = DispatchSemaphore(value: 0)
+        var result: Result<NativeVisionPreparedBatch, Error>?
+    }
     private let queue = DispatchQueue(label: "GameAINet.MLX.image-prefetch", qos: .userInitiated)
-    private let ready = DispatchSemaphore(value: 0)
-    private var result: Result<NativeVisionPreparedBatch, Error>?
+    private var slots: [Slot] = []
     func submit(_ work: @escaping @Sendable () throws -> NativeVisionPreparedBatch) {
+        let slot = Slot()
+        slots.append(slot)
         queue.async {
-            self.result = Result { try work() }
-            self.ready.signal()
+            slot.result = Result { try work() }
+            slot.ready.signal()
         }
     }
     func take() throws -> NativeVisionPreparedBatch {
-        ready.wait()
-        defer { result = nil }
-        guard let result else { throw NativeVisionImageCache.ImageError.invalidBatch }
+        guard !slots.isEmpty else { throw NativeVisionImageCache.ImageError.invalidBatch }
+        let slot = slots.removeFirst()
+        slot.ready.wait()
+        guard let result = slot.result else { throw NativeVisionImageCache.ImageError.invalidBatch }
         return try result.get()
+    }
+    func drain() {
+        while !slots.isEmpty { _ = try? take() }
     }
 }
 
@@ -1045,7 +1054,7 @@ extension NativeVisionBaselineTrainer {
     func run(dataset: NativeVisionDataset, cache: NativeVisionImageCache, epochs: Int,
              batchSize: Int, balanceTopN: Int? = nil, includeIdle: Bool = true,
              flipProbability: Double = 0, flipKeys: (Int, Int)? = nil,
-             checkpointDirectory: URL? = nil, workers: Int = 4, prefetch: Bool = true,
+             checkpointDirectory: URL? = nil, workers: Int = 4, prefetchSteps: Int = 1,
              cancelled: () -> Bool, onEpoch: (Epoch) -> Void) throws {
         guard epochs > 0, batchSize > 0, (0...1).contains(flipProbability) else { throw RunError.invalidConfiguration }
         if flipProbability > 0 {
@@ -1066,16 +1075,21 @@ extension NativeVisionBaselineTrainer {
                     exclusive: exclusiveMode, includeIdle: includeIdle, flipProbability: flipProbability,
                     flipKeys: flipKeys, workers: workers)
             }
+            // Limit queued float32 image payloads to approximately 512 MiB.
+            let batchBytes = max(1, batchSize * cache.side * cache.side * 3 * MemoryLayout<Float>.stride)
+            let depth = max(0, min(prefetchSteps, 16, max(1, 536_870_912 / batchBytes)))
             let pipeline = NativeVisionPrefetch()
-            if prefetch { pipeline.submit { try prepare(0) } }
-            for start in stride(from: 0, to: training.count, by: batchSize) {
-                if cancelled() {
-                    if prefetch { _ = try? pipeline.take() }
-                    return
+            defer { pipeline.drain() }
+            if depth > 0 {
+                for start in stride(from: 0, to: min(training.count, depth * batchSize), by: batchSize) {
+                    pipeline.submit { try prepare(start) }
                 }
-                let batch = try prefetch ? pipeline.take() : prepare(start)
-                let next = start + batchSize
-                if prefetch && next < training.count { pipeline.submit { try prepare(next) } }
+            }
+            for start in stride(from: 0, to: training.count, by: batchSize) {
+                if cancelled() { return }
+                let batch = try depth > 0 ? pipeline.take() : prepare(start)
+                let next = start + depth * batchSize
+                if depth > 0 && next < training.count { pipeline.submit { try prepare(next) } }
                 let (x, y) = batch.tensors()
                 trainLoss += Double(trainBatch(images: x, targets: y)) * Double(batch.count)
             }
@@ -1083,16 +1097,26 @@ extension NativeVisionBaselineTrainer {
             var recordedCounts = Array(repeating: 0, count: dataset.keys.count)
             var predictedCounts = recordedCounts
             model.train(false)
+            let prepareValidation: @Sendable (Int) throws -> NativeVisionPreparedBatch = { start in
+                try dataset.prepareBatch(samples: dataset.validation,
+                    indices: validation[start..<min(start + batchSize, validation.count)], cache: cache,
+                    exclusive: exclusiveMode, includeIdle: includeIdle, workers: workers)
+            }
+            if depth > 0 {
+                for start in stride(from: 0, to: min(validation.count, depth * batchSize), by: batchSize) {
+                    pipeline.submit { try prepareValidation(start) }
+                }
+            }
             for start in stride(from: 0, to: validation.count, by: batchSize) {
                 if cancelled() { return }
-                let indices = validation[start..<min(start + batchSize, validation.count)]
-                let batch = try dataset.prepareBatch(samples: dataset.validation, indices: indices, cache: cache,
-                    exclusive: exclusive, includeIdle: includeIdle, workers: workers)
+                let batch = try depth > 0 ? pipeline.take() : prepareValidation(start)
+                let next = start + depth * batchSize
+                if depth > 0 && next < validation.count { pipeline.submit { try prepareValidation(next) } }
                 let (x, y) = batch.tensors()
                 let logits = model(x)
                 let value = exclusive ? crossEntropy(logits: logits, targets: y, reduction: .mean) :
                     binaryCrossEntropy(logits: logits, targets: y, withLogits: true, reduction: .mean)
-                valLoss += Double(value.item(Float.self)) * Double(indices.count)
+                valLoss += Double(value.item(Float.self)) * Double(batch.count)
                 if exclusive {
                     let predicted = argMax(logits, axis: 1).asArray(Int32.self)
                     let recorded = y.asArray(Int32.self)
