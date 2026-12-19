@@ -416,11 +416,50 @@ extension NativeMLPTrainer {
 
 /// Native image classifier baseline, using NHWC tensors as required by MLX.
 /// This is deliberately not labelled as a torchvision-compatible backbone.
+/// Basic residual block for the native ResNet-18/34 family.
+final class NativeResidualBlock: Module, UnaryLayer {
+    let conv1: Conv2d
+    let conv2: Conv2d
+    let bn1: BatchNorm
+    let bn2: BatchNorm
+    let projection: Sequential?
+
+    init(input: Int, output: Int, stride: Int) {
+        conv1 = Conv2d(inputChannels: input, outputChannels: output, kernelSize: 3, stride: stride, padding: 1, bias: false)
+        conv2 = Conv2d(inputChannels: output, outputChannels: output, kernelSize: 3, padding: 1, bias: false)
+        bn1 = BatchNorm(featureCount: output)
+        bn2 = BatchNorm(featureCount: output)
+        projection = input != output || stride != 1 ? Sequential(layers: [
+            Conv2d(inputChannels: input, outputChannels: output, kernelSize: 1, stride: stride, bias: false),
+            BatchNorm(featureCount: output)
+        ]) : nil
+    }
+
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        relu(bn2(conv2(relu(bn1(conv1(x))))) + (projection?(x) ?? x))
+    }
+}
+
 final class NativeVisionBaseline: Module {
     let features: Sequential
     let classifier: Linear
 
-    init(output: Int) {
+    init(output: Int, backbone: String = "native-baseline-v1") {
+        if backbone == "resnet18" || backbone == "resnet34" {
+            var layers: [UnaryLayer] = [Conv2d(inputChannels: 3, outputChannels: 64, kernelSize: 7, stride: 2, padding: 3, bias: false), BatchNorm(featureCount: 64), ReLU(), MaxPool2d(kernelSize: 3, stride: 2, padding: 1)]
+            let depths = backbone == "resnet18" ? [2, 2, 2, 2] : [3, 4, 6, 3]
+            var input = 64
+            for (stage, depth) in depths.enumerated() {
+                let width = 64 << stage
+                for block in 0..<depth {
+                    layers.append(NativeResidualBlock(input: input, output: width, stride: stage > 0 && block == 0 ? 2 : 1))
+                    input = width
+                }
+            }
+            features = Sequential(layers: layers)
+            classifier = Linear(512, output)
+            return
+        }
         features = Sequential(layers: [
             Conv2d(inputChannels: 3, outputChannels: 32, kernelSize: 3, stride: 2, padding: 1),
             ReLU(),
@@ -443,9 +482,11 @@ final class NativeVisionBaselineTrainer {
     let model: NativeVisionBaseline
     let optimizer: AdamW
     let exclusive: Bool
+    let backbone: String
 
-    init(output: Int, learningRate: Float, exclusive: Bool) {
-        model = NativeVisionBaseline(output: output)
+    init(output: Int, learningRate: Float, exclusive: Bool, backbone: String = "native-baseline-v1") {
+        self.backbone = backbone
+        model = NativeVisionBaseline(output: output, backbone: backbone)
         optimizer = AdamW(learningRate: learningRate)
         self.exclusive = exclusive
         eval(model.parameters())
@@ -822,7 +863,7 @@ extension NativeVisionBaselineTrainer {
         let temporary = directory.appendingPathComponent(UUID().uuidString + ".safetensors")
         defer { try? FileManager.default.removeItem(at: temporary) }
         try MLX.save(arrays: Dictionary(uniqueKeysWithValues: model.parameters().flattened()), metadata: [
-            "backend": "mlx-swift", "mode": "simple", "backbone": "native-baseline-v1",
+            "backend": "mlx-swift", "mode": "simple", "backbone": backbone,
             "keys": keys.map { String($0) }.joined(separator: ","), "exclusive": String(exclusive),
             "includeIdle": String(includeIdle), "imageSide": String(imageSide), "normalized": "false",
             "epoch": String(epoch), "validationLoss": String(validationLoss),
