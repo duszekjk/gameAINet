@@ -22,6 +22,7 @@ final class RemoteSession: ObservableObject {
     private let completedLimit = 4096
     private var local: RemoteProtocol.Device?
     private var lastSent: [UUID: RemoteProtocol.Snapshot] = [:]
+    private var lastFullSnapshot: [UUID: Date] = [:]
     var execute: ((RemoteProtocol.Command, Bool) -> RemoteProtocol.CommandResult)?
     var snapshot: ((String) -> RemoteProtocol.Snapshot?)?
 
@@ -39,6 +40,7 @@ final class RemoteSession: ObservableObject {
                 for fastLink in self.fastPeers.filter({ $0.value == peer.id }).map({ $0.key }) { self.fast.close(fastLink) }
             }
             self.lastSent.removeValue(forKey: link)
+            self.lastFullSnapshot.removeValue(forKey: link)
             for id in self.requests.filter({ $0.value == link }).map({ $0.key }) {
                 self.fastRequests.removeValue(forKey: id)
                 self.pending.remove(id)
@@ -80,6 +82,7 @@ final class RemoteSession: ObservableObject {
         local = nil
         peers.removeAll()
         lastSent.removeAll()
+        lastFullSnapshot.removeAll()
         completed.removeAll()
         completedOrder.removeAll()
         snapshots.removeAll()
@@ -100,7 +103,10 @@ final class RemoteSession: ObservableObject {
     func publish(_ state: RemoteProtocol.Snapshot) {
         guard state.projectID == local?.activeProjectID else { return }
         for link in peers.keys {
-            if let previous = lastSent[link], previous.projectID == state.projectID {
+            if Date().timeIntervalSince(lastFullSnapshot[link] ?? .distantPast) >= 5 {
+                transport.send(.snapshot(state), to: link)
+                lastFullSnapshot[link] = Date()
+            } else if let previous = lastSent[link], previous.projectID == state.projectID {
                 let changed = state.fields.filter { previous.fields[$0.key] != $0.value }
                 let removed = previous.fields.keys.filter { state.fields[$0] == nil }
                 guard !changed.isEmpty || !removed.isEmpty else { continue }
@@ -292,6 +298,7 @@ struct ProjectSessionBindings {
     let remoteAction: ((String, [String: RemoteProtocol.Value]) -> Void)?
 
     var hostPlatform: RemoteProtocol.PresentationPlatform? = nil
+    var snapshotRevision: UInt64 = 0
 
     static var local: Self { .init(remoteState: nil, remoteAction: nil) }
     var isRemote: Bool { remoteAction != nil }

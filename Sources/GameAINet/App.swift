@@ -277,6 +277,11 @@ if activeRemoteBindings.isRemote {
 #endif
                 publishRemoteState()
             }
+#if os(macOS)
+            .onReceive(player.objectWillChange.throttle(for: .milliseconds(200), scheduler: RunLoop.main, latest: true)) { _ in
+                DispatchQueue.main.async { publishRemoteState() }
+            }
+#endif
             .onReceive(mobileTrainer.objectWillChange) { _ in
                 DispatchQueue.main.async { publishRemoteState() }
             }
@@ -417,7 +422,8 @@ if activeRemoteBindings.isRemote {
             remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } },
             remoteAction: { action, arguments in
                 remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
-            }, hostPlatform: remote.devices.first { $0.id == selection.deviceID }?.presentationPlatform)
+            }, hostPlatform: remote.devices.first { $0.id == selection.deviceID }?.presentationPlatform,
+            snapshotRevision: remote.snapshots[selection.deviceID]?.revision ?? 0)
     }
     private var editableProjectBusy: Bool { remoteSelection == nil ? busy : activeRemoteBindings.bool("host.busy", fallback: true) }
 
@@ -1102,11 +1108,11 @@ if activeRemoteBindings.isRemote {
         fields["play.status"] = .text(player.status)
         fields["play.predictions"] = .integer(player.predictions)
         fields["play.capturedFrames"] = .integer(player.capturedFrames)
-        fields["play.fps"] = .number(player.actualInferenceFPS)
-        fields["play.latency.latest"] = .number(player.latestLatencyMs)
-        fields["play.latency.mean"] = .number(player.meanLatencyMs)
-        fields["play.latency.max"] = .number(player.maxLatencyMs)
-        fields["play.latency.p95"] = .number(player.p95LatencyMs)
+        fields["play.fps"] = metric(player.actualInferenceFPS)
+        fields["play.latency.latest"] = metric(player.latestLatencyMs)
+        fields["play.latency.mean"] = metric(player.meanLatencyMs)
+        fields["play.latency.max"] = metric(player.maxLatencyMs)
+        fields["play.latency.p95"] = metric(player.p95LatencyMs)
         fields["play.activeKeys"] = .array(player.activeKeys.map { .integer($0) })
         fields["play.executedActions"] = .integer(player.executedActions)
         fields["play.inferenceState"] = .text(player.inferenceState)
