@@ -2,7 +2,7 @@ import Foundation
 
 // Transport-independent wire types. No image payloads or local credentials.
 enum RemoteProtocol {
-    static let version = 1
+    static let version = 2
     static let serviceType = "_gameainet._tcp"
     static let maximumMessageBytes = 8 * 1024 * 1024
 
@@ -33,6 +33,14 @@ enum RemoteProtocol {
         let projectID: String
         let revision: UInt64
         let fields: [String: Value]
+    }
+
+    struct SnapshotDelta: Codable, Equatable {
+        let projectID: String
+        let baseRevision: UInt64
+        let revision: UInt64
+        let changed: [String: Value]
+        let removed: [String]
     }
 
     struct Command: Codable, Equatable {
@@ -67,6 +75,7 @@ enum RemoteProtocol {
         case command(Command)
         case result(CommandResult)
         case snapshot(Snapshot)
+        case snapshotDelta(SnapshotDelta)
         case requestSnapshot(String)
     }
 
