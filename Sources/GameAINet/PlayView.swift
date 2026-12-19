@@ -138,7 +138,7 @@ struct PlayView: View {
             }.workspaceCell(.small)
             WorkspacePanel(title: "Driving assistance", icon: "slider.horizontal.3", infoTopic: "driving-assistance", settingsColumns: true) {
                 Button(expandedDriving ? "Show less" : "More settings", systemImage: expandedDriving ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedDriving.toggle() } }.buttonStyle(.borderless)
-                Toggle("Virtual speed limiter", isOn: session.toggle(session.number($player.speedLimit, field: "play.speedLimit")erEnabled, field: "play.speedLimiterEnabled"))
+                Toggle("Virtual speed limiter", isOn: session.toggle($player.speedLimiterEnabled, field: "play.speedLimiterEnabled"))
                 if expandedDriving {
                 Picker("Driving keys", selection: $player.accelerationKey) {
                     Text("Arrow keys").tag(126)

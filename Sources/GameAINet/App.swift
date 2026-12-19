@@ -67,7 +67,7 @@ struct GameAINetApp: App {
     var body: some Scene {
         WindowGroup("GameAINet") {
             NavigationSplitView {
-                List(selection: Binding<Int?>(get: { selectedTab }, set: { if let value = $0, !busy { selectTab(value) } })) {
+                List(selection: Binding<Int?>(get: { selectedTab }, set: { if let value = $0, (remoteSelection != nil || !busy) { selectTab(value) } })) {
                     Section("Workspace") {
                         Label { Text("Recording") } icon: { Image(systemName: "record.circle").foregroundStyle(WorkspacePalette.color(for: 0)) }.tag(0)
                         Label { Text("Training") } icon: { Image(systemName: "chart.xyaxis.line").foregroundStyle(WorkspacePalette.color(for: 1)) }.tag(1)
@@ -131,11 +131,11 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
 }
                 }.disabled(busy)),
                 approach: AnyView(VStack(alignment: .leading, spacing: 3) {
-                    Picker("Training approach", selection: $modelMode) {
+                    Picker("Training approach", selection: activeRemoteBindings.trainingMode($modelMode)) {
                     Text("Advanced Vision").tag("vision")
                     Text("Simple Vision").tag("simple")
                     Text("YOLO + MLP").tag("mlp")
-                }.pickerStyle(.menu).disabled(busy)
+                }.pickerStyle(.menu).disabled(editableProjectBusy)
                     if selectedTab == 1 {
                         TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: modelMode == "vision" ? "advanced" : modelMode)
                     }
@@ -356,15 +356,21 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
 #endif
     }
 
+    private var activeRemoteBindings: ProjectSessionBindings {
+        guard let selection = remoteSelection else { return .local }
+        return ProjectSessionBindings(
+            remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } },
+            remoteAction: { action, arguments in
+                remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
+            }, hostPlatform: remote.devices.first { $0.id == selection.deviceID }?.presentationPlatform)
+    }
+    private var editableProjectBusy: Bool { remoteSelection == nil ? busy : activeRemoteBindings.bool("host.busy", fallback: true) }
+
     private func remoteWorkspace(_ selection: RemoteSelection) -> some View {
         let device = remote.devices.first { $0.id == selection.deviceID }
         let state = remote.snapshots[selection.deviceID]
         let ready = device?.activeProjectID == selection.projectID && state?.projectID == selection.projectID
-        let bindings = ProjectSessionBindings(
-            remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } },
-            remoteAction: { action, arguments in
-                remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
-            }, hostPlatform: device?.presentationPlatform)
+        let bindings = activeRemoteBindings
         return Group { VStack(alignment: .leading, spacing: 12) {
             if device == nil {
                 Text("Reconnecting…").foregroundStyle(.secondary)
@@ -972,6 +978,12 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         fields["record.sourceDimensions"] = .text(recorder.selectedSourceDimensions)
         fields["record.targets"] = .array(recorder.availableTargets.map { .object(["id": .text($0.id), "name": .text($0.name)]) })
         fields["training.mode"] = .text(modelMode)
+        fields["training.dataset"] = .text(trainer.dataset)
+        fields["training.output"] = .text(trainer.output)
+        fields["training.advanced.logs"] = .array(trainer.logLines.suffix(160).map { .text($0) })
+        fields["training.classifier.logs"] = .array(mlp.lines.suffix(160).map { .text($0) })
+        fields["training.classifier.overallProgress"] = .number(mlp.progress)
+        fields["training.classifier.preprocessETA"] = mlp.preprocessETA.isFinite ? .number(mlp.preprocessETA) : .null
         fields["training.running"] = .bool(trainer.running)
         fields["training.status"] = .text(trainer.status)
         fields["training.currentEpoch"] = .integer(trainer.currentEpoch)

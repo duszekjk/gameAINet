@@ -128,17 +128,22 @@ struct TrainingView: View {
     private var configurationForm: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
-                WorkspaceHeading(title: "Training studio", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : (modelMode == "vision" ? trainer.status : mlp.status), running: isTraining)
+                WorkspaceHeading(title: "Training studio", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: session.isRemote ? dashboard.status : (trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : (modelMode == "vision" ? trainer.status : mlp.status)), running: isTraining)
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
                         TrainingSpeedometerPanel(dataset: trainer.dataset).workspaceCell(.tiny)
-            WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.workspaceCell(.tiny)
-            if !trainer.running {
+            WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.disabled(session.isRemote).workspaceCell(.tiny)
+            if !advancedRunning {
                 WorkspaceAction(title: "Start training", icon: "play.fill") { session.action("training.start") { trainer.start() } }.disabled((!session.isRemote && (trainer.dataset.isEmpty || trainer.output.isEmpty)) || isTraining).workspaceCell(.tiny)
                 WorkspacePanel(title: "Dataset and checkpoints", icon: "folder", compact: true) {
-                    TrainingDirectoryRow(title: "Dataset", path: $trainer.dataset)
-                    TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
+                    if session.isRemote {
+                        LabeledContent("Dataset", value: session.string("training.dataset", fallback: ""))
+                        LabeledContent("Checkpoints", value: session.string("training.output", fallback: ""))
+                    } else {
+                        TrainingDirectoryRow(title: "Dataset", path: $trainer.dataset)
+                        TrainingDirectoryRow(title: "Checkpoints", path: $trainer.output)
+                    }
                 }.workspaceCell(.small)
                 if !trainer.dataset.isEmpty {
                     WorkspacePanel(title: "", icon: "keyboard", compact: true) {
@@ -190,7 +195,7 @@ struct TrainingView: View {
 
 
             }
-            if !trainer.galleryPreviews.isEmpty {
+            if !session.isRemote && !trainer.galleryPreviews.isEmpty {
                 WorkspacePanel(title: "Preview gallery", icon: "photo") {
                     Button("Open full-screen gallery (\(trainer.galleryPreviews.count) samples)") {
                         showGallery = true
@@ -253,6 +258,46 @@ struct TrainingView: View {
     }
 
     private var dashboard: DashboardMetrics {
+        if session.isRemote {
+            let classifier = activeMode != "vision"
+            let prefix = classifier ? "training.classifier." : "training."
+            let historyKey = classifier ? "training.classifier.history" : "training.advanced.history"
+            func scalar(_ value: RemoteProtocol.Value?) -> Double? {
+                if case .number(let n)? = value, n.isFinite { return n }
+                return nil
+            }
+            func number(_ entry: [String: RemoteProtocol.Value], _ key: String) -> Double? { scalar(entry[key]) }
+            let history = session.objects(historyKey).compactMap { row -> DashboardEpoch? in
+                guard case .integer(let epoch)? = row["epoch"],
+                      let train = number(row, "train"), let validation = number(row, "validation") else { return nil }
+                return DashboardEpoch(epoch: epoch, train: train, validation: validation,
+                    accuracy: number(row, "accuracy"), keyboard: number(row, "keyboard"), mouse: number(row, "mouse"),
+                    trainKeyboard: number(row, "trainKeyboard"), trainMouse: number(row, "trainMouse"),
+                    trainMSE: number(row, "trainMSE"), validationMSE: number(row, "validationMSE"))
+            }
+            var distributions: [String: [Double]] = [:]
+            if case .object(let values)? = session.value(prefix + "distributions") {
+                for (name, value) in values {
+                    if case .array(let samples) = value {
+                        distributions[name] = samples.compactMap { scalar($0) }
+                    }
+                }
+            }
+            let logs: [String] = {
+                guard case .array(let entries)? = session.value(prefix + "logs") else { return [] }
+                return entries.compactMap { if case .text(let s) = $0 { return s }; return nil }
+            }()
+            return DashboardMetrics(
+                status: session.string(prefix + "status", fallback: ""),
+                epoch: session.integerValue(prefix + "currentEpoch", fallback: 0),
+                epochs: session.integerValue(prefix + "targetEpoch", fallback: 0),
+                phase: session.string(prefix + "phase", fallback: ""),
+                phaseProgress: session.doubleValue(prefix + "phaseProgress", fallback: 0),
+                overallProgress: session.doubleValue(prefix + "overallProgress", fallback: 0),
+                epochETA: session.optionalNumber(prefix + "epochETA"), totalETA: session.optionalNumber(prefix + "totalETA"),
+                points: history, keys: session.integers(prefix + "distributionKeys", fallback: []),
+                distributions: distributions, logs: logs, detectionPreviews: [], classification: classifier)
+        }
         if mlp.running || (!trainer.running && summaryMode != nil && summaryMode != "vision") {
             return DashboardMetrics(status: mlp.status, epoch: mlp.currentEpoch, epochs: mlp.targetEpoch,
                 phase: mlp.phase, phaseProgress: mlp.phaseProgress, overallProgress: mlp.progress,
@@ -274,16 +319,16 @@ struct TrainingView: View {
     private var preprocessingDashboard: some View {
         GeometryReader { area in
             WorkspaceSurface {
-                WorkspaceHeading(title: "Preprocessing dataset", subtitle: mlp.status, icon: "photo.on.rectangle.angled")
+                WorkspaceHeading(title: "Preprocessing dataset", subtitle: dashboard.status, icon: "photo.on.rectangle.angled")
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: area.size) {
-                        progressCard("Preprocessing progress", progress: mlp.phaseProgress,
-                            subtitle: "\(mlp.preprocessCompleted) / \(mlp.preprocessTotal) frames · ETA \(etaText(mlp.preprocessETA))").workspaceCell(.wide)
+                        progressCard("Preprocessing progress", progress: dashboard.phaseProgress,
+                            subtitle: "\(session.integerValue("training.classifier.preprocessCompleted", fallback: mlp.preprocessCompleted)) / \(session.integerValue("training.classifier.preprocessTotal", fallback: mlp.preprocessTotal)) frames · ETA \(etaText(session.optionalNumber("training.classifier.preprocessETA", local: mlp.preprocessETA)))").workspaceCell(.wide)
                         WorkspacePanel(title: "Preprocessing", icon: "clock", compact: true) {
-                            Text("\(mlp.preprocessFPS, specifier: "%.1f") FPS · Elapsed \(etaText(mlp.preprocessElapsed))").font(.caption)
+                            Text("\(session.doubleValue("training.classifier.preprocessFPS", fallback: mlp.preprocessFPS), specifier: "%.1f") FPS · Elapsed \(etaText(session.optionalNumber("training.classifier.preprocessElapsed", local: mlp.preprocessElapsed)))").font(.caption)
                             Button("Stop preprocessing") { session.action("training.stop") { mlp.stop() } }.buttonStyle(.glass).tint(.red)
                         }.workspaceCell(.small)
-                        if !mlp.previews.isEmpty { detectionGallery(mlp.previews).workspaceCell(.large) }
+                        if !session.isRemote && !mlp.previews.isEmpty { detectionGallery(mlp.previews).workspaceCell(.large) }
                         logCard.workspaceCell(.large)
                     }
                 }
@@ -333,7 +378,7 @@ struct TrainingView: View {
         let data = dashboard
         return GeometryReader { area in
             WorkspaceSurface {
-                WorkspaceHeading(title: "Training studio", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : (modelMode == "vision" ? trainer.status : mlp.status), running: isTraining)
+                WorkspaceHeading(title: "Training studio", subtitle: "Configure and train gameplay models", icon: "brain.head.profile", status: session.isRemote ? data.status : (trainer.dataset.isEmpty || trainer.output.isEmpty ? "Select dataset and checkpoints" : (modelMode == "vision" ? trainer.status : mlp.status)), running: isTraining)
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: area.size) {
                     if isTraining { Group {
@@ -375,13 +420,13 @@ struct TrainingView: View {
                             previewCard.workspaceCell(.large)
                         }
                     }
-                    if data.classification, let path = mlp.predictionPreview, let image = NSImage(contentsOfFile: path) {
+                    if !session.isRemote && data.classification, let path = mlp.predictionPreview, let image = NSImage(contentsOfFile: path) {
                         chartCard(modelMode == "simple" ? "Simple Vision · recorded vs predicted keyboard state" : "YOLO · recorded vs predicted keyboard state") {
                             Image(nsImage: image).resizable().scaledToFit()
                         }.workspaceCell(.large)
                     }
                     if !data.detectionPreviews.isEmpty { detectionGallery(data.detectionPreviews).workspaceCell(.large) }
-                    if !trainer.dataset.isEmpty {
+                    if !session.isRemote && !trainer.dataset.isEmpty {
                         chartCard("Input event frequencies") {
                             ScrollView(.vertical) {
                                 InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil), showsTitle: false)
@@ -410,7 +455,7 @@ struct TrainingView: View {
                 Spacer()
                 Text("\(Int(progress * 100))%").monospacedDigit()
             }
-            ProgressView(value: progress)
+            ProgressView(value: max(0, min(1, progress.isFinite ? progress : 0)))
         }
         .padding(12)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)

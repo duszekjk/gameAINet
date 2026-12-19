@@ -326,6 +326,12 @@ struct ProjectSessionBindings {
         binding(local, field: field, decode: { if case .text(let value) = $0 { return value }; return nil }, encode: { .text($0) })
     }
 
+    func trainingMode(_ local: Binding<String>) -> Binding<String> {
+        guard let remoteAction else { return local }
+        return Binding(get: { self.string("training.mode", fallback: local.wrappedValue) },
+                       set: { mode in remoteAction("training.mode", ["value": .text(mode)]) })
+    }
+
     func action(_ name: String, arguments: [String: RemoteProtocol.Value] = [:], local: () -> Void) {
         if let remoteAction { remoteAction(name, arguments) } else { local() }
     }
