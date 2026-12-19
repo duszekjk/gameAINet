@@ -656,7 +656,7 @@ private struct GridSettingsLayout: Layout {
     var expanded: Bool
     var spacing: CGFloat = 3
     private func metrics(_ width: CGFloat, _ views: Subviews) -> (Int, CGFloat, [CGFloat]) {
-        let count = max(1, min(views.count, Int(min(CGFloat(max(1, views.count)), max(1, width.isFinite ? (width + spacing) / (155 + spacing) : 1)))))
+        let count = max(1, min(expanded ? 2 : 1, views.count, Int(min(2, max(1, width.isFinite ? (width + spacing) / (220 + spacing) : 1)))))
         let columnWidth = max(1, (width - CGFloat(count - 1) * spacing) / CGFloat(count))
         var heights = Array(repeating: CGFloat.zero, count: (views.count + count - 1) / count)
         for (index, view) in views.enumerated() {

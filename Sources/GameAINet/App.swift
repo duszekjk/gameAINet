@@ -785,6 +785,10 @@ if activeRemoteBindings.isRemote {
                 case "architecture.generate":
                     guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
                     architecture.generate(outputPath: trainer.output)
+                case "record.equalize":
+                    guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
+                    do { try RecorderView.launchEqualization(dataset: project.destinationPath) }
+                    catch { return .init(id: command.id, accepted: false, error: error.localizedDescription) }
                 case "record.refreshTargets":
                     guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
                     Task { @MainActor in

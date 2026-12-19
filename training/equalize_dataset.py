@@ -7,7 +7,6 @@ import shutil
 import statistics
 import tempfile
 from pathlib import Path
-from tkinter import Tk, messagebox
 
 
 def read_rows(path):
@@ -96,6 +95,8 @@ def main():
     parser.add_argument("--yes", action="store_true", help="Run without tkinter confirmation (native UI confirms)")
     args = parser.parse_args()
     root = Path(args.dataset).expanduser().resolve()
+    if not args.yes:
+        from tkinter import Tk, messagebox
     ui = None if args.yes else Tk()
     if ui is not None: ui.withdraw()
     try:

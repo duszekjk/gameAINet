@@ -143,6 +143,8 @@ struct RecorderView: View {
             }
         }
     }
+    @State private var confirmEqualize = false
+    @State private var equalizeError: String?
     @State private var showSpeedometers = false
     @State private var expandedCapture = false
     @State private var expandedScreenshots = false
@@ -162,6 +164,19 @@ struct RecorderView: View {
             SpeedometerView(dataset: URL(fileURLWithPath: projects.project(id: selectedProjectID)?.destinationPath ?? destination.path))
         }
 #endif
+        .confirmationDialog("Equalize dataset?", isPresented: $confirmEqualize, titleVisibility: .visible) {
+            Button("Equalize dataset") {
+                session.action("record.equalize") {
+#if os(macOS)
+                    do { try Self.launchEqualization(dataset: destination.path) }
+                    catch { equalizeError = error.localizedDescription }
+#endif
+                }
+            }
+        } message: { Text("Split longer sessions and retain originals outside the dataset.") }
+        .alert("Equalize dataset", isPresented: Binding(get: { equalizeError != nil }, set: { if !$0 { equalizeError = nil } })) {
+            Button("OK") { equalizeError = nil }
+        } message: { Text(equalizeError ?? "") }
         .task {
             guard !session.isRemote else { return }
             await recorder.refreshTargets()
@@ -226,23 +241,23 @@ struct RecorderView: View {
                     WorkspacePanel(title: "Capture source", icon: "camera", infoTopic: "capture-source", settingsColumns: true) {
                         if !mobileHost {
                         if displayConfig.area == .center {
-                            Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedCapture.toggle() } }.buttonStyle(.borderless)
+                            Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { expandedCapture.toggle() }.buttonStyle(.borderless)
                         }
                         WorkspaceSettingsColumns(expanded: expandedCapture) {
-                        Picker("Area", selection: Binding(get: { displayConfig.area }, set: { newValue in
+                        RecordingSettingsPicker("Area", selection: Binding(get: { displayConfig.area }, set: { newValue in
                             session.set("record.area", .text(newValue.rawValue)) { recorder.configuration.area = newValue }
                         })) {
                             ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
                         }
                         HStack {
-Picker("Window or display", selection: selectedRemoteTarget) {
+RecordingSettingsPicker("Window or display", selection: selectedRemoteTarget) {
                             Text("Choose a source").tag("")
                             ForEach(remoteTargets, id: \.id) { Text($0.name).tag($0.id) }
                         }
 Button { session.action("record.refreshTargets") { Task { await recorder.refreshTargets() } } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
 }
                         if expandedCapture && displayConfig.area == .center {
-                    Picker("Crop aspect ratio", selection: Binding(
+                    RecordingSettingsPicker("Crop aspect ratio", selection: Binding(
                         get: { displayConfig.centerAspectRatio ?? .widescreen },
                         set: { ratio in session.set("record.aspectRatio", .text(ratio.rawValue)) { recorder.configuration.centerAspectRatio = ratio } }
                     )) {
@@ -294,13 +309,13 @@ Button { session.action("record.refreshTargets") { Task { await recorder.refresh
                         }
                     }.glassEffectID("capture", in: glassNamespace).workspaceCell(!mobileHost && expandedCapture && displayConfig.area == .center ? .medium : .small)
                     WorkspacePanel(title: "Screenshots", icon: "camera", settingsColumns: true) {
-                        Button(expandedScreenshots ? "Show less" : "More settings", systemImage: expandedScreenshots ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedScreenshots.toggle() } }.buttonStyle(.borderless)
+                        Button(expandedScreenshots ? "Show less" : "More settings", systemImage: expandedScreenshots ? "chevron.up" : "chevron.down") { expandedScreenshots.toggle() }.buttonStyle(.borderless)
                         WorkspaceSettingsColumns(expanded: expandedScreenshots) {
-                        Picker("Resolution", selection: Binding(get: { displayConfig.outputSize }, set: { newValue in session.set("record.outputSize", .text(newValue.rawValue)) { recorder.configuration.outputSize = newValue } })) {
+                        RecordingSettingsPicker("Resolution", selection: Binding(get: { displayConfig.outputSize }, set: { newValue in session.set("record.outputSize", .text(newValue.rawValue)) { recorder.configuration.outputSize = newValue } })) {
                     ForEach(OutputSize.allCases) { Text($0.rawValue).tag($0) }
                 }
                 if expandedScreenshots && displayConfig.outputSize == .custom {
-                    Picker("Preset resolution", selection: Binding(get: { displayConfig.resolutionPreset }, set: { newValue in session.set("record.resolutionPreset", .text(newValue.rawValue)) { recorder.configuration.resolutionPreset = newValue } })) {
+                    RecordingSettingsPicker("Preset resolution", selection: Binding(get: { displayConfig.resolutionPreset }, set: { newValue in session.set("record.resolutionPreset", .text(newValue.rawValue)) { recorder.configuration.resolutionPreset = newValue } })) {
                         Section("AI training") {
                             ForEach(ResolutionPreset.ai) { preset in
                                 Text("AI · " + preset.rawValue).tag(preset)
@@ -313,14 +328,14 @@ Button { session.action("record.refreshTargets") { Task { await recorder.refresh
                         }
                     }
                 }
-                Picker("Frames per second", selection: session.number($recorder.configuration.framesPerSecond, field: "record.fps")) {
+                RecordingSettingsPicker("Frames per second", selection: session.number($recorder.configuration.framesPerSecond, field: "record.fps")) {
                     ForEach(RecorderConfiguration.frameRateOptions, id: \.self) { rate in
                         Text(rate.formatted(.number.precision(.fractionLength(0...1))) + " FPS").tag(rate)
                     }
                 }
                 if expandedScreenshots {
                 if !mobileHost {
-                Picker("Parallel recording streams", selection: Binding(
+                RecordingSettingsPicker("Parallel recording streams", selection: Binding(
                     get: { displayConfig.parallelRecordingStreams ?? 1 },
                     set: { streams in session.set("record.parallelStreams", .integer(streams)) { recorder.configuration.parallelRecordingStreams = streams } }
                 )) {
@@ -331,7 +346,7 @@ Button { session.action("record.refreshTargets") { Task { await recorder.refresh
                 Text("Total capture: \(displayConfig.framesPerSecond * Double(displayConfig.parallelRecordingStreams ?? 1), specifier: "%.1f") FPS; each session keeps \(displayConfig.framesPerSecond, specifier: "%.1f") FPS.")
                     .font(.caption).foregroundStyle(.secondary)
                 }
-                Picker("Image format", selection: Binding(get: { displayConfig.imageEncoding }, set: { format in session.set("record.imageEncoding", .text(format.rawValue)) { recorder.configuration.imageEncoding = format } })) {
+                RecordingSettingsPicker("Image format", selection: Binding(get: { displayConfig.imageEncoding }, set: { format in session.set("record.imageEncoding", .text(format.rawValue)) { recorder.configuration.imageEncoding = format } })) {
                     ForEach(ImageEncoding.allCases) { Text($0.rawValue).tag($0) }
                 }
                 if displayConfig.imageEncoding == .jpeg {
@@ -387,12 +402,8 @@ Button { session.action("record.refreshTargets") { Task { await recorder.refresh
                     }.glassEffectID("dataset", in: glassNamespace).workspaceCell(.small)
                     if !mobileHost {
                     WorkspaceAction(title: "Speedometers", icon: "speedometer") { if !session.isRemote { showSpeedometers = true } }.disabled(session.isRemote).workspaceCell(.tiny)
-                    WorkspaceAction(title: "Equalize dataset", icon: "square.split.2x1") { 
-#if os(macOS)
-                        if !session.isRemote { launchSpeedWizard(scriptName: "equalize_dataset.py") }
-#endif
-                     }
-                        .disabled(session.isRemote || projects.project(id: selectedProjectID) == nil).workspaceCell(.tiny)
+                    WorkspaceAction(title: "Equalize dataset", icon: "square.split.2x1") { confirmEqualize = true }
+                        .disabled(session.isRemote ? session.bool("host.busy", fallback: true) : projects.project(id: selectedProjectID) == nil).workspaceCell(.tiny)
                     }
                     WorkspaceAction(title: "Start recording", icon: "record.circle") {
                         startRecording()
@@ -496,6 +507,20 @@ Button { session.action("record.refreshTargets") { Task { await recorder.refresh
     }
 
 #if os(macOS)
+    static func launchEqualization(dataset: String) throws {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        let script = root.appendingPathComponent("training/equalize_dataset.py")
+        let python = root.appendingPathComponent(".venv/bin/python")
+        guard FileManager.default.fileExists(atPath: script.path) else {
+            throw NSError(domain: "GameAINet", code: 1, userInfo: [NSLocalizedDescriptionKey: "Equalization script not found: " + script.path])
+        }
+        let task = Process()
+        task.executableURL = FileManager.default.fileExists(atPath: python.path) ? python : URL(fileURLWithPath: "/usr/bin/python3")
+        task.arguments = [script.path, "--dataset", dataset, "--yes"]
+        task.currentDirectoryURL = root
+        try task.run()
+    }
+
     private func launchSpeedWizard(scriptName: String = "speed_setup.py") {
         guard let project = projects.project(id: selectedProjectID) else { return }
         let root = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
@@ -611,4 +636,21 @@ Button { session.action("record.refreshTargets") { Task { await recorder.refresh
         })).disabled(recorder.sensorAvailability[key] != true)
     }
 #endif
+}
+
+// Explicit labels avoid platform-dependent automatic Picker label visibility.
+private struct RecordingSettingsPicker<Selection: Hashable, Content: View>: View {
+    let title: String
+    @Binding var selection: Selection
+    @ViewBuilder var content: () -> Content
+    init(_ title: String, selection: Binding<Selection>, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title; self._selection = selection; self.content = content
+    }
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            Picker(title, selection: $selection, content: content).pickerStyle(.menu).labelsHidden()
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
 }
