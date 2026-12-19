@@ -440,12 +440,9 @@ final class MLPTrainingController: ObservableObject {
             status = "Invalid native Vision Simple configuration."
             return
         }
-        guard !monitor.resumeTraining else {
-            status = "Full MLX optimizer resume is not available yet. Use Initial weights for a weight-only warm start."
-            return
-        }
+        let resume = monitor.resumeTraining
         let initialCheckpoint: URL?
-        if monitor.initializationMode == "full" {
+        if !resume && monitor.initializationMode == "full" {
             let path = monitor.initializationCheckpoint.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !path.isEmpty, URL(fileURLWithPath: path).pathExtension.lowercased() == "safetensors",
                   FileManager.default.isReadableFile(atPath: path) else {
@@ -488,6 +485,35 @@ final class MLPTrainingController: ObservableObject {
         let root = URL(fileURLWithPath: dataset, isDirectory: true)
         let checkpointDirectory = URL(fileURLWithPath: output, isDirectory: true)
             .appendingPathComponent("simple-mlx", isDirectory: true)
+        let latest = checkpointDirectory.appendingPathComponent("latest.safetensors")
+        let bestURL = checkpointDirectory.appendingPathComponent("best.safetensors")
+        let startingEpoch: Int
+        let previousBest: Double
+        if resume {
+            do {
+                let metadata = try NativeVisionBaselineTrainer.checkpointMetadata(at: latest)
+                guard metadata["optimizerIncluded"] == "true",
+                      let raw = metadata["epoch"], let epoch = Int(raw),
+                      epoch > 0, epoch <= Int.max - epochCount else {
+                    status = "Latest MLX checkpoint does not support training resume."
+                    return
+                }
+                startingEpoch = epoch
+                let bestMetadata = try NativeVisionBaselineTrainer.checkpointMetadata(at: bestURL)
+                guard let rawBest = bestMetadata["validationLoss"], let loss = Double(rawBest), loss.isFinite else {
+                    status = "Invalid best MLX checkpoint validation loss."
+                    return
+                }
+                previousBest = loss
+            } catch {
+                status = "Cannot resume MLX training: \(error.localizedDescription)"
+                return
+            }
+        } else {
+            startingEpoch = 0
+            previousBest = .infinity
+        }
+        let finalEpoch = startingEpoch + epochCount
         running = true
         simpleRun = true
         points = []
@@ -495,8 +521,8 @@ final class MLPTrainingController: ObservableObject {
         distributions = [:]
         vocabularyKeys = []
         excludedKeys = []
-        currentEpoch = 0
-        targetEpoch = epochCount
+        currentEpoch = startingEpoch
+        targetEpoch = finalEpoch
         progress = 0
         phase = "train"
         phaseProgress = 0
@@ -516,7 +542,13 @@ final class MLPTrainingController: ObservableObject {
                 let model = NativeVisionBaselineTrainer(output: dataset.keys.count + (exclusive && idle ? 1 : 0),
                     learningRate: rate, exclusive: exclusive, backbone: backbone)
                 let cache = NativeVisionImageCache(budgetBytes: cacheBudget)
-                if let initialCheckpoint {
+                if resume {
+                    let restoredEpoch = try model.resumeCheckpoint(from: latest, keys: dataset.keys,
+                        includeIdle: idle, imageSide: cache.side)
+                    guard restoredEpoch == startingEpoch else {
+                        throw NativeVisionBaselineTrainer.CheckpointError.incompatibleMetadata("epoch changed")
+                    }
+                } else if let initialCheckpoint {
                     try model.restoreCheckpoint(from: initialCheckpoint, keys: dataset.keys,
                         includeIdle: idle, imageSide: cache.side)
                 }
@@ -525,7 +557,8 @@ final class MLPTrainingController: ObservableObject {
                     flipProbability: flip,
                     flipKeys: flipLeftCode.flatMap { left in flipRightCode.map { (left, $0) } },
                     checkpointDirectory: checkpointDirectory, workers: workers, prefetchSteps: prefetchSteps,
-                    augmentation: augmentation, cancelled: { Task.isCancelled },
+                    augmentation: augmentation, startingEpoch: startingEpoch, previousBest: previousBest,
+                    cancelled: { Task.isCancelled },
                     onBatch: { batch in
                         let synchronizer = DispatchSemaphore(value: 0)
                         Task { @MainActor [weak self] in
@@ -535,12 +568,12 @@ final class MLPTrainingController: ObservableObject {
                             self.phase = batch.phase
                             self.phaseProgress = Double(batch.completed) / Double(max(1, batch.total))
                             let fraction = batch.phase == "train" ? self.phaseProgress * 0.8 : 0.8 + self.phaseProgress * 0.2
-                            self.progress = (Double(batch.epoch - 1) + fraction) / Double(epochCount)
+                            self.progress = (Double(batch.epoch - startingEpoch - 1) + fraction) / Double(epochCount)
                             self.epochETA = batch.epochETA
                             self.totalETA = batch.totalETA
                             if batch.phase == "train" { self.trainLoss = batch.loss }
                             else { self.validationLoss = batch.loss }
-                            self.status = "MLX \(batch.phase) · epoch \(batch.epoch)/\(epochCount) · batch \(batch.completed)/\(batch.total)"
+                            self.status = "MLX \(batch.phase) · epoch \(batch.epoch)/\(finalEpoch) · batch \(batch.completed)/\(batch.total)"
                         }
                         synchronizer.wait()
                     },
@@ -550,7 +583,7 @@ final class MLPTrainingController: ObservableObject {
                             defer { synchronizer.signal() }
                             guard let self, self.running else { return }
                             self.currentEpoch = result.number
-                            self.progress = Double(result.number) / Double(epochCount)
+                            self.progress = Double(result.number - startingEpoch) / Double(epochCount)
                             self.phaseProgress = 1
                             self.trainLoss = result.trainingLoss
                             self.validationLoss = result.validationLoss
@@ -563,7 +596,7 @@ final class MLPTrainingController: ObservableObject {
                             self.distributions = [
                                 "Validation recorded": result.recordedCounts.map(Double.init),
                                 "Validation predicted": result.predictedCounts.map(Double.init)]
-                            self.status = "MLX Vision Simple epoch \(result.number)/\(epochCount)"
+                            self.status = "MLX Vision Simple epoch \(result.number)/\(finalEpoch)"
                         }
                         synchronizer.wait()
                     })
