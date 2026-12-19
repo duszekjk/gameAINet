@@ -136,10 +136,9 @@ struct GameAINetApp: App {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
             }
-#if os(macOS)
-            .environment(\.workspaceSharedControls, [1, 2, 4].contains(selectedTab) ? WorkspaceSharedControlsData(
+            .environment(\.workspaceSharedControls, [1, 2, 4].contains(selectedTab) && (remoteSelection == nil ? Self.localSupportsSharedControls : activeRemoteBindings.hostPlatform == .mac) ? WorkspaceSharedControlsData(
                 source: AnyView(WorkspaceSettingsColumns(expanded: false) {
-                    Picker("Area", selection: activeRemoteBindings.binding($recorder.configuration.area, field: "record.area", decode: { value in
+                    WorkspaceLabeledPicker("Area", selection: activeRemoteBindings.binding($recorder.configuration.area, field: "record.area", decode: { value in
                         guard case .text(let raw) = value else { return nil }
                         return CaptureArea.allCases.first { $0.rawValue == raw }
                     }, encode: { .text($0.rawValue) })) {
@@ -147,7 +146,7 @@ struct GameAINetApp: App {
                     }
                     HStack {
 if activeRemoteBindings.isRemote {
-    Picker("Window or display", selection: Binding<String>(
+    WorkspaceLabeledPicker("Window or display", selection: Binding<String>(
         get: { activeRemoteBindings.string("record.target", fallback: "") },
         set: { value in activeRemoteBindings.action("record.target", arguments: ["value": .text(value)]) {} })) {
         Text("Choose a source").tag("")
@@ -156,12 +155,15 @@ if activeRemoteBindings.isRemote {
             return RemoteCaptureOption(id: id, name: name)
         }) { option in Text(option.name).tag(option.id) }
     }
+    Button { activeRemoteBindings.action("record.refreshTargets") {} } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
 } else {
-    Picker("Window or display", selection: $recorder.selectedTargetID) {
+#if os(macOS)
+    WorkspaceLabeledPicker("Window or display", selection: $recorder.selectedTargetID) {
         Text("Choose a source").tag("")
         ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
     }
     Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
+#endif
 }
 }
                 }.disabled(editableProjectBusy)),
@@ -171,9 +173,11 @@ if activeRemoteBindings.isRemote {
                     Text("Simple Vision").tag("simple")
                     Text("YOLO + MLP").tag("mlp")
                 }.pickerStyle(.menu).disabled(editableProjectBusy)
+#if os(macOS)
                     if selectedTab == 1 && !activeRemoteBindings.isRemote {
                         TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: modelMode == "vision" ? "advanced" : modelMode)
                     }
+#endif
                 }),
                 keyboard: selectedTab == 4 ? nil : AnyView(VStack(alignment: .leading, spacing: 6) {
                     Toggle("Allow simultaneous keys", isOn: activeRemoteBindings.isRemote ? activeRemoteBindings.toggle($simultaneous, field: activeRemoteBindings.string("training.mode", fallback: modelMode) == "simple" ? "training.simple.simultaneous" : "training.mlp.mlpSimultaneous") : $simultaneous)
@@ -181,7 +185,6 @@ if activeRemoteBindings.isRemote {
                 }.disabled(editableProjectBusy).help("Use the same keyboard settings as the trained checkpoint during playback.")),
                 keyboardAction: !activeRemoteBindings.isRemote && simultaneous && selectedTab != 4 ? AnyView(WorkspaceAction(title: "Simultaneous keys", icon: "checkmark.circle.fill") { simultaneous = false }.disabled(busy)) : nil
             ) : nil)
-#endif
             .background { WorkspaceBackground() }
             .environment(\.workspaceScreenshot, workspaceScreenshot)
             .environment(\.workspaceSearchQuery, searchEnabled ? searchQuery : "")
@@ -405,6 +408,14 @@ if activeRemoteBindings.isRemote {
         let id: String
         let name: String
     }
+    private static var localSupportsSharedControls: Bool {
+#if os(macOS)
+        true
+#else
+        false
+#endif
+    }
+
     private var activeRemoteBindings: ProjectSessionBindings {
         guard let selection = remoteSelection else { return .local }
         return ProjectSessionBindings(
