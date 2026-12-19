@@ -359,18 +359,18 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         let device = remote.devices.first { $0.id == selection.deviceID }
         let state = remote.snapshots[selection.deviceID]
         let ready = device?.activeProjectID == selection.projectID && state?.projectID == selection.projectID
+        let bindings = ProjectSessionBindings(
+            remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } },
+            remoteAction: { action, arguments in
+                remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
+            })
         return Group { VStack(alignment: .leading, spacing: 12) {
             if device == nil {
                 Text("Reconnecting…").foregroundStyle(.secondary)
             } else if !ready {
                 Text("Waiting for host project…").foregroundStyle(.secondary)
             } else if selectedTab == 0 {
-                RecorderView(recorder: recorder, session: ProjectSessionBindings(
-                    remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } },
-                    remoteAction: { action, arguments in
-                        remote.send(deviceID: selection.deviceID, projectID: selection.projectID,
-                                    action: action, arguments: arguments)
-                    }), projects: projects)
+                RecorderView(recorder: recorder, session: bindings, projects: projects)
                 .id(selection.deviceID.uuidString + selection.projectID)
 
             } else if selectedTab == 2, let state, state.fields["play.running"] != nil {
@@ -392,9 +392,6 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 if case .array(let keys)? = state.fields["play.activeKeys"] {
                     LabeledContent("Active key codes", value: keys.compactMap { if case .integer(let key) = $0 { return String(key) }; return nil }.joined(separator: ", "))
                 }
-                let bindings = ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } }, remoteAction: { action, arguments in
-                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
-                })
                 WorkspacePanel(title: "Playback settings", icon: "slider.horizontal.3") {
                     Toggle("automatic Human Override", isOn: bindings.toggle(.constant(false), field: "play.automaticHumanOverride"))
                     Toggle("speed Limiter Enabled", isOn: bindings.toggle(.constant(false), field: "play.speedLimiterEnabled"))
@@ -417,6 +414,23 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 if bindings.bool("play.humanTakeover", fallback: false) {
                     Button("Resume AI control") { bindings.action("play.resume") {} }.buttonStyle(.glassProminent)
                 }
+                WorkspacePanel(title: "Predicted controls", icon: "keyboard") {
+                    let probabilities = bindings.numbers("play.keyProbabilities")
+                    let thresholds = bindings.numbers("play.keyThresholds")
+                    ForEach(probabilities.keys.sorted(), id: \.self) { key in
+                        VStack(alignment: .leading) {
+                            LabeledContent(key, value: String(format: "%.1f%%", (probabilities[key] ?? 0) * 100))
+                            ProgressView(value: min(1, max(0, probabilities[key] ?? 0)))
+                            if let threshold = thresholds[key] { Text(String(format: "Threshold %.1f%%", threshold * 100)).font(.caption).foregroundStyle(.secondary) }
+                        }
+                    }
+                    ForEach(["speedKmh", "predictedSpeedKmh", "dynamicThreshold", "predictionThreshold", "noKeyProbability"], id: \.self) { key in
+                        if let value = bindings.optionalNumber("play." + key) { LabeledContent(key, value: String(format: "%.3g", value)) }
+                    }
+                    ForEach(["focusState", "lastExecuted", "predictionAge", "stuckStatus", "speedStatus", "mousePredictionStatus"], id: \.self) { key in
+                        if case .text(let value)? = bindings.value("play." + key) { LabeledContent(key, value: value) }
+                    }
+                }
                 let running = state.fields["play.running"] == .bool(true) || state.fields["play.starting"] == .bool(true)
                 Button(running ? "Stop Playing" : "Start Playing") {
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: running ? "play.stop" : "play.start")
@@ -437,11 +451,6 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     Text("Vision Simple").tag("simple")
                     Text("YOLO / MLP").tag("mlp")
                 }.disabled(state.fields["host.busy"] == .bool(true))
-                let bindings = ProjectSessionBindings(
-                    remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } },
-                    remoteAction: { action, arguments in
-                        remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
-                    })
                 let epochKey = mode == "vision" ? "training.epochs" : "training." + mode + ".epochs"
                 let batchKey = mode == "vision" ? "training.batchSize" : "training." + mode + ".batch"
                 let rateKey = mode == "vision" ? "training.learningRate" : "training." + mode + ".learningRate"
@@ -453,6 +462,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         Toggle(key == "training.resume" ? "Resume training" : key.hasSuffix(".balance") ? "Balance classes" : key.hasSuffix(".includeNone") ? "Include no-key frames" : "Allow simultaneous keys", isOn: bindings.toggle(.constant(false), field: key))
                     }
                 }.disabled(state.fields["host.busy"] == .bool(true))
+                Group {
                 if mode == "vision" {
                     SharedTrainingArchitecturePanel(backbone: bindings.text(.constant("mobilenet"), field: "training.backbone"), initializationMode: bindings.text(.constant("imagenet"), field: "training.initializationMode"), resumeTraining: bindings.toggle(.constant(false), field: "training.resume"), initializationCheckpoint: .constant("Host checkpoint"), fusionWidth: bindings.integer(.constant(1), field: "training.fusionWidth"), actionWidth: bindings.integer(.constant(1), field: "training.actionWidth"), summaryWidth: bindings.integer(.constant(1), field: "training.summaryWidth"), predictFutureFrames: bindings.toggle(.constant(false), field: "training.predictFutureFrames"), futureDiversityWeight: bindings.number(.constant(0.0), field: "training.futureDiversityWeight"), futureDiversityThreshold: bindings.number(.constant(0.0), field: "training.futureDiversityThreshold"), futureDiversityPixels: bindings.integer(.constant(1), field: "training.futureDiversityPixels"), mouseMode: bindings.text(.constant("auto"), field: "training.mouseMode"), canChooseCheckpoint: false, chooseCheckpoint: {})
                     SharedTrainingDropoutPanel(currentFrameDropout: bindings.number(.constant(0.0), field: "training.currentFrameDropout"), controlHistoryDropout: bindings.number(.constant(0.0), field: "training.controlHistoryDropout"))
@@ -470,6 +480,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     RemoteKeyboardSettings(session: bindings, mode: mode)
                         .disabled(bindings.bool("host.busy", fallback: true))
                 }
+                }.disabled(bindings.bool("host.busy", fallback: true))
                 let classifier = mode != "vision"
                 let prefix = classifier ? "training.classifier." : "training."
                 if case .text(let status)? = state.fields[prefix + "status"] { Text(status) }
@@ -479,6 +490,16 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }
                 if case .number(let progress)? = state.fields[prefix + "phaseProgress"], progress.isFinite {
                     ProgressView(value: min(1, max(0, progress)))
+                }
+                WorkspacePanel(title: "Training progress", icon: "clock") {
+                    ForEach(["epochETA", "totalETA", "preprocessElapsed", "preprocessFPS", "trainLoss", "validationLoss", "validationAccuracy", "inferenceMedianMs", "inferenceP95Ms"], id: \.self) { key in
+                        if let value = bindings.optionalNumber(prefix + key) { LabeledContent(key, value: String(format: "%.4g", value)) }
+                    }
+                    if case .integer(let completed)? = bindings.value("training.classifier.preprocessCompleted"),
+                       case .integer(let total)? = bindings.value("training.classifier.preprocessTotal"), classifier, total > 0 {
+                        ProgressView(value: Double(min(total, max(0, completed))), total: Double(total))
+                        Text("\(completed) / \(total) preprocessed")
+                    }
                 }
                 RemoteDistributionChart(state: state, prefix: prefix)
                 RemoteHistoryChart(state: state, key: classifier ? "training.classifier.history" : "training.advanced.history", title: "Loss", metrics: ["train", "validation"])
@@ -499,13 +520,8 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     .disabled(!running && state.fields["host.busy"] == .bool(true))
                 } }
             } else if selectedTab == 5, ready {
-                ExperimentComparisonView(output: "", session: ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } }, remoteAction: { action, arguments in
-                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
-                }))
+                ExperimentComparisonView(output: "", session: bindings)
             } else if selectedTab == 4, let state, state.fields["benchmark.running"] != nil {
-                let bindings = ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } }, remoteAction: { action, arguments in
-                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
-                })
                 let running = bindings.bool("benchmark.running", fallback: false)
                 ScrollView {
                     WorkspacePanel(title: "Benchmark and fine-tuning", icon: "speedometer") {
