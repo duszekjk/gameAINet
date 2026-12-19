@@ -1210,17 +1210,18 @@ extension NativeVisionBaselineTrainer {
              batchSize: Int, balanceTopN: Int? = nil, includeIdle: Bool = true,
              flipProbability: Double = 0, flipKeys: (Int, Int)? = nil,
              checkpointDirectory: URL? = nil, workers: Int = 4, prefetchSteps: Int = 1, augmentation: NativeVisionAugmentation = .init(),
+             startingEpoch: Int = 0, previousBest: Double = .infinity,
              cancelled: () -> Bool, onBatch: (BatchProgress) -> Void = { _ in }, onEpoch: (Epoch) -> Void) throws {
-        guard epochs > 0, batchSize > 0, (0...1).contains(flipProbability) else { throw RunError.invalidConfiguration }
+        guard epochs > 0, startingEpoch >= 0, startingEpoch <= Int.max - epochs, batchSize > 0, (0...1).contains(flipProbability) else { throw RunError.invalidConfiguration }
         if flipProbability > 0 {
             guard let (l, r) = flipKeys, l != r, dataset.keys.contains(l), dataset.keys.contains(r) else { throw RunError.invalidConfiguration }
         }
         // Match Python's fixed balanced validation policy when balancing is enabled.
         let validation = balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.validation, seed: 42) } ?? Array(dataset.validation.indices)
         guard !validation.isEmpty else { throw RunError.invalidConfiguration }
-        var best = Double.infinity
+        var best = previousBest
         let runStarted = Date()
-        for epoch in 1...epochs {
+        for epoch in (startingEpoch + 1)...(startingEpoch + epochs) {
             if cancelled() { return }
             let training = balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.training) } ?? dataset.training.indices.shuffled()
             guard !training.isEmpty else { throw RunError.invalidConfiguration }
@@ -1233,7 +1234,7 @@ extension NativeVisionBaselineTrainer {
                 let fraction = Double(done) / Double(trainBatches + valBatches)
                 let elapsed = Date().timeIntervalSince(epochStarted)
                 let epochRemaining = elapsed * (1 / max(fraction, 0.000001) - 1)
-                let overall = Double(epoch - 1) + fraction
+                let overall = Double(epoch - startingEpoch - 1) + fraction
                 let totalRemaining = Date().timeIntervalSince(runStarted) * (Double(epochs) / overall - 1)
                 onBatch(BatchProgress(epoch: epoch, phase: phase, completed: completed, total: count,
                     loss: loss, epochETA: max(0, epochRemaining), totalETA: max(0, totalRemaining)))
@@ -1397,6 +1398,26 @@ extension NativeVisionBaselineTrainer {
             throw CheckpointError.incompatibleMetadata(field)
         }
         try loadWeights(from: url)
+    }
+
+    /// Restore the model and optimizer at an epoch boundary.
+    func resumeCheckpoint(from url: URL, keys: [Int], includeIdle: Bool, imageSide: Int) throws -> Int {
+        let metadata = try Self.checkpointMetadata(at: url)
+        guard metadata["optimizerIncluded"] == "true",
+              metadata["optimizer"] == "native-adamw-uncorrected-v1",
+              let epochText = metadata["epoch"], let epoch = Int(epochText), epoch > 0 else {
+            throw CheckpointError.incompatibleMetadata("optimizer or epoch")
+        }
+        let arrays = try MLX.loadArrays(url: url)
+        let firstPrefix = "__optimizer__.first."
+        let secondPrefix = "__optimizer__.second."
+        let first = Dictionary(uniqueKeysWithValues: arrays.filter { $0.key.hasPrefix(firstPrefix) }
+            .map { (String($0.key.dropFirst(firstPrefix.count)), $0.value) })
+        let second = Dictionary(uniqueKeysWithValues: arrays.filter { $0.key.hasPrefix(secondPrefix) }
+            .map { (String($0.key.dropFirst(secondPrefix.count)), $0.value) })
+        try restoreCheckpoint(from: url, keys: keys, includeIdle: includeIdle, imageSide: imageSide)
+        try optimizer.restore(first: first, second: second, model: model)
+        return epoch
     }
 
     /// Weight-only warm start. The optimizer is intentionally not restored.
