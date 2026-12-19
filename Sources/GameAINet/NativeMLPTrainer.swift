@@ -1129,13 +1129,22 @@ extension NativeVisionBaselineTrainer {
         let recordedCounts: [Int]
         let predictedCounts: [Int]
     }
+    struct BatchProgress: Sendable {
+        let epoch: Int
+        let phase: String
+        let completed: Int
+        let total: Int
+        let loss: Double
+        let epochETA: Double
+        let totalETA: Double
+    }
     enum RunError: Error { case invalidConfiguration }
 
     func run(dataset: NativeVisionDataset, cache: NativeVisionImageCache, epochs: Int,
              batchSize: Int, balanceTopN: Int? = nil, includeIdle: Bool = true,
              flipProbability: Double = 0, flipKeys: (Int, Int)? = nil,
              checkpointDirectory: URL? = nil, workers: Int = 4, prefetchSteps: Int = 1, augmentation: NativeVisionAugmentation = .init(),
-             cancelled: () -> Bool, onEpoch: (Epoch) -> Void) throws {
+             cancelled: () -> Bool, onBatch: (BatchProgress) -> Void = { _ in }, onEpoch: (Epoch) -> Void) throws {
         guard epochs > 0, batchSize > 0, (0...1).contains(flipProbability) else { throw RunError.invalidConfiguration }
         if flipProbability > 0 {
             guard let (l, r) = flipKeys, l != r, dataset.keys.contains(l), dataset.keys.contains(r) else { throw RunError.invalidConfiguration }
@@ -1143,11 +1152,25 @@ extension NativeVisionBaselineTrainer {
         let validation = balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.validation) } ?? Array(dataset.validation.indices)
         guard !validation.isEmpty else { throw RunError.invalidConfiguration }
         var best = Double.infinity
+        let runStarted = Date()
         for epoch in 1...epochs {
             if cancelled() { return }
             let training = balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.training) } ?? dataset.training.indices.shuffled()
             guard !training.isEmpty else { throw RunError.invalidConfiguration }
+            let epochStarted = Date()
             var trainLoss = 0.0, valLoss = 0.0, correct = 0, total = 0
+            let trainBatches = (training.count + batchSize - 1) / batchSize
+            let valBatches = (validation.count + batchSize - 1) / batchSize
+            func report(_ phase: String, _ completed: Int, _ count: Int, _ loss: Double) {
+                let done = phase == "train" ? completed : trainBatches + completed
+                let fraction = Double(done) / Double(trainBatches + valBatches)
+                let elapsed = Date().timeIntervalSince(epochStarted)
+                let epochRemaining = elapsed * (1 / max(fraction, 0.000001) - 1)
+                let overall = Double(epoch - 1) + fraction
+                let totalRemaining = Date().timeIntervalSince(runStarted) * (Double(epochs) / overall - 1)
+                onBatch(BatchProgress(epoch: epoch, phase: phase, completed: completed, total: count,
+                    loss: loss, epochETA: max(0, epochRemaining), totalETA: max(0, totalRemaining)))
+            }
             let exclusiveMode = exclusive
             let prepare: @Sendable (Int) throws -> NativeVisionPreparedBatch = { start in
                 try dataset.prepareBatch(samples: dataset.training,
@@ -1172,6 +1195,10 @@ extension NativeVisionBaselineTrainer {
                 if depth > 0 && next < training.count { pipeline.submit { try prepare(next) } }
                 let (x, y) = batch.tensors()
                 trainLoss += Double(trainBatch(images: x, targets: y)) * Double(batch.count)
+                let completed = start / batchSize + 1
+                if completed == 1 || completed % 10 == 0 || completed == trainBatches {
+                    report("train", completed, trainBatches, trainLoss / Double(start + batch.count))
+                }
             }
             var probabilities: [Float] = [], targets: [Float] = []
             var recordedCounts = Array(repeating: 0, count: dataset.keys.count)
@@ -1197,6 +1224,10 @@ extension NativeVisionBaselineTrainer {
                 let value = exclusive ? crossEntropy(logits: logits, targets: y, reduction: .mean) :
                     binaryCrossEntropy(logits: logits, targets: y, withLogits: true, reduction: .mean)
                 valLoss += Double(value.item(Float.self)) * Double(batch.count)
+                let completed = start / batchSize + 1
+                if completed == 1 || completed % 10 == 0 || completed == valBatches {
+                    report("validation", completed, valBatches, valLoss / Double(start + batch.count))
+                }
                 if exclusive {
                     let predicted = argMax(logits, axis: 1).asArray(Int32.self)
                     let recorded = y.asArray(Int32.self)
@@ -1217,9 +1248,12 @@ extension NativeVisionBaselineTrainer {
                     let actual = targets[i] > 0, predicted = probabilities[i] >= thresholds[k]
                     if actual { recordedCounts[k] += 1 }
                     if predicted { predictedCounts[k] += 1 }
-                    if actual == predicted { correct += 1 }
                 }
-                total = targets.count
+                let width = dataset.keys.count
+                for start in stride(from: 0, to: targets.count, by: width) {
+                    if (0..<width).allSatisfy({ (targets[start+$0] > 0) == (probabilities[start+$0] >= thresholds[$0]) }) { correct += 1 }
+                }
+                total = targets.count / width
             }
             let meanValidation = valLoss / Double(validation.count)
             if let directory = checkpointDirectory {
