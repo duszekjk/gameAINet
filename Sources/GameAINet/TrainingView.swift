@@ -5,6 +5,7 @@ import AppKit
 
 struct TrainingView: View {
     @ObservedObject var trainer: TrainingController
+    var session: ProjectSessionBindings = .local
     @ObservedObject var projects: ProjectStore
     @ObservedObject var mlp: MLPTrainingController
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
@@ -34,9 +35,9 @@ struct TrainingView: View {
                 } else if isTraining || summaryMode != nil {
                     trainingDashboard
                 } else if modelMode == "simple" {
-                    MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp, trainer: trainer, simple: true)
+                    MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp, trainer: trainer, session: session, simple: true)
                 } else if modelMode == "mlp" {
-                    MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp, trainer: trainer)
+                    MLPTrainingView(openEpochSignal: { showEpochSignal = true }, controller: mlp, trainer: trainer, session: session)
                 } else if trainer.running {
                     trainingDashboard
                 } else {
@@ -147,7 +148,7 @@ struct TrainingView: View {
                         InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: modelMode == "simple" ? mlp.selectedSimpleKeys : (modelMode == "mlp" ? Set(mlp.keys.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }) : nil), compact: true)
                     }.workspaceCell(.medium)
                 }
-                SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: $trainer.resumeTraining, initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: true, chooseCheckpoint: { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } })
+                SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: true, chooseCheckpoint: { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } })
                 SharedTrainingDropoutPanel(currentFrameDropout: $trainer.currentFrameDropout, controlHistoryDropout: $trainer.controlHistoryDropout)
                 SharedTrainingAugmentationPanel(colorAugmentation: $trainer.colorAugmentation, brightnessAugmentation: $trainer.brightnessAugmentation, contrastAugmentation: $trainer.contrastAugmentation, saturationAugmentation: $trainer.saturationAugmentation, sharpnessAugmentation: $trainer.sharpnessAugmentation, hueAugmentation: $trainer.hueAugmentation, dataset: trainer.dataset, flipProbability: $trainer.flipProbability, flipLeft: $trainer.flipLeft, flipRight: $trainer.flipRight)
                 WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
@@ -174,13 +175,13 @@ struct TrainingView: View {
                     }
                     }.workspaceCell(.small)
                 SharedTrainingLossPanel(lossMode: $trainer.lossMode, actionLossScale: $trainer.actionLossScale, mouseLossScale: $trainer.mouseLossScale)
-                SharedTrainingBatchPanels(resumeTraining: $trainer.resumeTraining, epochs: $trainer.epochs, batchSize: $trainer.batchSize, videoStreams: $trainer.videoStreams, tbpttFrames: $trainer.tbpttFrames)
+                SharedTrainingBatchPanels(resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), epochs: session.integer($trainer.epochs, field: "training.epochs"), batchSize: session.integer($trainer.batchSize, field: "training.batchSize"), videoStreams: $trainer.videoStreams, tbpttFrames: $trainer.tbpttFrames)
                 SharedCachePrefetchPanel(total: $trainer.totalCacheGiB, validation: $trainer.validationCacheGiB, workers: $trainer.prefetchWorkers, steps: $trainer.prefetchSteps, maximum: TrainingController.maximumCacheGiB)
                 WorkspacePanel(title: "Profiling and gradients", icon: "slider.horizontal.3", infoTopic: "gradient-accumulation", compact: true) {
                     Stepper("Profiling steps: \(trainer.profileSteps)", value: $trainer.profileSteps, in: 0...64)
                     Stepper("Gradient accumulation frames: \(trainer.sequenceLength)", value: $trainer.sequenceLength, in: 2...32)
                     }.workspaceCell(.small)
-                SharedTrainingOptimizerPanel(learningRate: $trainer.learningRate, learningRateText: $learningRateText, python: $trainer.python)
+                SharedTrainingOptimizerPanel(learningRate: session.number($trainer.learningRate, field: "training.learningRate"), learningRateText: $learningRateText, python: $trainer.python)
 
 
             }
@@ -1144,11 +1145,11 @@ struct TrainingView: View {
                     }.workspaceCell(.small)
                     SharedTrainingAugmentationPanel(colorAugmentation: $trainer.colorAugmentation, brightnessAugmentation: $trainer.brightnessAugmentation, contrastAugmentation: $trainer.contrastAugmentation, saturationAugmentation: $trainer.saturationAugmentation, sharpnessAugmentation: $trainer.sharpnessAugmentation, hueAugmentation: $trainer.hueAugmentation, dataset: projects.project(id: projects.selectedProjectID)?.destinationPath ?? "")
                     if modelMode == "vision" {
-                    SharedTrainingBatchPanels(resumeTraining: $trainer.resumeTraining, epochs: $trainer.epochs, batchSize: $trainer.batchSize, videoStreams: $trainer.videoStreams, tbpttFrames: $trainer.tbpttFrames)
-                    SharedTrainingOptimizerPanel(learningRate: $trainer.learningRate, learningRateText: $learningRateText, python: $unusedPython)
+                    SharedTrainingBatchPanels(resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), epochs: session.integer($trainer.epochs, field: "training.epochs"), batchSize: session.integer($trainer.batchSize, field: "training.batchSize"), videoStreams: $trainer.videoStreams, tbpttFrames: $trainer.tbpttFrames)
+                    SharedTrainingOptimizerPanel(learningRate: session.number($trainer.learningRate, field: "training.learningRate"), learningRateText: $learningRateText, python: $unusedPython)
                         SharedTrainingLossPanel(lossMode: $trainer.lossMode, actionLossScale: $trainer.actionLossScale, mouseLossScale: $trainer.mouseLossScale)
                         SharedTrainingDropoutPanel(currentFrameDropout: $trainer.currentFrameDropout, controlHistoryDropout: $trainer.controlHistoryDropout)
-                        SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: $trainer.resumeTraining, initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: false, chooseCheckpoint: {})
+                        SharedTrainingArchitecturePanel(backbone: $trainer.backbone, initializationMode: $trainer.initializationMode, resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: $trainer.fusionWidth, actionWidth: $trainer.actionWidth, summaryWidth: $trainer.summaryWidth, predictFutureFrames: $trainer.predictFutureFrames, futureDiversityWeight: $trainer.futureDiversityWeight, futureDiversityThreshold: $trainer.futureDiversityThreshold, futureDiversityPixels: $trainer.futureDiversityPixels, mouseMode: $trainer.mouseMode, canChooseCheckpoint: false, chooseCheckpoint: {})
                     } else {
                         if modelMode != "simple" {
                         WorkspacePanel(title: "Training duration", icon: "clock", infoTopic: "epochs") {
