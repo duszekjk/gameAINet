@@ -13,6 +13,7 @@ final class RemoteSession: ObservableObject {
     private var completed: [UUID: [UUID: RemoteProtocol.CommandResult]] = [:]
     private var requests: [UUID: UUID] = [:]
     private var local: RemoteProtocol.Device?
+    private var lastSent: [UUID: RemoteProtocol.Snapshot] = [:]
     var execute: ((RemoteProtocol.Command, Bool) -> RemoteProtocol.CommandResult)?
     var snapshot: ((String) -> RemoteProtocol.Snapshot?)?
 
@@ -24,7 +25,10 @@ final class RemoteSession: ObservableObject {
         transport.onMessage = { [weak self] link, message in self?.receive(link, message.payload) }
         transport.onDisconnect = { [weak self] link in
             guard let self else { return }
-            self.peers.removeValue(forKey: link)
+            if let peer = self.peers.removeValue(forKey: link) {
+                self.snapshots.removeValue(forKey: peer.id)
+            }
+            self.lastSent.removeValue(forKey: link)
             for id in self.requests.filter({ $0.value == link }).map({ $0.key }) {
                 self.pending.remove(id)
                 self.requests.removeValue(forKey: id)
@@ -46,6 +50,8 @@ final class RemoteSession: ObservableObject {
         transport.stop()
         local = nil
         peers.removeAll()
+        lastSent.removeAll()
+        completed.removeAll()
         snapshots.removeAll()
         pending.removeAll()
         requests.removeAll()
@@ -54,12 +60,18 @@ final class RemoteSession: ObservableObject {
 
     func updateCatalog(_ device: RemoteProtocol.Device) {
         guard let local, local.id == device.id, local.username == device.username else { return }
+        guard local != device else { return }
         self.local = device
         for link in peers.keys { transport.send(.catalog(device), to: link) }
     }
 
     func publish(_ state: RemoteProtocol.Snapshot) {
-        for link in peers.keys { transport.send(.snapshot(state), to: link) }
+        for link in peers.keys {
+            if let previous = lastSent[link],
+               previous.projectID == state.projectID, previous.fields == state.fields { continue }
+            transport.send(.snapshot(state), to: link)
+            lastSent[link] = state
+        }
     }
 
     @discardableResult
@@ -102,11 +114,20 @@ final class RemoteSession: ObservableObject {
         case .catalog(let device):
             guard device.id == peer.id, device.username == local.username else { transport.close(link); return }
             peers[link] = device
+            if peer.activeProjectID != device.activeProjectID {
+                snapshots.removeValue(forKey: peer.id)
+                if let project = device.activeProjectID { transport.send(.requestSnapshot(project), to: link) }
+            }
             refreshDevices()
         case .snapshot(let state):
+            guard state.projectID == peer.activeProjectID else { return }
+            if let previous = snapshots[peer.id], previous.projectID == state.projectID, previous.revision > state.revision { return }
             snapshots[peer.id] = state
         case .requestSnapshot(let project):
-            if let state = snapshot?(project) { transport.send(.snapshot(state), to: link) }
+            if let state = snapshot?(project) {
+                transport.send(.snapshot(state), to: link)
+                lastSent[link] = state
+            }
         case .result(let result):
             guard requests[result.id] == link else { return }
             requests.removeValue(forKey: result.id)
