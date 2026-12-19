@@ -22,6 +22,8 @@ struct GameAINetApp: App {
     @AppStorage("GameAINet.remote.deviceID") private var remoteDeviceID = UUID().uuidString
     @State private var remoteSettings = false
     @State private var remoteRevision: UInt64 = 0
+    @State private var remoteSelection: RemoteSelection?
+    private struct RemoteSelection { let deviceID: UUID; let projectID: String; let name: String }
     @State private var selectedTab = 0
     @State private var searchQuery = ""
 #if os(macOS)
@@ -74,7 +76,9 @@ struct GameAINetApp: App {
             } detail: {
             VStack(spacing: 12) {
 
-            if selectedTab == 6 { EducationLibrary().frame(maxWidth: .infinity, maxHeight: .infinity) } else if projects.selectedProjectID.isEmpty {
+            if selectedTab == 6 { EducationLibrary().frame(maxWidth: .infinity, maxHeight: .infinity) } else if let selection = remoteSelection {
+                remoteWorkspace(selection)
+            } else if projects.selectedProjectID.isEmpty {
                 VStack(spacing: 20) {
                     Image(systemName: "gamecontroller.fill").font(.system(size: 64)).foregroundStyle(.tint)
                     Text("GameAINet").font(.largeTitle.bold())
@@ -143,7 +147,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     Button { showProjects = true } label: {
                         HStack(spacing: 6) {
                             Image(systemName: "folder")
-                            Text(projects.project(id: projects.selectedProjectID)?.name ?? "Projects")
+                            Text(remoteSelection?.name ?? projects.project(id: projects.selectedProjectID)?.name ?? "Projects")
                                 .lineLimit(1)
                         }
                         .font(.title3.bold())
@@ -157,21 +161,21 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         Button("New Project…") { projects.promptNew() }
                         Button("Open Project…") { projects.openPanel() }
                         ForEach(projects.projects) { p in
-                            Button(p.name) { projects.open(p.root) }
+                            Button(p.name) { remoteSelection = nil; projects.open(p.root) }
                         }
                         ForEach(remote.devices) { device in
                             Section(device.name) {
                                 ForEach(device.projects) { project in
-                                    Button(project.name) { remote.send(deviceID: device.id, projectID: project.id, action: "open", open: true) }
+                                    Button(project.name) { selectRemote(device, project) }
                                 }
                             }
                         }
                         Divider()
                         Button("Remote Control Settings…") { remoteSettings = true }
-                        Button("Close Project") { projects.selectedProjectID = "" }
+                        Button("Close Project") { if remoteSelection != nil { remoteSelection = nil } else { projects.selectedProjectID = "" } }
                         Button("Project Management…") { openManagement() }
                     } label: {
-                        Label(projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder")
+                        Label(remoteSelection?.name ?? projects.project(id: projects.selectedProjectID)?.name ?? "Projects", systemImage: "folder")
                             .labelStyle(.titleAndIcon)
                             .font(.title3.bold())
                             .foregroundStyle(.primary)
@@ -268,6 +272,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         Section("Existing projects") {
                             ForEach(projects.projects) { p in
                                 Button {
+                                    remoteSelection = nil
                                     projects.open(p.root)
                                     if projects.error.isEmpty { showProjects = false }
                                 } label: {
@@ -283,7 +288,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         ForEach(remote.devices) { device in
                             Section(device.name) {
                                 ForEach(device.projects) { project in
-                                    Button(project.name) { remote.send(deviceID: device.id, projectID: project.id, action: "open", open: true) }
+                                    Button(project.name) { selectRemote(device, project) }
                                 }
                             }
                         }
@@ -317,7 +322,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 Button("New Project…") { projects.promptNew() }.keyboardShortcut("n").disabled(busy)
                 Button("Open Project…") { projects.openPanel() }.keyboardShortcut("o").disabled(busy)
                 Menu("Open Recent") {
-                    ForEach(projects.projects) { p in Button(p.name) { projects.open(p.root) } }
+                    ForEach(projects.projects) { p in Button(p.name) { remoteSelection = nil; projects.open(p.root) } }
                 }.disabled(busy)
                 Button("Close Project") { projects.selectedProjectID = "" }.disabled(busy)
                 Divider()
@@ -325,6 +330,41 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             }
         }
 #endif
+    }
+
+    private func selectRemote(_ device: RemoteProtocol.Device, _ project: RemoteProtocol.Project) {
+        guard remote.send(deviceID: device.id, projectID: project.id, action: "open", open: true) != nil else { return }
+        remoteSelection = .init(deviceID: device.id, projectID: project.id, name: project.name)
+#if os(iOS)
+        showProjects = false
+#endif
+    }
+
+    private func remoteWorkspace(_ selection: RemoteSelection) -> some View {
+        let device = remote.devices.first { $0.id == selection.deviceID }
+        let state = remote.snapshots[selection.deviceID]
+        let ready = device?.activeProjectID == selection.projectID && state?.projectID == selection.projectID
+        return VStack(alignment: .leading, spacing: 12) {
+            if device == nil {
+                Text("Reconnecting…").foregroundStyle(.secondary)
+            } else if !ready {
+                Text("Waiting for host project…").foregroundStyle(.secondary)
+            } else if selectedTab == 0, let state {
+                if case .text(let status)? = state.fields["record.status"] { Text(status) }
+                if case .text(let error)? = state.fields["record.error"] { Text(error).foregroundStyle(.red) }
+                let recording = state.fields["record.recording"] == .bool(true)
+                let waiting = state.fields["record.waiting"] == .bool(true)
+                Button(recording || waiting ? "Stop Recording" : "Start Recording") {
+                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID,
+                                action: recording || waiting ? "record.stop" : "record.start")
+                }.buttonStyle(.glassProminent)
+                    .disabled(!recording && !waiting && state.fields["host.busy"] == .bool(true))
+            } else {
+                Text("Remote controls for this view are not yet available.").foregroundStyle(.secondary)
+            }
+            if let error = remote.lastError { Text(error).foregroundStyle(.red) }
+            Button("Return to local project") { remoteSelection = nil }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func remoteCatalog() -> RemoteProtocol.Device {
@@ -411,7 +451,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
 
     private func selectTab(_ value: Int) {
 #if os(iOS)
-        if [2, 3, 4].contains(value) { unavailableFeature = "This feature is not yet available on iPhone or iPad."; return }
+        if remoteSelection == nil && [2, 3, 4].contains(value) { unavailableFeature = "This feature is not yet available on iPhone or iPad."; return }
 #endif
         selectedTab = value
     }
