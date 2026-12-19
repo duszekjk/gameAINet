@@ -1667,7 +1667,7 @@ private struct RemoteTrainingParameters: View {
 }
 
 
-private struct RemoteHistoryChart: View {
+struct RemoteHistoryChart: View {
     let state: RemoteProtocol.Snapshot
     let key: String
     let title: String

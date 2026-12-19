@@ -1208,6 +1208,12 @@ struct MobileTrainingView: View {
                                 if case .array(let epochs)? = session.value(classifierMode ? "training.classifier.history" : "training.advanced.history") {
                                     Text("Completed epochs: \(epochs.count)").font(.caption.monospacedDigit())
                                 }
+                                if let snapshot = session.remoteState?() {
+                                    RemoteHistoryChart(state: snapshot,
+                                        key: classifierMode ? "training.classifier.history" : "training.advanced.history",
+                                        title: "Training and validation loss", metrics: ["train", "validation"])
+                                        .frame(minHeight: 180)
+                                }
                             }
                             Button("Stop training") { session.action("training.stop") {} }.buttonStyle(.glassProminent)
                         }.workspaceCell(.wide)
