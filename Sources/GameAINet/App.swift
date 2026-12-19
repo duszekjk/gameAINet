@@ -349,7 +349,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         let device = remote.devices.first { $0.id == selection.deviceID }
         let state = remote.snapshots[selection.deviceID]
         let ready = device?.activeProjectID == selection.projectID && state?.projectID == selection.projectID
-        return VStack(alignment: .leading, spacing: 12) {
+        return ScrollView { VStack(alignment: .leading, spacing: 12) {
             if device == nil {
                 Text("Reconnecting…").foregroundStyle(.secondary)
             } else if !ready {
@@ -403,6 +403,20 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 if case .text(let status)? = state.fields["play.status"] { Text(status) }
                 if case .number(let fps)? = state.fields["play.fps"] { LabeledContent("Inference FPS", value: String(format: "%.1f", fps)) }
                 if case .number(let latency)? = state.fields["play.latency.mean"] { LabeledContent("Mean latency", value: String(format: "%.1f ms", latency)) }
+                ForEach(["predictions", "capturedFrames", "executedActions"], id: \.self) { key in
+                    if case .integer(let value)? = state.fields["play." + key] {
+                        LabeledContent(key == "predictions" ? "Predictions" : key == "capturedFrames" ? "Captured frames" : "Executed actions", value: String(value))
+                    }
+                }
+                ForEach(["latest", "max", "p95"], id: \.self) { key in
+                    if case .number(let value)? = state.fields["play.latency." + key], value.isFinite {
+                        LabeledContent(key.uppercased() + " latency", value: String(format: "%.1f ms", value))
+                    }
+                }
+                if case .text(let value)? = state.fields["play.inferenceState"] { LabeledContent("Inference state", value: value) }
+                if case .array(let keys)? = state.fields["play.activeKeys"] {
+                    LabeledContent("Active key codes", value: keys.compactMap { if case .integer(let key) = $0 { return String(key) }; return nil }.joined(separator: ", "))
+                }
                 let running = state.fields["play.running"] == .bool(true) || state.fields["play.starting"] == .bool(true)
                 Button(running ? "Stop Playing" : "Start Playing") {
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: running ? "play.stop" : "play.start")
@@ -435,6 +449,12 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 if case .number(let progress)? = state.fields[prefix + "phaseProgress"], progress.isFinite {
                     ProgressView(value: min(1, max(0, progress)))
                 }
+                RemoteHistoryChart(state: state, key: classifier ? "training.classifier.history" : "training.advanced.history", title: "Loss", metrics: ["train", "validation"])
+                if classifier {
+                    RemoteHistoryChart(state: state, key: "training.classifier.history", title: "Validation accuracy", metrics: ["accuracy"])
+                } else {
+                    RemoteHistoryChart(state: state, key: "training.advanced.history", title: "Keyboard and mouse loss", metrics: ["keyboard", "mouse", "trainKeyboard", "trainMouse"])
+                }
                 let running = state.fields["training.running"] == .bool(true) || state.fields["training.classifier.running"] == .bool(true)
                 Button(running ? "Stop Training" : "Start Training") {
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: running ? "training.stop" : "training.start")
@@ -445,7 +465,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             }
             if let error = remote.lastError { Text(error).foregroundStyle(.red) }
             Button("Return to local project") { remoteSelection = nil }
-        }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.padding().frame(maxWidth: .infinity, alignment: .leading) }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func remoteCatalog() -> RemoteProtocol.Device {
@@ -990,5 +1010,41 @@ private struct RemoteTrainingParameters: View {
             }
         }.disabled(state.fields["host.busy"] == .bool(true))
             .onAppear(perform: load)
+    }
+}
+
+
+private struct RemoteHistoryChart: View {
+    let state: RemoteProtocol.Snapshot
+    let key: String
+    let title: String
+    let metrics: [String]
+    private struct Sample: Identifiable {
+        let epoch: Int
+        let metric: String
+        let value: Double
+        var id: String { "\(epoch):\(metric)" }
+    }
+    private var samples: [Sample] {
+        guard case .array(let rows)? = state.fields[key] else { return [] }
+        return rows.flatMap { row -> [Sample] in
+            guard case .object(let fields) = row, case .integer(let epoch)? = fields["epoch"] else { return [] }
+            return metrics.compactMap { metric in
+                guard case .number(let value)? = fields[metric], value.isFinite else { return nil }
+                return Sample(epoch: epoch, metric: metric, value: value)
+            }
+        }
+    }
+    var body: some View {
+        let points = samples
+        if !points.isEmpty {
+            VStack(alignment: .leading) {
+                Text(title).font(.headline)
+                Chart(points) { point in
+                    LineMark(x: .value("Epoch", point.epoch), y: .value(title, point.value))
+                        .foregroundStyle(by: .value("Series", point.metric))
+                }.frame(height: 180)
+            }
+        }
     }
 }
