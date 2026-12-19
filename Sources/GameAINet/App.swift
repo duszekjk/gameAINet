@@ -366,7 +366,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 Text("Waiting for host project…").foregroundStyle(.secondary)
             } else if selectedTab == 0 {
                 RecorderView(recorder: recorder, session: ProjectSessionBindings(
-                    remoteState: { remote.snapshots[selection.deviceID] },
+                    remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } },
                     remoteAction: { action, arguments in
                         remote.send(deviceID: selection.deviceID, projectID: selection.projectID,
                                     action: action, arguments: arguments)
@@ -392,7 +392,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 if case .array(let keys)? = state.fields["play.activeKeys"] {
                     LabeledContent("Active key codes", value: keys.compactMap { if case .integer(let key) = $0 { return String(key) }; return nil }.joined(separator: ", "))
                 }
-                let bindings = ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID] }, remoteAction: { action, arguments in
+                let bindings = ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } }, remoteAction: { action, arguments in
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
                 })
                 WorkspacePanel(title: "Playback settings", icon: "slider.horizontal.3") {
@@ -438,7 +438,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     Text("YOLO / MLP").tag("mlp")
                 }.disabled(state.fields["host.busy"] == .bool(true))
                 let bindings = ProjectSessionBindings(
-                    remoteState: { remote.snapshots[selection.deviceID] },
+                    remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } },
                     remoteAction: { action, arguments in
                         remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
                     })
@@ -499,11 +499,11 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     .disabled(!running && state.fields["host.busy"] == .bool(true))
                 } }
             } else if selectedTab == 5, ready {
-                ExperimentComparisonView(output: "", session: ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID] }, remoteAction: { action, arguments in
+                ExperimentComparisonView(output: "", session: ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } }, remoteAction: { action, arguments in
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
                 }))
             } else if selectedTab == 4, let state, state.fields["benchmark.running"] != nil {
-                let bindings = ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID] }, remoteAction: { action, arguments in
+                let bindings = ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } }, remoteAction: { action, arguments in
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
                 })
                 let running = bindings.bool("benchmark.running", fallback: false)

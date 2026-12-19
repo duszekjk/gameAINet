@@ -17,6 +17,7 @@ final class RemoteSession: ObservableObject {
     private var peers: [UUID: RemoteProtocol.Device] = [:]
     private var completed: [UUID: [UUID: RemoteProtocol.CommandResult]] = [:]
     private var requests: [UUID: UUID] = [:]
+    private var snapshotRequests: Set<UUID> = []
     private var completedOrder: [UUID: [UUID]] = [:]
     private let completedLimit = 4096
     private var local: RemoteProtocol.Device?
@@ -34,6 +35,8 @@ final class RemoteSession: ObservableObject {
             guard let self else { return }
             if let peer = self.peers.removeValue(forKey: link) {
                 self.snapshots.removeValue(forKey: peer.id)
+                self.snapshotRequests.remove(peer.id)
+                for fastLink in self.fastPeers.filter({ $0.value == peer.id }).map({ $0.key }) { self.fast.close(fastLink) }
             }
             self.lastSent.removeValue(forKey: link)
             for id in self.requests.filter({ $0.value == link }).map({ $0.key }) {
@@ -80,6 +83,8 @@ final class RemoteSession: ObservableObject {
         completed.removeAll()
         completedOrder.removeAll()
         snapshots.removeAll()
+        snapshotRequests.removeAll()
+        lastError = nil
         pending.removeAll()
         requests.removeAll()
         devices = []
@@ -93,6 +98,7 @@ final class RemoteSession: ObservableObject {
     }
 
     func publish(_ state: RemoteProtocol.Snapshot) {
+        guard state.projectID == local?.activeProjectID else { return }
         for link in peers.keys {
             if let previous = lastSent[link], previous.projectID == state.projectID {
                 let changed = state.fields.filter { previous.fields[$0.key] != $0.value }
@@ -117,6 +123,10 @@ final class RemoteSession: ObservableObject {
               arguments: [String: RemoteProtocol.Value] = [:], open: Bool = false) -> UUID? {
         guard let link = peers.first(where: { $0.value.id == deviceID })?.key else {
             lastError = "Device is not connected."
+            return nil
+        }
+        guard open || peers[link]?.activeProjectID == projectID else {
+            lastError = "The selected project is no longer active on the host."
             return nil
         }
         let command = RemoteProtocol.Command(id: UUID(), projectID: projectID, action: action, arguments: arguments)
@@ -154,7 +164,7 @@ final class RemoteSession: ObservableObject {
     private func receive(_ link: UUID, _ payload: RemoteProtocol.Payload) {
         guard let local else { transport.close(link); return }
         if case .hello(let device) = payload {
-            guard device.username == local.username, device.id != local.id,
+            guard peers[link] == nil, device.username == local.username, device.id != local.id,
                   !local.username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
                   !peers.contains(where: { $0.key != link && $0.value.id == device.id }) else {
                 transport.close(link)
@@ -175,6 +185,7 @@ final class RemoteSession: ObservableObject {
             peers[link] = device
             if peer.activeProjectID != device.activeProjectID {
                 snapshots.removeValue(forKey: peer.id)
+                snapshotRequests.remove(peer.id)
                 if let project = device.activeProjectID { transport.send(.requestSnapshot(project), to: link) }
             }
             refreshDevices()
@@ -182,13 +193,20 @@ final class RemoteSession: ObservableObject {
             guard state.projectID == peer.activeProjectID else { return }
             if let previous = snapshots[peer.id], previous.projectID == state.projectID, previous.revision > state.revision { return }
             snapshots[peer.id] = state
+            snapshotRequests.remove(peer.id)
         case .snapshotDelta(let delta):
             guard delta.projectID == peer.activeProjectID else { return }
             guard let previous = snapshots[peer.id],
                   previous.projectID == delta.projectID,
                   previous.revision == delta.baseRevision,
                   delta.revision > delta.baseRevision else {
-                transport.send(.requestSnapshot(delta.projectID), to: link)
+                if snapshotRequests.insert(peer.id).inserted {
+                    transport.send(.requestSnapshot(delta.projectID), to: link)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                        guard let self, self.snapshotRequests.remove(peer.id) != nil, self.peers[link]?.activeProjectID == delta.projectID else { return }
+                        self.transport.send(.requestSnapshot(delta.projectID), to: link)
+                    }
+                }
                 return
             }
             var fields = previous.fields
@@ -196,7 +214,7 @@ final class RemoteSession: ObservableObject {
             for (key, value) in delta.changed { fields[key] = value }
             snapshots[peer.id] = .init(projectID: delta.projectID, revision: delta.revision, fields: fields)
         case .requestSnapshot(let project):
-            if let state = snapshot?(project) {
+            if project == local.activeProjectID, let state = snapshot?(project) {
                 transport.send(.snapshot(state), to: link)
                 lastSent[link] = state
             }
@@ -216,7 +234,7 @@ final class RemoteSession: ObservableObject {
     private func receiveFast(_ link: UUID, _ payload: RemoteProtocol.Payload) {
         guard let local else { fast.close(link); return }
         if case .hello(let device) = payload {
-            guard device.username == local.username, device.id != local.id,
+            guard fastPeers[link] == nil, device.username == local.username, device.id != local.id,
                   !fastPeers.values.contains(device.id) else { fast.close(link); return }
             fastPeers[link] = device.id
             return

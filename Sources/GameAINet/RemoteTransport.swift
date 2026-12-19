@@ -190,7 +190,7 @@ final class RemoteTransport {
             connection.send(content: bytes, completion: .contentProcessed { [weak self] error in
                 if error != nil { self?.close(id) }
             })
-        } catch { onError?(error.localizedDescription) }
+        } catch { onError?(error.localizedDescription); close(id) }
     }
 
     func close(_ id: UUID) {
