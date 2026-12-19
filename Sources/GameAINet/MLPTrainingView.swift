@@ -498,7 +498,9 @@ final class MLPTrainingController: ObservableObject {
                     checkpointDirectory: checkpointDirectory,
                     cancelled: { Task.isCancelled },
                     onEpoch: { result in
+                        let synchronizer = DispatchSemaphore(value: 0)
                         Task { @MainActor [weak self] in
+                            defer { synchronizer.signal() }
                             guard let self, self.running else { return }
                             self.currentEpoch = result.number
                             self.progress = Double(result.number) / Double(epochCount)
@@ -516,6 +518,7 @@ final class MLPTrainingController: ObservableObject {
                                 "Validation predicted": result.predictedCounts.map(Double.init)]
                             self.status = "MLX Vision Simple epoch \(result.number)/\(epochCount)"
                         }
+                        synchronizer.wait()
                     })
                 return dataset.keys
             }
