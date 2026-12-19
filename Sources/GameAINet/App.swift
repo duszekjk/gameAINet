@@ -19,6 +19,8 @@ struct GameAINetApp: App {
     @StateObject private var architecture = ArchitectureGenerationController()
 #endif
     @StateObject private var projects = ProjectStore()
+    @StateObject private var mobileTrainer = MobileTrainingSettings()
+    @StateObject private var mobileClassifier = MobileClassifierSettings()
     @StateObject private var remote = RemoteSession()
     @AppStorage("GameAINet.remote.username") private var remoteUsername = ""
     @AppStorage("GameAINet.remote.enabled") private var remoteEnabled = false
@@ -106,7 +108,7 @@ struct GameAINetApp: App {
                 case 3: ArchitectureComparisonView(trainer: trainer, mlp: mlp, controller: architecture)
                 case 5: ExperimentComparisonView(output: trainer.output)
 #else
-                case 1: TrainingView(projects: projects)
+                case 1: TrainingView(classifier: mobileClassifier, projects: projects, trainer: mobileTrainer)
                 case 5: ExperimentComparisonView(output: projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "")
 #endif
                 case 6: EducationLibrary()
@@ -397,9 +399,13 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 ArchitectureComparisonView(trainer: trainer, mlp: mlp, controller: architecture, session: bindings)
                     .id(selection.deviceID.uuidString + selection.projectID)
 #endif
-#if os(iOS)
+#if os(macOS)
             } else if selectedTab == 1, device?.presentationPlatform != .mac {
-                TrainingView(session: bindings, projects: projects)
+                MobileTrainingView(session: bindings, classifier: mobileClassifier, projects: projects, trainer: mobileTrainer)
+                    .id(selection.deviceID.uuidString + selection.projectID)
+#else
+            } else if selectedTab == 1 {
+                TrainingView(session: bindings, classifier: mobileClassifier, projects: projects, trainer: mobileTrainer)
                     .id(selection.deviceID.uuidString + selection.projectID)
 #endif
             } else if selectedTab == 2, let state, state.fields["play.running"] != nil {
@@ -764,6 +770,55 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         fraction("training.mlp.dropout", $mlp.dropout, 0...1)
         integer("training.mlp.detectionWorkers", $mlp.detectionWorkers, 1...256)
         integer("training.mlp.detectionBatch", $mlp.detectionBatch, 1...4096)
+#else
+        func mobileInteger(_ key: String, _ binding: Binding<Int>, _ range: ClosedRange<Int>) {
+            registry.register(key, binding: binding, decode: { if case .integer(let value) = $0 { return value }; return nil }, encode: { .integer($0) }, validate: { range.contains($0) })
+        }
+        func mobileNumber(_ key: String, _ binding: Binding<Double>, _ range: ClosedRange<Double>) {
+            registry.register(key, binding: binding, decode: { if case .number(let value) = $0 { return value }; return nil }, encode: { .number($0) }, validate: { $0.isFinite && range.contains($0) })
+        }
+        func mobileText(_ key: String, _ binding: Binding<String>, _ choices: Set<String>) {
+            registry.register(key, binding: binding, decode: { if case .text(let value) = $0 { return value }; return nil }, encode: { .text($0) }, validate: { choices.contains($0) })
+        }
+        flag("training.resume", $mobileTrainer.resumeTraining)
+        flag("training.colorAugmentation", $mobileTrainer.colorAugmentation)
+        flag("training.predictFutureFrames", $mobileTrainer.predictFutureFrames)
+        flag("training.simple.simplePretrained", $mobileClassifier.simplePretrained)
+        flag("training.simple.simpleFreeze", $mobileClassifier.simpleFreeze)
+        flag("training.simple.balance", $mobileClassifier.simpleBalance)
+        mobileInteger("training.epochs", $mobileTrainer.epochs, 1...100000)
+        mobileInteger("training.batchSize", $mobileTrainer.batchSize, 1...4096)
+        mobileInteger("training.videoStreams", $mobileTrainer.videoStreams, 1...256)
+        mobileInteger("training.tbpttFrames", $mobileTrainer.tbpttFrames, 1...1024)
+        mobileInteger("training.fusionWidth", $mobileTrainer.fusionWidth, 1...65536)
+        mobileInteger("training.actionWidth", $mobileTrainer.actionWidth, 1...65536)
+        mobileInteger("training.summaryWidth", $mobileTrainer.summaryWidth, 1...65536)
+        mobileInteger("training.futureDiversityPixels", $mobileTrainer.futureDiversityPixels, 1...65536)
+        mobileInteger("training.simple.epochs", $mobileClassifier.simpleEpochs, 1...100000)
+        mobileInteger("training.simple.batch", $mobileClassifier.simpleBatch, 1...4096)
+        mobileInteger("training.mlp.epochs", $mobileClassifier.epochs, 1...100000)
+        mobileInteger("training.mlp.batch", $mobileClassifier.batch, 1...4096)
+        for (key, binding) in [
+            ("training.learningRate", $mobileTrainer.learningRate),
+            ("training.actionLossScale", $mobileTrainer.actionLossScale),
+            ("training.mouseLossScale", $mobileTrainer.mouseLossScale),
+            ("training.brightnessAugmentation", $mobileTrainer.brightnessAugmentation),
+            ("training.contrastAugmentation", $mobileTrainer.contrastAugmentation),
+            ("training.saturationAugmentation", $mobileTrainer.saturationAugmentation),
+            ("training.sharpnessAugmentation", $mobileTrainer.sharpnessAugmentation),
+            ("training.hueAugmentation", $mobileTrainer.hueAugmentation),
+            ("training.currentFrameDropout", $mobileTrainer.currentFrameDropout),
+            ("training.controlHistoryDropout", $mobileTrainer.controlHistoryDropout),
+            ("training.futureDiversityWeight", $mobileTrainer.futureDiversityWeight),
+            ("training.futureDiversityThreshold", $mobileTrainer.futureDiversityThreshold),
+            ("training.simple.learningRate", $mobileClassifier.simpleLR),
+            ("training.mlp.learningRate", $mobileClassifier.learningRate)
+        ] { mobileNumber(key, binding, 0...100000) }
+        mobileText("training.backbone", $mobileTrainer.backbone, ["mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"])
+        mobileText("training.lossMode", $mobileTrainer.lossMode, ["mse", "weighted"])
+        mobileText("training.initializationMode", $mobileTrainer.initializationMode, ["random", "imagenet", "core", "full"])
+        mobileText("training.mouseMode", $mobileTrainer.mouseMode, ["auto", "cursor", "delta"])
+        mobileText("training.simple.backbone", $mobileClassifier.simpleBackbone, ["mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50"])
 #endif
         return registry
     }
@@ -791,6 +846,14 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                           projectSettings().set(field, value: value) else {
                         return .init(id: command.id, accepted: false, error: "Setting unavailable, invalid, or host is busy.")
                     }
+#if os(iOS)
+                case "training.mode":
+                    guard !busy, case .text(let mode)? = command.arguments["value"],
+                          ["vision", "simple", "mlp"].contains(mode) else {
+                        return .init(id: command.id, accepted: false, error: "Invalid training approach or host busy.")
+                    }
+                    modelMode = mode
+#endif
                 case "record.start":
                     guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
                     remoteStartingAction = "record"
@@ -973,6 +1036,14 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             "record.inputHistory": .array(recorder.statistics.inputHistory.map { .integer($0) }),
             "host.busy": .bool(busy)
         ]
+#if os(iOS)
+        fields["training.mode"] = .text(modelMode)
+        fields["training.running"] = .bool(false)
+        fields["training.status"] = .text("Training execution unavailable on this device")
+        fields["training.dataset"] = .text(projects.project(id: projectID)?.destinationPath ?? "")
+        fields["training.output"] = .text(projects.project(id: projectID)?.checkpointPath ?? "")
+        fields["training.classifier.running"] = .bool(false)
+#endif
 #if os(macOS)
         fields["record.target"] = .text(recorder.selectedTargetID)
         fields["record.sourceDimensions"] = .text(recorder.selectedSourceDimensions)
@@ -983,7 +1054,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         fields["training.advanced.logs"] = .array(trainer.logLines.suffix(160).map { .text($0) })
         fields["training.classifier.logs"] = .array(mlp.lines.suffix(160).map { .text($0) })
         fields["training.classifier.overallProgress"] = .number(mlp.progress)
-        fields["training.classifier.preprocessETA"] = mlp.preprocessETA.isFinite ? .number(mlp.preprocessETA) : .null
+        fields["training.classifier.preprocessETA"] = mlp.preprocessETA.flatMap { $0.isFinite ? .number($0) : nil } ?? .null
         fields["training.running"] = .bool(trainer.running)
         fields["training.status"] = .text(trainer.status)
         fields["training.currentEpoch"] = .integer(trainer.currentEpoch)

@@ -1,5 +1,6 @@
-#if os(macOS)
 import SwiftUI
+import Combine
+#if os(macOS)
 import Charts
 import AppKit
 
@@ -1079,11 +1080,9 @@ struct TrainingSpeedometerPanel: View {
     }
 }
 
-#elseif os(iOS)
-import SwiftUI
-import Combine
+#endif
 
-@MainActor private final class MobileTrainingSettings: ObservableObject {
+@MainActor final class MobileTrainingSettings: ObservableObject {
     @Published var mouseLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.mouseLossScale") as? Double ?? 500.0 { didSet { UserDefaults.standard.set(mouseLossScale, forKey: "GameAINet.training.mouseLossScale") } }
     @Published var actionLossScale = UserDefaults.standard.object(forKey: "GameAINet.training.actionLossScale") as? Double ?? 100.0 { didSet { UserDefaults.standard.set(actionLossScale, forKey: "GameAINet.training.actionLossScale") } }
     @Published var lossMode = UserDefaults.standard.string(forKey: "GameAINet.training.lossMode") ?? "mse" { didSet { UserDefaults.standard.set(lossMode, forKey: "GameAINet.training.lossMode") } }
@@ -1113,7 +1112,7 @@ import Combine
     @Published var initializationMode = UserDefaults.standard.string(forKey: "GameAINet.training.initializationMode") ?? (UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true ? "imagenet" : "random") { didSet { UserDefaults.standard.set(initializationMode, forKey: "GameAINet.training.initializationMode") } }
     @Published var initializationCheckpoint = UserDefaults.standard.string(forKey: "GameAINet.training.initializationCheckpoint") ?? "" { didSet { UserDefaults.standard.set(initializationCheckpoint, forKey: "GameAINet.training.initializationCheckpoint") } }
 }
-@MainActor private final class MobileClassifierSettings: ObservableObject {
+@MainActor final class MobileClassifierSettings: ObservableObject {
     @Published var simpleBackbone = UserDefaults.standard.string(forKey: "GameAINet.simple.backbone") ?? "mobilenet" {
         didSet { UserDefaults.standard.set(simpleBackbone, forKey: "GameAINet.simple.backbone") }
     }
@@ -1169,30 +1168,31 @@ import Combine
         didSet { UserDefaults.standard.set(epochs, forKey: "GameAINet.mlp.epochs") }
     }
 }
-struct TrainingView: View {
+struct MobileTrainingView: View {
     var session: ProjectSessionBindings = .local
-    @StateObject private var classifier = MobileClassifierSettings()
+    @ObservedObject var classifier: MobileClassifierSettings
     @ObservedObject var projects: ProjectStore
-    @StateObject private var trainer = MobileTrainingSettings()
+    @ObservedObject var trainer: MobileTrainingSettings
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     @State private var learningRateText = ""
     @State private var unusedPython = ""
     var body: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
-                WorkspaceHeading(title: "Training studio", subtitle: "Configure models", icon: "brain.head.profile", status: "Training execution unavailable on iOS", running: false)
+                WorkspaceHeading(title: "Training studio", subtitle: "Configure models", icon: "brain.head.profile", status: session.isRemote ? session.string("training.status", fallback: "") : "Training execution unavailable on iOS", running: session.bool("training.running", fallback: false) || session.bool("training.classifier.running", fallback: false))
                 WorkspaceMosaic(viewport: viewport.size) {
                     WorkspacePanel(title: "Training approach", icon: "brain.head.profile") {
-                        Picker("Training approach", selection: $modelMode) {
+                        Picker("Training approach", selection: session.trainingMode($modelMode)) {
                             Text("Advanced Vision").tag("vision")
                             Text("Simple Vision").tag("simple")
                             Text("YOLO + MLP").tag("mlp")
                         }
                     }.workspaceCell(.small)
-                    WorkspaceAction(title: "Start training", icon: "play.fill") {}.disabled(true).workspaceCell(.tiny)
+                    WorkspaceAction(title: "Start training", icon: "play.fill") { session.action("training.start") {} }
+                        .disabled(!session.isRemote || session.bool("host.busy", fallback: true)).workspaceCell(.tiny)
                     WorkspacePanel(title: "Dataset and checkpoints", icon: "folder", compact: true) {
-                        Text(projects.project(id: projects.selectedProjectID)?.destinationPath ?? "No project").font(.caption)
-                        Text(projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "").font(.caption)
+                        Text(session.string("training.dataset", fallback: projects.project(id: projects.selectedProjectID)?.destinationPath ?? "No project")).font(.caption)
+                        Text(session.string("training.output", fallback: projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "")).font(.caption)
                     }.workspaceCell(.small)
                     SharedTrainingAugmentationPanel(colorAugmentation: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"), brightnessAugmentation: session.number($trainer.brightnessAugmentation, field: "training.brightnessAugmentation"), contrastAugmentation: session.number($trainer.contrastAugmentation, field: "training.contrastAugmentation"), saturationAugmentation: session.number($trainer.saturationAugmentation, field: "training.saturationAugmentation"), sharpnessAugmentation: session.number($trainer.sharpnessAugmentation, field: "training.sharpnessAugmentation"), hueAugmentation: session.number($trainer.hueAugmentation, field: "training.hueAugmentation"), dataset: projects.project(id: projects.selectedProjectID)?.destinationPath ?? "")
                     if modelMode == "vision" {
@@ -1222,6 +1222,8 @@ struct TrainingView: View {
         }
     }
 }
+#if os(iOS)
+typealias TrainingView = MobileTrainingView
 #endif
 
 struct SharedTrainingArchitecturePanel: View {
