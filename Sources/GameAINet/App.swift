@@ -28,6 +28,7 @@ struct GameAINetApp: App {
     @State private var remoteSettings = false
     @State private var remoteRevision: UInt64 = 0
     @State private var remoteStartingAction: String?
+    @State private var remoteStartToken: UUID?
     @State private var lastStatisticsRefresh = Date.distantPast
     @State private var experimentSnapshot: RemoteProtocol.Value = .array([])
     @State private var experimentSnapshotDate = Date.distantPast
@@ -929,17 +930,25 @@ if activeRemoteBindings.isRemote {
 #endif
                 case "record.start":
                     guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
+                    let token = UUID()
+                    remoteStartToken = token
                     remoteStartingAction = "record"
                     Task { @MainActor in
-                        defer { remoteStartingAction = nil; publishRemoteState() }
-                        guard remoteStartingAction == "record", projects.selectedProjectID == project.id else { return }
+                        defer {
+                            if remoteStartToken == token { remoteStartToken = nil; remoteStartingAction = nil }
+                            publishRemoteState()
+                        }
+                        guard remoteStartToken == token, remoteStartingAction == "record", projects.selectedProjectID == project.id else { return }
                         await recorder.start(destination: URL(fileURLWithPath: project.destinationPath))
                     }
                 case "record.stop":
                     guard recorder.isRecording || recorder.isWaiting || remoteStartingAction == "record" else {
                         return .init(id: command.id, accepted: false, error: "No active recording.")
                     }
-                    if remoteStartingAction == "record", !recorder.isRecording, !recorder.isWaiting { remoteStartingAction = nil }
+                    if remoteStartingAction == "record", !recorder.isRecording, !recorder.isWaiting {
+                        remoteStartToken = nil
+                        remoteStartingAction = nil
+                    }
                     else if recorder.isWaiting { recorder.cancelWaiting() }
                     else { Task { await recorder.stop() } }
 #if os(macOS)
@@ -976,10 +985,15 @@ if activeRemoteBindings.isRemote {
                     player.singleFramePlayback = modelMode == "simple" || modelMode == "mlp"
                     player.captureConfiguration = recorder.configuration
                     player.selectedTargetID = recorder.selectedTargetID
+                    let token = UUID()
+                    remoteStartToken = token
                     remoteStartingAction = "play"
                     Task { @MainActor in
-                        defer { remoteStartingAction = nil; publishRemoteState() }
-                        guard remoteStartingAction == "play", projects.selectedProjectID == project.id else { return }
+                        defer {
+                            if remoteStartToken == token { remoteStartToken = nil; remoteStartingAction = nil }
+                            publishRemoteState()
+                        }
+                        guard remoteStartToken == token, remoteStartingAction == "play", projects.selectedProjectID == project.id else { return }
                         await player.start(activateSelectedGame: true)
                     }
                 case "play.testKey":
@@ -1004,7 +1018,10 @@ if activeRemoteBindings.isRemote {
                     player.checkpoint = selected.path
                 case "play.stop":
                     guard player.running || player.starting || remoteStartingAction == "play" else { return .init(id: command.id, accepted: false, error: "No active playback.") }
-                    if remoteStartingAction == "play", !player.running, !player.starting { remoteStartingAction = nil }
+                    if remoteStartingAction == "play", !player.running, !player.starting {
+                        remoteStartToken = nil
+                        remoteStartingAction = nil
+                    }
                     else { Task { await player.stop() } }
                 case "training.mode":
                     guard !busy, case .text(let mode)? = command.arguments["value"],
