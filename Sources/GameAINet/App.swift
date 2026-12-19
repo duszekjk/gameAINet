@@ -514,6 +514,21 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                           decode: { if case .number(let v) = $0 { return v }; return nil },
                           encode: { .number($0) }, validate: { RecorderConfiguration.frameRateOptions.contains($0) })
 #if os(macOS)
+        func integer(_ key: String, _ binding: Binding<Int>, _ range: ClosedRange<Int>) {
+            registry.register(key, binding: binding, decode: { if case .integer(let v) = $0 { return v }; return nil }, encode: { .integer($0) }, validate: { range.contains($0) })
+        }
+        func rate(_ key: String, _ binding: Binding<Double>) {
+            registry.register(key, binding: binding, decode: { if case .number(let v) = $0 { return v }; return nil }, encode: { .number($0) }, validate: { $0.isFinite && $0 > 0 && $0 <= 1 })
+        }
+        integer("training.epochs", $trainer.epochs, 1...100000)
+        integer("training.batchSize", $trainer.batchSize, 1...4096)
+        rate("training.learningRate", $trainer.learningRate)
+        integer("training.simple.epochs", $mlp.simpleEpochs, 1...100000)
+        integer("training.simple.batch", $mlp.simpleBatch, 1...4096)
+        rate("training.simple.learningRate", $mlp.simpleLR)
+        integer("training.mlp.epochs", $mlp.epochs, 1...100000)
+        integer("training.mlp.batch", $mlp.batch, 1...4096)
+        rate("training.mlp.learningRate", $mlp.learningRate)
         flag("training.resume", $trainer.resumeTraining)
         flag("training.simple.balance", $mlp.simpleBalance)
         flag("training.simple.includeNone", $mlp.simpleIncludeNone)
