@@ -1315,6 +1315,19 @@ extension NativeVisionBaselineTrainer {
 }
 
 extension NativeVisionBaselineTrainer {
+    /// Weight-only warm start. The optimizer is intentionally not restored.
+    /// Validate the complete parameter layout before modifying the model.
+    func loadWeights(from url: URL) throws {
+        let arrays = try MLX.loadArrays(url: url)
+        let expected = Dictionary(uniqueKeysWithValues: model.parameters().flattened())
+        guard Set(arrays.keys) == Set(expected.keys),
+              arrays.allSatisfy({ expected[$0.key]?.shape == $0.value.shape }) else {
+            throw NativeMLPDataset.DatasetError.invalidDimensions
+        }
+        model.update(parameters: ModuleParameters.unflattened(arrays.map { ($0.key, $0.value) }))
+        eval(model.parameters())
+    }
+
     func saveWeights(to url: URL, keys: [Int], includeIdle: Bool, epoch: Int,
                      validationLoss: Double, thresholds: [Float], imageSide: Int) throws {
         let directory = url.deletingLastPathComponent()
