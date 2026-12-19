@@ -147,6 +147,11 @@ final class MLPTrainingController: ObservableObject {
             status = "Choose a recording dataset and an output directory."
             return
         }
+        if simple && command == "train" && simpleBackbone == "native-baseline-v1" &&
+            UserDefaults.standard.string(forKey: "GameAINet.training.backend") != "mlx" {
+            status = "Native CNN baseline requires MLX backend. Choose a PyTorch encoder or switch backend."
+            return
+        }
         if !simple {
         guard let codes = parseCodes(keys), (codes.count == 4 || codes.count == 5) else {
             status = "Enter four or five distinct macOS keycodes separated by commas."
@@ -843,7 +848,8 @@ struct MLPTrainingView: View {
                     }.workspaceCell(.small)
                 }
                 #endif
-                SharedSimpleClassifierPanel(simpleBackbone: session.text($controller.simpleBackbone, field: "training.simple.backbone"), simplePretrained: session.toggle($controller.simplePretrained, field: "training.simple.simplePretrained"), simpleFreeze: session.toggle($controller.simpleFreeze, field: "training.simple.simpleFreeze"), simpleBatch: session.integer($controller.simpleBatch, field: "training.simple.batch"), simpleLR: session.number($controller.simpleLR, field: "training.simple.learningRate"), epochs: session.integer($controller.simpleEpochs, field: "training.simple.epochs"), resumeTraining: session.bool("training.resume", fallback: trainer.resumeTraining), running: isRunning)
+                SharedSimpleClassifierPanel(simpleBackbone: session.text($controller.simpleBackbone, field: "training.simple.backbone"), simplePretrained: session.toggle($controller.simplePretrained, field: "training.simple.simplePretrained"), simpleFreeze: session.toggle($controller.simpleFreeze, field: "training.simple.simpleFreeze"), simpleBatch: session.integer($controller.simpleBatch, field: "training.simple.batch"), simpleLR: session.number($controller.simpleLR, field: "training.simple.learningRate"), epochs: session.integer($controller.simpleEpochs, field: "training.simple.epochs"), resumeTraining: session.bool("training.resume", fallback: trainer.resumeTraining), running: isRunning,
+                    offerNativeBaseline: !session.isRemote && UserDefaults.standard.string(forKey: "GameAINet.training.backend") == "mlx")
                 SharedSimpleBalancePanel(simpleBalance: session.toggle($controller.simpleBalance, field: "training.simple.balance"), simpleBalanceTop: session.integer($controller.simpleBalanceTop, field: "training.simple.simpleBalanceTop"), running: isRunning)
                 WorkspacePanel(title: "", icon: "keyboard") {
                     if session.isRemote {
@@ -1136,10 +1142,11 @@ struct SharedSimpleClassifierPanel: View {
     @Binding var epochs: Int
     let resumeTraining: Bool
     let running: Bool
+    var offerNativeBaseline: Bool = false
     var body: some View {
 WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizontal.3", infoTopic: "simple", settingsColumns: true) {
                     WorkspaceLabeledPicker("Encoder", selection: $simpleBackbone) {
-                        ForEach(["mobilenet", "mobilenet_large", "native-baseline-v1", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"], id: \.self) { name in
+                        ForEach(["mobilenet", "mobilenet_large"] + (offerNativeBaseline ? ["native-baseline-v1"] : []) + ["resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"], id: \.self) { name in
                             Text(name == "native-baseline-v1" ? "Native CNN baseline (MLX only)" : name).tag(name)
                         }
                     }
