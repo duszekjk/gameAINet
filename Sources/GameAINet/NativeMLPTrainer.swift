@@ -93,6 +93,12 @@ struct NativeMLPDataset {
         let explicitValidation: Bool
     }
 
+    struct Geometry: Decodable {
+        let slots: Int
+        let active_classes: [String]
+        let road_features: Int
+    }
+    let geometry: Geometry
     let manifest: Manifest
     let features: [Float]
     let labels: [Float]
@@ -141,6 +147,13 @@ struct NativeMLPDataset {
             }
         }
         guard !train.isEmpty, !val.isEmpty else { throw DatasetError.emptySplit }
+        geometry = try JSONDecoder().decode(Geometry.self, from: Data(contentsOf: directory.appendingPathComponent("preprocessing.json")))
+        guard geometry.slots > 0, geometry.road_features >= 0,
+              geometry.road_features.isMultiple(of: 3),
+              geometry.slots <= m.features / (geometry.active_classes.count + 6),
+              geometry.road_features <= m.features - geometry.slots * (geometry.active_classes.count + 6) else {
+            throw DatasetError.invalidDimensions
+        }
         manifest = m
         features = x
         labels = y
@@ -175,7 +188,7 @@ struct NativeMLPDataset {
         return selected.shuffled()
     }
 
-    func batch(_ indices: ArraySlice<Int>) -> (MLXArray, MLXArray) {
+    func batch(_ indices: ArraySlice<Int>, flipProbability: Double = 0, flipKeys: (Int, Int)? = nil) -> (MLXArray, MLXArray) {
         let width = manifest.features, keys = manifest.keys.count
         var x: [Float] = [], y: [Float] = []
         x.reserveCapacity(indices.count * width)
@@ -183,6 +196,25 @@ struct NativeMLPDataset {
         for i in indices {
             x.append(contentsOf: features[(i * width)..<((i + 1) * width)])
             y.append(contentsOf: labels[(i * keys)..<((i + 1) * keys)])
+            if let (left, right) = flipKeys, Double.random(in: 0..<1) < flipProbability {
+                let base = x.count - width
+                let classes = geometry.active_classes.count
+                let slotWidth = classes + 6
+                for slot in 0..<geometry.slots {
+                    let center = base + slot * slotWidth + classes
+                    if x[center + 5] > 0 { x[center] = 1 - x[center] }
+                }
+                let roadStart = base + geometry.slots * slotWidth
+                for offset in stride(from: 0, to: geometry.road_features, by: 3) {
+                    let j = roadStart + offset
+                    if x[j + 2] > 0 {
+                        let oldLeft = x[j]
+                        x[j] = 1 - x[j + 1]
+                        x[j + 1] = 1 - oldLeft
+                    }
+                }
+                y.swapAt(y.count - keys + left, y.count - keys + right)
+            }
         }
         return (MLXArray(x, [indices.count, width]), MLXArray(y, [indices.count, keys]))
     }
@@ -198,11 +230,24 @@ extension NativeMLPTrainer {
     /// Initial multilabel epoch runner. Exclusive targets require timestamp-based
     /// conflict resolution and are deliberately not silently approximated.
     func runMultilabel(dataset: NativeMLPDataset, epochs: Int, batchSize: Int,
+                       flipProbability: Double = 0, flipLeft: Int? = nil, flipRight: Int? = nil,
+                       checkpointDirectory: URL? = nil,
                        cancelled: () -> Bool,
                        onEpoch: (EpochResult) -> Void) throws {
         guard case .multilabel = objective, epochs > 0, batchSize > 0 else {
             throw NativeMLPDataset.DatasetError.invalidBatch
         }
+        guard (0...1).contains(flipProbability) else { throw NativeMLPDataset.DatasetError.invalidBatch }
+        var flipKeys: (Int, Int)?
+        if flipProbability > 0 {
+            guard let left = flipLeft, let right = flipRight, left != right,
+                  let l = dataset.manifest.keys.firstIndex(of: left),
+                  let r = dataset.manifest.keys.firstIndex(of: right) else {
+                throw NativeMLPDataset.DatasetError.invalidBatch
+            }
+            flipKeys = (l, r)
+        }
+        var best = Float.infinity
         for epoch in 1...epochs {
             if cancelled() { return }
             let indices = dataset.balancedTrainingIndices()
@@ -210,7 +255,7 @@ extension NativeMLPTrainer {
             for start in stride(from: 0, to: indices.count, by: batchSize) {
                 if cancelled() { return }
                 let batch = indices[start..<min(start + batchSize, indices.count)]
-                let (x, y) = dataset.batch(batch)
+                let (x, y) = dataset.batch(batch, flipProbability: flipProbability, flipKeys: flipKeys)
                 trainSum += Double(trainBatch(inputs: x, targets: y)) * Double(batch.count)
             }
             let validation = dataset.validation
@@ -220,9 +265,17 @@ extension NativeMLPTrainer {
                 let (x, y) = dataset.batch(batch)
                 valSum += Double(validationLoss(inputs: x, targets: y)) * Double(batch.count)
             }
-            onEpoch(EpochResult(epoch: epoch,
-                trainingLoss: Float(trainSum / Double(indices.count)),
-                validationLoss: Float(valSum / Double(validation.count))))
+            let trainLoss = Float(trainSum / Double(indices.count))
+            let valLoss = Float(valSum / Double(validation.count))
+            guard trainLoss.isFinite, valLoss.isFinite else { throw NativeMLPDataset.DatasetError.invalidValues }
+            if let directory = checkpointDirectory {
+                try saveWeights(to: directory.appendingPathComponent("latest.safetensors"), epoch: epoch, validationLoss: valLoss)
+                if valLoss < best {
+                    try saveWeights(to: directory.appendingPathComponent("best.safetensors"), epoch: epoch, validationLoss: valLoss)
+                    best = valLoss
+                }
+            }
+            onEpoch(EpochResult(epoch: epoch, trainingLoss: trainLoss, validationLoss: valLoss))
         }
     }
 }
