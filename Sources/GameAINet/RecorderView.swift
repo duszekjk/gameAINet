@@ -303,7 +303,7 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                         Button("Refresh cameras") { Task { await recorder.refreshTargets() } }
                         }
 #endif
-                    }.glassEffectID("capture", in: glassNamespace).workspaceCell(expandedCapture && displayConfig.area == .center ? .medium : .small)
+                    }.glassEffectID("capture", in: glassNamespace).workspaceCell(!mobileHost && expandedCapture && displayConfig.area == .center ? .medium : .small)
                     WorkspacePanel(title: "Screenshots", icon: "camera", settingsColumns: true) {
                         Button(expandedScreenshots ? "Show less" : "More settings", systemImage: expandedScreenshots ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedScreenshots.toggle() } }.buttonStyle(.borderless)
                         WorkspaceSettingsColumns(expanded: expandedScreenshots) {
@@ -447,13 +447,13 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                     WorkspaceMetric(label: "Frames", value: String(displayStats.frames)).workspaceCell(.small)
                     WorkspaceMetric(label: "Elapsed", value: "\(Int(displayStats.elapsed)) s").workspaceCell(.small)
                     WorkspaceMetric(label: "Size", value: ByteCountFormatter.string(fromByteCount: displayStats.bytes, countStyle: .file)).workspaceCell(.small)
-#if os(macOS)
-                    WorkspaceMetric(label: "Keys", value: String(displayStats.keys)).workspaceCell(.small)
-                    WorkspaceMetric(label: "Mouse moves", value: String(displayStats.moves)).workspaceCell(.small)
-                    WorkspaceMetric(label: "Clicks", value: String(displayStats.clicks)).workspaceCell(.small)
-#else
-                    WorkspaceMetric(label: "Sensor samples", value: String(displayStats.sensorSamples)).workspaceCell(.small)
-#endif
+                    if mobileHost {
+                        WorkspaceMetric(label: "Sensor samples", value: String(displayStats.sensorSamples)).workspaceCell(.small)
+                    } else {
+                        WorkspaceMetric(label: "Keys", value: String(displayStats.keys)).workspaceCell(.small)
+                        WorkspaceMetric(label: "Mouse moves", value: String(displayStats.moves)).workspaceCell(.small)
+                        WorkspaceMetric(label: "Clicks", value: String(displayStats.clicks)).workspaceCell(.small)
+                    }
                 }
                 }
             }
@@ -583,7 +583,7 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
     }
 #endif
     private var recordingSubtitle: String {
-        if session.isRemote { return "Capture gameplay and synchronized controls on host" }
+        if session.isRemote { return mobileHost ? "Capture cameras and synchronized device sensors on host" : "Capture gameplay and synchronized controls on host" }
 #if os(macOS)
         return "Capture gameplay and synchronized controls"
 #else
