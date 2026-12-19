@@ -6,6 +6,7 @@ import Charts
 
 struct RecorderView: View {
     @ObservedObject var recorder: Recorder
+    var session: ProjectSessionBindings = .local
     @ObservedObject var projects: ProjectStore
     @State private var destination: URL = FileManager.default.urls(for: Self.defaultDestinationDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("GameAINet", isDirectory: true)
@@ -185,7 +186,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         }
                     }
                 }
-                Picker("Frames per second", selection: $recorder.configuration.framesPerSecond) {
+                Picker("Frames per second", selection: session.number($recorder.configuration.framesPerSecond, field: "record.fps")) {
                     ForEach(RecorderConfiguration.frameRateOptions, id: \.self) { rate in
                         Text(rate.formatted(.number.precision(.fractionLength(0...1))) + " FPS").tag(rate)
                     }
@@ -219,11 +220,11 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     WorkspacePanel(title: recordedInputsTitle, icon: "keyboard", infoTopic: "recorded-controls", settingsColumns: true) {
                         WorkspaceSettingsColumns(expanded: true) {
 #if os(macOS)
-                        Toggle("Keyboard key down/up", isOn: $recorder.configuration.captureKeyboard)
-                Toggle("Mouse button down/up and dragging", isOn: $recorder.configuration.captureMouseButtons)
-                Toggle("Mouse movement", isOn: $recorder.configuration.captureMouseMovement)
-                Toggle("Scrolling", isOn: $recorder.configuration.captureScroll)
-                Toggle("Game audio", isOn: $recorder.configuration.captureGameAudio)
+                        Toggle("Keyboard key down/up", isOn: session.toggle($recorder.configuration.captureKeyboard, field: "record.keyboard"))
+                Toggle("Mouse button down/up and dragging", isOn: session.toggle($recorder.configuration.captureMouseButtons, field: "record.mouseButtons"))
+                Toggle("Mouse movement", isOn: session.toggle($recorder.configuration.captureMouseMovement, field: "record.mouseMovement"))
+                Toggle("Scrolling", isOn: session.toggle($recorder.configuration.captureScroll, field: "record.scroll"))
+                Toggle("Game audio", isOn: session.toggle($recorder.configuration.captureGameAudio, field: "record.audio"))
                     .help("System/game audio only; 16 kHz mono AAC at 24 kbps.")
 #else
                         sensorToggle("Accelerometer", "accelerometer", \.accelerometer)
