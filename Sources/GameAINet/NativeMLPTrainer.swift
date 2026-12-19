@@ -1380,11 +1380,17 @@ extension NativeVisionBaselineTrainer {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = directory.appendingPathComponent(UUID().uuidString + ".safetensors")
         defer { try? FileManager.default.removeItem(at: temporary) }
-        try MLX.save(arrays: Dictionary(uniqueKeysWithValues: model.parameters().flattened()), metadata: [
+        // MLX Swift 0.31.3 BatchNorm stores running_mean and running_var as
+        // frozen parameters. Use parameters(), not trainableParameters(), to
+        // preserve these statistics along with the trainable weights.
+        let parameters = model.parameters()
+        eval(parameters)
+        try MLX.save(arrays: Dictionary(uniqueKeysWithValues: parameters.flattened()), metadata: [
             "backend": "mlx-swift", "mode": "simple", "backbone": backbone,
             "keys": keys.map { String($0) }.joined(separator: ","), "exclusive": String(exclusive),
             "includeIdle": String(includeIdle), "imageSide": String(imageSide), "normalized": "false",
             "epoch": String(epoch), "validationLoss": String(validationLoss),
+            "parameterScope": "all-including-frozen",
             "thresholds": thresholds.map { String($0) }.joined(separator: ","), "optimizerIncluded": "false"
         ], url: temporary)
         if FileManager.default.fileExists(atPath: url.path) {
