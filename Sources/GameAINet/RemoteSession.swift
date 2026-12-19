@@ -67,9 +67,20 @@ final class RemoteSession: ObservableObject {
 
     func publish(_ state: RemoteProtocol.Snapshot) {
         for link in peers.keys {
-            if let previous = lastSent[link],
-               previous.projectID == state.projectID, previous.fields == state.fields { continue }
-            transport.send(.snapshot(state), to: link)
+            if let previous = lastSent[link], previous.projectID == state.projectID {
+                let changed = state.fields.filter { previous.fields[$0.key] != $0.value }
+                let removed = previous.fields.keys.filter { state.fields[$0] == nil }
+                guard !changed.isEmpty || !removed.isEmpty else { continue }
+                if state.revision > previous.revision {
+                    transport.send(.snapshotDelta(.init(projectID: state.projectID,
+                        baseRevision: previous.revision, revision: state.revision,
+                        changed: changed, removed: removed)), to: link)
+                } else {
+                    transport.send(.snapshot(state), to: link)
+                }
+            } else {
+                transport.send(.snapshot(state), to: link)
+            }
             lastSent[link] = state
         }
     }
@@ -123,6 +134,19 @@ final class RemoteSession: ObservableObject {
             guard state.projectID == peer.activeProjectID else { return }
             if let previous = snapshots[peer.id], previous.projectID == state.projectID, previous.revision > state.revision { return }
             snapshots[peer.id] = state
+        case .snapshotDelta(let delta):
+            guard delta.projectID == peer.activeProjectID else { return }
+            guard let previous = snapshots[peer.id],
+                  previous.projectID == delta.projectID,
+                  previous.revision == delta.baseRevision,
+                  delta.revision > delta.baseRevision else {
+                transport.send(.requestSnapshot(delta.projectID), to: link)
+                return
+            }
+            var fields = previous.fields
+            for key in delta.removed { fields.removeValue(forKey: key) }
+            for (key, value) in delta.changed { fields[key] = value }
+            snapshots[peer.id] = .init(projectID: delta.projectID, revision: delta.revision, fields: fields)
         case .requestSnapshot(let project):
             if let state = snapshot?(project) {
                 transport.send(.snapshot(state), to: link)
