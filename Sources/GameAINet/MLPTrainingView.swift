@@ -443,6 +443,10 @@ final class MLPTrainingController: ObservableObject {
             status = "Native color augmentation is not available yet. Disable it for MLX baseline."
             return
         }
+        guard simpleBackbone == "native-baseline-v1" else {
+            status = "MLX currently supports only Native CNN baseline. Select it from Backbone."
+            return
+        }
         let epochCount = simpleEpochs, batchSize = simpleBatch
         let rate = Float(simpleLR), exclusive = !simpleSimultaneous
         let idle = simpleIncludeNone, selected = selectedSimpleKeys
@@ -495,7 +499,7 @@ final class MLPTrainingController: ObservableObject {
                     cancelled: { Task.isCancelled },
                     onEpoch: { result in
                         Task { @MainActor [weak self] in
-                            guard let self else { return }
+                            guard let self, self.running else { return }
                             self.currentEpoch = result.number
                             self.progress = Double(result.number) / Double(epochCount)
                             self.phaseProgress = 1
@@ -510,7 +514,7 @@ final class MLPTrainingController: ObservableObject {
                             self.distributions = [
                                 "Validation recorded": result.recordedCounts.map(Double.init),
                                 "Validation predicted": result.predictedCounts.map(Double.init)]
-                            self.status = "MLX Vision Simple epoch \\(result.number)/\\(epochCount)"
+                            self.status = "MLX Vision Simple epoch \(result.number)/\(epochCount)"
                         }
                     })
                 return dataset.keys
@@ -519,9 +523,9 @@ final class MLPTrainingController: ObservableObject {
                 let vocabulary = try await withTaskCancellationHandler(
                     operation: { try await worker.value }, onCancel: { worker.cancel() })
                 self?.vocabularyKeys = vocabulary
-                self?.status = Task.isCancelled ? "Stopped" : "MLX Vision Simple completed"
+                self?.status = Task.isCancelled || worker.isCancelled ? "Stopped" : "MLX Vision Simple completed"
             } catch {
-                self?.status = Task.isCancelled ? "Stopped" : "MLX Vision Simple failed: \\(error.localizedDescription)"
+                self?.status = Task.isCancelled || worker.isCancelled ? "Stopped" : "MLX Vision Simple failed: \(error.localizedDescription)"
             }
             self?.running = false
             self?.nativeTask = nil
