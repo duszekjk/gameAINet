@@ -134,6 +134,14 @@ final class MLPTrainingController: ObservableObject {
     private var buffer = Data()
 
     func start(command: String, dataset: String, output: String, python: String, simple: Bool = false, monitor: TrainingController, forcePreprocess: Bool = false) {
+        #if canImport(MLX) && canImport(MLXNN) && canImport(MLXOptimizers)
+        if simple && command == "train" &&
+            UserDefaults.standard.string(forKey: "GameAINet.training.backend") == "mlx" {
+            startNativeVision(dataset: dataset, output: output, monitor: monitor)
+            return
+        }
+        #endif
+
         guard !running else { return }
         guard !dataset.isEmpty && !output.isEmpty else {
             status = "Choose a recording dataset and an output directory."
@@ -411,6 +419,114 @@ final class MLPTrainingController: ObservableObject {
 
     #if canImport(MLX) && canImport(MLXNN) && canImport(MLXOptimizers)
     private var nativeTask: Task<Void, Never>?
+
+    /// Train the explicitly selected native baseline; no implicit torchvision
+    /// checkpoint compatibility or silent substitution of pretrained models.
+    func startNativeVision(dataset: String, output: String, monitor: TrainingController) {
+        guard !running else { return }
+        guard !dataset.isEmpty && !output.isEmpty,
+              simpleEpochs > 0, simpleBatch > 0, simpleLR > 0,
+              simpleLR.isFinite, simpleBatch <= 4096,
+              (0...1).contains(flipProbability) else {
+            status = "Invalid native Vision Simple configuration."
+            return
+        }
+        guard !monitor.resumeTraining, monitor.initializationMode != "full" else {
+            status = "MLX baseline does not support PyTorch checkpoint initialization or optimizer resume."
+            return
+        }
+        guard !simplePretrained && !simpleFreeze else {
+            status = "Native baseline requires pretrained and backbone freezing to be disabled."
+            return
+        }
+        guard !monitor.colorAugmentation else {
+            status = "Native color augmentation is not available yet. Disable it for MLX baseline."
+            return
+        }
+        let epochCount = simpleEpochs, batchSize = simpleBatch
+        let rate = Float(simpleLR), exclusive = !simpleSimultaneous
+        let idle = simpleIncludeNone, selected = selectedSimpleKeys
+        let balancing = simpleBalance ? simpleBalanceTop : nil
+        let flip = flipProbability
+        let flipLeftCode = Int(flipLeft.trimmingCharacters(in: .whitespaces))
+        let flipRightCode = Int(flipRight.trimmingCharacters(in: .whitespaces))
+        guard flip == 0 || (flipLeftCode != nil && flipRightCode != nil && flipLeftCode != flipRightCode) else {
+            status = "Horizontal flipping requires two distinct directional keys."
+            return
+        }
+        let cacheGiB = max(0, min(monitor.totalCacheGiB, TrainingController.maximumCacheGiB))
+        let cacheBudget = Int(min(cacheGiB * 1024 * 1024 * 1024, Double(Int.max / 2)))
+        let root = URL(fileURLWithPath: dataset, isDirectory: true)
+        let checkpointDirectory = URL(fileURLWithPath: output, isDirectory: true)
+            .appendingPathComponent("simple-mlx", isDirectory: true)
+        running = true
+        simpleRun = true
+        points = []
+        distributionKeys = []
+        distributions = [:]
+        vocabularyKeys = []
+        excludedKeys = []
+        currentEpoch = 0
+        targetEpoch = epochCount
+        progress = 0
+        phase = "train"
+        phaseProgress = 0
+        trainLoss = nil
+        validationLoss = nil
+        validationAccuracy = nil
+        epochETA = nil
+        totalETA = nil
+        trainingStarted = Date()
+        epochStarted = Date()
+        lines = []
+        status = "Loading native Vision Simple recordings…"
+        nativeTask = Task { [weak self] in
+            let worker = Task.detached(priority: .userInitiated) { () throws -> [Int] in
+                let dataset = try NativeVisionDataset(root: root, selectedKeys: selected,
+                    exclusive: exclusive, forceKey: exclusive && !idle)
+                let model = NativeVisionBaselineTrainer(output: dataset.keys.count + (exclusive && idle ? 1 : 0),
+                    learningRate: rate, exclusive: exclusive)
+                let cache = NativeVisionImageCache(budgetBytes: cacheBudget)
+                try model.run(dataset: dataset, cache: cache, epochs: epochCount,
+                    batchSize: batchSize, balanceTopN: balancing, includeIdle: idle,
+                    flipProbability: flip,
+                    flipKeys: flipLeftCode.flatMap { left in flipRightCode.map { (left, $0) } },
+                    checkpointDirectory: checkpointDirectory,
+                    cancelled: { Task.isCancelled },
+                    onEpoch: { result in
+                        Task { @MainActor [weak self] in
+                            guard let self else { return }
+                            self.currentEpoch = result.number
+                            self.progress = Double(result.number) / Double(epochCount)
+                            self.phaseProgress = 1
+                            self.trainLoss = result.trainingLoss
+                            self.validationLoss = result.validationLoss
+                            self.validationAccuracy = result.accuracy
+                            self.points.append(ClassifierEpoch(epoch: result.number,
+                                train: result.trainingLoss, validation: result.validationLoss,
+                                accuracy: result.accuracy))
+                            self.distributionKeys = dataset.keys
+                            self.vocabularyKeys = dataset.keys
+                            self.distributions = [
+                                "Validation recorded": result.recordedCounts.map(Double.init),
+                                "Validation predicted": result.predictedCounts.map(Double.init)]
+                            self.status = "MLX Vision Simple epoch \\(result.number)/\\(epochCount)"
+                        }
+                    })
+                return dataset.keys
+            }
+            do {
+                let vocabulary = try await withTaskCancellationHandler(
+                    operation: { try await worker.value }, onCancel: { worker.cancel() })
+                self?.vocabularyKeys = vocabulary
+                self?.status = Task.isCancelled ? "Stopped" : "MLX Vision Simple completed"
+            } catch {
+                self?.status = Task.isCancelled ? "Stopped" : "MLX Vision Simple failed: \\(error.localizedDescription)"
+            }
+            self?.running = false
+            self?.nativeTask = nil
+        }
+    }
 
     /// Entry point for an already exported feature cache. The existing Python
     /// start path remains unchanged until preparation and backend routing are wired.
