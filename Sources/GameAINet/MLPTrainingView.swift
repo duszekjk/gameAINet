@@ -439,8 +439,10 @@ final class MLPTrainingController: ObservableObject {
             status = "Native baseline requires pretrained and backbone freezing to be disabled."
             return
         }
-        guard !monitor.colorAugmentation else {
-            status = "Native color augmentation is not available yet. Disable it for MLX baseline."
+        guard !monitor.colorAugmentation || (monitor.brightnessAugmentation == 0 &&
+            monitor.contrastAugmentation == 0 && monitor.saturationAugmentation == 0 &&
+            monitor.sharpnessAugmentation == 0 && monitor.hueAugmentation == 0) else {
+            status = "Native color augmentation is not available yet. Set its strengths to zero for MLX."
             return
         }
         guard simpleBackbone == "native-baseline-v1" else {
@@ -451,7 +453,7 @@ final class MLPTrainingController: ObservableObject {
         let rate = Float(simpleLR), exclusive = !simpleSimultaneous
         let idle = simpleIncludeNone, selected = selectedSimpleKeys
         let balancing = simpleBalance ? simpleBalanceTop : nil
-        let flip = flipProbability
+        let flip = monitor.colorAugmentation ? flipProbability : 0
         let flipLeftCode = Int(flipLeft.trimmingCharacters(in: .whitespaces))
         let flipRightCode = Int(flipRight.trimmingCharacters(in: .whitespaces))
         guard flip == 0 || (flipLeftCode != nil && flipRightCode != nil && flipLeftCode != flipRightCode) else {
