@@ -363,6 +363,35 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 if case .number(let elapsed)? = state.fields["record.elapsed"] {
                     LabeledContent("Elapsed", value: String(format: "%.1f s", elapsed))
                 }
+                if case .array(let targets)? = state.fields["record.targets"] {
+                    let selected: String = {
+                        if case .text(let value)? = state.fields["record.target"] { return value }
+                        return ""
+                    }()
+                    Picker("Capture source", selection: Binding(get: { selected }, set: { value in
+                        remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "record.target", arguments: ["value": .text(value)])
+                    })) {
+                        Text("Select source").tag("")
+                        ForEach(targets.indices, id: \.self) { index in
+                            if case .object(let target) = targets[index],
+                               case .text(let id)? = target["id"], case .text(let name)? = target["name"] {
+                                Text(name).tag(id)
+                            }
+                        }
+                    }.disabled(state.fields["host.busy"] == .bool(true))
+                }
+                if case .text(let json)? = state.fields["record.configuration"],
+                   let configuration = try? JSONDecoder().decode(RecorderConfiguration.self, from: Data(json.utf8)) {
+                    Picker("Recording FPS", selection: Binding(get: { configuration.framesPerSecond }, set: { value in
+                        var updated = configuration
+                        updated.framesPerSecond = value
+                        if let data = try? JSONEncoder().encode(updated), let json = String(data: data, encoding: .utf8) {
+                            remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "record.configuration", arguments: ["configuration": .text(json)])
+                        }
+                    })) {
+                        ForEach(RecorderConfiguration.frameRateOptions, id: \.self) { fps in Text(String(format: "%g", Double(fps))).tag(fps) }
+                    }.disabled(state.fields["host.busy"] == .bool(true))
+                }
                 let recording = state.fields["record.recording"] == .bool(true)
                 let waiting = state.fields["record.waiting"] == .bool(true)
                 Button(recording || waiting ? "Stop Recording" : "Start Recording") {
@@ -451,6 +480,12 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 case "record.stop":
                     Task { await recorder.stop() }
 #if os(macOS)
+                case "record.target":
+                    guard !busy, case .text(let target)? = command.arguments["value"],
+                          recorder.availableTargets.contains(where: { $0.id == target }) else {
+                        return .init(id: command.id, accepted: false, error: "Capture source unavailable or host is busy.")
+                    }
+                    recorder.selectedTargetID = target
                 case "play.start":
                     guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
                     let speedPath = UserDefaults.standard.string(forKey: "GameAINet.play.speedSession." + project.id) ?? ""
@@ -550,6 +585,8 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             "host.busy": .bool(busy)
         ]
 #if os(macOS)
+        fields["record.target"] = .text(recorder.selectedTargetID)
+        fields["record.targets"] = .array(recorder.availableTargets.map { .object(["id": .text($0.id), "name": .text($0.name)]) })
         fields["training.mode"] = .text(modelMode)
         fields["training.running"] = .bool(trainer.running)
         fields["training.status"] = .text(trainer.status)
