@@ -435,6 +435,7 @@ struct MLPTrainingView: View {
         return session.string("training.classifier.status", fallback: "")
 #endif
     }
+    private var remoteHostBusy: Bool { session.isRemote && session.bool("host.busy", fallback: true) }
     private var availableBackend: Bool {
 #if os(macOS)
         return !session.isMobileHost
@@ -444,7 +445,7 @@ struct MLPTrainingView: View {
     }
     private var cachedMaximumGiB: Double {
 #if os(macOS)
-        return TrainingController.maximumCacheGiB
+        return session.doubleValue("host.maximumCacheGiB", fallback: TrainingController.maximumCacheGiB)
 #else
         return session.doubleValue("host.maximumCacheGiB", fallback: 0)
 #endif
@@ -524,7 +525,7 @@ struct MLPTrainingView: View {
                         TrainingSpeedometerPanel(dataset: session.isRemote ? "" : trainer.dataset).workspaceCell(.tiny)
 #endif
             WorkspaceAction(title: "Start training", icon: "play.fill") { startClassifier() }
-                .disabled(!availableBackend || (!session.isRemote && (datasetPath.isEmpty || outputPath.isEmpty)) || isRunning).workspaceCell(.tiny)
+                .disabled(!availableBackend || remoteHostBusy || (!session.isRemote && (datasetPath.isEmpty || outputPath.isEmpty)) || isRunning).workspaceCell(.tiny)
 #if os(macOS)
             WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right", action: openEpochSignal).disabled(session.isRemote).workspaceCell(.tiny)
 #endif
@@ -685,7 +686,7 @@ struct MLPTrainingView: View {
             } else {
                 WorkspaceAction(title: "Preprocess dataset", icon: "gearshape") {
                     preprocessClassifier()
-                }.disabled(!availableBackend || (!session.isRemote && (datasetPath.isEmpty || outputPath.isEmpty))).workspaceCell(.tiny)
+                }.disabled(!availableBackend || remoteHostBusy || (!session.isRemote && (datasetPath.isEmpty || outputPath.isEmpty))).workspaceCell(.tiny)
                 if !simple {
                     WorkspaceAction(title: "Rebuild preprocessing", icon: "arrow.clockwise") {
                         preprocessClassifier(force: true)

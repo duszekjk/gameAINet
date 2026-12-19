@@ -83,6 +83,7 @@ struct TrainingView: View {
         return session.isRemote && session.hostPlatform == .mac
 #endif
     }
+    private var remoteHostBusy: Bool { session.isRemote && session.bool("host.busy", fallback: true) }
     private func startTraining() {
 #if os(macOS)
         session.action("training.start") { trainer.start() }
@@ -228,7 +229,7 @@ struct TrainingView: View {
 
     private var maximumCacheGiB: Double {
 #if os(macOS)
-        TrainingController.maximumCacheGiB
+        session.doubleValue("host.maximumCacheGiB", fallback: TrainingController.maximumCacheGiB)
 #else
         session.doubleValue("host.maximumCacheGiB", fallback: 0)
 #endif
@@ -246,7 +247,7 @@ struct TrainingView: View {
                         WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right") { showEpochSignal = true }.disabled(session.isRemote).workspaceCell(.tiny)
 #endif
             if !advancedRunning {
-                WorkspaceAction(title: "Start training", icon: "play.fill") { startTraining() }.disabled(!hostCanTrain || (!session.isRemote && (datasetPath.isEmpty || outputPath.isEmpty)) || isTraining).workspaceCell(.tiny)
+                WorkspaceAction(title: "Start training", icon: "play.fill") { startTraining() }.disabled(!hostCanTrain || remoteHostBusy || (!session.isRemote && (datasetPath.isEmpty || outputPath.isEmpty)) || isTraining).workspaceCell(.tiny)
                 WorkspacePanel(title: "Dataset and checkpoints", icon: "folder", compact: true) {
                     if session.isRemote {
                         LabeledContent("Dataset", value: session.string("training.dataset", fallback: ""))
@@ -321,7 +322,7 @@ struct TrainingView: View {
                     Stepper("Profiling steps: \(trainer.profileSteps)", value: session.integer($trainer.profileSteps, field: "training.profileSteps"), in: 0...64)
                     Stepper("Gradient accumulation frames: \(trainer.sequenceLength)", value: session.integer($trainer.sequenceLength, field: "training.sequenceLength"), in: 2...32)
                     }.workspaceCell(.small)
-                SharedTrainingOptimizerPanel(learningRate: session.number($trainer.learningRate, field: "training.learningRate"), learningRateText: $learningRateText, python: $trainer.python)
+                SharedTrainingOptimizerPanel(learningRate: session.number($trainer.learningRate, field: "training.learningRate"), learningRateText: $learningRateText, python: $trainer.python, showsPython: !session.isRemote)
 
 
             }
@@ -599,7 +600,8 @@ struct TrainingView: View {
     private var previewCard: some View {
         chartCard("Future-frame preview") {
             VStack(spacing: 6) {
-                if let input = trainer.previewInput, let predicted = trainer.previewPredicted,
+                if !session.isRemote,
+                   let input = trainer.previewInput, let predicted = trainer.previewPredicted,
                    let difference = trainer.previewDifference {
                     HStack(spacing: 6) {
                         Image(nsImage: input).resizable().aspectRatio(contentMode: .fit)
@@ -612,13 +614,14 @@ struct TrainingView: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 HStack {
-                    if let median = trainer.inferenceMedianMs, let p95 = trainer.inferenceP95Ms {
+                    if let median = session.optionalNumber("training.inferenceMedianMs", local: trainer.inferenceMedianMs),
+                       let p95 = session.optionalNumber("training.inferenceP95Ms", local: trainer.inferenceP95Ms) {
                         Text(String(format: "Inference: %.1f ms median · %.1f ms P95", median, p95))
                     } else {
                         Text("Inference benchmark pending")
                     }
                     Spacer()
-                    if !trainer.galleryPreviews.isEmpty {
+                    if !session.isRemote && !trainer.galleryPreviews.isEmpty {
                         Button("Gallery") { showGallery = true }
                     }
                 }
@@ -629,12 +632,16 @@ struct TrainingView: View {
 
     private var qualityCard: some View {
         WorkspacePanel(title: "Target quality", icon: "target", compact: true) {
-            Text("Goal ≤ \(trainer.qualityTarget.formatted(.number.precision(.significantDigits(3)))) · \(trainer.qualityMetric == "mse" ? "MSE" : "Weighted loss")").font(.caption)
-            HStack(alignment: .top, spacing: 6) {
-                qualityForecastRow("Validation", forecast: trainer.qualityForecast)
-                Spacer(minLength: 0)
-                qualityForecastRow("Training", forecast: trainer.trainingQualityForecast)
-            }.font(.caption2)
+            let goal = session.doubleValue("training.qualityTarget", fallback: trainer.qualityTarget)
+            let metric = session.string("training.qualityMetric", fallback: trainer.qualityMetric)
+            Text("Goal ≤ \(goal.formatted(.number.precision(.significantDigits(3)))) · \(metric == "mse" ? "MSE" : "Weighted loss")").font(.caption)
+            if !session.isRemote {
+                HStack(alignment: .top, spacing: 6) {
+                    qualityForecastRow("Validation", forecast: trainer.qualityForecast)
+                    Spacer(minLength: 0)
+                    qualityForecastRow("Training", forecast: trainer.trainingQualityForecast)
+                }.font(.caption2)
+            }
         }
     }
 
@@ -1530,6 +1537,7 @@ private struct SharedTrainingOptimizerPanel: View {
     @Binding var learningRate: Double
     @Binding var learningRateText: String
     @Binding var python: String
+    var showsPython: Bool = true
     var body: some View {
         WorkspacePanel(title: "Optimizer", icon: "slider.horizontal.3", compact: true) {
                     HStack {
@@ -1541,13 +1549,16 @@ private struct SharedTrainingOptimizerPanel: View {
                             .textFieldStyle(.roundedBorder)
                     }
 #if os(macOS)
-            HStack {
-                Text("Python executable")
-                TextField("python3", text: $python).textFieldStyle(.roundedBorder)
+            if showsPython {
+                HStack {
+                    Text("Python executable")
+                    TextField("python3", text: $python).textFieldStyle(.roundedBorder)
+                }
             }
 #endif
         }.workspaceCell(.small)
         .onAppear { learningRateText = String(learningRate) }
+        .onChange(of: learningRate) { _, rate in learningRateText = String(rate) }
     }
 }
 
