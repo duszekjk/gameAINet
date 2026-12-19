@@ -42,9 +42,9 @@ struct DetectorBenchmarkView: View {
             WorkspacePanel(title: "Progress", icon: "clock") {
             Text(controller.status).font(.callout).foregroundStyle(.secondary)
             if controller.fineTuning {
-                ProgressView(value: Double(controller.trainingTotal > 0 ? controller.trainingEpoch : controller.annotationCount), controller.total: Double(max(1,controller.trainingTotal > 0 ? controller.trainingTotal : controller.fineTuneCount)))
+                ProgressView(value: Double(controller.trainingTotal > 0 ? controller.trainingEpoch : controller.annotationCount), total: Double(max(1,controller.trainingTotal > 0 ? controller.trainingTotal : controller.fineTuneCount)))
             } else {
-                ProgressView(value: Double(max(0,controller.latest+1)), controller.total: Double(max(1,controller.total)))
+                ProgressView(value: Double(max(0,controller.latest+1)), total: Double(max(1,controller.total)))
             }
             }.workspaceCell(.wide)
             if controller.fineTuning && controller.trainingTotal > 0 {
@@ -139,6 +139,7 @@ struct DetectorBenchmarkView: View {
 
 }
 
+@MainActor
 final class DetectorBenchmarkController: ObservableObject {
     @Published var trainingEpoch = 0
     @Published var trainingTotal = 0
