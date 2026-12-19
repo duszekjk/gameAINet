@@ -285,23 +285,14 @@ struct TrainingView: View {
     }
 
     private var preprocessingDashboard: some View {
-        GeometryReader { area in
-            WorkspaceSurface {
-                WorkspaceHeading(title: "Preprocessing dataset", subtitle: dashboard.status, icon: "photo.on.rectangle.angled")
-                GlassEffectContainer(spacing: 12) {
-                    WorkspaceMosaic(viewport: area.size) {
-                        progressCard("Preprocessing progress", progress: dashboard.phaseProgress,
-                            subtitle: "\(session.integerValue("training.classifier.preprocessCompleted", fallback: mlp.preprocessCompleted)) / \(session.integerValue("training.classifier.preprocessTotal", fallback: mlp.preprocessTotal)) frames · ETA \(etaText(session.optionalNumber("training.classifier.preprocessETA", local: mlp.preprocessETA)))").workspaceCell(.wide)
-                        WorkspacePanel(title: "Preprocessing", icon: "clock", compact: true) {
-                            Text("\(session.doubleValue("training.classifier.preprocessFPS", fallback: mlp.preprocessFPS), specifier: "%.1f") FPS · Elapsed \(etaText(session.optionalNumber("training.classifier.preprocessElapsed", local: mlp.preprocessElapsed)))").font(.caption)
-                            Button("Stop preprocessing") { session.action("training.stop") { mlp.stop() } }.buttonStyle(.glass).tint(.red)
-                        }.workspaceCell(.small)
-                        if !session.isRemote && !mlp.previews.isEmpty { detectionGallery(mlp.previews).workspaceCell(.large) }
-                        logCard.workspaceCell(.large)
-                    }
-                }
-            }
-        }
+        SharedPreprocessingDashboard(data: dashboard,
+            completed: session.integerValue("training.classifier.preprocessCompleted", fallback: mlp.preprocessCompleted),
+            total: session.integerValue("training.classifier.preprocessTotal", fallback: mlp.preprocessTotal),
+            fps: session.doubleValue("training.classifier.preprocessFPS", fallback: mlp.preprocessFPS),
+            eta: session.optionalNumber("training.classifier.preprocessETA", local: mlp.preprocessETA),
+            elapsed: session.optionalNumber("training.classifier.preprocessElapsed", local: mlp.preprocessElapsed),
+            stop: { session.action("training.stop") { mlp.stop() } },
+            gallery: { if !session.isRemote && !mlp.previews.isEmpty { detectionGallery(mlp.previews).workspaceCell(.large) } })
     }
 
     private func saveDetectionPreview(_ path: String) {
@@ -971,9 +962,15 @@ struct MobileTrainingView: View {
     private var activeMode: String { session.string("training.mode", fallback: modelMode) }
     private var active: Bool { session.bool("training.running", fallback: false) || session.bool("training.classifier.running", fallback: false) }
     private var isMacHost: Bool { session.isRemote && session.hostPlatform == .mac }
+    @State private var showSummary = false
+    var onPlay: () -> Void = {}
+    private var preprocessing: Bool { active && session.string("training.classifier.phase", fallback: "") == "preprocess" }
     var body: some View {
-        if isMacHost && active {
-            SharedTrainingDashboard(dashboard: remoteDashboardMetrics(session: session, activeMode: activeMode), isTraining: true, canPlay: false, stop: { session.action("training.stop") {} }, back: {}, play: {}, preview: { WorkspacePanel(title: "Future-frame preview", icon: "photo") { Text("Image transfer deferred") } }, quality: { WorkspacePanel(title: "Target quality", icon: "target") { Text(session.string("training.qualityMetric", fallback: "")); Text(session.doubleValue("training.qualityTarget", fallback: 0).formatted()) } }, extras: { EmptyView() })
+        Group {
+        if isMacHost && preprocessing {
+            SharedPreprocessingDashboard(data: remoteDashboardMetrics(session: session, activeMode: activeMode), completed: session.integerValue("training.classifier.preprocessCompleted", fallback: 0), total: session.integerValue("training.classifier.preprocessTotal", fallback: 0), fps: session.doubleValue("training.classifier.preprocessFPS", fallback: 0), eta: session.optionalNumber("training.classifier.preprocessETA"), elapsed: session.optionalNumber("training.classifier.preprocessElapsed"), stop: { session.action("training.stop") {} }, gallery: { EmptyView() })
+        } else if isMacHost && (active || showSummary) {
+            SharedTrainingDashboard(dashboard: remoteDashboardMetrics(session: session, activeMode: activeMode), isTraining: active, canPlay: !remoteDashboardMetrics(session: session, activeMode: activeMode).points.isEmpty, stop: { session.action("training.stop") {} }, back: { showSummary = false }, play: onPlay, preview: { WorkspacePanel(title: "Future-frame preview", icon: "photo") { Text("Image transfer deferred") } }, quality: { WorkspacePanel(title: "Target quality", icon: "target") { Text(session.string("training.qualityMetric", fallback: "")); Text(session.doubleValue("training.qualityTarget", fallback: 0).formatted()) } }, extras: { EmptyView() })
         } else {
         GeometryReader { viewport in
             WorkspaceSurface {
@@ -1051,6 +1048,11 @@ struct MobileTrainingView: View {
             }
         }
         }
+        }
+        .onChange(of: active) { wasActive, nowActive in
+            if wasActive && !nowActive { showSummary = !remoteDashboardMetrics(session: session, activeMode: activeMode).points.isEmpty }
+        }
+        .onChange(of: activeMode) { _, _ in showSummary = false }
     }
 }
 #if os(iOS)
@@ -1534,7 +1536,7 @@ private func remoteDashboardMetrics(session: ProjectSessionBindings, activeMode:
                 }
             }
             let logs: [String] = {
-                guard case .array(let entries)? = session.value(prefix + "logs") else { return [] }
+                guard case .array(let entries)? = session.value(classifier ? "training.classifier.logs" : "training.advanced.logs") else { return [] }
                 return entries.compactMap { if case .text(let s) = $0 { return s }; return nil }
             }()
             return DashboardMetrics(
@@ -1754,4 +1756,90 @@ private struct SharedDashboardDistribution: View {
             }
         }
     }
+}
+
+private struct SharedPreprocessingDashboard<Gallery: View>: View {
+    let data: DashboardMetrics
+    let completed: Int
+    let total: Int
+    let fps: Double
+    let eta: Double?
+    let elapsed: Double?
+    let stop: () -> Void
+    @ViewBuilder let gallery: () -> Gallery
+    var body: some View {
+        GeometryReader { area in
+            WorkspaceSurface {
+                WorkspaceHeading(title: "Preprocessing dataset", subtitle: data.status, icon: "photo.on.rectangle.angled")
+                GlassEffectContainer(spacing: 12) {
+                    WorkspaceMosaic(viewport: area.size) {
+                        progressCard("Preprocessing progress", progress: data.phaseProgress,
+                            subtitle: "\(completed) / \(total) frames · ETA \(etaText(eta))").workspaceCell(.wide)
+                        WorkspacePanel(title: "Preprocessing", icon: "clock", compact: true) {
+                            Text("\(fps, specifier: "%.1f") FPS · Elapsed \(etaText(elapsed))").font(.caption)
+                            Button("Stop preprocessing") { stop() }.buttonStyle(.glass).tint(.red)
+                        }.workspaceCell(.small)
+                        gallery()
+                        logCard.workspaceCell(.large)
+                    }
+                }
+            }
+        }
+    }
+
+
+    private func progressCard(_ title: String, progress: Double, subtitle: String) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Text(title).font(.headline)
+                Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                Spacer()
+                Text("\(Int(progress * 100))%").monospacedDigit()
+            }
+            ProgressView(value: max(0, min(1, progress.isFinite ? progress : 0)))
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .center)
+        .glassEffect(in: .rect(cornerRadius: 16))
+    }
+
+
+    private func etaText(_ seconds: TimeInterval?) -> String {
+        guard let seconds, seconds.isFinite, seconds >= 0 else { return "Calculating…" }
+        let value = Int(seconds.rounded(.up))
+        if value >= 3600 { return "\(value / 3600)h \((value % 3600) / 60)m" }
+        if value >= 60 { return "\(value / 60)m \(value % 60)s" }
+        return "\(value)s"
+    }
+
+
+
+    private var logCard: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Process output").font(.headline)
+                Spacer()
+                Button("Copy logs") {
+#if os(macOS)
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(data.logs.joined(separator: "\n"), forType: .string)
+#else
+                    UIPasteboard.general.string = data.logs.joined(separator: "\n")
+#endif
+                }
+                .disabled(data.logs.isEmpty)
+            }
+            ScrollView {
+                Text(data.logs.joined(separator: "\n"))
+                    .font(.caption.monospaced())
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+        }
+        .padding(12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .glassEffect(in: .rect(cornerRadius: 20))
+    }
+
+
 }

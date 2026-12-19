@@ -429,11 +429,11 @@ if activeRemoteBindings.isRemote {
                     TrainingView(trainer: trainer, session: bindings, projects: projects, mlp: mlp, selectedTab: $selectedTab)
                         .id(selection.deviceID.uuidString + selection.projectID)
                 } else {
-                    MobileTrainingView(session: bindings, classifier: mobileClassifier, projects: projects, trainer: mobileTrainer)
+                    MobileTrainingView(session: bindings, classifier: mobileClassifier, projects: projects, trainer: mobileTrainer, onPlay: { selectedTab = 2 })
                         .id(selection.deviceID.uuidString + selection.projectID)
                 }
 #else
-                TrainingView(session: bindings, classifier: mobileClassifier, projects: projects, trainer: mobileTrainer)
+                TrainingView(session: bindings, classifier: mobileClassifier, projects: projects, trainer: mobileTrainer, onPlay: { selectedTab = 2 })
                     .id(selection.deviceID.uuidString + selection.projectID)
 #endif
             } else if selectedTab == 2, device?.presentationPlatform == .mac {
