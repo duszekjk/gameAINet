@@ -148,6 +148,33 @@ struct NativeMLPDataset {
         validation = val
     }
 
+    /// Match the Python undersampling policy: scarce directional/idle classes
+    /// set the cap; optional handbrake examples are retained.
+    func balancedTrainingIndices() -> [Int] {
+        let keys = manifest.keys.count
+        func active(_ i: Int) -> [Int] {
+            let a = (0..<keys).filter { labels[i * keys + $0] > 0 }
+            return a.isEmpty ? [keys] : a
+        }
+        var counts = Array(repeating: 0, count: keys + 1)
+        for i in training { for k in active(i) { counts[k] += 1 } }
+        let candidates = (Array(0..<min(4, keys)) + [keys]).map { counts[$0] }.filter { $0 > 0 }
+        guard let cap = candidates.min() else { return training.shuffled() }
+        let order = training.shuffled().map { i in
+            (i, active(i).map { counts[$0] }.min() ?? 0)
+        }.sorted { $0.1 < $1.1 }
+        var used = Array(repeating: 0, count: keys + 1)
+        var selected: [Int] = []
+        for (i, _) in order {
+            let a = active(i)
+            if a.allSatisfy({ used[$0] < cap }) || (keys > 4 && a.contains(4)) {
+                selected.append(i)
+                for k in a { used[k] += 1 }
+            }
+        }
+        return selected.shuffled()
+    }
+
     func batch(_ indices: ArraySlice<Int>) -> (MLXArray, MLXArray) {
         let width = manifest.features, keys = manifest.keys.count
         var x: [Float] = [], y: [Float] = []
@@ -178,7 +205,7 @@ extension NativeMLPTrainer {
         }
         for epoch in 1...epochs {
             if cancelled() { return }
-            let indices = dataset.training.shuffled()
+            let indices = dataset.balancedTrainingIndices()
             var trainSum: Double = 0, valSum: Double = 0
             for start in stride(from: 0, to: indices.count, by: batchSize) {
                 if cancelled() { return }
@@ -197,6 +224,37 @@ extension NativeMLPTrainer {
                 trainingLoss: Float(trainSum / Double(indices.count)),
                 validationLoss: Float(valSum / Double(validation.count))))
         }
+    }
+}
+ 
+extension NativeMLPTrainer {
+    /// Weight-only checkpoint for inference or initialization, not optimizer resume.
+    func saveWeights(to url: URL, epoch: Int, validationLoss: Float) throws {
+        let directory = url.deletingLastPathComponent()
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let temporary = directory.appendingPathComponent(UUID().uuidString + ".safetensors")
+        defer { try? FileManager.default.removeItem(at: temporary) }
+        let arrays = Dictionary(uniqueKeysWithValues: model.parameters().flattened())
+        try MLX.save(arrays: arrays, metadata: [
+            "backend": "mlx-swift", "mode": "mlp", "epoch": String(epoch),
+            "validationLoss": String(validationLoss), "optimizerIncluded": "false"
+        ], url: temporary)
+        if FileManager.default.fileExists(atPath: url.path) {
+            _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
+        } else {
+            try FileManager.default.moveItem(at: temporary, to: url)
+        }
+    }
+
+    func loadWeights(from url: URL) throws {
+        let arrays = try MLX.loadArrays(url: url)
+        let expected = Dictionary(uniqueKeysWithValues: model.parameters().flattened())
+        guard Set(arrays.keys) == Set(expected.keys),
+              arrays.allSatisfy({ expected[$0.key]?.shape == $0.value.shape }) else {
+            throw NativeMLPDataset.DatasetError.invalidDimensions
+        }
+        model.update(parameters: ModuleParameters.unflattened(arrays.map { ($0.key, $0.value) }))
+        eval(model.parameters())
     }
 }
 #endif
