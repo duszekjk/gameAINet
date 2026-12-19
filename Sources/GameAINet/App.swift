@@ -371,7 +371,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             } else if !ready {
                 Text("Waiting for host project…").foregroundStyle(.secondary)
                 if device?.activeProjectID != selection.projectID {
-                    Button("Open project on host") { remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "project.open", open: true) }
+                    Button("Open project on host") { remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "open", open: true) }
                 }
             } else if selectedTab == 0 {
                 RecorderView(recorder: recorder, session: bindings, projects: projects)
@@ -768,14 +768,15 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     remoteStartingAction = "record"
                     Task { @MainActor in
                         defer { remoteStartingAction = nil; publishRemoteState() }
-                        guard projects.selectedProjectID == project.id else { return }
+                        guard remoteStartingAction == "record", projects.selectedProjectID == project.id else { return }
                         await recorder.start(destination: URL(fileURLWithPath: project.destinationPath))
                     }
                 case "record.stop":
                     guard recorder.isRecording || recorder.isWaiting || remoteStartingAction == "record" else {
                         return .init(id: command.id, accepted: false, error: "No active recording.")
                     }
-                    if recorder.isWaiting { recorder.cancelWaiting() }
+                    if remoteStartingAction == "record", !recorder.isRecording, !recorder.isWaiting { remoteStartingAction = nil }
+                    else if recorder.isWaiting { recorder.cancelWaiting() }
                     else { Task { await recorder.stop() } }
 #if os(macOS)
                 case "benchmark.start", "benchmark.fineTune":
@@ -814,7 +815,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     remoteStartingAction = "play"
                     Task { @MainActor in
                         defer { remoteStartingAction = nil; publishRemoteState() }
-                        guard projects.selectedProjectID == project.id else { return }
+                        guard remoteStartingAction == "play", projects.selectedProjectID == project.id else { return }
                         await player.start(activateSelectedGame: true)
                     }
                 case "play.resume":
@@ -833,7 +834,8 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     player.checkpoint = selected.path
                 case "play.stop":
                     guard player.running || player.starting || remoteStartingAction == "play" else { return .init(id: command.id, accepted: false, error: "No active playback.") }
-                    Task { await player.stop() }
+                    if remoteStartingAction == "play", !player.running, !player.starting { remoteStartingAction = nil }
+                    else { Task { await player.stop() } }
                 case "training.mode":
                     guard !busy, case .text(let mode)? = command.arguments["value"],
                           ["vision", "simple", "mlp"].contains(mode) else {
@@ -928,7 +930,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         var fields: [String: RemoteProtocol.Value] = [
             "record.configuration": .text(json),
             "record.recording": .bool(recorder.isRecording),
-            "record.waiting": .bool(recorder.isWaiting),
+            "record.waiting": .bool(recorder.isWaiting || remoteStartingAction == "record"),
             "record.status": .text(recorder.status),
             "record.error": recorder.errorText.map { .text($0) } ?? .null,
             "record.frames": .integer(recorder.statistics.frames),
@@ -1006,7 +1008,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         fields["training.mlp.learningRate"] = metric(mlp.learningRate)
         fields["training.mlp.detector"] = .text(mlp.detector)
         fields["play.running"] = .bool(player.running)
-        fields["play.starting"] = .bool(player.starting)
+        fields["play.starting"] = .bool(player.starting || remoteStartingAction == "play")
         fields["play.stopping"] = .bool(player.stopping)
         fields["play.status"] = .text(player.status)
         fields["play.predictions"] = .integer(player.predictions)
@@ -1164,9 +1166,9 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
     private var busy: Bool {
         if remoteStartingAction != nil { return true }
 #if os(macOS)
-        recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running || player.starting || player.stopping || benchmark.process != nil || architecture.isGenerating
+        return recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running || player.starting || player.stopping || benchmark.process != nil || architecture.isGenerating
 #else
-        recorder.isRecording || recorder.isWaiting
+        return recorder.isRecording || recorder.isWaiting
 #endif
     }
     private func applyProject() {
