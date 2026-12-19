@@ -352,6 +352,12 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             } else if selectedTab == 0, let state {
                 if case .text(let status)? = state.fields["record.status"] { Text(status) }
                 if case .text(let error)? = state.fields["record.error"] { Text(error).foregroundStyle(.red) }
+                if case .integer(let frames)? = state.fields["record.frames"] {
+                    LabeledContent("Recorded frames", value: String(frames))
+                }
+                if case .number(let elapsed)? = state.fields["record.elapsed"] {
+                    LabeledContent("Elapsed", value: String(format: "%.1f s", elapsed))
+                }
                 let recording = state.fields["record.recording"] == .bool(true)
                 let waiting = state.fields["record.waiting"] == .bool(true)
                 Button(recording || waiting ? "Stop Recording" : "Start Recording") {
@@ -434,6 +440,16 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             "record.waiting": .bool(recorder.isWaiting),
             "record.status": .text(recorder.status),
             "record.error": recorder.errorText.map { .text($0) } ?? .null,
+            "record.frames": .integer(recorder.statistics.frames),
+            "record.bytes": .text(String(recorder.statistics.bytes)),
+            "record.keys": .integer(recorder.statistics.keys),
+            "record.moves": .integer(recorder.statistics.moves),
+            "record.clicks": .integer(recorder.statistics.clicks),
+            "record.scrolls": .integer(recorder.statistics.scrolls),
+            "record.sensorSamples": .integer(recorder.statistics.sensorSamples),
+            "record.elapsed": .number(recorder.statistics.elapsed),
+            "record.frameHistory": .array(recorder.statistics.frameHistory.map { .integer($0) }),
+            "record.inputHistory": .array(recorder.statistics.inputHistory.map { .integer($0) }),
             "host.busy": .bool(busy)
         ])
     }
