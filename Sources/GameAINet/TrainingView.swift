@@ -278,7 +278,7 @@ struct TrainingView: View {
                             Text("Keyboard vocabulary is configured on the training host.").font(.caption).foregroundStyle(.secondary)
 #endif
                         }
-                    }.workspaceCell(.keyboard(count: keyboardCount))
+                    }.workspaceCell(.keyboard(count: session.isRemote ? session.objects("training.keyboardVocabulary").count : keyboardCount))
 #if os(macOS)
                     if !session.isRemote {
                         WorkspacePanel(title: "", icon: "chart.xyaxis.line") {

@@ -593,7 +593,7 @@ struct MLPTrainingView: View {
                         Text("Keyboard vocabulary is configured on the training host.").font(.caption).foregroundStyle(.secondary)
 #endif
                     }
-                }.workspaceCell(.keyboard(count: keyboardCount)).disabled(isRunning)
+                }.workspaceCell(.keyboard(count: session.isRemote ? session.objects("training.keyboardVocabulary").count : keyboardCount)).disabled(isRunning)
             } else {
             SharedDetectorPanel(detector: session.text($controller.detector, field: "training.mlp.detector"), customWeights: session.text($controller.customWeights, field: "training.mlp.customWeights"), confidence: session.number($controller.confidence, field: "training.mlp.confidence"), detectionWorkers: session.integer($controller.detectionWorkers, field: "training.mlp.detectionWorkers"), detectionBatch: session.integer($controller.detectionBatch, field: "training.mlp.detectionBatch"), running: isRunning)
             SharedDenseMLPPanel(hidden: session.text($controller.hidden, field: "training.mlp.hidden"), dropout: session.number($controller.dropout, field: "training.mlp.dropout"), batch: session.integer($controller.batch, field: "training.mlp.batch"), learningRate: session.number($controller.learningRate, field: "training.mlp.learningRate"), running: isRunning)

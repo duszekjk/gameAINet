@@ -1299,6 +1299,20 @@ if activeRemoteBindings.isRemote {
     }
 #endif
 
+#if os(macOS)
+    private func saveKeyboardSelection(_ keys: Set<Int>?, dataset: String, mode: String, associatedDataset: String?) {
+        guard associatedDataset == dataset else { return }
+        let storageKey = "GameAINet.keyboardSelections." + mode
+        var saved = UserDefaults.standard.dictionary(forKey: storageKey) ?? [:]
+        saved[dataset] = keys.map { $0.sorted() }
+        UserDefaults.standard.set(saved, forKey: storageKey)
+    }
+
+    private func storedKeyboardSelection(dataset: String, mode: String) -> Set<Int>? {
+        (UserDefaults.standard.dictionary(forKey: "GameAINet.keyboardSelections." + mode)?[dataset] as? [Int]).map { Set($0) }
+    }
+#endif
+
     private func applyProject() {
 #if os(macOS)
         benchmark.resetResults()
@@ -1306,6 +1320,10 @@ if activeRemoteBindings.isRemote {
 #endif
         guard let p = projects.project(id: projects.selectedProjectID) else {
 #if os(macOS)
+            if !trainer.dataset.isEmpty {
+                saveKeyboardSelection(trainer.selectedAdvancedKeys, dataset: trainer.dataset, mode: "advanced", associatedDataset: trainer.advancedSelectionDataset)
+                saveKeyboardSelection(mlp.selectedSimpleKeys, dataset: trainer.dataset, mode: "simple", associatedDataset: mlp.simpleSelectionDataset)
+            }
             trainer.dataset = ""
             trainer.output = ""
 #endif
@@ -1313,13 +1331,18 @@ if activeRemoteBindings.isRemote {
         }
         recorder.configuration = p.configuration
 #if os(macOS)
+        let previousDataset = trainer.dataset
+        if !previousDataset.isEmpty {
+            saveKeyboardSelection(trainer.selectedAdvancedKeys, dataset: previousDataset, mode: "advanced", associatedDataset: trainer.advancedSelectionDataset)
+            saveKeyboardSelection(mlp.selectedSimpleKeys, dataset: previousDataset, mode: "simple", associatedDataset: mlp.simpleSelectionDataset)
+        }
         trainer.dataset = p.destinationPath
         if trainer.advancedSelectionDataset != trainer.dataset {
-            trainer.selectedAdvancedKeys = nil
+            trainer.selectedAdvancedKeys = storedKeyboardSelection(dataset: trainer.dataset, mode: "advanced")
             trainer.advancedSelectionDataset = trainer.dataset
         }
         if mlp.simpleSelectionDataset != trainer.dataset {
-            mlp.selectedSimpleKeys = nil
+            mlp.selectedSimpleKeys = storedKeyboardSelection(dataset: trainer.dataset, mode: "simple")
             mlp.simpleSelectionDataset = trainer.dataset
         }
         trainer.output = p.checkpointPath
