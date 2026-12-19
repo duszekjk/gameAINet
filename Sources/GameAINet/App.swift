@@ -1,5 +1,8 @@
 import SwiftUI
 import Charts
+#if os(iOS)
+import UIKit
+#endif
 #if os(macOS)
 import AppKit
 #endif
@@ -13,6 +16,11 @@ struct GameAINetApp: App {
     @StateObject private var player = PlayController()
 #endif
     @StateObject private var projects = ProjectStore()
+    @StateObject private var remote = RemoteSession()
+    @AppStorage("GameAINet.remote.username") private var remoteUsername = ""
+    @AppStorage("GameAINet.remote.enabled") private var remoteEnabled = false
+    @AppStorage("GameAINet.remote.deviceID") private var remoteDeviceID = UUID().uuidString
+    @State private var remoteSettings = false
     @State private var selectedTab = 0
     @State private var searchQuery = ""
 #if os(macOS)
@@ -150,7 +158,15 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         ForEach(projects.projects) { p in
                             Button(p.name) { projects.open(p.root) }
                         }
+                        ForEach(remote.devices) { device in
+                            Section(device.name) {
+                                ForEach(device.projects) { project in
+                                    Button(project.name) { remote.send(deviceID: device.id, projectID: project.id, action: "open", open: true) }
+                                }
+                            }
+                        }
                         Divider()
+                        Button("Remote Control Settings…") { remoteSettings = true }
                         Button("Close Project") { projects.selectedProjectID = "" }
                         Button("Project Management…") { openManagement() }
                     } label: {
@@ -199,6 +215,22 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                    minHeight: 4 * 144 + 2 * 18 + 2 * 12 + 110)
 #endif
             .task { await recorder.refreshTargets() }
+            .task(id: "\(remoteEnabled):\(remoteUsername)") { configureRemote() }
+            .onReceive(projects.$projects) { _ in
+                DispatchQueue.main.async { publishRemoteCatalog() }
+            }
+            .onChange(of: projects.selectedProjectID) { publishRemoteCatalog() }
+            .sheet(isPresented: $remoteSettings) {
+                VStack(alignment: .leading, spacing: 16) {
+                    Text("Remote Control").font(.title2.bold())
+                    Toggle("Enable remote control", isOn: $remoteEnabled)
+                    TextField("Username", text: $remoteUsername)
+                    Text("Use only on a trusted network. Username matching is not authentication; connections are currently unencrypted.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    if let error = remote.lastError { Text(error).foregroundStyle(.secondary) }
+                    Button("Done") { remoteSettings = false }
+                }.padding().frame(minWidth: 300)
+            }
             .onChange(of: recorder.configuration.area) {  Task { await recorder.refreshTargets() } }
 #if os(macOS)
             .onChange(of: recorder.selectedTargetID) { _, id in player.selectedTargetID = id }
@@ -244,6 +276,18 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                             }
                             if projects.projects.isEmpty { Text("No projects found").foregroundStyle(.secondary) }
                         }
+                        ForEach(remote.devices) { device in
+                            Section(device.name) {
+                                ForEach(device.projects) { project in
+                                    Button(project.name) { remote.send(deviceID: device.id, projectID: project.id, action: "open", open: true) }
+                                }
+                            }
+                        }
+                        Section("Remote control") {
+                            Toggle("Enable remote control", isOn: $remoteEnabled)
+                            TextField("Username", text: $remoteUsername)
+                            if let error = remote.lastError { Text(error).foregroundStyle(.secondary) }
+                        }
                         if !projects.error.isEmpty {
                             Section("Project error") { Text(projects.error).foregroundStyle(.red).textSelection(.enabled) }
                         }
@@ -277,6 +321,43 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             }
         }
 #endif
+    }
+
+    private func remoteCatalog() -> RemoteProtocol.Device {
+        let id = UUID(uuidString: remoteDeviceID) ?? UUID()
+#if os(macOS)
+        let name = Host.current().localizedName ?? "Mac"
+#else
+        let name = UIDevice.current.name
+#endif
+        return .init(id: id, name: name,
+                     username: remoteUsername.trimmingCharacters(in: .whitespacesAndNewlines),
+                     projects: projects.projects.map { .init(id: $0.id, name: $0.name) },
+                     activeProjectID: projects.selectedProjectID.isEmpty ? nil : projects.selectedProjectID)
+    }
+
+    private func configureRemote() {
+        remote.stop()
+        guard remoteEnabled, !remoteUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        if UUID(uuidString: remoteDeviceID) == nil { remoteDeviceID = UUID().uuidString }
+        remote.execute = { command, open in
+            guard open, let project = projects.project(id: command.projectID) else {
+                return .init(id: command.id, accepted: false, error: "Unsupported command or unknown project.")
+            }
+            guard !busy || projects.selectedProjectID == project.id else {
+                return .init(id: command.id, accepted: false, error: "Host is busy with another project.")
+            }
+            if projects.selectedProjectID != project.id { projects.open(project.root) }
+            let accepted = projects.selectedProjectID == project.id
+            publishRemoteCatalog()
+            return .init(id: command.id, accepted: accepted, error: accepted ? nil : "Unable to open project.")
+        }
+        remote.start(remoteCatalog())
+    }
+
+    private func publishRemoteCatalog() {
+        guard remoteEnabled else { return }
+        remote.updateCatalog(remoteCatalog())
     }
 
     private func selectTab(_ value: Int) {
