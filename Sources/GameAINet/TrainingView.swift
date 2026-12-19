@@ -19,6 +19,28 @@ struct TrainingView: View {
 #else
     @ObservedObject var mlp: MobileClassifierSettings
 #endif
+    // Only implemented backends are selectable. Keep the existing Python route intact.
+    @AppStorage("GameAINet.training.backend") private var trainingBackend = "pytorch"
+    private var backendSelector: some View {
+        Menu {
+            Button {
+                trainingBackend = "pytorch"
+            } label: {
+                if trainingBackend == "pytorch" {
+                    Label("PyTorch (Python)", systemImage: "checkmark")
+                } else {
+                    Text("PyTorch (Python)")
+                }
+            }
+            Button("MLX (Swift) — in development") {}.disabled(true)
+            Button("TensorFlow — planned") {}.disabled(true)
+        } label: {
+            Label("Backend: PyTorch", systemImage: "cpu")
+                .font(.subheadline)
+        }
+        .disabled(isTraining || session.isRemote)
+    }
+
     @AppStorage("GameAINet.training.mode") private var modelMode = "vision"
     private var selectedProjectID: String { projects.selectedProjectID }
     @State private var learningRateText = ""
@@ -122,6 +144,14 @@ struct TrainingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
+            if !isTraining && !session.isRemote {
+                HStack {
+                    Spacer()
+                    backendSelector
+                }
+                .padding(.horizontal)
+                .padding(.vertical, 6)
+            }
             Group {
                 if remotePreprocessing {
                     preprocessingDashboard
