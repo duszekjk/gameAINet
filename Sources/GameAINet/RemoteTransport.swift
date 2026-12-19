@@ -18,7 +18,9 @@ final class RemoteTransport {
     private var generation = UUID()
 
     private func parameters() -> NWParameters {
-        let p = NWParameters.tcp
+        let tcp = NWProtocolTCP.Options()
+        tcp.noDelay = true
+        let p = NWParameters(tls: nil, tcp: tcp)
         p.includePeerToPeer = true
         return p
     }
