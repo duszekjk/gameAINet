@@ -291,6 +291,8 @@ struct ProjectSessionBindings {
     let remoteState: (() -> RemoteProtocol.Snapshot?)?
     let remoteAction: ((String, [String: RemoteProtocol.Value]) -> Void)?
 
+    var hostPlatform: RemoteProtocol.PresentationPlatform? = nil
+
     static var local: Self { .init(remoteState: nil, remoteAction: nil) }
     var isRemote: Bool { remoteAction != nil }
 

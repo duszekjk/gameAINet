@@ -11,12 +11,17 @@ enum RemoteProtocol {
         let name: String
     }
 
+    enum PresentationPlatform: String, Codable, Equatable {
+        case mac, iPad, iPhone
+    }
+
     struct Device: Codable, Equatable, Identifiable {
         let id: UUID
         let name: String
         let username: String
         let projects: [Project]
         let activeProjectID: String?
+        var presentationPlatform: PresentationPlatform? = nil
     }
 
     enum Value: Codable, Equatable {

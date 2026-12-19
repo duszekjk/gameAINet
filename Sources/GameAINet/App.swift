@@ -364,7 +364,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             remoteState: { remote.snapshots[selection.deviceID].flatMap { $0.projectID == selection.projectID ? $0 : nil } },
             remoteAction: { action, arguments in
                 remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
-            })
+            }, hostPlatform: device?.presentationPlatform)
         return Group { VStack(alignment: .leading, spacing: 12) {
             if device == nil {
                 Text("Reconnecting…").foregroundStyle(.secondary)
@@ -581,13 +581,16 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         let id = UUID(uuidString: remoteDeviceID) ?? UUID()
 #if os(macOS)
         let name = Host.current().localizedName ?? "Mac"
+        let platform: RemoteProtocol.PresentationPlatform = .mac
 #else
         let name = UIDevice.current.name
+        let platform: RemoteProtocol.PresentationPlatform = UIDevice.current.userInterfaceIdiom == .pad ? .iPad : .iPhone
 #endif
         return .init(id: id, name: name,
                      username: remoteUsername.trimmingCharacters(in: .whitespacesAndNewlines),
                      projects: projects.projects.map { .init(id: $0.id, name: $0.name) },
-                     activeProjectID: projects.selectedProjectID.isEmpty ? nil : projects.selectedProjectID)
+                     activeProjectID: projects.selectedProjectID.isEmpty ? nil : projects.selectedProjectID,
+                     presentationPlatform: platform)
     }
 
     private func projectSettings() -> ProjectSettingRegistry {
