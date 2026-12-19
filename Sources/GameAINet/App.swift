@@ -510,6 +510,37 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         flag("record.mouseButtons", $recorder.configuration.captureMouseButtons)
         flag("record.scroll", $recorder.configuration.captureScroll)
         flag("record.audio", $recorder.configuration.captureGameAudio)
+        func choice<T: RawRepresentable>(_ key: String, _ binding: Binding<T>, _ choices: [T]) where T.RawValue == String, T: Equatable {
+            registry.register(key, binding: binding, decode: { value in
+                guard case .text(let raw) = value else { return nil }
+                return choices.first { $0.rawValue == raw }
+            }, encode: { .text($0.rawValue) })
+        }
+        func fraction(_ key: String, _ binding: Binding<Double>, _ bounds: ClosedRange<Double>) {
+            registry.register(key, binding: binding,
+                              decode: { if case .number(let v) = $0 { return v }; return nil },
+                              encode: { .number($0) },
+                              validate: { $0.isFinite && bounds.contains($0) })
+        }
+        choice("record.area", $recorder.configuration.area, CaptureArea.allCases)
+        choice("record.aspectRatio", Binding(get: { recorder.configuration.centerAspectRatio ?? .widescreen },
+            set: { recorder.configuration.centerAspectRatio = $0 }), CenterAspectRatio.allCases)
+        fraction("record.centerFraction", $recorder.configuration.centerFraction, 0.1...1)
+        fraction("record.customWidth", Binding(get: { recorder.configuration.centerCustomWidth ?? 16 },
+            set: { recorder.configuration.centerCustomWidth = $0 }), 0.01...10000)
+        fraction("record.customHeight", Binding(get: { recorder.configuration.centerCustomHeight ?? 9 },
+            set: { recorder.configuration.centerCustomHeight = $0 }), 0.01...10000)
+        choice("record.outputSize", $recorder.configuration.outputSize, OutputSize.allCases)
+        choice("record.resolutionPreset", $recorder.configuration.resolutionPreset, ResolutionPreset.allCases)
+        choice("record.imageEncoding", $recorder.configuration.imageEncoding, ImageEncoding.allCases)
+        fraction("record.jpegQuality", $recorder.configuration.jpegQuality, 0.3...1)
+#if os(macOS)
+        registry.register("record.parallelStreams",
+                          binding: Binding(get: { recorder.configuration.parallelRecordingStreams ?? 1 },
+                                           set: { recorder.configuration.parallelRecordingStreams = $0 }),
+                          decode: { if case .integer(let n) = $0 { return n }; return nil },
+                          encode: { .integer($0) }, validate: { (1...10).contains($0) })
+#endif
         registry.register("record.fps", binding: $recorder.configuration.framesPerSecond,
                           decode: { if case .number(let v) = $0 { return v }; return nil },
                           encode: { .number($0) }, validate: { RecorderConfiguration.frameRateOptions.contains($0) })
@@ -560,7 +591,11 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
                     Task { if !busy { await recorder.start(destination: URL(fileURLWithPath: project.destinationPath)) } }
                 case "record.stop":
-                    Task { await recorder.stop() }
+                    guard recorder.isRecording || recorder.isWaiting else {
+                        return .init(id: command.id, accepted: false, error: "No active recording.")
+                    }
+                    if recorder.isWaiting { recorder.cancelWaiting() }
+                    else { Task { await recorder.stop() } }
 #if os(macOS)
                 case "record.target":
                     guard !busy, case .text(let target)? = command.arguments["value"],

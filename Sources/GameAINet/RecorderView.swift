@@ -20,6 +20,69 @@ struct RecorderView: View {
 
 
     private var selectedProjectID: String { projects.selectedProjectID }
+    private var displayConfig: RecorderConfiguration { session.remoteConfiguration(recorder.configuration) }
+    private var recording: Bool { session.bool("record.recording", fallback: recorder.isRecording) }
+    private var waiting: Bool { session.bool("record.waiting", fallback: recorder.isWaiting) }
+    private var recordingStatus: String { session.string("record.status", fallback: recorder.status) }
+    private var recordingError: String? {
+        if session.isRemote {
+            guard case .text(let error)? = session.value("record.error") else { return nil }
+            return error
+        }
+        return recorder.errorText
+    }
+    private var displayStats: RecordingSnapshot {
+        guard session.isRemote else { return recorder.statistics }
+        var stats = RecordingSnapshot()
+        stats.frames = session.integerValue("record.frames", fallback: 0)
+        stats.bytes = Int64(session.string("record.bytes", fallback: "0")) ?? 0
+        stats.elapsed = session.doubleValue("record.elapsed", fallback: 0)
+        stats.keys = session.integerValue("record.keys", fallback: 0)
+        stats.moves = session.integerValue("record.moves", fallback: 0)
+        stats.clicks = session.integerValue("record.clicks", fallback: 0)
+        stats.scrolls = session.integerValue("record.scrolls", fallback: 0)
+        stats.sensorSamples = session.integerValue("record.sensorSamples", fallback: 0)
+        stats.frameHistory = session.integers("record.frameHistory", fallback: [])
+        stats.inputHistory = session.integers("record.inputHistory", fallback: [])
+        return stats
+    }
+#if os(macOS)
+    private var selectedRemoteTarget: Binding<String> {
+        Binding(get: { session.string("record.target", fallback: recorder.selectedTargetID) },
+                set: { target in session.action("record.target", arguments: ["value": .text(target)]) {
+                    recorder.selectedTargetID = target
+                } })
+    }
+    private var remoteTargets: [(id: String, name: String)] {
+        guard session.isRemote, case .array(let targets)? = session.value("record.targets") else {
+            return recorder.availableTargets.map { ($0.id, $0.name) }
+        }
+        return targets.compactMap {
+            guard case .object(let data) = $0,
+                  case .text(let id)? = data["id"],
+                  case .text(let name)? = data["name"] else { return nil }
+            return (id, name)
+        }
+    }
+#endif
+    private func startRecording() {
+        session.action("record.start") {
+            Task {
+                saveCurrentProject()
+                if let p = projects.project(id: selectedProjectID) {
+                    await recorder.start(destination: URL(fileURLWithPath: p.destinationPath))
+                }
+            }
+        }
+    }
+    private func stopRecording() {
+        session.action("record.stop") {
+            Task {
+                if recorder.isWaiting { recorder.cancelWaiting() }
+                else { await recorder.stop() }
+            }
+        }
+    }
     @State private var showSpeedometers = false
     @State private var expandedCapture = false
     @State private var expandedScreenshots = false
@@ -32,7 +95,7 @@ struct RecorderView: View {
 
     var body: some View {
         Group {
-            if recorder.isRecording || recorder.isWaiting { liveDashboard } else { configurationForm }
+            if recording || waiting { liveDashboard } else { configurationForm }
         }
 #if os(macOS)
         .sheet(isPresented: $showSpeedometers) {
@@ -40,6 +103,7 @@ struct RecorderView: View {
         }
 #endif
         .task {
+            guard !session.isRemote else { return }
             await recorder.refreshTargets()
             while !Task.isCancelled {
                 recorder.refreshStatistics()
@@ -47,9 +111,9 @@ struct RecorderView: View {
             }
         }
         .onAppear {
-            restoreActiveProject()
+            if !session.isRemote { restoreActiveProject() }
 #if os(macOS)
-            guard hotkey == nil else { return }
+            guard !session.isRemote, hotkey == nil else { return }
             let handler = GlobalHotkey { [recorder] in
                 Task { @MainActor in
                     if recorder.isWaiting {
@@ -76,9 +140,9 @@ struct RecorderView: View {
             hotkey = nil
 #endif
         }
-        .onChange(of: selectedProjectID) {  restoreActiveProject() }
+        .onChange(of: selectedProjectID) { if !session.isRemote { restoreActiveProject() } }
         .onChange(of: recorder.configuration.area) { 
-            Task { await recorder.refreshTargets() }
+            if !session.isRemote { Task { await recorder.refreshTargets() } }
         }
     }
 
@@ -89,7 +153,7 @@ struct RecorderView: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Label("Recording studio", systemImage: "record.circle").font(.largeTitle.bold())
                         Text(recordingSubtitle).foregroundStyle(.secondary)
-                        Label(recorder.status, systemImage: "circle.fill").font(.callout).foregroundStyle(.secondary)
+                        Label(recordingStatus, systemImage: "circle.fill").font(.callout).foregroundStyle(.secondary)
                     }
                     Spacer()
 #if os(macOS)
@@ -98,55 +162,57 @@ struct RecorderView: View {
                 }
                 .padding(14)
                 .glassEffect(in: .rect(cornerRadius: 18))
-                if let hotkeyError { Text(hotkeyError).foregroundStyle(.red).textSelection(.enabled) }
-                if let error = recorder.errorText { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+                if !session.isRemote, let hotkeyError { Text(hotkeyError).foregroundStyle(.red).textSelection(.enabled) }
+                if let error = recordingError { Text(error).foregroundStyle(.red).textSelection(.enabled) }
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: viewport.size) {
                     WorkspacePanel(title: "Capture source", icon: "camera", infoTopic: "capture-source", settingsColumns: true) {
 #if os(macOS)
-                        if recorder.configuration.area == .center {
+                        if displayConfig.area == .center {
                             Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedCapture.toggle() } }.buttonStyle(.borderless)
                         }
                         WorkspaceSettingsColumns(expanded: expandedCapture) {
-                        Picker("Area", selection: $recorder.configuration.area) {
+                        Picker("Area", selection: Binding(get: { displayConfig.area }, set: { newValue in
+                            session.set("record.area", .text(newValue.rawValue)) { recorder.configuration.area = newValue }
+                        })) {
                             ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
                         }
                         HStack {
-Picker("Window or display", selection: $recorder.selectedTargetID) {
+Picker("Window or display", selection: selectedRemoteTarget) {
                             Text("Choose a source").tag("")
-                            ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
+                            ForEach(remoteTargets, id: \.id) { Text($0.name).tag($0.id) }
                         }
-Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
+Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources").disabled(session.isRemote)
 }
-                        if expandedCapture && recorder.configuration.area == .center {
+                        if expandedCapture && displayConfig.area == .center {
                     Picker("Crop aspect ratio", selection: Binding(
-                        get: { recorder.configuration.centerAspectRatio ?? .widescreen },
-                        set: { recorder.configuration.centerAspectRatio = $0 }
+                        get: { displayConfig.centerAspectRatio ?? .widescreen },
+                        set: { ratio in session.set("record.aspectRatio", .text(ratio.rawValue)) { recorder.configuration.centerAspectRatio = ratio } }
                     )) {
                         ForEach(CenterAspectRatio.allCases) { ratio in
                             Text(ratio.rawValue).tag(ratio)
                         }
                     }
-                    if recorder.configuration.centerAspectRatio == .custom {
+                    if displayConfig.centerAspectRatio == .custom {
                         HStack {
                             Text("Custom width : height")
                             TextField("Width", value: Binding(
-                                get: { recorder.configuration.centerCustomWidth ?? 16 },
-                                set: { recorder.configuration.centerCustomWidth = $0 }
+                                get: { displayConfig.centerCustomWidth ?? 16 },
+                                set: { width in session.set("record.customWidth", .number(width)) { recorder.configuration.centerCustomWidth = width } }
                             ), format: .number)
                             .frame(width: 65)
                             Text(":")
                             TextField("Height", value: Binding(
-                                get: { recorder.configuration.centerCustomHeight ?? 9 },
-                                set: { recorder.configuration.centerCustomHeight = $0 }
+                                get: { displayConfig.centerCustomHeight ?? 9 },
+                                set: { height in session.set("record.customHeight", .number(height)) { recorder.configuration.centerCustomHeight = height } }
                             ), format: .number)
                             .frame(width: 65)
                         }
                     }
                     HStack {
                         Text("Center crop size")
-                        Slider(value: $recorder.configuration.centerFraction, in: 0.1...1, step: 0.05)
-                        Text("\(Int(recorder.configuration.centerFraction * 100))%")
+                        Slider(value: session.number($recorder.configuration.centerFraction, field: "record.centerFraction"), in: 0.1...1, step: 0.05)
+                        Text("\(Int(displayConfig.centerFraction * 100))%")
                             .monospacedDigit()
                     }
                 }
@@ -154,7 +220,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
 #else
                         ForEach(recorder.availableCameras) { camera in
                             Toggle(camera.name, isOn: Binding(
-                                get: { (recorder.configuration.mobileCameraIDs ?? []).contains(camera.id) },
+                                get: { (displayConfig.mobileCameraIDs ?? []).contains(camera.id) },
                                 set: { enabled in
                                     var ids = recorder.configuration.mobileCameraIDs ?? []
                                     if enabled && !ids.contains(camera.id) { ids.append(camera.id) }
@@ -165,15 +231,15 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         }
                         Button("Refresh cameras") { Task { await recorder.refreshTargets() } }
 #endif
-                    }.glassEffectID("capture", in: glassNamespace).workspaceCell(expandedCapture && recorder.configuration.area == .center ? .medium : .small)
+                    }.glassEffectID("capture", in: glassNamespace).workspaceCell(expandedCapture && displayConfig.area == .center ? .medium : .small)
                     WorkspacePanel(title: "Screenshots", icon: "camera", settingsColumns: true) {
                         Button(expandedScreenshots ? "Show less" : "More settings", systemImage: expandedScreenshots ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedScreenshots.toggle() } }.buttonStyle(.borderless)
                         WorkspaceSettingsColumns(expanded: expandedScreenshots) {
-                        Picker("Resolution", selection: $recorder.configuration.outputSize) {
+                        Picker("Resolution", selection: Binding(get: { displayConfig.outputSize }, set: { newValue in session.set("record.outputSize", .text(newValue.rawValue)) { recorder.configuration.outputSize = newValue } })) {
                     ForEach(OutputSize.allCases) { Text($0.rawValue).tag($0) }
                 }
-                if expandedScreenshots && recorder.configuration.outputSize == .custom {
-                    Picker("Preset resolution", selection: $recorder.configuration.resolutionPreset) {
+                if expandedScreenshots && displayConfig.outputSize == .custom {
+                    Picker("Preset resolution", selection: Binding(get: { displayConfig.resolutionPreset }, set: { newValue in session.set("record.resolutionPreset", .text(newValue.rawValue)) { recorder.configuration.resolutionPreset = newValue } })) {
                         Section("AI training") {
                             ForEach(ResolutionPreset.ai) { preset in
                                 Text("AI · " + preset.rawValue).tag(preset)
@@ -194,24 +260,24 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 if expandedScreenshots {
 #if os(macOS)
                 Picker("Parallel recording streams", selection: Binding(
-                    get: { recorder.configuration.parallelRecordingStreams ?? 1 },
-                    set: { recorder.configuration.parallelRecordingStreams = $0 }
+                    get: { displayConfig.parallelRecordingStreams ?? 1 },
+                    set: { streams in session.set("record.parallelStreams", .integer(streams)) { recorder.configuration.parallelRecordingStreams = streams } }
                 )) {
                     ForEach(1...10, id: \.self) { count in
                         Text("\(count)").tag(count)
                     }
                 }
-                Text("Total capture: \(recorder.configuration.framesPerSecond * Double(recorder.configuration.parallelRecordingStreams ?? 1), specifier: "%.1f") FPS; each session keeps \(recorder.configuration.framesPerSecond, specifier: "%.1f") FPS.")
+                Text("Total capture: \(displayConfig.framesPerSecond * Double(displayConfig.parallelRecordingStreams ?? 1), specifier: "%.1f") FPS; each session keeps \(displayConfig.framesPerSecond, specifier: "%.1f") FPS.")
                     .font(.caption).foregroundStyle(.secondary)
 #endif
-                Picker("Image format", selection: $recorder.configuration.imageEncoding) {
+                Picker("Image format", selection: Binding(get: { displayConfig.imageEncoding }, set: { format in session.set("record.imageEncoding", .text(format.rawValue)) { recorder.configuration.imageEncoding = format } })) {
                     ForEach(ImageEncoding.allCases) { Text($0.rawValue).tag($0) }
                 }
-                if recorder.configuration.imageEncoding == .jpeg {
+                if displayConfig.imageEncoding == .jpeg {
                     HStack {
                         Text("JPEG quality")
-                        Slider(value: $recorder.configuration.jpegQuality, in: 0.3...1)
-                        Text("\(Int(recorder.configuration.jpegQuality * 100))%")
+                        Slider(value: session.number($recorder.configuration.jpegQuality, field: "record.jpegQuality"), in: 0.3...1)
+                        Text("\(Int(displayConfig.jpegQuality * 100))%")
                     }
                 }
                 }
@@ -238,33 +304,30 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         }
                     }.glassEffectID("controls", in: glassNamespace).workspaceCell(.medium)
                     WorkspacePanel(title: "Recording folder", icon: "folder") {
-                        Text(destination.path).font(.caption).lineLimit(2).truncationMode(.middle).help(destination.path)
+                        Text(session.isRemote ? "Stored on host" : destination.path).font(.caption).lineLimit(2).truncationMode(.middle)
 #if os(macOS)
-                        Button("Change folder…") { chooseDestination(); saveCurrentProject() }
-                        if let path = recorder.lastSessionURL {
+                        if !session.isRemote { Button("Change folder…") { chooseDestination(); saveCurrentProject() } }
+                        if !session.isRemote, let path = recorder.lastSessionURL {
                             Button("Reveal last session") { NSWorkspace.shared.activateFileViewerSelecting([path]) }
                         }
 #endif
                     }.glassEffectID("dataset", in: glassNamespace).workspaceCell(.small)
 #if os(macOS)
-                    WorkspaceAction(title: "Speedometers", icon: "speedometer") { showSpeedometers = true }.workspaceCell(.tiny)
-                    WorkspaceAction(title: "Equalize dataset", icon: "square.split.2x1") { launchSpeedWizard(scriptName: "equalize_dataset.py") }
-                        .disabled(projects.project(id: selectedProjectID) == nil).workspaceCell(.tiny)
+                    WorkspaceAction(title: "Speedometers", icon: "speedometer") { if !session.isRemote { showSpeedometers = true } }.disabled(session.isRemote).workspaceCell(.tiny)
+                    WorkspaceAction(title: "Equalize dataset", icon: "square.split.2x1") { if !session.isRemote { launchSpeedWizard(scriptName: "equalize_dataset.py") } }
+                        .disabled(session.isRemote || projects.project(id: selectedProjectID) == nil).workspaceCell(.tiny)
 #endif
                     WorkspaceAction(title: "Start recording", icon: "record.circle") {
-                        Task {
-                            saveCurrentProject()
-                            if let p = projects.project(id: selectedProjectID) { await recorder.start(destination: URL(fileURLWithPath: p.destinationPath)) }
-                        }
-                    }.keyboardShortcut("r", modifiers: [.command]).disabled(!hasCaptureSource).workspaceCell(.tiny)
+                        startRecording()
+                    }.disabled(!hasCaptureSource || session.bool("host.busy", fallback: false)).workspaceCell(.tiny)
                 }
                 }
-                if recorder.lastSessionURL != nil {
+                if !session.isRemote && recorder.lastSessionURL != nil {
                     WorkspacePanel(title: "Last recording", icon: "chart.bar.xaxis") { recordingDashboard }
                 }
 #if os(macOS)
-                if let session = recorder.lastSessionURL {
-                    FullWidthDisclosure("Recorded input distribution") { InputFrequencyChart(directory: session) }
+                if !session.isRemote, let lastSession = recorder.lastSessionURL {
+                    FullWidthDisclosure("Recorded input distribution") { InputFrequencyChart(directory: lastSession) }
                 }
 #endif
 
@@ -276,34 +339,34 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         GeometryReader { viewport in
             WorkspaceSurface(accent: .red) {
                 WorkspaceGlassBar {
-                    Label(recorder.isWaiting ? "Waiting for game" : "Recording", systemImage: "record.circle")
+                    Label(waiting ? "Waiting for game" : "Recording", systemImage: "record.circle")
                         .font(.headline)
-                        .foregroundStyle(recorder.isRecording ? .red : .primary)
+                        .foregroundStyle(recording ? .red : .primary)
                     Spacer()
 #if os(macOS)
-                    ShortcutKeyHint(key: "§ / ±", action: recorder.isWaiting ? "Cancel waiting" : "Stop recording")
+                    ShortcutKeyHint(key: "§ / ±", action: waiting ? "Cancel waiting" : "Stop recording")
 #endif
                 }
-                Text(recorder.status).font(.callout)
-                Text(recorder.selectedSourceDimensions).font(.caption).foregroundStyle(.secondary)
-                if let error = recorder.errorText { Text(error).foregroundStyle(.red) }
-                if let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
+                Text(recordingStatus).font(.callout)
+                Text(session.isRemote ? "Host capture source" : recorder.selectedSourceDimensions).font(.caption).foregroundStyle(.secondary)
+                if let error = recordingError { Text(error).foregroundStyle(.red) }
+                if !session.isRemote, let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: viewport.size) {
-                    WorkspaceAction(title: recorder.isWaiting ? "Cancel waiting" : "Stop recording", icon: "stop.circle", active: true) {
-                        Task { if recorder.isWaiting { recorder.cancelWaiting() } else { await recorder.stop() } }
+                    WorkspaceAction(title: waiting ? "Cancel waiting" : "Stop recording", icon: "stop.circle", active: true) {
+                        stopRecording()
                     }.workspaceCell(.tiny)
-                    liveChart(title: "Frames per minute", values: recorder.statistics.frameHistory).workspaceCell(.large)
-                    liveChart(title: "Input events per minute", values: recorder.statistics.inputHistory).workspaceCell(.large)
-                    WorkspaceMetric(label: "Frames", value: String(recorder.statistics.frames)).workspaceCell(.small)
-                    WorkspaceMetric(label: "Elapsed", value: "\(Int(recorder.statistics.elapsed)) s").workspaceCell(.small)
-                    WorkspaceMetric(label: "Size", value: ByteCountFormatter.string(fromByteCount: recorder.statistics.bytes, countStyle: .file)).workspaceCell(.small)
+                    liveChart(title: "Frames per minute", values: displayStats.frameHistory).workspaceCell(.large)
+                    liveChart(title: "Input events per minute", values: displayStats.inputHistory).workspaceCell(.large)
+                    WorkspaceMetric(label: "Frames", value: String(displayStats.frames)).workspaceCell(.small)
+                    WorkspaceMetric(label: "Elapsed", value: "\(Int(displayStats.elapsed)) s").workspaceCell(.small)
+                    WorkspaceMetric(label: "Size", value: ByteCountFormatter.string(fromByteCount: displayStats.bytes, countStyle: .file)).workspaceCell(.small)
 #if os(macOS)
-                    WorkspaceMetric(label: "Keys", value: String(recorder.statistics.keys)).workspaceCell(.small)
-                    WorkspaceMetric(label: "Mouse moves", value: String(recorder.statistics.moves)).workspaceCell(.small)
-                    WorkspaceMetric(label: "Clicks", value: String(recorder.statistics.clicks)).workspaceCell(.small)
+                    WorkspaceMetric(label: "Keys", value: String(displayStats.keys)).workspaceCell(.small)
+                    WorkspaceMetric(label: "Mouse moves", value: String(displayStats.moves)).workspaceCell(.small)
+                    WorkspaceMetric(label: "Clicks", value: String(displayStats.clicks)).workspaceCell(.small)
 #else
-                    WorkspaceMetric(label: "Sensor samples", value: String(recorder.statistics.sensorSamples)).workspaceCell(.small)
+                    WorkspaceMetric(label: "Sensor samples", value: String(displayStats.sensorSamples)).workspaceCell(.small)
 #endif
                 }
                 }
@@ -449,9 +512,9 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
     }
     private var hasCaptureSource: Bool {
 #if os(macOS)
-        !recorder.availableTargets.isEmpty
+        session.isRemote ? !remoteTargets.isEmpty : !recorder.availableTargets.isEmpty
 #else
-        !(recorder.configuration.mobileCameraIDs ?? []).isEmpty
+        !(displayConfig.mobileCameraIDs ?? []).isEmpty
 #endif
     }
 #if os(iOS)

@@ -309,6 +309,35 @@ struct ProjectSessionBindings {
     func action(_ name: String, arguments: [String: RemoteProtocol.Value] = [:], local: () -> Void) {
         if let remoteAction { remoteAction(name, arguments) } else { local() }
     }
+    func value(_ field: String) -> RemoteProtocol.Value? { remoteState?()?.fields[field] }
+    func bool(_ field: String, fallback: Bool) -> Bool {
+        guard isRemote, case .bool(let v)? = value(field) else { return fallback }
+        return v
+    }
+    func string(_ field: String, fallback: String) -> String {
+        guard isRemote, case .text(let v)? = value(field) else { return fallback }
+        return v
+    }
+    func integerValue(_ field: String, fallback: Int) -> Int {
+        guard isRemote, case .integer(let v)? = value(field) else { return fallback }
+        return v
+    }
+    func doubleValue(_ field: String, fallback: Double) -> Double {
+        guard isRemote, case .number(let v)? = value(field), v.isFinite else { return fallback }
+        return v
+    }
+    func integers(_ field: String, fallback: [Int]) -> [Int] {
+        guard isRemote, case .array(let array)? = value(field) else { return fallback }
+        return array.compactMap { if case .integer(let v) = $0 { return v }; return nil }
+    }
+    func remoteConfiguration(_ fallback: RecorderConfiguration) -> RecorderConfiguration {
+        guard isRemote, case .text(let json)? = value("record.configuration"),
+              let decoded = try? JSONDecoder().decode(RecorderConfiguration.self, from: Data(json.utf8)) else { return fallback }
+        return decoded
+    }
+    func set(_ field: String, _ value: RemoteProtocol.Value, local: () -> Void) {
+        action("setting.set", arguments: ["field": .text(field), "value": value], local: local)
+    }
 }
 
 // Explicit allowlist of typed writable settings. No arbitrary key-path access
