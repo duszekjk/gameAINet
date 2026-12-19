@@ -17,9 +17,9 @@ jobs:
         run: xcodebuild -version
       - name: Build GameAINet (macOS)
         run: xcodebuild -project gameAINet.xcodeproj -scheme GameAINet -configuration Debug -destination 'generic/platform=macOS' CODE_SIGNING_ALLOWED=NO build
-  ios:
+  swift-package:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
-      - name: Build GameAINet (iOS Simulator)
-        run: xcodebuild -project gameAINet.xcodeproj -scheme GameAINet -configuration Debug -destination 'generic/platform=iOS Simulator' CODE_SIGNING_ALLOWED=NO build
+      - name: Build Swift package
+        run: swift build -c debug
