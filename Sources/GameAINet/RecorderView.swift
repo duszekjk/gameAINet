@@ -218,6 +218,9 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                 }
                         }
 #else
+                        if session.isRemote {
+                            Text("Capture source is managed by the host.").foregroundStyle(.secondary)
+                        } else {
                         ForEach(recorder.availableCameras) { camera in
                             Toggle(camera.name, isOn: Binding(
                                 get: { (displayConfig.mobileCameraIDs ?? []).contains(camera.id) },
@@ -230,6 +233,7 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                             )).disabled(!recorder.canSelectCamera(camera.id))
                         }
                         Button("Refresh cameras") { Task { await recorder.refreshTargets() } }
+                        }
 #endif
                     }.glassEffectID("capture", in: glassNamespace).workspaceCell(expandedCapture && displayConfig.area == .center ? .medium : .small)
                     WorkspacePanel(title: "Screenshots", icon: "camera", settingsColumns: true) {
@@ -293,6 +297,13 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                 Toggle("Game audio", isOn: session.toggle($recorder.configuration.captureGameAudio, field: "record.audio"))
                     .help("System/game audio only; 16 kHz mono AAC at 24 kbps.")
 #else
+                        if session.isRemote {
+                            Toggle("Keyboard key down/up", isOn: session.toggle(.constant(false), field: "record.keyboard"))
+                            Toggle("Mouse button down/up and dragging", isOn: session.toggle(.constant(false), field: "record.mouseButtons"))
+                            Toggle("Mouse movement", isOn: session.toggle(.constant(false), field: "record.mouseMovement"))
+                            Toggle("Scrolling", isOn: session.toggle(.constant(false), field: "record.scroll"))
+                            Toggle("Game audio", isOn: session.toggle(.constant(false), field: "record.audio"))
+                        } else {
                         sensorToggle("Accelerometer", "accelerometer", \.accelerometer)
                         sensorToggle("Gyroscope", "gyroscope", \.gyroscope)
                         sensorToggle("Device motion", "deviceMotion", \.deviceMotion)
@@ -300,6 +311,7 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                         sensorToggle("GPS speed", "speed", \.speed)
                         sensorToggle("Compass", "compass", \.compass)
                         sensorToggle("Barometer", "barometer", \.barometer)
+                        }
 #endif
                         }
                     }.glassEffectID("controls", in: glassNamespace).workspaceCell(.medium)
@@ -348,7 +360,7 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
 #endif
                 }
                 Text(recordingStatus).font(.callout)
-                Text(session.isRemote ? "Host capture source" : recorder.selectedSourceDimensions).font(.caption).foregroundStyle(.secondary)
+                Text(session.string("record.sourceDimensions", fallback: recorder.selectedSourceDimensions)).font(.caption).foregroundStyle(.secondary)
                 if let error = recordingError { Text(error).foregroundStyle(.red) }
                 if !session.isRemote, let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
                 GlassEffectContainer(spacing: 12) {

@@ -311,7 +311,8 @@ struct ProjectSessionBindings {
     }
     func value(_ field: String) -> RemoteProtocol.Value? { remoteState?()?.fields[field] }
     func bool(_ field: String, fallback: Bool) -> Bool {
-        guard isRemote, case .bool(let v)? = value(field) else { return fallback }
+        guard isRemote else { return fallback }
+        guard case .bool(let v)? = value(field) else { return false }
         return v
     }
     func string(_ field: String, fallback: String) -> String {
@@ -319,15 +320,18 @@ struct ProjectSessionBindings {
         return v
     }
     func integerValue(_ field: String, fallback: Int) -> Int {
-        guard isRemote, case .integer(let v)? = value(field) else { return fallback }
+        guard isRemote else { return fallback }
+        guard case .integer(let v)? = value(field) else { return 0 }
         return v
     }
     func doubleValue(_ field: String, fallback: Double) -> Double {
-        guard isRemote, case .number(let v)? = value(field), v.isFinite else { return fallback }
+        guard isRemote else { return fallback }
+        guard case .number(let v)? = value(field), v.isFinite else { return 0 }
         return v
     }
     func integers(_ field: String, fallback: [Int]) -> [Int] {
-        guard isRemote, case .array(let array)? = value(field) else { return fallback }
+        guard isRemote else { return fallback }
+        guard case .array(let array)? = value(field) else { return [] }
         return array.compactMap { if case .integer(let v) = $0 { return v }; return nil }
     }
     func remoteConfiguration(_ fallback: RecorderConfiguration) -> RecorderConfiguration {

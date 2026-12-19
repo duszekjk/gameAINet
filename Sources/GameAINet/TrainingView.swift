@@ -106,13 +106,14 @@ struct TrainingView: View {
             }.padding().frame(minWidth: 850, minHeight: 600)
         }
         .onAppear {
+            if session.isRemote { return }
             learningRateText = String(trainer.learningRate)
             stateClipText = String(trainer.stateClip)
             applyActiveProject()
             trainer.restoreMetrics()
         }
         .onChange(of: trainer.output) { _, path in
-            trainer.restoreMetrics()
+            if !session.isRemote { trainer.restoreMetrics() }
 
         }
         .onChange(of: selectedProjectID) { _, id in

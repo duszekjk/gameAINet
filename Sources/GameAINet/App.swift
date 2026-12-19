@@ -691,6 +691,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         ]
 #if os(macOS)
         fields["record.target"] = .text(recorder.selectedTargetID)
+        fields["record.sourceDimensions"] = .text(recorder.selectedSourceDimensions)
         fields["record.targets"] = .array(recorder.availableTargets.map { .object(["id": .text($0.id), "name": .text($0.name)]) })
         fields["training.mode"] = .text(modelMode)
         fields["training.running"] = .bool(trainer.running)
