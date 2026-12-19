@@ -278,6 +278,7 @@
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = gameAINet.xcodeproj/RemoteInfo.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Discover nearby GameAINet devices and remotely control projects.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Capture audio when recording gameplay.";
@@ -308,6 +309,7 @@
 				ENABLE_APP_SANDBOX = NO;
 				ENABLE_HARDENED_RUNTIME = NO;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = gameAINet.xcodeproj/RemoteInfo.plist;
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				INFOPLIST_KEY_NSLocalNetworkUsageDescription = "Discover nearby GameAINet devices and remotely control projects.";
 				INFOPLIST_KEY_NSMicrophoneUsageDescription = "Capture audio when recording gameplay.";
