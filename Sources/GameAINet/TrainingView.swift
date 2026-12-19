@@ -23,7 +23,7 @@ struct TrainingView: View {
     @AppStorage("GameAINet.training.backend") private var trainingBackend = "pytorch"
     private var nativeMLXAvailable: Bool {
 #if os(macOS) && canImport(MLX) && canImport(MLXNN) && canImport(MLXOptimizers)
-        return activeMode == "mlp" && !session.isRemote
+        return (activeMode == "mlp" || activeMode == "simple") && !session.isRemote
 #else
         return false
 #endif
