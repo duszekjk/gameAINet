@@ -454,8 +454,8 @@ final class MLPTrainingController: ObservableObject {
             status = "Native color augmentation is not available yet. Set its strengths to zero for MLX."
             return
         }
-        guard ["native-baseline-v1", "mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101"].contains(simpleBackbone) else {
-            status = "MLX currently supports Native CNN baseline, MobileNetV3 Small/Large, ResNet-18/34/50/101."
+        guard ["native-baseline-v1", "mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"].contains(simpleBackbone) else {
+            status = "MLX currently supports Native CNN baseline, MobileNetV3 Small/Large, ResNet-18/34/50/101 and EfficientNet B0/B2/B3/B4."
             return
         }
         let backbone = simpleBackbone
@@ -838,7 +838,7 @@ struct MLPTrainingView: View {
                 #if os(macOS)
                 if !session.isRemote && UserDefaults.standard.string(forKey: "GameAINet.training.backend") == "mlx" {
                     WorkspacePanel(title: "MLX architecture", icon: "cpu", compact: true) {
-                        Text("Experimental native CNN baseline, MobileNetV3 Small/Large, ResNet-18/34/50/101. Pretrained weights and freezing are not supported.")
+                        Text("Experimental native CNN baseline, MobileNetV3 Small/Large, ResNet-18/34/50/101 and EfficientNet B0/B2/B3/B4. Pretrained weights and freezing are not supported.")
                             .font(.caption)
                         Button("Use native CNN baseline") {
                             controller.simpleBackbone = "native-baseline-v1"
