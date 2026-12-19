@@ -382,6 +382,12 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }
                 if case .text(let json)? = state.fields["record.configuration"],
                    let configuration = try? JSONDecoder().decode(RecorderConfiguration.self, from: Data(json.utf8)) {
+                    ForEach(["keyboard", "mouseMovement", "mouseButtons", "scroll", "audio"], id: \.self) { key in
+                        let value = key == "keyboard" ? configuration.captureKeyboard : key == "mouseMovement" ? configuration.captureMouseMovement : key == "mouseButtons" ? configuration.captureMouseButtons : key == "scroll" ? configuration.captureScroll : configuration.captureGameAudio
+                        Toggle(key == "keyboard" ? "Keyboard" : key == "mouseMovement" ? "Mouse movement" : key == "mouseButtons" ? "Mouse buttons" : key == "scroll" ? "Scroll" : "Game audio", isOn: Binding(get: { value }, set: { updated in
+                            remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "record.option", arguments: ["key": .text(key), "value": .bool(updated)])
+                        })).disabled(state.fields["host.busy"] == .bool(true))
+                    }
                     Picker("Recording FPS", selection: Binding(get: { configuration.framesPerSecond }, set: { value in
                         var updated = configuration
                         updated.framesPerSecond = value
@@ -439,6 +445,13 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID,
                                 action: "training.parameters", arguments: arguments)
                 }.id(selection.projectID + mode)
+                ForEach(mode == "vision" ? ["training.resume"] : mode == "simple" ? ["training.simple.balance", "training.simple.includeNone", "training.simple.simultaneous"] : [], id: \.self) { key in
+                    if case .bool(let value)? = state.fields[key] {
+                        Toggle(key == "training.resume" ? "Resume training" : key.hasSuffix(".balance") ? "Balance classes" : key.hasSuffix(".includeNone") ? "Include no-key frames" : "Allow simultaneous keys", isOn: Binding(get: { value }, set: { updated in
+                            remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "training.option", arguments: ["key": .text(key), "value": .bool(updated)])
+                        })).disabled(state.fields["host.busy"] == .bool(true))
+                    }
+                }
                 let classifier = mode != "vision"
                 let prefix = classifier ? "training.classifier." : "training."
                 if case .text(let status)? = state.fields[prefix + "status"] { Text(status) }
@@ -552,6 +565,18 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     case "mlp": mlp.epochs = epochs; mlp.batch = batch; mlp.learningRate = rate
                     default: return .init(id: command.id, accepted: false, error: "Unsupported training mode.")
                     }
+                case "training.option":
+                    guard !busy, case .text(let key)? = command.arguments["key"],
+                          case .bool(let value)? = command.arguments["value"] else {
+                        return .init(id: command.id, accepted: false, error: "Invalid option or host is busy.")
+                    }
+                    switch key {
+                    case "training.resume" where modelMode == "vision": trainer.resumeTraining = value
+                    case "training.simple.balance" where modelMode == "simple": mlp.simpleBalance = value
+                    case "training.simple.includeNone" where modelMode == "simple": mlp.simpleIncludeNone = value
+                    case "training.simple.simultaneous" where modelMode == "simple": mlp.simpleSimultaneous = value
+                    default: return .init(id: command.id, accepted: false, error: "Option unavailable for selected training mode.")
+                    }
                 case "training.prepare":
                     guard !busy, modelMode != "vision", !trainer.dataset.isEmpty, !trainer.output.isEmpty else {
                         return .init(id: command.id, accepted: false, error: "Preprocessing unavailable or host is busy.")
@@ -567,6 +592,19 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     if trainer.running { trainer.stop() }
                     if mlp.running { mlp.stop() }
 #endif
+                case "record.option":
+                    guard !busy, case .text(let key)? = command.arguments["key"],
+                          case .bool(let value)? = command.arguments["value"] else {
+                        return .init(id: command.id, accepted: false, error: "Invalid option or host is busy.")
+                    }
+                    switch key {
+                    case "keyboard": recorder.configuration.captureKeyboard = value
+                    case "mouseMovement": recorder.configuration.captureMouseMovement = value
+                    case "mouseButtons": recorder.configuration.captureMouseButtons = value
+                    case "scroll": recorder.configuration.captureScroll = value
+                    case "audio": recorder.configuration.captureGameAudio = value
+                    default: return .init(id: command.id, accepted: false, error: "Unknown recording option.")
+                    }
                 case "record.configuration":
                     guard !busy, case .text(let json)? = command.arguments["configuration"],
                           let config = try? JSONDecoder().decode(RecorderConfiguration.self, from: Data(json.utf8)),
