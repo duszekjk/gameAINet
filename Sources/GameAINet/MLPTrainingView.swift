@@ -458,6 +458,8 @@ final class MLPTrainingController: ObservableObject {
             status = "MLX currently supports Native CNN baseline, MobileNetV3 Small/Large, ResNet-18/34/50/101 and EfficientNet B0/B2/B3/B4."
             return
         }
+        let workers = max(1, monitor.prefetchWorkers)
+        let prefetchSteps = max(0, monitor.prefetchSteps)
         let backbone = simpleBackbone
         let epochCount = simpleEpochs, batchSize = simpleBatch
         let rate = Float(simpleLR), exclusive = !simpleSimultaneous
@@ -508,7 +510,7 @@ final class MLPTrainingController: ObservableObject {
                     batchSize: batchSize, balanceTopN: balancing, includeIdle: idle,
                     flipProbability: flip,
                     flipKeys: flipLeftCode.flatMap { left in flipRightCode.map { (left, $0) } },
-                    checkpointDirectory: checkpointDirectory,
+                    checkpointDirectory: checkpointDirectory, workers: workers, prefetchSteps: prefetchSteps,
                     cancelled: { Task.isCancelled },
                     onEpoch: { result in
                         let synchronizer = DispatchSemaphore(value: 0)
