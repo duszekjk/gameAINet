@@ -449,14 +449,14 @@ struct MLPTrainingView: View {
             }.workspaceCell(.small).disabled(controller.running)
             }
             if simple {
-                SharedSimpleClassifierPanel(simpleBackbone: $controller.simpleBackbone, simplePretrained: $controller.simplePretrained, simpleFreeze: $controller.simpleFreeze, simpleBatch: session.integer($controller.simpleBatch, field: "training.simple.batch"), simpleLR: session.number($controller.simpleLR, field: "training.simple.learningRate"), epochs: session.integer($controller.simpleEpochs, field: "training.simple.epochs"), resumeTraining: trainer.resumeTraining, running: controller.running)
-                SharedSimpleBalancePanel(simpleBalance: session.toggle($controller.simpleBalance, field: "training.simple.balance"), simpleBalanceTop: $controller.simpleBalanceTop, running: controller.running)
+                SharedSimpleClassifierPanel(simpleBackbone: $controller.simpleBackbone, simplePretrained: session.toggle($controller.simplePretrained, field: "training.simple.simplePretrained"), simpleFreeze: session.toggle($controller.simpleFreeze, field: "training.simple.simpleFreeze"), simpleBatch: session.integer($controller.simpleBatch, field: "training.simple.batch"), simpleLR: session.number($controller.simpleLR, field: "training.simple.learningRate"), epochs: session.integer($controller.simpleEpochs, field: "training.simple.epochs"), resumeTraining: trainer.resumeTraining, running: controller.running)
+                SharedSimpleBalancePanel(simpleBalance: session.toggle($controller.simpleBalance, field: "training.simple.balance"), simpleBalanceTop: session.integer($controller.simpleBalanceTop, field: "training.simple.simpleBalanceTop"), running: controller.running)
                 WorkspacePanel(title: "", icon: "keyboard") {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
                 }.workspaceCell(.keyboard(count: keyboardCount)).disabled(controller.running)
             } else {
-            SharedDetectorPanel(detector: $controller.detector, customWeights: $controller.customWeights, confidence: $controller.confidence, detectionWorkers: $controller.detectionWorkers, detectionBatch: $controller.detectionBatch, running: controller.running)
-            SharedDenseMLPPanel(hidden: $controller.hidden, dropout: $controller.dropout, batch: session.integer($controller.batch, field: "training.mlp.batch"), learningRate: session.number($controller.learningRate, field: "training.mlp.learningRate"), running: controller.running)
+            SharedDetectorPanel(detector: $controller.detector, customWeights: $controller.customWeights, confidence: session.number($controller.confidence, field: "training.mlp.confidence"), detectionWorkers: session.integer($controller.detectionWorkers, field: "training.mlp.detectionWorkers"), detectionBatch: session.integer($controller.detectionBatch, field: "training.mlp.detectionBatch"), running: controller.running)
+            SharedDenseMLPPanel(hidden: $controller.hidden, dropout: session.number($controller.dropout, field: "training.mlp.dropout"), batch: session.integer($controller.batch, field: "training.mlp.batch"), learningRate: session.number($controller.learningRate, field: "training.mlp.learningRate"), running: controller.running)
             WorkspacePanel(title: "Select driving keys (MLP outputs)", icon: "slider.horizontal.3", infoTopic: "driving-keys", settingsColumns: true) {
                 HStack {
                     Button("Arrow keys") { controller.keys = "126,125,123,124,49" }
