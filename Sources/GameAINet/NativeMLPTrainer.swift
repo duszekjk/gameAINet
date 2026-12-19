@@ -545,4 +545,124 @@ final class NativeVisionImageCache {
         return MLXArray(values, [urls.count, side, side, 3])
     }
 }
+
+/// Recording reader shared by native image training on Apple platforms.
+struct NativeVisionDataset {
+    struct Sample {
+        let image: URL
+        let keys: Set<Int>
+        let recent: [Int: Int]
+    }
+    let keys: [Int]
+    let training: [Sample]
+    let validation: [Sample]
+    enum DatasetError: Error { case malformedCSV(URL), invalidRecording(URL), emptySplit, emptyVocabulary }
+
+    // RFC 4180 quoting, escaped quotes, CRLF and embedded newlines.
+    static func csv(_ url: URL) throws -> [[String: String]] {
+        let source = try String(contentsOf: url, encoding: .utf8)
+        var records: [[String]] = [], row: [String] = [], field = ""
+        var quoted = false
+        let chars = Array(source)
+        var i = 0
+        while i < chars.count {
+            let c = chars[i]
+            if c == "\"" {
+                if quoted && i + 1 < chars.count && chars[i + 1] == "\"" {
+                    field.append(c); i += 1
+                } else { quoted.toggle() }
+            } else if !quoted && c == "," {
+                row.append(field); field = ""
+            } else if !quoted && (c == "\n" || c == "\r" || c == "\r\n") {
+                row.append(field); field = ""
+                if row.contains(where: { !$0.isEmpty }) { records.append(row) }
+                row = []
+            } else { field.append(c) }
+            i += 1
+        }
+        guard !quoted else { throw DatasetError.malformedCSV(url) }
+        if !row.isEmpty || !field.isEmpty { row.append(field); records.append(row) }
+        guard var header = records.first, !header.isEmpty else { return [] }
+        header[0] = header[0].replacingOccurrences(of: "\u{FEFF}", with: "")
+        guard Set(header).count == header.count else { throw DatasetError.malformedCSV(url) }
+        return try records.dropFirst().map { fields in
+            guard fields.count == header.count else { throw DatasetError.malformedCSV(url) }
+            return Dictionary(uniqueKeysWithValues: zip(header, fields))
+        }
+    }
+
+    init(root: URL, selectedKeys: Set<Int>? = nil, exclusive: Bool = false, forceKey: Bool = false) throws {
+        let fm = FileManager.default
+        let explicit = ["val", "validation"].contains { name in
+            var directory: ObjCBool = false
+            return fm.fileExists(atPath: root.appendingPathComponent(name).path, isDirectory: &directory) && directory.boolValue
+        }
+        let files = (fm.enumerator(at: root, includingPropertiesForKeys: nil)?.allObjects as? [URL] ?? [])
+            .filter { $0.lastPathComponent == "frames.csv" }.sorted { $0.path < $1.path }
+        var train: [Sample] = [], val: [Sample] = []
+        for file in files {
+            let session = file.deletingLastPathComponent()
+            let eventFile = session.appendingPathComponent("events.csv")
+            guard fm.fileExists(atPath: eventFile.path) else { continue }
+            let events = try Self.csv(eventFile)
+            guard events.contains(where: { $0["type"] == "key_down" || $0["type"] == "key_up" }) else { continue }
+            let frames = try Self.csv(file).map { row -> (Double, [String: String]) in
+                guard let t = Double(row["t"] ?? ""), t.isFinite else { throw DatasetError.invalidRecording(file) }
+                return (t, row)
+            }.sorted { $0.0 < $1.0 }
+            guard frames.count > 1, frames[0].1["held_keys"] != nil else { continue }
+            let metadata = session.appendingPathComponent("metadata.json")
+            var cutoff = 0.0
+            if fm.fileExists(atPath: metadata.path) {
+                let object = try JSONSerialization.jsonObject(with: Data(contentsOf: metadata)) as? [String: Any]
+                cutoff = (object?["correction"] as? [String: Any])?["context_only_until_seconds"] as? Double ?? 0
+            }
+            let presses = events.enumerated().compactMap { index, event -> (Double, Int, Int)? in
+                guard event["type"] == "key_down", Double(event["autorepeat"] ?? "0") ?? 0 == 0,
+                      let t = Double(event["t"] ?? ""), t.isFinite,
+                      let k = Double(event["keycode"] ?? ""), let key = Int(exactly: k) else { return nil }
+                return (t, index, key)
+            }.sorted { ($0.0, $0.1) < ($1.0, $1.1) }
+            var cursor = 0, recent: [Int: Int] = [:], pairs: [Sample] = []
+            for (current, next) in zip(frames, frames.dropFirst()) {
+                guard current.0 >= cutoff, next.0 > current.0,
+                      let name = current.1["file"], !name.isEmpty,
+                      let nextName = next.1["file"], !nextName.isEmpty else { continue }
+                let image = session.appendingPathComponent(name)
+                guard fm.fileExists(atPath: image.path), fm.fileExists(atPath: session.appendingPathComponent(nextName).path) else { continue }
+                while cursor < presses.count && presses[cursor].0 <= next.0 {
+                    recent[presses[cursor].2] = cursor; cursor += 1
+                }
+                let held = Set((next.1["held_keys"] ?? "").split(whereSeparator: { $0 == ";" || $0 == "|" }).compactMap { Int($0.trimmingCharacters(in: .whitespaces)) })
+                pairs.append(Sample(image: image, keys: held, recent: recent.filter { held.contains($0.key) }))
+            }
+            if explicit {
+                let relative = session.standardizedFileURL.pathComponents.dropFirst(root.standardizedFileURL.pathComponents.count)
+                if relative.first == "val" || relative.first == "validation" { val += pairs } else { train += pairs }
+            } else if pairs.count >= 3 {
+                let cut = max(1, min(pairs.count - 1, Int(Double(pairs.count) * 0.9)))
+                train += pairs.prefix(cut); val += pairs.dropFirst(cut)
+            } else { train += pairs }
+        }
+        let observed = train.reduce(into: Set<Int>()) { $0.formUnion($1.keys) }
+        let vocabulary = selectedKeys.map { observed.intersection($0) } ?? observed
+        guard !vocabulary.isEmpty else { throw DatasetError.emptyVocabulary }
+        func filter(_ samples: [Sample]) -> [Sample] {
+            samples.compactMap { sample in
+                var active = sample.keys.intersection(vocabulary)
+                if exclusive && active.count > 1 {
+                    guard active.allSatisfy({ sample.recent[$0] != nil }),
+                          let latest = active.max(by: { sample.recent[$0]! < sample.recent[$1]! }) else { return nil }
+                    active = [latest]
+                }
+                if exclusive && forceKey && active.isEmpty { return nil }
+                return Sample(image: sample.image, keys: active, recent: [:])
+            }
+        }
+        keys = vocabulary.sorted()
+        training = filter(train)
+        validation = filter(val)
+        guard !training.isEmpty, !validation.isEmpty else { throw DatasetError.emptySplit }
+    }
+}
 #endif
