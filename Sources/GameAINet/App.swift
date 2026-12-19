@@ -406,6 +406,11 @@ if activeRemoteBindings.isRemote {
         let state = remote.snapshots[selection.deviceID]
         let ready = device?.activeProjectID == selection.projectID && state?.projectID == selection.projectID
         let bindings = activeRemoteBindings
+#if os(macOS)
+        let useNativeMacViews = device?.presentationPlatform == .mac
+#else
+        let useNativeMacViews = false
+#endif
         return Group { VStack(alignment: .leading, spacing: 12) {
             if device == nil {
                 Text("Reconnecting…").foregroundStyle(.secondary)
@@ -418,28 +423,39 @@ if activeRemoteBindings.isRemote {
                 RecorderView(recorder: recorder, session: bindings, projects: projects)
                 .id(selection.deviceID.uuidString + selection.projectID)
 
-#if os(macOS)
-            } else if selectedTab == 1, device?.presentationPlatform == .mac {
-                TrainingView(trainer: trainer, session: bindings, projects: projects, mlp: mlp, selectedTab: $selectedTab)
-                    .id(selection.deviceID.uuidString + selection.projectID)
-            } else if selectedTab == 2, device?.presentationPlatform == .mac {
-                PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder, session: bindings)
-                    .id(selection.deviceID.uuidString + selection.projectID)
-            } else if selectedTab == 4, device?.presentationPlatform == .mac {
-                DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer, controller: benchmark, session: bindings)
-                    .id(selection.deviceID.uuidString + selection.projectID)
-            } else if selectedTab == 3, device?.presentationPlatform == .mac {
-                ArchitectureComparisonView(trainer: trainer, mlp: mlp, controller: architecture, session: bindings)
-                    .id(selection.deviceID.uuidString + selection.projectID)
-#endif
-#if os(macOS)
-            } else if selectedTab == 1, device?.presentationPlatform != .mac {
-                MobileTrainingView(session: bindings, classifier: mobileClassifier, projects: projects, trainer: mobileTrainer)
-                    .id(selection.deviceID.uuidString + selection.projectID)
-#else
             } else if selectedTab == 1 {
+#if os(macOS)
+                if device?.presentationPlatform == .mac {
+                    TrainingView(trainer: trainer, session: bindings, projects: projects, mlp: mlp, selectedTab: $selectedTab)
+                        .id(selection.deviceID.uuidString + selection.projectID)
+                } else {
+                    MobileTrainingView(session: bindings, classifier: mobileClassifier, projects: projects, trainer: mobileTrainer)
+                        .id(selection.deviceID.uuidString + selection.projectID)
+                }
+#else
                 TrainingView(session: bindings, classifier: mobileClassifier, projects: projects, trainer: mobileTrainer)
                     .id(selection.deviceID.uuidString + selection.projectID)
+#endif
+            } else if selectedTab == 2, useNativeMacViews {
+#if os(macOS)
+                PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder, session: bindings)
+                    .id(selection.deviceID.uuidString + selection.projectID)
+#else
+                EmptyView()
+#endif
+            } else if selectedTab == 4, useNativeMacViews {
+#if os(macOS)
+                DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer, controller: benchmark, session: bindings)
+                    .id(selection.deviceID.uuidString + selection.projectID)
+#else
+                EmptyView()
+#endif
+            } else if selectedTab == 3, useNativeMacViews {
+#if os(macOS)
+                ArchitectureComparisonView(trainer: trainer, mlp: mlp, controller: architecture, session: bindings)
+                    .id(selection.deviceID.uuidString + selection.projectID)
+#else
+                EmptyView()
 #endif
             } else if selectedTab == 2, let state, state.fields["play.running"] != nil {
                 ScrollView { VStack(alignment: .leading, spacing: 12) {
