@@ -977,6 +977,12 @@ if activeRemoteBindings.isRemote {
                 case "architecture.generate":
                     guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
                     architecture.generate(outputPath: trainer.output)
+                case "record.refreshTargets":
+                    guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
+                    Task { @MainActor in
+                        await recorder.refreshTargets()
+                        publishRemoteState()
+                    }
                 case "record.target":
                     guard !busy, case .text(let target)? = command.arguments["value"],
                           recorder.availableTargets.contains(where: { $0.id == target }) else {
@@ -1131,6 +1137,7 @@ if activeRemoteBindings.isRemote {
               let data = try? JSONEncoder().encode(recorder.configuration),
               let json = String(data: data, encoding: .utf8) else { return nil }
         var fields: [String: RemoteProtocol.Value] = [
+            "record.destination": .text(projects.project(id: projectID)?.destinationPath ?? ""),
             "record.configuration": .text(json),
             "record.recording": .bool(recorder.isRecording),
             "record.waiting": .bool(recorder.isWaiting || remoteStartingAction == "record"),

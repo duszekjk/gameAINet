@@ -95,16 +95,28 @@ struct RecorderView: View {
         stats.inputHistory = session.integers("record.inputHistory", fallback: [])
         return stats
     }
-#if os(macOS)
     private var selectedRemoteTarget: Binding<String> {
-        Binding(get: { session.string("record.target", fallback: recorder.selectedTargetID) },
+        Binding(get: { session.isRemote ? session.string("record.target", fallback: "") : localTargetID },
                 set: { target in session.action("record.target", arguments: ["value": .text(target)]) {
+#if os(macOS)
                     recorder.selectedTargetID = target
+#endif
                 } })
+    }
+    private var localTargetID: String {
+#if os(macOS)
+        recorder.selectedTargetID
+#else
+        ""
+#endif
     }
     private var remoteTargets: [(id: String, name: String)] {
         guard session.isRemote, case .array(let targets)? = session.value("record.targets") else {
-            return recorder.availableTargets.map { ($0.id, $0.name) }
+#if os(macOS)
+            return session.isRemote ? [] : recorder.availableTargets.map { ($0.id, $0.name) }
+#else
+            return []
+#endif
         }
         return targets.compactMap {
             guard case .object(let data) = $0,
@@ -113,7 +125,6 @@ struct RecorderView: View {
             return (id, name)
         }
     }
-#endif
     private func startRecording() {
         session.action("record.start") {
             Task {
@@ -213,10 +224,7 @@ struct RecorderView: View {
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: viewport.size) {
                     WorkspacePanel(title: "Capture source", icon: "camera", infoTopic: "capture-source", settingsColumns: true) {
-#if os(macOS)
-                        if mobileHost {
-                            mobileHostCameras
-                        } else {
+                        if !mobileHost {
                         if displayConfig.area == .center {
                             Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedCapture.toggle() } }.buttonStyle(.borderless)
                         }
@@ -231,7 +239,7 @@ Picker("Window or display", selection: selectedRemoteTarget) {
                             Text("Choose a source").tag("")
                             ForEach(remoteTargets, id: \.id) { Text($0.name).tag($0.id) }
                         }
-Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources").disabled(session.isRemote)
+Button { session.action("record.refreshTargets") { Task { await recorder.refreshTargets() } } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
 }
                         if expandedCapture && displayConfig.area == .center {
                     Picker("Crop aspect ratio", selection: Binding(
@@ -266,29 +274,10 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                     }
                 }
                         }
-                        }
-#else
-                        if session.isRemote && !mobileHost {
-                            if case .array(let targets)? = session.value("record.targets") {
-                                Picker("Window or display", selection: Binding(
-                                    get: { session.string("record.target", fallback: "") },
-                                    set: { chosen in session.action("record.target", arguments: ["value": .text(chosen)]) {} }
-                                )) {
-                                    Text("Choose a source").tag("")
-                                    ForEach(Array(targets.enumerated()), id: \.offset) { _, value in
-                                        if case .object(let target) = value,
-                                           case .text(let id)? = target["id"],
-                                           case .text(let name)? = target["name"] {
-                                            Text(name).tag(id)
-                                        }
-                                    }
-                                }
-                            } else {
-                                Text("Capture source is managed by the host.").foregroundStyle(.secondary)
-                            }
                         } else if session.isRemote {
                             mobileHostCameras
                         } else {
+#if os(iOS)
                         ForEach(recorder.availableCameras) { camera in
                             Toggle(camera.name, isOn: Binding(
                                 get: { (displayConfig.mobileCameraIDs ?? []).contains(camera.id) },
@@ -301,8 +290,8 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                             )).disabled(!recorder.canSelectCamera(camera.id))
                         }
                         Button("Refresh cameras") { Task { await recorder.refreshTargets() } }
-                        }
 #endif
+                        }
                     }.glassEffectID("capture", in: glassNamespace).workspaceCell(!mobileHost && expandedCapture && displayConfig.area == .center ? .medium : .small)
                     WorkspacePanel(title: "Screenshots", icon: "camera", settingsColumns: true) {
                         Button(expandedScreenshots ? "Show less" : "More settings", systemImage: expandedScreenshots ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedScreenshots.toggle() } }.buttonStyle(.borderless)
@@ -330,7 +319,7 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                     }
                 }
                 if expandedScreenshots {
-#if os(macOS)
+                if !mobileHost {
                 Picker("Parallel recording streams", selection: Binding(
                     get: { displayConfig.parallelRecordingStreams ?? 1 },
                     set: { streams in session.set("record.parallelStreams", .integer(streams)) { recorder.configuration.parallelRecordingStreams = streams } }
@@ -341,7 +330,7 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                 }
                 Text("Total capture: \(displayConfig.framesPerSecond * Double(displayConfig.parallelRecordingStreams ?? 1), specifier: "%.1f") FPS; each session keeps \(displayConfig.framesPerSecond, specifier: "%.1f") FPS.")
                     .font(.caption).foregroundStyle(.secondary)
-#endif
+                }
                 Picker("Image format", selection: Binding(get: { displayConfig.imageEncoding }, set: { format in session.set("record.imageEncoding", .text(format.rawValue)) { recorder.configuration.imageEncoding = format } })) {
                     ForEach(ImageEncoding.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -388,7 +377,7 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                         }
                     }.glassEffectID("controls", in: glassNamespace).workspaceCell(.medium)
                     WorkspacePanel(title: "Recording folder", icon: "folder") {
-                        Text(session.isRemote ? "Stored on host" : destination.path).font(.caption).lineLimit(2).truncationMode(.middle)
+                        Text(session.isRemote ? session.string("record.destination", fallback: "") : destination.path).font(.caption).lineLimit(2).truncationMode(.middle)
 #if os(macOS)
                         if !session.isRemote { Button("Change folder…") { chooseDestination(); saveCurrentProject() } }
                         if !session.isRemote, let path = recorder.lastSessionURL {
@@ -396,13 +385,15 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                         }
 #endif
                     }.glassEffectID("dataset", in: glassNamespace).workspaceCell(.small)
-#if os(macOS)
                     if !mobileHost {
                     WorkspaceAction(title: "Speedometers", icon: "speedometer") { if !session.isRemote { showSpeedometers = true } }.disabled(session.isRemote).workspaceCell(.tiny)
-                    WorkspaceAction(title: "Equalize dataset", icon: "square.split.2x1") { if !session.isRemote { launchSpeedWizard(scriptName: "equalize_dataset.py") } }
+                    WorkspaceAction(title: "Equalize dataset", icon: "square.split.2x1") { 
+#if os(macOS)
+                        if !session.isRemote { launchSpeedWizard(scriptName: "equalize_dataset.py") }
+#endif
+                     }
                         .disabled(session.isRemote || projects.project(id: selectedProjectID) == nil).workspaceCell(.tiny)
                     }
-#endif
                     WorkspaceAction(title: "Start recording", icon: "record.circle") {
                         startRecording()
                     }.disabled(!hasCaptureSource || session.bool("host.busy", fallback: false)).workspaceCell(.tiny)
