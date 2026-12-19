@@ -895,3 +895,53 @@ struct WorkspaceLabeledPicker<Selection: Hashable, Content: View>: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
+
+struct WorkspaceCaptureSourcePicker: View {
+    struct Option: Identifiable, Equatable {
+        let id: String
+        let name: String
+    }
+    @Binding var selection: String
+    let options: [Option]
+    @State private var frozenOptions: [Option] = []
+    @State private var showing = false
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Window or display").font(.caption).foregroundStyle(.secondary)
+            Button {
+                frozenOptions = options
+                showing = true
+            } label: {
+                HStack {
+                    Text(options.first(where: { $0.id == selection })?.name ?? "Choose a source")
+                        .lineLimit(1)
+                    Spacer(minLength: 4)
+                    Image(systemName: "chevron.up.chevron.down").font(.caption)
+                }
+            }.buttonStyle(.bordered)
+            .sheet(isPresented: $showing) {
+                NavigationStack {
+                    List(frozenOptions) { option in
+                        Button {
+                            selection = option.id
+                            showing = false
+                        } label: {
+                            HStack {
+                                Text(option.name)
+                                Spacer()
+                                if selection == option.id { Image(systemName: "checkmark") }
+                            }
+                        }.buttonStyle(.plain)
+                    }
+                    .navigationTitle("Window or display")
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { showing = false }
+                        }
+                    }
+                }
+                .frame(minWidth: 300, minHeight: 300)
+            }
+        }
+    }
+}

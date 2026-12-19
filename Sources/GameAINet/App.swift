@@ -146,15 +146,13 @@ struct GameAINetApp: App {
                     }
                     HStack {
 if activeRemoteBindings.isRemote {
-    WorkspaceLabeledPicker("Window or display", selection: Binding<String>(
+    WorkspaceCaptureSourcePicker(selection: Binding<String>(
         get: { activeRemoteBindings.string("record.target", fallback: "") },
-        set: { value in activeRemoteBindings.action("record.target", arguments: ["value": .text(value)]) {} })) {
-        Text("Choose a source").tag("")
-        ForEach(activeRemoteBindings.objects("record.targets").compactMap { item -> RemoteCaptureOption? in
+        set: { value in activeRemoteBindings.action("record.target", arguments: ["value": .text(value)]) {} }),
+        options: activeRemoteBindings.objects("record.targets").compactMap { item in
             guard case .text(let id)? = item["id"], case .text(let name)? = item["name"] else { return nil }
-            return RemoteCaptureOption(id: id, name: name)
-        }) { option in Text(option.name).tag(option.id) }
-    }
+            return WorkspaceCaptureSourcePicker.Option(id: id, name: name)
+        })
     Button { activeRemoteBindings.action("record.refreshTargets") {} } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
 } else {
 #if os(macOS)

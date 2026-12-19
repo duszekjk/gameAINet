@@ -252,10 +252,7 @@ struct RecorderView: View {
                             ForEach(CaptureArea.allCases) { Text($0.rawValue).tag($0) }
                         }
                         HStack {
-RecordingSettingsPicker("Window or display", selection: selectedRemoteTarget) {
-                            Text("Choose a source").tag("")
-                            ForEach(remoteTargets, id: \.id) { Text($0.name).tag($0.id) }
-                        }
+WorkspaceCaptureSourcePicker(selection: selectedRemoteTarget, options: remoteTargets.map { .init(id: $0.id, name: $0.name) })
 Button { session.action("record.refreshTargets") { Task { await recorder.refreshTargets() } } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
 }
                         if expandedCapture && displayConfig.area == .center {
