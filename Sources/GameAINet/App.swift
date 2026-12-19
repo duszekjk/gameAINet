@@ -25,6 +25,7 @@ struct GameAINetApp: App {
     @AppStorage("GameAINet.remote.deviceID") private var remoteDeviceID = UUID().uuidString
     @State private var remoteSettings = false
     @State private var remoteRevision: UInt64 = 0
+    @State private var remoteStartingAction: String?
     @State private var lastStatisticsRefresh = Date.distantPast
     @State private var experimentSnapshot: RemoteProtocol.Value = .array([])
     @State private var experimentSnapshotDate = Date.distantPast
@@ -369,6 +370,9 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 Text("Reconnecting…").foregroundStyle(.secondary)
             } else if !ready {
                 Text("Waiting for host project…").foregroundStyle(.secondary)
+                if device?.activeProjectID != selection.projectID {
+                    Button("Open project on host") { remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "project.open", open: true) }
+                }
             } else if selectedTab == 0 {
                 RecorderView(recorder: recorder, session: bindings, projects: projects)
                 .id(selection.deviceID.uuidString + selection.projectID)
@@ -761,9 +765,14 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     }
                 case "record.start":
                     guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
-                    Task { if !busy { await recorder.start(destination: URL(fileURLWithPath: project.destinationPath)) } }
+                    remoteStartingAction = "record"
+                    Task { @MainActor in
+                        defer { remoteStartingAction = nil; publishRemoteState() }
+                        guard projects.selectedProjectID == project.id else { return }
+                        await recorder.start(destination: URL(fileURLWithPath: project.destinationPath))
+                    }
                 case "record.stop":
-                    guard recorder.isRecording || recorder.isWaiting else {
+                    guard recorder.isRecording || recorder.isWaiting || remoteStartingAction == "record" else {
                         return .init(id: command.id, accepted: false, error: "No active recording.")
                     }
                     if recorder.isWaiting { recorder.cancelWaiting() }
@@ -802,7 +811,12 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     player.singleFramePlayback = modelMode == "simple" || modelMode == "mlp"
                     player.captureConfiguration = recorder.configuration
                     player.selectedTargetID = recorder.selectedTargetID
-                    Task { await player.start(activateSelectedGame: true) }
+                    remoteStartingAction = "play"
+                    Task { @MainActor in
+                        defer { remoteStartingAction = nil; publishRemoteState() }
+                        guard projects.selectedProjectID == project.id else { return }
+                        await player.start(activateSelectedGame: true)
+                    }
                 case "play.resume":
                     guard player.running, player.humanTakeover else { return .init(id: command.id, accepted: false, error: "No active human takeover.") }
                     player.resumeAfterTakeover()
@@ -818,12 +832,14 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     guard FileManager.default.fileExists(atPath: selected.path) else { return .init(id: command.id, accepted: false, error: "Checkpoint not found on host.") }
                     player.checkpoint = selected.path
                 case "play.stop":
+                    guard player.running || player.starting || remoteStartingAction == "play" else { return .init(id: command.id, accepted: false, error: "No active playback.") }
                     Task { await player.stop() }
                 case "training.mode":
                     guard !busy, case .text(let mode)? = command.arguments["value"],
                           ["vision", "simple", "mlp"].contains(mode) else {
                         return .init(id: command.id, accepted: false, error: "Invalid mode or host is busy.")
                     }
+                    if modelMode != mode { player.checkpoint = "" }
                     modelMode = mode
                 case "training.parameters":
                     guard !busy, case .text(let mode)? = command.arguments["mode"], mode == modelMode,
@@ -862,6 +878,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     if modelMode == "vision" { trainer.start() }
                     else { mlp.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: modelMode == "simple", monitor: trainer) }
                 case "training.stop":
+                    guard trainer.running || mlp.running else { return .init(id: command.id, accepted: false, error: "No active training.") }
                     if trainer.running { trainer.stop() }
                     if mlp.running { mlp.stop() }
 #endif
@@ -1145,6 +1162,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
 
 #endif
     private var busy: Bool {
+        if remoteStartingAction != nil { return true }
 #if os(macOS)
         recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running || player.starting || player.stopping || benchmark.process != nil || architecture.isGenerating
 #else
