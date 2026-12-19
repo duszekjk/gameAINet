@@ -165,16 +165,25 @@ if activeRemoteBindings.isRemote {
 }
                 }.disabled(editableProjectBusy)),
                 approach: AnyView(VStack(alignment: .leading, spacing: 3) {
-                    Picker("Training approach", selection: activeRemoteBindings.trainingMode($modelMode)) {
+                    WorkspaceLabeledPicker("Training approach", selection: activeRemoteBindings.trainingMode($modelMode)) {
                     Text("Advanced Vision").tag("vision")
                     Text("Simple Vision").tag("simple")
                     Text("YOLO + MLP").tag("mlp")
                 }.pickerStyle(.menu).disabled(editableProjectBusy)
+                    if selectedTab == 1 {
+                        if activeRemoteBindings.isRemote {
+                            TrainingRunModePicker(resume: Binding(
+                                get: { activeRemoteBindings.bool("training.resume", fallback: false) },
+                                set: { value in activeRemoteBindings.set("training.resume", .bool(value)) {} }),
+                                output: "", folder: "", remoteCheckpointExists: activeRemoteBindings.bool("training.resumeAvailable", fallback: false))
+                                .disabled(editableProjectBusy)
+                        } else {
 #if os(macOS)
-                    if selectedTab == 1 && !activeRemoteBindings.isRemote {
-                        TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: modelMode == "vision" ? "advanced" : modelMode)
-                    }
+                            TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: modelMode == "vision" ? "advanced" : modelMode)
+                                .disabled(editableProjectBusy)
 #endif
+                        }
+                    }
                 }),
                 keyboard: selectedTab == 4 ? nil : AnyView(VStack(alignment: .leading, spacing: 6) {
                     Toggle("Allow simultaneous keys", isOn: activeRemoteBindings.isRemote ? activeRemoteBindings.toggle($simultaneous, field: activeRemoteBindings.string("training.mode", fallback: modelMode) == "simple" ? "training.simple.simultaneous" : "training.mlp.mlpSimultaneous") : $simultaneous)
@@ -1147,6 +1156,10 @@ if activeRemoteBindings.isRemote {
         fields["play.captureKeyboard"] = .bool(player.captureConfiguration.captureKeyboard)
         fields["play.captureMouseButtons"] = .bool(player.captureConfiguration.captureMouseButtons)
         fields["play.captureMouseMovement"] = .bool(player.captureConfiguration.captureMouseMovement)
+        let resumeFolder = modelMode == "vision" ? "advanced" : modelMode
+        fields["training.resumeAvailable"] = .bool(projects.project(id: projectID).map {
+            FileManager.default.fileExists(atPath: URL(fileURLWithPath: $0.checkpointPath).appendingPathComponent(resumeFolder).appendingPathComponent("latest.pt").path)
+        } ?? false)
         fields["play.checkpointOptions"] = .array(["best.pt", "latest.pt"].filter { name in
             guard let project = projects.project(id: projectID) else { return false }
             let root = URL(fileURLWithPath: project.checkpointPath)

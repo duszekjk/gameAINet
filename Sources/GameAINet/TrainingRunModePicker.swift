@@ -5,9 +5,11 @@ struct TrainingRunModePicker: View {
     @Binding var resume: Bool
     let output: String
     let folder: String
+    var remoteCheckpointExists: Bool? = nil
 
     private var checkpointExists: Bool {
-        !output.isEmpty && FileManager.default.fileExists(atPath: URL(fileURLWithPath: output).appendingPathComponent(folder).appendingPathComponent("latest.pt").path)
+        if let remoteCheckpointExists { return remoteCheckpointExists }
+        return !output.isEmpty && FileManager.default.fileExists(atPath: URL(fileURLWithPath: output).appendingPathComponent(folder).appendingPathComponent("latest.pt").path)
     }
 
     var body: some View {
@@ -22,7 +24,7 @@ struct TrainingRunModePicker: View {
                 Text("Resume unavailable.").font(.caption2).foregroundStyle(.orange)
             }
         }
-        .onAppear { if !checkpointExists { resume = false } }
+        .onAppear { if remoteCheckpointExists == nil && !checkpointExists { resume = false } }
         .onChange(of: output) { if !checkpointExists { resume = false } }
         .onChange(of: folder) { if !checkpointExists { resume = false } }
     }
