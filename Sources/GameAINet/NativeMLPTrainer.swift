@@ -4,7 +4,6 @@ import Foundation
 import MLX
 import MLXNN
 import MLXOptimizers
-import MLXRandom
 import CoreGraphics
 import ImageIO
 
@@ -522,7 +521,7 @@ final class NativeHardSwish: Module, UnaryLayer {
     func callAsFunction(_ x: MLXArray) -> MLXArray { x * clip(x + 3, min: 0, max: 6) / 6 }
 }
 
-/// EfficientNet MBConv with SiLU, squeeze-excitation and per-sample stochastic depth.
+/// EfficientNet MBConv with SiLU and squeeze-excitation.
 final class NativeEfficientBlock: Module, UnaryLayer {
     let expansion: Sequential?
     let depthwise: Sequential
@@ -530,12 +529,10 @@ final class NativeEfficientBlock: Module, UnaryLayer {
     let excite: Conv2d
     let project: Sequential
     let residual: Bool
-    let dropRate: Float
 
-    init(input: Int, output: Int, ratio: Int, kernel: Int, stride: Int, dropRate: Float) {
+    init(input: Int, output: Int, ratio: Int, kernel: Int, stride: Int) {
         let expanded = input * ratio
         residual = stride == 1 && input == output
-        self.dropRate = dropRate
         expansion = ratio == 1 ? nil : Sequential(layers: [
             Conv2d(inputChannels: input, outputChannels: expanded, kernelSize: 1, bias: false),
             BatchNorm(featureCount: expanded)
@@ -560,15 +557,7 @@ final class NativeEfficientBlock: Module, UnaryLayer {
         y = silu(depthwise(y))
         y = y * sigmoid(excite(silu(squeeze(mean(y, axes: [1, 2], keepDims: true)))))
         y = project(y)
-        if residual {
-            if training && dropRate > 0 {
-                let keep = 1 - dropRate
-                let mask = MLXRandom.uniform(0 ..< 1, [x.dim(0), 1, 1, 1]) < keep
-                y = y * mask.asType(y.dtype) / keep
-            }
-            return x + y
-        }
-        return y
+        return residual ? x + y : y
     }
 }
 
@@ -600,15 +589,12 @@ final class NativeVisionBaseline: Module {
                 Conv2d(inputChannels: 3, outputChannels: input, kernelSize: 3, stride: 2, padding: 1, bias: false),
                 BatchNorm(featureCount: input), NativeSiLU()
             ]
-            let total = specs.reduce(0) { $0 + Int(ceil(Double($1.4) * depthScale)) }
-            var index = 0
             for (ratio, kernel, stride, channels, repeats) in specs {
                 let outputWidth = width(channels)
                 for block in 0..<Int(ceil(Double(repeats) * depthScale)) {
                     layers.append(NativeEfficientBlock(input: input, output: outputWidth, ratio: ratio, kernel: kernel,
-                        stride: block == 0 ? stride : 1, dropRate: 0.2 * Float(index) / Float(total)))
+                        stride: block == 0 ? stride : 1))
                     input = outputWidth
-                    index += 1
                 }
             }
             let finalWidth = input * 4
