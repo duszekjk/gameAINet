@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import AppKit
 
 struct DetectorBenchmarkView: View {
@@ -160,6 +161,13 @@ final class DetectorBenchmarkController: ObservableObject {
     @Published var resolutions: [String: String] = [:]
     @Published var errors: [String: String] = [:]
 
+    func resetResults() {
+        guard process == nil else { return }
+        trainingEpoch = 0; trainingTotal = 0; trainingMetrics = [:]; trainingPlot = ""; trainingPreview = ""
+        trainingElapsed = 0; trainingETA = 0; consoleLog = ""; annotationCount = 0
+        fineTuning = false; teacherFolder = ""; teacherStatus = ""; folder = ""; latest = -1
+        total = 200; status = "Ready"; stats = [:]; resolutions = [:]; errors = [:]
+    }
     func start(dataset: String, output: String, python: String, confidence: Double, monitor: TrainingController, fineTune: Bool = false) {
         guard process == nil, !dataset.isEmpty else { return }
         fineTuning = fineTune

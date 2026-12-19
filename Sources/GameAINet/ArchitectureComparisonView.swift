@@ -1,4 +1,5 @@
 import SwiftUI
+import Combine
 import WebKit
 import AppKit
 import Foundation
@@ -55,6 +56,11 @@ final class ArchitectureGenerationController: ObservableObject {
     @Published var isGenerating = false
     @Published var generationError: String?
 
+    func resetResults() {
+        guard !isGenerating else { return }
+        documentURL = nil; generationError = nil
+        status = "Select Generate to trace the installed PyTorch models."
+    }
     func generate(outputPath: String) {
         guard !isGenerating else { return }
         isGenerating = true

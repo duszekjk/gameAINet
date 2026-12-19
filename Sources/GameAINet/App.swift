@@ -25,6 +25,9 @@ struct GameAINetApp: App {
     @AppStorage("GameAINet.remote.deviceID") private var remoteDeviceID = UUID().uuidString
     @State private var remoteSettings = false
     @State private var remoteRevision: UInt64 = 0
+    @State private var experimentSnapshot: RemoteProtocol.Value = .array([])
+    @State private var experimentSnapshotDate = Date.distantPast
+    @State private var experimentSnapshotProject = ""
     @State private var lastRemotePublication = Date.distantPast
     @State private var remoteSelection: RemoteSelection?
     private struct RemoteSelection { let deviceID: UUID; let projectID: String; let name: String }
@@ -471,6 +474,10 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: running ? "training.stop" : "training.start")
                 }.buttonStyle(.borderedProminent)
                     .disabled(!running && state.fields["host.busy"] == .bool(true))
+            } else if selectedTab == 5, ready {
+                ExperimentComparisonView(output: "", session: ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID] }, remoteAction: { action, arguments in
+                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
+                }))
             } else if selectedTab == 4, let state, state.fields["benchmark.running"] != nil {
                 let bindings = ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID] }, remoteAction: { action, arguments in
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
@@ -679,6 +686,10 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     return .init(id: command.id, accepted: false, error: "Project is not active.")
                 }
                 switch command.action {
+                case "experiments.refresh":
+                    experimentSnapshot = ExperimentComparisonView.snapshot(output: project.checkpointPath)
+                    experimentSnapshotDate = Date()
+                    experimentSnapshotProject = project.id
                 case "setting.set":
                     guard !busy, case .text(let field)? = command.arguments["field"],
                           let value = command.arguments["value"],
@@ -961,6 +972,12 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         fields["training.classifier.preprocessFPS"] = metric(mlp.preprocessFPS)
         fields["training.classifier.preprocessElapsed"] = metric(mlp.preprocessElapsed)
 #endif
+        if experimentSnapshotProject != projectID || Date().timeIntervalSince(experimentSnapshotDate) >= 5 {
+            experimentSnapshot = ExperimentComparisonView.snapshot(output: projects.project(id: projectID)?.checkpointPath ?? "")
+            experimentSnapshotProject = projectID
+            experimentSnapshotDate = Date()
+        }
+        fields["experiments.histories"] = experimentSnapshot
         fields.merge(projectSettings().fields) { _, registered in registered }
         return .init(projectID: projectID, revision: remoteRevision, fields: fields)
     }
@@ -1049,6 +1066,10 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
 #endif
     }
     private func applyProject() {
+#if os(macOS)
+        benchmark.resetResults()
+        architecture.resetResults()
+#endif
         guard let p = projects.project(id: projects.selectedProjectID) else {
 #if os(macOS)
             trainer.dataset = ""
@@ -1113,6 +1134,7 @@ private final class WindowObserverView: NSView {
 #endif
 private struct ExperimentComparisonView: View {
     let output: String
+    var session: ProjectSessionBindings = .local
     @State private var histories: [History] = []
     @State private var selectedEpoch: Int?
     @State private var validation = true
@@ -1128,9 +1150,9 @@ private struct ExperimentComparisonView: View {
         let title: String
         let samples: [Sample]
     }
-    private func reload() {
-        guard !output.isEmpty else { histories = []; return }
-        histories = [("advanced", "Advanced Vision"), ("simple", "Simple Vision"), ("mlp", "YOLO + MLP")].map { folder, title in
+    private static func loadHistories(output: String) -> [History] {
+        guard !output.isEmpty else { return [] }
+        return [("advanced", "Advanced Vision"), ("simple", "Simple Vision"), ("mlp", "YOLO + MLP")].map { folder, title in
             let url = URL(fileURLWithPath: output).appendingPathComponent(folder).appendingPathComponent("metrics.csv")
             guard let csv = try? String(contentsOf: url, encoding: .utf8) else { return History(id: folder, title: title, samples: []) }
             let rows = csv.split(whereSeparator: \.isNewline)
@@ -1150,15 +1172,43 @@ private struct ExperimentComparisonView: View {
             return History(id: folder, title: title, samples: samples.values.sorted { $0.epoch < $1.epoch })
         }
     }
+    private func reload() {
+        guard !session.isRemote else { return }
+        histories = Self.loadHistories(output: output)
+    }
+    private var displayedHistories: [History] {
+        guard session.isRemote else { return histories }
+        guard case .array(let entries)? = session.value("experiments.histories") else { return [] }
+        return entries.compactMap { entry in
+            guard case .object(let fields) = entry, case .text(let id)? = fields["id"],
+                  case .text(let title)? = fields["title"], case .array(let rows)? = fields["samples"] else { return nil }
+            let samples: [Sample] = rows.compactMap { row in
+                guard case .object(let values) = row, case .integer(let epoch)? = values["epoch"] else { return nil }
+                func number(_ key: String) -> Double? {
+                    guard case .number(let v)? = values[key], v.isFinite else { return nil }; return v
+                }
+                return Sample(epoch: epoch, train: number("train"), validation: number("validation"), accuracy: number("accuracy"))
+            }
+            return History(id: id, title: title, samples: samples)
+        }
+    }
+    static func snapshot(output: String) -> RemoteProtocol.Value {
+        .array(loadHistories(output: output).map { history in
+            .object(["id": .text(history.id), "title": .text(history.title), "samples": .array(history.samples.map { sample in
+                .object(["epoch": .integer(sample.epoch), "train": sample.train.map { .number($0) } ?? .null,
+                         "validation": sample.validation.map { .number($0) } ?? .null, "accuracy": sample.accuracy.map { .number($0) } ?? .null])
+            })])
+        })
+    }
     private func number(_ v: Double?) -> String { v.map { String(format: "%.6g", $0) } ?? "—" }
     var body: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
-                WorkspaceHeading(title: "Experiments", subtitle: "Compare training results", icon: "chart.xyaxis.line", trailing: AnyView(Button("Refresh", systemImage: "arrow.clockwise") { reload() }.buttonStyle(.glass)))
+                WorkspaceHeading(title: "Experiments", subtitle: "Compare training results", icon: "chart.xyaxis.line", trailing: AnyView(Button("Refresh", systemImage: "arrow.clockwise") { session.action("experiments.refresh") { reload() } }.buttonStyle(.glass)))
             GlassEffectContainer(spacing: 12) {
             WorkspaceMosaic(viewport: viewport.size) {
                 Group {
-                    ForEach(histories) { h in
+                    ForEach(displayedHistories) { h in
                         WorkspacePanel(title: h.title, icon: "chart.bar", compact: true) {
                             if h.samples.isEmpty { Text("No saved history").foregroundStyle(.secondary) }
                             else {
@@ -1173,7 +1223,7 @@ private struct ExperimentComparisonView: View {
                         }.workspaceCell(.medium)
                     }
                 }
-                    ForEach(histories) { h in
+                    ForEach(displayedHistories) { h in
                         VStack(alignment: .leading, spacing: 12) {
                             HStack { Text("Loss display · \(h.title)").font(.headline); EducationInfoButton(topic: "loss"); Spacer(); Picker("Loss", selection: $validation) { Text("Training").tag(false); Text("Validation").tag(true) }.pickerStyle(.segmented).labelsHidden().fixedSize() }
                             if h.samples.isEmpty {
@@ -1201,7 +1251,7 @@ private struct ExperimentComparisonView: View {
                         }.padding(16).frame(maxWidth: .infinity, minHeight: 300, alignment: .topLeading)
                             .glassEffect(in: .rect(cornerRadius: 24)).workspaceCell(.large)
                     }
-                    ForEach(histories) { h in
+                    ForEach(displayedHistories) { h in
                         VStack(alignment: .leading, spacing: 10) {
                             HStack { Text("Generalization gap · \(h.title)").font(.headline); EducationInfoButton(topic: "gap") }
                             let paired = h.samples.filter { $0.train != nil && $0.validation != nil }
@@ -1240,7 +1290,7 @@ private struct ExperimentComparisonView: View {
                 WorkspacePanel(title: "Recorded validation key accuracy", icon: "chart.xyaxis.line", kind: .chart, infoTopic: "accuracy") {
                 Text("Historical classifier measurements only · not a standardized evaluation").font(.caption).foregroundStyle(.secondary)
                 Chart {
-                    ForEach(histories) { h in
+                    ForEach(displayedHistories) { h in
                         ForEach(h.samples) { p in
                             if let v = p.accuracy {
                                 LineMark(x: .value("Epoch", p.epoch), y: .value("Accuracy (%)", v * 100)).foregroundStyle(by: .value("Method", h.title))

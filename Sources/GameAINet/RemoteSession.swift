@@ -335,6 +335,20 @@ struct ProjectSessionBindings {
         guard case .array(let array)? = value(field) else { return [] }
         return array.compactMap { if case .integer(let v) = $0 { return v }; return nil }
     }
+    func optionalNumber(_ field: String, local: Double? = nil) -> Double? {
+        guard isRemote else { return local }
+        guard case .number(let v)? = value(field), v.isFinite else { return nil }
+        return v
+    }
+    func objects(_ field: String) -> [[String: RemoteProtocol.Value]] {
+        guard case .array(let values)? = value(field) else { return [] }
+        return values.compactMap { if case .object(let object) = $0 { return object }; return nil }
+    }
+    func numbers(_ field: String, local: [String: Double] = [:]) -> [String: Double] {
+        guard isRemote else { return local }
+        guard case .object(let values)? = value(field) else { return [:] }
+        return values.compactMapValues { if case .number(let v) = $0, v.isFinite { return v }; return nil }
+    }
     func remoteConfiguration(_ fallback: RecorderConfiguration) -> RecorderConfiguration {
         guard isRemote, case .text(let json)? = value("record.configuration"),
               let decoded = try? JSONDecoder().decode(RecorderConfiguration.self, from: Data(json.utf8)) else { return fallback }
