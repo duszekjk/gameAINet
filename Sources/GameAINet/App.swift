@@ -380,7 +380,23 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 }.buttonStyle(.borderedProminent)
                     .disabled(state.fields["play.stopping"] == .bool(true) || (!running && state.fields["host.busy"] == .bool(true)))
             } else if selectedTab == 1, let state, state.fields["training.running"] != nil {
-                let classifier = state.fields["training.mode"] != .text("vision")
+                let mode: String = {
+                    if case .text(let value)? = state.fields["training.mode"] { return value }
+                    return "vision"
+                }()
+                Picker("Training approach", selection: Binding(get: { mode }, set: { value in
+                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID,
+                                action: "training.mode", arguments: ["value": .text(value)])
+                })) {
+                    Text("Vision Advanced").tag("vision")
+                    Text("Vision Simple").tag("simple")
+                    Text("YOLO / MLP").tag("mlp")
+                }.disabled(state.fields["host.busy"] == .bool(true))
+                RemoteTrainingParameters(state: state, mode: mode) { arguments in
+                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID,
+                                action: "training.parameters", arguments: arguments)
+                }.id(selection.projectID + mode)
+                let classifier = mode != "vision"
                 let prefix = classifier ? "training.classifier." : "training."
                 if case .text(let status)? = state.fields[prefix + "status"] { Text(status) }
                 if case .integer(let epoch)? = state.fields[prefix + "currentEpoch"],
@@ -456,6 +472,25 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     Task { await player.start(activateSelectedGame: true) }
                 case "play.stop":
                     Task { await player.stop() }
+                case "training.mode":
+                    guard !busy, case .text(let mode)? = command.arguments["value"],
+                          ["vision", "simple", "mlp"].contains(mode) else {
+                        return .init(id: command.id, accepted: false, error: "Invalid mode or host is busy.")
+                    }
+                    modelMode = mode
+                case "training.parameters":
+                    guard !busy, case .text(let mode)? = command.arguments["mode"], mode == modelMode,
+                          case .integer(let epochs)? = command.arguments["epochs"], (1...100000).contains(epochs),
+                          case .integer(let batch)? = command.arguments["batch"], (1...4096).contains(batch),
+                          case .number(let rate)? = command.arguments["learningRate"], rate.isFinite, rate > 0, rate <= 1 else {
+                        return .init(id: command.id, accepted: false, error: "Invalid training parameters or host is busy.")
+                    }
+                    switch mode {
+                    case "vision": trainer.epochs = epochs; trainer.batchSize = batch; trainer.learningRate = rate
+                    case "simple": mlp.simpleEpochs = epochs; mlp.simpleBatch = batch; mlp.simpleLR = rate
+                    case "mlp": mlp.epochs = epochs; mlp.batch = batch; mlp.learningRate = rate
+                    default: return .init(id: command.id, accepted: false, error: "Unsupported training mode.")
+                    }
                 case "training.start":
                     guard !busy, !trainer.dataset.isEmpty, !trainer.output.isEmpty else {
                         return .init(id: command.id, accepted: false, error: "Host is busy or training paths are missing.")
@@ -881,5 +916,42 @@ private struct ExperimentComparisonView: View {
             }
             }
         }.task(id: output) { reload() }
+    }
+}
+
+
+private struct RemoteTrainingParameters: View {
+    let state: RemoteProtocol.Snapshot
+    let mode: String
+    let apply: ([String: RemoteProtocol.Value]) -> Void
+    @State private var epochs = ""
+    @State private var batch = ""
+    @State private var rate = ""
+
+    private var prefix: String { mode == "vision" ? "training." : "training." + mode + "." }
+    private var batchKey: String { prefix + (mode == "vision" ? "batchSize" : "batch") }
+    private var valid: Bool {
+        guard let e = Int(epochs), let b = Int(batch), let r = Double(rate) else { return false }
+        return (1...100000).contains(e) && (1...4096).contains(b) && r.isFinite && r > 0 && r <= 1
+    }
+    private func load() {
+        if case .integer(let value)? = state.fields[prefix + "epochs"] { epochs = String(value) }
+        if case .integer(let value)? = state.fields[batchKey] { batch = String(value) }
+        if case .number(let value)? = state.fields[prefix + "learningRate"] { rate = String(value) }
+    }
+    var body: some View {
+        VStack(alignment: .leading) {
+            TextField("Epochs", text: $epochs)
+            TextField("Batch size", text: $batch)
+            TextField("Learning rate", text: $rate)
+            HStack {
+                Button("Reload host settings", action: load)
+                Button("Apply") {
+                    guard valid, let e = Int(epochs), let b = Int(batch), let r = Double(rate) else { return }
+                    apply(["mode": .text(mode), "epochs": .integer(e), "batch": .integer(b), "learningRate": .number(r)])
+                }.disabled(!valid)
+            }
+        }.disabled(state.fields["host.busy"] == .bool(true))
+            .onAppear(perform: load)
     }
 }
