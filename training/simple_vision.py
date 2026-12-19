@@ -308,9 +308,14 @@ def train(args):
     if single and any(len(s & set(keys)) > 1 for _, s in pairs + validation):
         raise ValueError("Single-action mode requires at most one selected key per frame. Disable single-action mode or correct overlapping labels.")
     d = device()
+    emit("info", message=f"Initializing {args.backbone} (pretrained={args.pretrained}) on {d}…")
+    build_start = time.perf_counter()
     net, head = build(args.backbone, len(keys) + offset, args.pretrained, args.freeze)
+    emit("info", message=f"Model instantiated in {time.perf_counter()-build_start:.1f}s; moving to {d}…")
     net.to(d)
+    emit("info", message=f"Model on {d}; initializing optimizer…")
     opt = torch.optim.AdamW((p for p in net.parameters() if p.requires_grad), lr=args.lr)
+    emit("info", message="Optimizer initialized; preparing first epoch…")
     criterion = nn.CrossEntropyLoss() if single else nn.BCEWithLogitsLoss()
     pair = None
     if args.horizontal_flip:
@@ -349,6 +354,7 @@ def train(args):
 
     for epoch in range(start_epoch+1,end_epoch+1):
         epoch_started = time.perf_counter()
+        emit("info", message=f"Epoch {epoch}: preparing training batches ({args.prefetch_workers} prefetch workers, {args.prefetch_steps} queued batches)…")
         if args.balance:
             indices, used = balanced_indices(situations, counts, cap, random.Random(args.seed + epoch))
             epoch_data = torch.utils.data.Subset(train_data, indices)
@@ -370,7 +376,11 @@ def train(args):
             predicted = torch.zeros(len(keys))
             with torch.set_grad_enabled(i==0):
                 for step,(x,y) in enumerate(prefetched(loader, args.prefetch_workers, args.prefetch_steps),1):
+                    if step == 1:
+                        emit("info", message=f"Epoch {epoch}: first {'training' if i == 0 else 'validation'} batch decoded; transferring to {d}…")
                     x,y = x.to(d),y.to(d)
+                    if step == 1:
+                        emit("info", message=f"Epoch {epoch}: first {'training' if i == 0 else 'validation'} batch transferred; starting forward pass…")
                     if i==0: opt.zero_grad(set_to_none=True)
                     logits = net(x)
                     if single:
