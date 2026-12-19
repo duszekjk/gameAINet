@@ -132,7 +132,8 @@ enum RemoteProtocol {
                     let bytes = Array(payload)
                     guard bytes.count >= 20, Int(bytes[1]) == RemoteProtocol.version,
                           let action = CriticalAction(rawValue: bytes[2]),
-                          let project = String(bytes: bytes.dropFirst(19), encoding: .utf8) else {
+                          let project = String(bytes: bytes.dropFirst(19), encoding: .utf8),
+                          !project.isEmpty else {
                         throw WireError.invalidLength
                     }
                     let id = UUID(uuid: (bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15], bytes[16], bytes[17], bytes[18]))
