@@ -349,62 +349,20 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         let device = remote.devices.first { $0.id == selection.deviceID }
         let state = remote.snapshots[selection.deviceID]
         let ready = device?.activeProjectID == selection.projectID && state?.projectID == selection.projectID
-        return ScrollView { VStack(alignment: .leading, spacing: 12) {
+        return Group { VStack(alignment: .leading, spacing: 12) {
             if device == nil {
                 Text("Reconnecting…").foregroundStyle(.secondary)
             } else if !ready {
                 Text("Waiting for host project…").foregroundStyle(.secondary)
             } else if selectedTab == 0, let state {
-                if case .text(let status)? = state.fields["record.status"] { Text(status) }
-                if case .text(let error)? = state.fields["record.error"] { Text(error).foregroundStyle(.red) }
-                if case .integer(let frames)? = state.fields["record.frames"] {
-                    LabeledContent("Recorded frames", value: String(frames))
-                }
-                if case .number(let elapsed)? = state.fields["record.elapsed"] {
-                    LabeledContent("Elapsed", value: String(format: "%.1f s", elapsed))
-                }
-                if case .array(let targets)? = state.fields["record.targets"] {
-                    let selected: String = {
-                        if case .text(let value)? = state.fields["record.target"] { return value }
-                        return ""
-                    }()
-                    Picker("Capture source", selection: Binding(get: { selected }, set: { value in
-                        remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "record.target", arguments: ["value": .text(value)])
-                    })) {
-                        Text("Select source").tag("")
-                        ForEach(targets.indices, id: \.self) { index in
-                            if case .object(let target) = targets[index],
-                               case .text(let id)? = target["id"], case .text(let name)? = target["name"] {
-                                Text(name).tag(id)
-                            }
-                        }
-                    }.disabled(state.fields["host.busy"] == .bool(true))
-                }
-                if case .text(let json)? = state.fields["record.configuration"],
-                   let configuration = try? JSONDecoder().decode(RecorderConfiguration.self, from: Data(json.utf8)) {
-                    ForEach(["keyboard", "mouseMovement", "mouseButtons", "scroll", "audio"], id: \.self) { key in
-                        let value = key == "keyboard" ? configuration.captureKeyboard : key == "mouseMovement" ? configuration.captureMouseMovement : key == "mouseButtons" ? configuration.captureMouseButtons : key == "scroll" ? configuration.captureScroll : configuration.captureGameAudio
-                        Toggle(key == "keyboard" ? "Keyboard" : key == "mouseMovement" ? "Mouse movement" : key == "mouseButtons" ? "Mouse buttons" : key == "scroll" ? "Scroll" : "Game audio", isOn: Binding(get: { value }, set: { updated in
-                            remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "record.option", arguments: ["key": .text(key), "value": .bool(updated)])
-                        })).disabled(state.fields["host.busy"] == .bool(true))
-                    }
-                    Picker("Recording FPS", selection: Binding(get: { configuration.framesPerSecond }, set: { value in
-                        var updated = configuration
-                        updated.framesPerSecond = value
-                        if let data = try? JSONEncoder().encode(updated), let json = String(data: data, encoding: .utf8) {
-                            remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "record.configuration", arguments: ["configuration": .text(json)])
-                        }
-                    })) {
-                        ForEach(RecorderConfiguration.frameRateOptions, id: \.self) { fps in Text(String(format: "%g", Double(fps))).tag(fps) }
-                    }.disabled(state.fields["host.busy"] == .bool(true))
-                }
-                let recording = state.fields["record.recording"] == .bool(true)
-                let waiting = state.fields["record.waiting"] == .bool(true)
-                Button(recording || waiting ? "Stop Recording" : "Start Recording") {
-                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID,
-                                action: recording || waiting ? "record.stop" : "record.start")
-                }.buttonStyle(.glassProminent)
-                    .disabled(!recording && !waiting && state.fields["host.busy"] == .bool(true))
+                RecorderView(recorder: recorder, session: ProjectSessionBindings(
+                    remoteState: { remote.snapshots[selection.deviceID] },
+                    remoteAction: { action, arguments in
+                        remote.send(deviceID: selection.deviceID, projectID: selection.projectID,
+                                    action: action, arguments: arguments)
+                    }), projects: projects)
+                .id(selection.deviceID.uuidString + selection.projectID)
+
             } else if selectedTab == 2, let state, state.fields["play.running"] != nil {
                 if case .text(let status)? = state.fields["play.status"] { Text(status) }
                 if case .number(let fps)? = state.fields["play.fps"] { LabeledContent("Inference FPS", value: String(format: "%.1f", fps)) }
@@ -484,7 +442,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             }
             if let error = remote.lastError { Text(error).foregroundStyle(.red) }
             Button("Return to local project") { remoteSelection = nil }
-        }.padding().frame(maxWidth: .infinity, alignment: .leading) }.frame(maxWidth: .infinity, maxHeight: .infinity)
+        }.frame(maxWidth: .infinity, alignment: .leading) }.frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func remoteCatalog() -> RemoteProtocol.Device {
