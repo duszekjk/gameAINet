@@ -1267,7 +1267,7 @@ if activeRemoteBindings.isRemote {
             remoteKeyboardTask?.cancel()
             remoteKeyboardTask = nil
             remoteKeyboardDataset = dataset
-            remoteKeyboardKeys = []
+            remoteKeyboardKeys = [:]
             remoteKeyboardRefresh = .distantPast
         }
         guard !dataset.isEmpty, remoteKeyboardTask == nil,
