@@ -40,8 +40,10 @@ struct GameAINetApp: App {
     @State private var experimentSnapshotDate = Date.distantPast
     @State private var experimentSnapshotProject = ""
     @State private var lastRemotePublication = Date.distantPast
-    @State private var remoteSelection: RemoteSelection?
-    private struct RemoteSelection { let deviceID: UUID; let projectID: String; let name: String }
+    @State private var remoteSelection: RemoteSelection? = UserDefaults.standard.data(forKey: "GameAINet.remote.lastProject").flatMap { try? JSONDecoder().decode(RemoteSelection.self, from: $0) }
+    private struct RemoteSelection: Codable, Equatable { let deviceID: UUID; let projectID: String; let name: String }
+    @State private var lastReconnectAttempt = Date.distantPast
+    @State private var restoringRemoteProject = true
     @State private var selectedTab = 0
     @State private var searchQuery = ""
 #if os(macOS)
@@ -266,6 +268,10 @@ if activeRemoteBindings.isRemote {
             .onReceive(projects.$projects) { _ in
                 DispatchQueue.main.async { publishRemoteCatalog() }
             }
+            .onChange(of: remoteSelection) { _, selection in
+                UserDefaults.standard.set(selection.flatMap { try? JSONEncoder().encode($0) }, forKey: "GameAINet.remote.lastProject")
+                lastReconnectAttempt = .distantPast
+            }
             .onChange(of: projects.selectedProjectID) { publishRemoteCatalog(); publishRemoteState() }
             .onReceive(Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()) { _ in
                 if Date().timeIntervalSince(lastStatisticsRefresh) >= 1 {
@@ -275,6 +281,7 @@ if activeRemoteBindings.isRemote {
 #if os(macOS)
                 refreshRemoteKeyboard()
 #endif
+                reconnectLastRemoteProject()
                 publishRemoteState()
             }
 #if os(macOS)
@@ -396,8 +403,22 @@ if activeRemoteBindings.isRemote {
 #endif
     }
 
+    private func reconnectLastRemoteProject() {
+        guard restoringRemoteProject, remoteEnabled, let selection = remoteSelection,
+              let device = remote.devices.first(where: { $0.id == selection.deviceID }) else { return }
+        if device.activeProjectID == selection.projectID {
+            if remote.snapshots[selection.deviceID]?.projectID == selection.projectID { restoringRemoteProject = false }
+            return
+        }
+        guard device.projects.contains(where: { $0.id == selection.projectID }),
+              Date().timeIntervalSince(lastReconnectAttempt) >= 5 else { return }
+        lastReconnectAttempt = Date()
+        remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "open", open: true)
+    }
+
     private func selectRemote(_ device: RemoteProtocol.Device, _ project: RemoteProtocol.Project) {
         guard remote.send(deviceID: device.id, projectID: project.id, action: "open", open: true) != nil else { return }
+        restoringRemoteProject = false
         remoteSelection = .init(deviceID: device.id, projectID: project.id, name: project.name)
 #if os(iOS)
         showProjects = false
@@ -434,7 +455,8 @@ if activeRemoteBindings.isRemote {
         let bindings = activeRemoteBindings
         return Group { VStack(alignment: .leading, spacing: 12) {
             if device == nil {
-                Text("Reconnecting…").foregroundStyle(.secondary)
+                Text("Reconnecting to " + selection.name + "…").foregroundStyle(.secondary)
+                Button("Close Project") { remoteSelection = nil }
             } else if !ready {
                 Text("Waiting for host project…").foregroundStyle(.secondary)
                 if device?.activeProjectID != selection.projectID {
