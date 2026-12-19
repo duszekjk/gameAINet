@@ -1128,6 +1128,7 @@ if activeRemoteBindings.isRemote {
         ])
         fields["record.sensorAvailability"] = .object(recorder.sensorAvailability.mapValues { .bool($0) })
         fields["record.hasCaptureSource"] = .bool(!cameraIDs.isEmpty)
+        fields["record.sourceDimensions"] = .text(recorder.selectedSourceDimensions)
         fields["training.mode"] = .text(modelMode)
         fields["training.running"] = .bool(false)
         fields["training.status"] = .text("Training execution unavailable on this device")

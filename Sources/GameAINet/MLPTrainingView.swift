@@ -406,11 +406,11 @@ struct MLPTrainingView: View {
                 GlassEffectContainer(spacing: 12) {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
-                        TrainingSpeedometerPanel(dataset: trainer.dataset).workspaceCell(.tiny)
+                        TrainingSpeedometerPanel(dataset: session.isRemote ? "" : trainer.dataset).workspaceCell(.tiny)
             WorkspaceAction(title: "Start training", icon: "play.fill") {
                 session.action("training.start") { controller.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: simple, monitor: trainer) }
             }.disabled((!session.isRemote && (trainer.dataset.isEmpty || trainer.output.isEmpty)) || isRunning).workspaceCell(.tiny)
-            WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right", action: openEpochSignal).workspaceCell(.tiny)
+            WorkspaceAction(title: "EpochSignal", icon: "antenna.radiowaves.left.and.right", action: openEpochSignal).disabled(session.isRemote).workspaceCell(.tiny)
             if !trainer.resumeTraining {
                 Group {
                     if trainer.initializationMode == "full" {
@@ -434,7 +434,7 @@ struct MLPTrainingView: View {
                             trainer.initializationMode = "full"
                         }.help("Initialize from a compatible checkpoint")
                     }
-                }.workspaceCell(trainer.initializationMode == "full" ? .small : .tiny)
+                }.workspaceCell(trainer.initializationMode == "full" ? .small : .tiny).disabled(session.isRemote)
             }
             WorkspacePanel(title: "Dataset and output", icon: "folder", compact: true) {
                 if session.isRemote {
@@ -492,7 +492,7 @@ struct MLPTrainingView: View {
             }
             if !simple {
                 Group {
-                    if trainer.colorAugmentation {
+                    if session.bool("training.colorAugmentation", fallback: trainer.colorAugmentation) {
                         WorkspacePanel(title: "Image augmentation", icon: "photo.badge.plus", infoTopic: "augmentation") {
                             Toggle("Enable image augmentation", isOn: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"))
                             Slider(value: session.number($controller.flipProbability, field: "training.flipProbability"), in: 0...1, step: 0.05) {
@@ -501,9 +501,11 @@ struct MLPTrainingView: View {
                             Text("Uses left and right from driving keys.").font(.caption)
                         }
                     } else {
-                        WorkspaceAction(title: "Image augmentation", icon: "photo.badge.plus") { trainer.colorAugmentation = true }
+                        WorkspaceAction(title: "Image augmentation", icon: "photo.badge.plus") {
+                            session.set("training.colorAugmentation", .bool(true)) { trainer.colorAugmentation = true }
+                        }
                     }
-                }.workspaceCell(trainer.colorAugmentation ? .small : .tiny).disabled(controller.running)
+                }.workspaceCell(session.bool("training.colorAugmentation", fallback: trainer.colorAugmentation) ? .small : .tiny).disabled(isRunning)
             }
             if isRunning {
                 WorkspacePanel(title: "Progress", icon: "clock", compact: true) {
@@ -524,16 +526,17 @@ struct MLPTrainingView: View {
                     }
 
                 }
-                .disabled(trainer.dataset.isEmpty || trainer.output.isEmpty || controller.running)
+                .disabled((!session.isRemote && (trainer.dataset.isEmpty || trainer.output.isEmpty)) || isRunning)
                 if isRunning {
                     Button("Stop preprocessing/training") { session.action("training.stop") { controller.stop() } }
                 }
                 Text(status).font(.caption)
-                if let loss = controller.validationLoss, let train = controller.trainLoss {
+                if let loss = session.optionalNumber("training.classifier.validationLoss", local: controller.validationLoss),
+                   let train = session.optionalNumber("training.classifier.trainLoss", local: controller.trainLoss) {
                     LabeledContent("Training loss", value: String(format: "%.5f", train))
                     LabeledContent("Validation loss", value: String(format: "%.5f", loss))
                 }
-                if let accuracy = controller.validationAccuracy {
+                if let accuracy = session.optionalNumber("training.classifier.validationAccuracy", local: controller.validationAccuracy) {
                     LabeledContent("Validation key accuracy", value: String(format: "%.1f%%", accuracy * 100))
                 }
                 Text(simple ? "Uses existing PyTorch training dependencies." : "Run once: .venv/bin/python -m pip install -r training/mlp-requirements.txt. On Apple Silicon, PyTorch uses MPS when available.")
