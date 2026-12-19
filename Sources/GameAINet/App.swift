@@ -449,6 +449,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 if case .number(let progress)? = state.fields[prefix + "phaseProgress"], progress.isFinite {
                     ProgressView(value: min(1, max(0, progress)))
                 }
+                RemoteDistributionChart(state: state, prefix: prefix)
                 RemoteHistoryChart(state: state, key: classifier ? "training.classifier.history" : "training.advanced.history", title: "Loss", metrics: ["train", "validation"])
                 if classifier {
                     RemoteHistoryChart(state: state, key: "training.classifier.history", title: "Validation accuracy", metrics: ["accuracy"])
@@ -456,7 +457,12 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     RemoteHistoryChart(state: state, key: "training.advanced.history", title: "Keyboard and mouse loss", metrics: ["keyboard", "mouse", "trainKeyboard", "trainMouse"])
                 }
                 let running = state.fields["training.running"] == .bool(true) || state.fields["training.classifier.running"] == .bool(true)
-                Button(running ? "Stop Training" : "Start Training") {
+                if classifier {
+                    Button("Prepare dataset") {
+                        remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "training.prepare")
+                    }.disabled(state.fields["host.busy"] == .bool(true))
+                }
+                Button(running ? "Stop Training / Preparation" : "Start Training") {
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: running ? "training.stop" : "training.start")
                 }.buttonStyle(.borderedProminent)
                     .disabled(!running && state.fields["host.busy"] == .bool(true))
@@ -546,6 +552,11 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     case "mlp": mlp.epochs = epochs; mlp.batch = batch; mlp.learningRate = rate
                     default: return .init(id: command.id, accepted: false, error: "Unsupported training mode.")
                     }
+                case "training.prepare":
+                    guard !busy, modelMode != "vision", !trainer.dataset.isEmpty, !trainer.output.isEmpty else {
+                        return .init(id: command.id, accepted: false, error: "Preprocessing unavailable or host is busy.")
+                    }
+                    mlp.start(command: "prepare", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: modelMode == "simple", monitor: trainer)
                 case "training.start":
                     guard !busy, !trainer.dataset.isEmpty, !trainer.output.isEmpty else {
                         return .init(id: command.id, accepted: false, error: "Host is busy or training paths are missing.")
@@ -1044,6 +1055,42 @@ private struct RemoteHistoryChart: View {
                     LineMark(x: .value("Epoch", point.epoch), y: .value(title, point.value))
                         .foregroundStyle(by: .value("Series", point.metric))
                 }.frame(height: 180)
+            }
+        }
+    }
+}
+
+
+private struct RemoteDistributionChart: View {
+    let state: RemoteProtocol.Snapshot
+    let prefix: String
+    private struct Sample: Identifiable {
+        let key: Int
+        let series: String
+        let value: Double
+        var id: String { "\(series):\(key)" }
+    }
+    private var samples: [Sample] {
+        guard case .array(let keys)? = state.fields[prefix + "distributionKeys"],
+              case .object(let series)? = state.fields[prefix + "distributions"] else { return [] }
+        return series.keys.sorted().flatMap { name -> [Sample] in
+            guard case .array(let values)? = series[name] else { return [] }
+            return zip(keys, values).compactMap { key, value in
+                guard case .integer(let code) = key, case .number(let count) = value, count.isFinite else { return nil }
+                return Sample(key: code, series: name, value: count)
+            }
+        }
+    }
+    var body: some View {
+        let points = samples
+        if !points.isEmpty {
+            VStack(alignment: .leading) {
+                Text("Input distribution").font(.headline)
+                Chart(points) { point in
+                    BarMark(x: .value("Key code", String(point.key)), y: .value("Value", point.value))
+                        .foregroundStyle(by: .value("Series", point.series))
+                        .position(by: .value("Series", point.series))
+                }.frame(height: 200)
             }
         }
     }
