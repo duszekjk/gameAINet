@@ -411,4 +411,65 @@ extension NativeMLPTrainer {
         }
     }
 }
+
+/// Native image classifier baseline, using NHWC tensors as required by MLX.
+/// This is deliberately not labelled as a torchvision-compatible backbone.
+final class NativeVisionBaseline: Module {
+    let features: Sequential
+    let classifier: Linear
+
+    init(output: Int) {
+        features = Sequential(layers: [
+            Conv2d(inputChannels: 3, outputChannels: 32, kernelSize: 3, stride: 2, padding: 1),
+            ReLU(),
+            Conv2d(inputChannels: 32, outputChannels: 64, kernelSize: 3, stride: 2, padding: 1),
+            ReLU(),
+            Conv2d(inputChannels: 64, outputChannels: 128, kernelSize: 3, stride: 2, padding: 1),
+            ReLU(),
+            Conv2d(inputChannels: 128, outputChannels: 256, kernelSize: 3, stride: 2, padding: 1),
+            ReLU()
+        ])
+        classifier = Linear(256, output)
+    }
+
+    func callAsFunction(_ images: MLXArray) -> MLXArray {
+        classifier(mean(features(images), axes: [1, 2]))
+    }
+}
+
+final class NativeVisionBaselineTrainer {
+    let model: NativeVisionBaseline
+    let optimizer: AdamW
+    let exclusive: Bool
+
+    init(output: Int, learningRate: Float, exclusive: Bool) {
+        model = NativeVisionBaseline(output: output)
+        optimizer = AdamW(learningRate: learningRate)
+        self.exclusive = exclusive
+        eval(model.parameters())
+    }
+
+    private func loss(_ model: NativeVisionBaseline, _ images: MLXArray, _ targets: MLXArray) -> MLXArray {
+        let logits = model(images)
+        if exclusive {
+            return crossEntropy(logits: logits, targets: targets, reduction: .mean)
+        }
+        return binaryCrossEntropy(logits: logits, targets: targets, withLogits: true, reduction: .mean)
+    }
+
+    func trainBatch(images: MLXArray, targets: MLXArray) -> Float {
+        model.train()
+        let (value, gradients) = valueAndGrad(model: model, loss)(model, images, targets)
+        optimizer.update(model: model, gradients: gradients)
+        eval(model.parameters(), optimizer.state, value)
+        return value.item(Float.self)
+    }
+
+    func validateBatch(images: MLXArray, targets: MLXArray) -> Float {
+        model.train(false)
+        let value = loss(model, images, targets)
+        eval(value)
+        return value.item(Float.self)
+    }
+}
 #endif
