@@ -1315,6 +1315,52 @@ extension NativeVisionBaselineTrainer {
 }
 
 extension NativeVisionBaselineTrainer {
+    enum CheckpointError: LocalizedError {
+        case invalidHeader
+        case incompatibleMetadata(String)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidHeader: return "Invalid SafeTensors checkpoint header."
+            case .incompatibleMetadata(let field): return "MLX checkpoint is incompatible: \(field)."
+            }
+        }
+    }
+
+    /// Read only the bounded SafeTensors JSON header, not the tensor payload.
+    static func checkpointMetadata(at url: URL) throws -> [String: String] {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        guard let prefix = try handle.read(upToCount: 8), prefix.count == 8 else {
+            throw CheckpointError.invalidHeader
+        }
+        let length = prefix.enumerated().reduce(UInt64(0)) { result, byte in
+            result | (UInt64(byte.element) << (byte.offset * 8))
+        }
+        guard length > 0, length <= 16 * 1024 * 1024,
+              let header = try handle.read(upToCount: Int(length)), header.count == Int(length),
+              let object = try JSONSerialization.jsonObject(with: header) as? [String: Any],
+              let metadata = object["__metadata__"] as? [String: String] else {
+            throw CheckpointError.invalidHeader
+        }
+        return metadata
+    }
+
+    /// Validate semantic compatibility, including output class ordering.
+    func restoreCheckpoint(from url: URL, keys: [Int], includeIdle: Bool, imageSide: Int) throws {
+        let metadata = try Self.checkpointMetadata(at: url)
+        let required = [
+            "backend": "mlx-swift", "mode": "simple", "backbone": backbone,
+            "keys": keys.map { String($0) }.joined(separator: ","),
+            "exclusive": String(exclusive), "includeIdle": String(includeIdle),
+            "imageSide": String(imageSide), "normalized": "false"
+        ]
+        for (field, value) in required where metadata[field] != value {
+            throw CheckpointError.incompatibleMetadata(field)
+        }
+        try loadWeights(from: url)
+    }
+
     /// Weight-only warm start. The optimizer is intentionally not restored.
     /// Validate the complete parameter layout before modifying the model.
     func loadWeights(from url: URL) throws {
