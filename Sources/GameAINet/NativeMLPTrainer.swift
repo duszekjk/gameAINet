@@ -4,6 +4,7 @@ import Foundation
 import MLX
 import MLXNN
 import MLXOptimizers
+import MLXRandom
 import CoreGraphics
 import ImageIO
 
@@ -521,11 +522,103 @@ final class NativeHardSwish: Module, UnaryLayer {
     func callAsFunction(_ x: MLXArray) -> MLXArray { x * clip(x + 3, min: 0, max: 6) / 6 }
 }
 
+/// EfficientNet MBConv with SiLU, squeeze-excitation and per-sample stochastic depth.
+final class NativeEfficientBlock: Module, UnaryLayer {
+    let expansion: Sequential?
+    let depthwise: Sequential
+    let squeeze: Conv2d
+    let excite: Conv2d
+    let project: Sequential
+    let residual: Bool
+    let dropRate: Float
+
+    init(input: Int, output: Int, ratio: Int, kernel: Int, stride: Int, dropRate: Float) {
+        let expanded = input * ratio
+        residual = stride == 1 && input == output
+        self.dropRate = dropRate
+        expansion = ratio == 1 ? nil : Sequential(layers: [
+            Conv2d(inputChannels: input, outputChannels: expanded, kernelSize: 1, bias: false),
+            BatchNorm(featureCount: expanded)
+        ])
+        depthwise = Sequential(layers: [
+            Conv2d(inputChannels: expanded, outputChannels: expanded, kernelSize: kernel, stride: stride, padding: kernel / 2, groups: expanded, bias: false),
+            BatchNorm(featureCount: expanded)
+        ])
+        let reduced = max(1, input / 4)
+        squeeze = Conv2d(inputChannels: expanded, outputChannels: reduced, kernelSize: 1)
+        excite = Conv2d(inputChannels: reduced, outputChannels: expanded, kernelSize: 1)
+        project = Sequential(layers: [
+            Conv2d(inputChannels: expanded, outputChannels: output, kernelSize: 1, bias: false),
+            BatchNorm(featureCount: output)
+        ])
+    }
+
+    private func silu(_ x: MLXArray) -> MLXArray { x * sigmoid(x) }
+
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        var y = expansion.map { silu($0(x)) } ?? x
+        y = silu(depthwise(y))
+        y = y * sigmoid(excite(silu(squeeze(mean(y, axes: [1, 2], keepDims: true)))))
+        y = project(y)
+        if residual {
+            if training && dropRate > 0 {
+                let keep = 1 - dropRate
+                let mask = MLXRandom.uniform(0 ..< 1, [x.dim(0), 1, 1, 1]) < keep
+                y = y * mask.asType(y.dtype) / keep
+            }
+            return x + y
+        }
+        return y
+    }
+}
+
+final class NativeSiLU: Module, UnaryLayer {
+    func callAsFunction(_ x: MLXArray) -> MLXArray { x * sigmoid(x) }
+}
+
 final class NativeVisionBaseline: Module {
     let features: Sequential
     let classifier: Linear
 
     init(output: Int, backbone: String = "native-baseline-v1") {
+        if ["efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"].contains(backbone) {
+            let scales: [String: (Double, Double)] = [
+                "efficientnet": (1.0, 1.0), "efficientnet_b2": (1.1, 1.2),
+                "efficientnet_b3": (1.2, 1.4), "efficientnet_b4": (1.4, 1.8)
+            ]
+            let (widthScale, depthScale) = scales[backbone]!
+            func width(_ n: Int) -> Int {
+                let scaled = Double(n) * widthScale
+                let rounded = max(8, Int(scaled + 4) / 8 * 8)
+                return Double(rounded) < 0.9 * scaled ? rounded + 8 : rounded
+            }
+            // expansion ratio, kernel, stride, output width, repeats
+            let specs = [(1,3,1,16,1), (6,3,2,24,2), (6,5,2,40,2),
+                         (6,3,2,80,3), (6,5,1,112,3), (6,5,2,192,4), (6,3,1,320,1)]
+            var input = width(32)
+            var layers: [UnaryLayer] = [
+                Conv2d(inputChannels: 3, outputChannels: input, kernelSize: 3, stride: 2, padding: 1, bias: false),
+                BatchNorm(featureCount: input), NativeSiLU()
+            ]
+            let total = specs.reduce(0) { $0 + Int(ceil(Double($1.4) * depthScale)) }
+            var index = 0
+            for (ratio, kernel, stride, channels, repeats) in specs {
+                let outputWidth = width(channels)
+                for block in 0..<Int(ceil(Double(repeats) * depthScale)) {
+                    layers.append(NativeEfficientBlock(input: input, output: outputWidth, ratio: ratio, kernel: kernel,
+                        stride: block == 0 ? stride : 1, dropRate: 0.2 * Float(index) / Float(total)))
+                    input = outputWidth
+                    index += 1
+                }
+            }
+            let finalWidth = input * 4
+            layers.append(Conv2d(inputChannels: input, outputChannels: finalWidth, kernelSize: 1, bias: false))
+            layers.append(BatchNorm(featureCount: finalWidth))
+            layers.append(NativeSiLU())
+            features = Sequential(layers: layers)
+            classifier = Linear(finalWidth, output)
+            return
+        }
         if backbone == "mobilenet" || backbone == "mobilenet_large" {
             let small = backbone == "mobilenet"
             // kernel, expansion, output, stride, squeeze-excitation, hard-swish
