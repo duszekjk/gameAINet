@@ -766,7 +766,7 @@ final class NativeVisionImageCache: @unchecked Sendable {
 
     /// Decode and transform on CPU in bounded parallel chunks. MLX arrays
     /// are constructed only on the training thread, in original sample order.
-    func batch(urls: [URL], flips: [Bool], normalize: Bool, workers: Int = 4) throws -> MLXArray {
+    func pixels(urls: [URL], flips: [Bool], normalize: Bool, workers: Int = 4) throws -> [Float] {
         guard !urls.isEmpty, urls.count == flips.count else { throw ImageError.invalidBatch }
         let means: [Float] = [0.485, 0.456, 0.406]
         let deviations: [Float] = [0.229, 0.224, 0.225]
@@ -797,7 +797,7 @@ final class NativeVisionImageCache: @unchecked Sendable {
             }
             for result in results.ordered() { values.append(contentsOf: try result.get()) }
         }
-        return MLXArray(values, [urls.count, side, side, 3])
+        return values
     }
 
 }
@@ -818,8 +818,8 @@ private final class NativeVisionDecodeResults: @unchecked Sendable {
 }
 
 /// Recording reader shared by native image training on Apple platforms.
-struct NativeVisionDataset {
-    struct Sample {
+struct NativeVisionDataset: Sendable {
+    struct Sample: Sendable {
         let image: URL
         let keys: Set<Int>
         let recent: [Int: Int]
@@ -961,9 +961,9 @@ extension NativeVisionDataset {
         return keep.shuffled()
     }
 
-    func batch(samples: [Sample], indices: ArraySlice<Int>, cache: NativeVisionImageCache,
+    func prepareBatch(samples: [Sample], indices: ArraySlice<Int>, cache: NativeVisionImageCache,
                exclusive: Bool, includeIdle: Bool, flipProbability: Double = 0,
-               flipKeys: (Int, Int)? = nil, normalize: Bool = false) throws -> (MLXArray, MLXArray) {
+               flipKeys: (Int, Int)? = nil, normalize: Bool = false, workers: Int = 4) throws -> NativeVisionPreparedBatch {
         var urls: [URL] = [], flips: [Bool] = [], binary: [Float] = [], classes: [Int32] = []
         for i in indices {
             let sample = samples[i]
@@ -987,9 +987,44 @@ extension NativeVisionDataset {
                 binary += keys.map { active.contains($0) ? 1 : 0 }
             }
         }
-        let images = try cache.batch(urls: urls, flips: flips, normalize: normalize)
-        let targets = exclusive ? MLXArray(classes) : MLXArray(binary, [indices.count, keys.count])
-        return (images, targets)
+        let pixels = try cache.pixels(urls: urls, flips: flips, normalize: normalize, workers: workers)
+        return NativeVisionPreparedBatch(pixels: pixels, binary: binary, classes: classes,
+            count: indices.count, side: cache.side, keyCount: keys.count, exclusive: exclusive)
+    }
+}
+
+/// CPU-only payload; MLX tensors are materialized on the training thread.
+struct NativeVisionPreparedBatch: Sendable {
+    let pixels: [Float]
+    let binary: [Float]
+    let classes: [Int32]
+    let count: Int
+    let side: Int
+    let keyCount: Int
+    let exclusive: Bool
+
+    func tensors() -> (MLXArray, MLXArray) {
+        (MLXArray(pixels, [count, side, side, 3]),
+         exclusive ? MLXArray(classes) : MLXArray(binary, [count, keyCount]))
+    }
+}
+
+/// One-batch lookahead, bounded to one outstanding CPU payload.
+private final class NativeVisionPrefetch: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "GameAINet.MLX.image-prefetch", qos: .userInitiated)
+    private let ready = DispatchSemaphore(value: 0)
+    private var result: Result<NativeVisionPreparedBatch, Error>?
+    func submit(_ work: @escaping @Sendable () throws -> NativeVisionPreparedBatch) {
+        queue.async {
+            self.result = Result { try work() }
+            self.ready.signal()
+        }
+    }
+    func take() throws -> NativeVisionPreparedBatch {
+        ready.wait()
+        defer { result = nil }
+        guard let result else { throw NativeVisionImageCache.ImageError.invalidBatch }
+        return try result.get()
     }
 }
 
@@ -1010,7 +1045,7 @@ extension NativeVisionBaselineTrainer {
     func run(dataset: NativeVisionDataset, cache: NativeVisionImageCache, epochs: Int,
              batchSize: Int, balanceTopN: Int? = nil, includeIdle: Bool = true,
              flipProbability: Double = 0, flipKeys: (Int, Int)? = nil,
-             checkpointDirectory: URL? = nil,
+             checkpointDirectory: URL? = nil, workers: Int = 4, prefetch: Bool = true,
              cancelled: () -> Bool, onEpoch: (Epoch) -> Void) throws {
         guard epochs > 0, batchSize > 0, (0...1).contains(flipProbability) else { throw RunError.invalidConfiguration }
         if flipProbability > 0 {
@@ -1024,12 +1059,25 @@ extension NativeVisionBaselineTrainer {
             let training = balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.training) } ?? dataset.training.indices.shuffled()
             guard !training.isEmpty else { throw RunError.invalidConfiguration }
             var trainLoss = 0.0, valLoss = 0.0, correct = 0, total = 0
+            let exclusiveMode = exclusive
+            let prepare: @Sendable (Int) throws -> NativeVisionPreparedBatch = { start in
+                try dataset.prepareBatch(samples: dataset.training,
+                    indices: training[start..<min(start + batchSize, training.count)], cache: cache,
+                    exclusive: exclusiveMode, includeIdle: includeIdle, flipProbability: flipProbability,
+                    flipKeys: flipKeys, workers: workers)
+            }
+            let pipeline = NativeVisionPrefetch()
+            if prefetch { pipeline.submit { try prepare(0) } }
             for start in stride(from: 0, to: training.count, by: batchSize) {
-                if cancelled() { return }
-                let indices = training[start..<min(start + batchSize, training.count)]
-                let (x, y) = try dataset.batch(samples: dataset.training, indices: indices, cache: cache,
-                    exclusive: exclusive, includeIdle: includeIdle, flipProbability: flipProbability, flipKeys: flipKeys)
-                trainLoss += Double(trainBatch(images: x, targets: y)) * Double(indices.count)
+                if cancelled() {
+                    if prefetch { _ = try? pipeline.take() }
+                    return
+                }
+                let batch = try prefetch ? pipeline.take() : prepare(start)
+                let next = start + batchSize
+                if prefetch && next < training.count { pipeline.submit { try prepare(next) } }
+                let (x, y) = batch.tensors()
+                trainLoss += Double(trainBatch(images: x, targets: y)) * Double(batch.count)
             }
             var probabilities: [Float] = [], targets: [Float] = []
             var recordedCounts = Array(repeating: 0, count: dataset.keys.count)
@@ -1038,8 +1086,9 @@ extension NativeVisionBaselineTrainer {
             for start in stride(from: 0, to: validation.count, by: batchSize) {
                 if cancelled() { return }
                 let indices = validation[start..<min(start + batchSize, validation.count)]
-                let (x, y) = try dataset.batch(samples: dataset.validation, indices: indices, cache: cache,
-                    exclusive: exclusive, includeIdle: includeIdle)
+                let batch = try dataset.prepareBatch(samples: dataset.validation, indices: indices, cache: cache,
+                    exclusive: exclusive, includeIdle: includeIdle, workers: workers)
+                let (x, y) = batch.tensors()
                 let logits = model(x)
                 let value = exclusive ? crossEntropy(logits: logits, targets: y, reduction: .mean) :
                     binaryCrossEntropy(logits: logits, targets: y, withLogits: true, reduction: .mean)
