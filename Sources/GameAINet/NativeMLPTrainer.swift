@@ -717,6 +717,82 @@ final class NativeVisionBaselineTrainer {
 
 /// Bounded cache of resized RGB bytes, shared by training batches.
 /// Random transforms are applied after lookup, never persisted in the cache.
+struct NativeVisionAugmentation: Sendable {
+    var brightness: Double = 0
+    var contrast: Double = 0
+    var saturation: Double = 0
+    var sharpness: Double = 0
+    var hue: Double = 0
+
+    func apply(_ pixels: inout [Float], side: Int) {
+        func factor(_ amount: Double) -> Float {
+            let a = max(0, min(1, amount))
+            return Float.random(in: Float(1-a)...Float(1+a))
+        }
+        func clamp(_ x: Float) -> Float { min(1, max(0, x)) }
+        let operations = [0, 1, 2, 3].shuffled()
+        for operation in operations {
+            switch operation {
+            case 0 where brightness > 0:
+                let f = factor(brightness)
+                for i in pixels.indices { pixels[i] = clamp(pixels[i] * f) }
+            case 1 where contrast > 0:
+                let f = factor(contrast)
+                var average: Float = 0
+                for i in stride(from: 0, to: pixels.count, by: 3) {
+                    average += 0.299*pixels[i] + 0.587*pixels[i+1] + 0.114*pixels[i+2]
+                }
+                average /= Float(pixels.count / 3)
+                for i in pixels.indices { pixels[i] = clamp(average + f * (pixels[i]-average)) }
+            case 2 where saturation > 0:
+                let f = factor(saturation)
+                for i in stride(from: 0, to: pixels.count, by: 3) {
+                    let gray = 0.299*pixels[i] + 0.587*pixels[i+1] + 0.114*pixels[i+2]
+                    for c in 0..<3 { pixels[i+c] = clamp(gray + f*(pixels[i+c]-gray)) }
+                }
+            case 3 where hue > 0:
+                let h = Float.random(in: -Float(min(0.5,hue))...Float(min(0.5,hue)))
+                for i in stride(from: 0, to: pixels.count, by: 3) {
+                    let r = pixels[i], g = pixels[i+1], b = pixels[i+2]
+                    let hi = max(r,g,b), lo = min(r,g,b), d = hi-lo
+                    if d == 0 { continue }
+                    var angle: Float
+                    if hi == r { angle = (g-b)/d }
+                    else if hi == g { angle = (b-r)/d+2 }
+                    else { angle = (r-g)/d+4 }
+                    angle = angle/6+h
+                    angle -= floor(angle)
+                    let sector = angle*6, k = Int(sector), f = sector-Float(k)
+                    let p = lo, q = hi-d*f, t = lo+d*f
+                    let rgb: (Float,Float,Float)
+                    switch k { case 0: rgb=(hi,t,p); case 1: rgb=(q,hi,p); case 2: rgb=(p,hi,t); case 3: rgb=(p,q,hi); case 4: rgb=(t,p,hi); default: rgb=(hi,p,q) }
+                    pixels[i]=rgb.0; pixels[i+1]=rgb.1; pixels[i+2]=rgb.2
+                }
+            default: break
+            }
+        }
+        if sharpness > 0 && side > 2 {
+            let f = Float.random(in: 1...Float(1+min(4,sharpness)))
+            let source = pixels
+            for y in 1..<(side-1) {
+                for x in 1..<(side-1) {
+                    for c in 0..<3 {
+                        let i = (y*side+x)*3+c
+                        var sum = source[i]*5
+                        for dy in -1...1 {
+                            for dx in -1...1 where dx != 0 || dy != 0 {
+                                sum += source[((y+dy)*side+x+dx)*3+c]
+                            }
+                        }
+                        let blurred = sum/13
+                        pixels[i] = clamp(blurred+f*(source[i]-blurred))
+                    }
+                }
+            }
+        }
+    }
+}
+
 final class NativeVisionImageCache: @unchecked Sendable {
     enum ImageError: Error { case unreadable(URL), invalidSize, invalidBatch }
     let side: Int
@@ -766,7 +842,7 @@ final class NativeVisionImageCache: @unchecked Sendable {
 
     /// Decode and transform on CPU in bounded parallel chunks. MLX arrays
     /// are constructed only on the training thread, in original sample order.
-    func pixels(urls: [URL], flips: [Bool], normalize: Bool, workers: Int = 4) throws -> [Float] {
+    func pixels(urls: [URL], flips: [Bool], normalize: Bool, workers: Int = 4, augmentation: NativeVisionAugmentation = .init()) throws -> [Float] {
         guard !urls.isEmpty, urls.count == flips.count else { throw ImageError.invalidBatch }
         let means: [Float] = [0.485, 0.456, 0.406]
         let deviations: [Float] = [0.229, 0.224, 0.225]
@@ -788,9 +864,13 @@ final class NativeVisionImageCache: @unchecked Sendable {
                             let target = (y * self.side + x) * 3
                             for c in 0..<3 {
                                 let value = Float(bytes[source + c]) / 255
-                                pixels[target + c] = normalize ? (value - means[c]) / deviations[c] : value
+                                pixels[target + c] = value
                             }
                         }
+                    }
+                    augmentation.apply(&pixels, side: self.side)
+                    if normalize {
+                        for i in pixels.indices { pixels[i] = (pixels[i] - means[i % 3]) / deviations[i % 3] }
                     }
                     return pixels
                 })
@@ -963,7 +1043,7 @@ extension NativeVisionDataset {
 
     func prepareBatch(samples: [Sample], indices: ArraySlice<Int>, cache: NativeVisionImageCache,
                exclusive: Bool, includeIdle: Bool, flipProbability: Double = 0,
-               flipKeys: (Int, Int)? = nil, normalize: Bool = false, workers: Int = 4) throws -> NativeVisionPreparedBatch {
+               flipKeys: (Int, Int)? = nil, normalize: Bool = false, workers: Int = 4, augmentation: NativeVisionAugmentation = .init()) throws -> NativeVisionPreparedBatch {
         var urls: [URL] = [], flips: [Bool] = [], binary: [Float] = [], classes: [Int32] = []
         for i in indices {
             let sample = samples[i]
@@ -987,7 +1067,7 @@ extension NativeVisionDataset {
                 binary += keys.map { active.contains($0) ? 1 : 0 }
             }
         }
-        let pixels = try cache.pixels(urls: urls, flips: flips, normalize: normalize, workers: workers)
+        let pixels = try cache.pixels(urls: urls, flips: flips, normalize: normalize, workers: workers, augmentation: augmentation)
         return NativeVisionPreparedBatch(pixels: pixels, binary: binary, classes: classes,
             count: indices.count, side: cache.side, keyCount: keys.count, exclusive: exclusive)
     }
@@ -1054,7 +1134,7 @@ extension NativeVisionBaselineTrainer {
     func run(dataset: NativeVisionDataset, cache: NativeVisionImageCache, epochs: Int,
              batchSize: Int, balanceTopN: Int? = nil, includeIdle: Bool = true,
              flipProbability: Double = 0, flipKeys: (Int, Int)? = nil,
-             checkpointDirectory: URL? = nil, workers: Int = 4, prefetchSteps: Int = 1,
+             checkpointDirectory: URL? = nil, workers: Int = 4, prefetchSteps: Int = 1, augmentation: NativeVisionAugmentation = .init(),
              cancelled: () -> Bool, onEpoch: (Epoch) -> Void) throws {
         guard epochs > 0, batchSize > 0, (0...1).contains(flipProbability) else { throw RunError.invalidConfiguration }
         if flipProbability > 0 {
@@ -1073,7 +1153,7 @@ extension NativeVisionBaselineTrainer {
                 try dataset.prepareBatch(samples: dataset.training,
                     indices: training[start..<min(start + batchSize, training.count)], cache: cache,
                     exclusive: exclusiveMode, includeIdle: includeIdle, flipProbability: flipProbability,
-                    flipKeys: flipKeys, workers: workers)
+                    flipKeys: flipKeys, workers: workers, augmentation: augmentation)
             }
             // Limit queued float32 image payloads to approximately 512 MiB.
             let batchBytes = max(1, batchSize * cache.side * cache.side * 3 * MemoryLayout<Float>.stride)
