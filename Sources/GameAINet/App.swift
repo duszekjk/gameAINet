@@ -458,6 +458,25 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             "host.busy": .bool(busy)
         ]
 #if os(macOS)
+        fields["training.mode"] = .text(modelMode)
+        fields["training.running"] = .bool(trainer.running)
+        fields["training.status"] = .text(trainer.status)
+        fields["training.currentEpoch"] = .integer(trainer.currentEpoch)
+        fields["training.targetEpoch"] = .integer(trainer.targetEpoch)
+        fields["training.phase"] = .text(trainer.phase)
+        fields["training.phaseProgress"] = .number(trainer.phaseProgress)
+        fields["training.overallProgress"] = .number(trainer.overallProgress)
+        fields["training.epochETA"] = trainer.epochETA.map { .number($0) } ?? .null
+        fields["training.totalETA"] = trainer.totalETA.map { .number($0) } ?? .null
+        fields["training.epochs"] = .integer(trainer.epochs)
+        fields["training.batchSize"] = .integer(trainer.batchSize)
+        fields["training.learningRate"] = .number(trainer.learningRate)
+        fields["training.backbone"] = .text(trainer.backbone)
+        fields["training.resume"] = .bool(trainer.resumeTraining)
+        fields["training.distributionKeys"] = .array(trainer.distributionKeys.map { .integer($0) })
+        fields["training.distributions"] = .object(trainer.distributions.mapValues { values in .array(values.map { .number($0) }) })
+        fields["training.inferenceMedianMs"] = trainer.inferenceMedianMs.map { .number($0) } ?? .null
+        fields["training.inferenceP95Ms"] = trainer.inferenceP95Ms.map { .number($0) } ?? .null
         fields["play.running"] = .bool(player.running)
         fields["play.starting"] = .bool(player.starting)
         fields["play.stopping"] = .bool(player.stopping)
