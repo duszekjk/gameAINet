@@ -21,6 +21,55 @@ struct RecorderView: View {
 
     private var selectedProjectID: String { projects.selectedProjectID }
     private var displayConfig: RecorderConfiguration { session.remoteConfiguration(recorder.configuration) }
+    private var mobileHost: Bool {
+#if os(iOS)
+        return !session.isRemote || session.hostPlatform == .iPad || session.hostPlatform == .iPhone
+#else
+        return session.isRemote && (session.hostPlatform == .iPad || session.hostPlatform == .iPhone)
+#endif
+    }
+    private var hostCameras: [(id: String, name: String, selected: Bool, canSelect: Bool)] {
+        session.objects("record.cameras").compactMap { fields in
+            guard case .text(let id)? = fields["id"],
+                  case .text(let name)? = fields["name"],
+                  case .bool(let selected)? = fields["selected"],
+                  case .bool(let canSelect)? = fields["canSelect"] else { return nil }
+            return (id, name, selected, canSelect)
+        }
+    }
+    private func hostSensorEnabled(_ key: String) -> Bool {
+        guard case .object(let values)? = session.value("record.sensors"),
+              case .bool(let enabled)? = values[key] else { return false }
+        return enabled
+    }
+    private func hostSensorAvailable(_ key: String) -> Bool {
+        guard case .object(let values)? = session.value("record.sensorAvailability"),
+              case .bool(let available)? = values[key] else { return false }
+        return available
+    }
+    private func remoteSensorToggle(_ title: String, _ key: String) -> some View {
+        Toggle(title, isOn: Binding(get: { hostSensorEnabled(key) }, set: { enabled in
+            session.action("record.sensor", arguments: ["key": .text(key), "enabled": .bool(enabled)]) {}
+        })).disabled(!hostSensorAvailable(key))
+    }
+    private var mobileHostCameras: some View {
+        ForEach(hostCameras, id: \.id) { camera in
+            Toggle(camera.name, isOn: Binding(get: { camera.selected }, set: { enabled in
+                session.action("record.camera", arguments: ["id": .text(camera.id), "enabled": .bool(enabled)]) {}
+            })).disabled(!camera.canSelect && !camera.selected)
+        }
+    }
+    private var mobileHostSensors: some View {
+        Group {
+            remoteSensorToggle("Accelerometer", "accelerometer")
+            remoteSensorToggle("Gyroscope", "gyroscope")
+            remoteSensorToggle("Device motion", "deviceMotion")
+            remoteSensorToggle("GPS location", "location")
+            remoteSensorToggle("GPS speed", "speed")
+            remoteSensorToggle("Compass", "compass")
+            remoteSensorToggle("Barometer", "barometer")
+        }
+    }
     private var recording: Bool { session.bool("record.recording", fallback: recorder.isRecording) }
     private var waiting: Bool { session.bool("record.waiting", fallback: recorder.isWaiting) }
     private var recordingStatus: String { session.string("record.status", fallback: recorder.status) }
@@ -165,6 +214,9 @@ struct RecorderView: View {
                 WorkspaceMosaic(viewport: viewport.size) {
                     WorkspacePanel(title: "Capture source", icon: "camera", infoTopic: "capture-source", settingsColumns: true) {
 #if os(macOS)
+                        if mobileHost {
+                            mobileHostCameras
+                        } else {
                         if displayConfig.area == .center {
                             Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedCapture.toggle() } }.buttonStyle(.borderless)
                         }
@@ -214,8 +266,9 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                     }
                 }
                         }
+                        }
 #else
-                        if session.isRemote {
+                        if session.isRemote && !mobileHost {
                             if case .array(let targets)? = session.value("record.targets") {
                                 Picker("Window or display", selection: Binding(
                                     get: { session.string("record.target", fallback: "") },
@@ -233,6 +286,8 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                             } else {
                                 Text("Capture source is managed by the host.").foregroundStyle(.secondary)
                             }
+                        } else if session.isRemote {
+                            mobileHostCameras
                         } else {
                         ForEach(recorder.availableCameras) { camera in
                             Toggle(camera.name, isOn: Binding(
@@ -303,19 +358,23 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                     WorkspacePanel(title: recordedInputsTitle, icon: "keyboard", infoTopic: "recorded-controls", settingsColumns: true) {
                         WorkspaceSettingsColumns(expanded: true) {
 #if os(macOS)
+                        if mobileHost { mobileHostSensors } else {
                         Toggle("Keyboard key down/up", isOn: session.toggle($recorder.configuration.captureKeyboard, field: "record.keyboard"))
                 Toggle("Mouse button down/up and dragging", isOn: session.toggle($recorder.configuration.captureMouseButtons, field: "record.mouseButtons"))
                 Toggle("Mouse movement", isOn: session.toggle($recorder.configuration.captureMouseMovement, field: "record.mouseMovement"))
                 Toggle("Scrolling", isOn: session.toggle($recorder.configuration.captureScroll, field: "record.scroll"))
                 Toggle("Game audio", isOn: session.toggle($recorder.configuration.captureGameAudio, field: "record.audio"))
                     .help("System/game audio only; 16 kHz mono AAC at 24 kbps.")
+                        }
 #else
-                        if session.isRemote {
+                        if session.isRemote && !mobileHost {
                             Toggle("Keyboard key down/up", isOn: session.toggle(.constant(false), field: "record.keyboard"))
                             Toggle("Mouse button down/up and dragging", isOn: session.toggle(.constant(false), field: "record.mouseButtons"))
                             Toggle("Mouse movement", isOn: session.toggle(.constant(false), field: "record.mouseMovement"))
                             Toggle("Scrolling", isOn: session.toggle(.constant(false), field: "record.scroll"))
                             Toggle("Game audio", isOn: session.toggle(.constant(false), field: "record.audio"))
+                        } else if session.isRemote {
+                            mobileHostSensors
                         } else {
                         sensorToggle("Accelerometer", "accelerometer", \.accelerometer)
                         sensorToggle("Gyroscope", "gyroscope", \.gyroscope)
@@ -338,9 +397,11 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
 #endif
                     }.glassEffectID("dataset", in: glassNamespace).workspaceCell(.small)
 #if os(macOS)
+                    if !mobileHost {
                     WorkspaceAction(title: "Speedometers", icon: "speedometer") { if !session.isRemote { showSpeedometers = true } }.disabled(session.isRemote).workspaceCell(.tiny)
                     WorkspaceAction(title: "Equalize dataset", icon: "square.split.2x1") { if !session.isRemote { launchSpeedWizard(scriptName: "equalize_dataset.py") } }
                         .disabled(session.isRemote || projects.project(id: selectedProjectID) == nil).workspaceCell(.tiny)
+                    }
 #endif
                     WorkspaceAction(title: "Start recording", icon: "record.circle") {
                         startRecording()
@@ -530,7 +591,7 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
 #endif
     }
     private var recordedInputsTitle: String {
-        if session.isRemote { return "Recorded controls" }
+        if session.isRemote { return mobileHost ? "Recorded sensors" : "Recorded controls" }
 #if os(macOS)
         return "Recorded controls"
 #else
@@ -538,13 +599,13 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
 #endif
     }
     private var hasCaptureSource: Bool {
-#if os(macOS)
-        session.isRemote ? !remoteTargets.isEmpty : !recorder.availableTargets.isEmpty
-#else
         if session.isRemote {
-            guard case .array(let options)? = session.value("record.targets") else { return false }
-            return !options.isEmpty
+            if mobileHost { return session.bool("record.hasCaptureSource", fallback: false) }
+            return !session.objects("record.targets").isEmpty
         }
+#if os(macOS)
+        return !recorder.availableTargets.isEmpty
+#else
         return !(displayConfig.mobileCameraIDs ?? []).isEmpty
 #endif
     }

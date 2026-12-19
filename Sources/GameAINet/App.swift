@@ -882,6 +882,38 @@ if activeRemoteBindings.isRemote {
                         return .init(id: command.id, accepted: false, error: "Setting unavailable, invalid, or host is busy.")
                     }
 #if os(iOS)
+                case "record.camera":
+                    guard !busy, case .text(let cameraID)? = command.arguments["id"],
+                          case .bool(let enabled)? = command.arguments["enabled"],
+                          recorder.availableCameras.contains(where: { $0.id == cameraID }) else {
+                        return .init(id: command.id, accepted: false, error: "Camera unavailable or host busy.")
+                    }
+                    var cameraIDs = recorder.configuration.mobileCameraIDs ?? []
+                    if enabled && !cameraIDs.contains(cameraID) { cameraIDs.append(cameraID) }
+                    if !enabled { cameraIDs.removeAll { $0 == cameraID } }
+                    guard !enabled || recorder.canSelectCamera(cameraID),
+                          MobileCameraRecorder.supportsCombination(cameraIDs) else {
+                        return .init(id: command.id, accepted: false, error: "Unsupported camera combination.")
+                    }
+                    recorder.configuration.mobileCameraIDs = cameraIDs
+                case "record.sensor":
+                    guard !busy, case .text(let key)? = command.arguments["key"],
+                          case .bool(let enabled)? = command.arguments["enabled"],
+                          recorder.sensorAvailability[key] == true else {
+                        return .init(id: command.id, accepted: false, error: "Sensor unavailable or host busy.")
+                    }
+                    var settings = recorder.configuration.mobileSensors ?? MobileSensorConfiguration()
+                    switch key {
+                    case "accelerometer": settings.accelerometer = enabled
+                    case "gyroscope": settings.gyroscope = enabled
+                    case "deviceMotion": settings.deviceMotion = enabled
+                    case "location": settings.location = enabled
+                    case "speed": settings.speed = enabled
+                    case "compass": settings.compass = enabled
+                    case "barometer": settings.barometer = enabled
+                    default: return .init(id: command.id, accepted: false, error: "Unknown sensor.")
+                    }
+                    recorder.configuration.mobileSensors = settings
                 case "training.mode":
                     guard !busy, case .text(let mode)? = command.arguments["value"],
                           ["vision", "simple", "mlp"].contains(mode) else {
@@ -1078,6 +1110,24 @@ if activeRemoteBindings.isRemote {
             "host.busy": .bool(busy)
         ]
 #if os(iOS)
+        let mobileSensors = recorder.configuration.mobileSensors ?? MobileSensorConfiguration()
+        let cameraIDs = recorder.configuration.mobileCameraIDs ?? []
+        fields["record.cameras"] = .array(recorder.availableCameras.map { camera in
+            .object(["id": .text(camera.id), "name": .text(camera.name),
+                     "selected": .bool(cameraIDs.contains(camera.id)),
+                     "canSelect": .bool(recorder.canSelectCamera(camera.id))])
+        })
+        fields["record.sensors"] = .object([
+            "accelerometer": .bool(mobileSensors.accelerometer),
+            "gyroscope": .bool(mobileSensors.gyroscope),
+            "deviceMotion": .bool(mobileSensors.deviceMotion),
+            "location": .bool(mobileSensors.location),
+            "speed": .bool(mobileSensors.speed),
+            "compass": .bool(mobileSensors.compass),
+            "barometer": .bool(mobileSensors.barometer)
+        ])
+        fields["record.sensorAvailability"] = .object(recorder.sensorAvailability.mapValues { .bool($0) })
+        fields["record.hasCaptureSource"] = .bool(!cameraIDs.isEmpty)
         fields["training.mode"] = .text(modelMode)
         fields["training.running"] = .bool(false)
         fields["training.status"] = .text("Training execution unavailable on this device")
