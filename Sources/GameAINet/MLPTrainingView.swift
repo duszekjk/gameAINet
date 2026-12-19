@@ -387,8 +387,103 @@ final class MLPTrainingController: ObservableObject {
         }
     }
 
-    func stop() { if process?.isRunning == true { status = "Stopping…"; process?.interrupt() } }
-    func stopForWindowClose() { if process?.isRunning == true { process?.terminate() } }
+    #if canImport(MLX) && canImport(MLXNN) && canImport(MLXOptimizers)
+    private var nativeTask: Task<Void, Never>?
+
+    /// Entry point for an already exported feature cache. The existing Python
+    /// start path remains unchanged until preparation and backend routing are wired.
+    func startNativeMLP(cache: URL, output: URL) {
+        guard !running else { return }
+        let widths = hidden.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
+        guard !widths.isEmpty, widths.count <= 6, widths.allSatisfy({ (1...2048).contains($0) }),
+              widths.count == hidden.split(separator: ",").count,
+              (0..<1).contains(dropout), learningRate > 0, epochs > 0, batch > 0 else {
+            status = "Invalid native MLP configuration"
+            return
+        }
+        let epochCount = epochs, batchSize = batch, rate = Float(learningRate), drop = Float(dropout)
+        let exclusive = !mlpSimultaneous, idle = simpleIncludeNone
+        let flip = flipProbability
+        let roles = parseCodes(keys) ?? []
+        let left = roles.count >= 4 ? roles[2] : nil
+        let right = roles.count >= 4 ? roles[3] : nil
+        guard !exclusive || flip == 0 else {
+            status = "Exclusive-action horizontal augmentation is not implemented yet"
+            return
+        }
+        running = true
+        simpleRun = false
+        points = []
+        distributions = [:]
+        distributionKeys = []
+        currentEpoch = 0
+        targetEpoch = epochCount
+        progress = 0
+        phase = "train"
+        phaseProgress = 0
+        trainLoss = nil
+        validationLoss = nil
+        validationAccuracy = nil
+        status = "Loading MLX dataset…"
+        trainingStarted = Date()
+        let directory = output.appendingPathComponent("mlp-mlx", isDirectory: true)
+        nativeTask = Task { [weak self] in
+            let worker = Task.detached(priority: .userInitiated) {
+                let dataset = try NativeMLPDataset(directory: cache)
+                let trainer = NativeMLPTrainer(input: dataset.manifest.features, hidden: widths,
+                    output: dataset.manifest.keys.count + (exclusive && idle ? 1 : 0),
+                    dropout: drop, learningRate: rate, objective: exclusive ? .exclusive : .multilabel)
+                let report: (NativeMLPTrainer.EpochResult) -> Void = { result in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.running else { return }
+                        self.currentEpoch = result.epoch
+                        self.progress = Double(result.epoch) / Double(epochCount)
+                        self.phaseProgress = 1
+                        self.trainLoss = Double(result.trainingLoss)
+                        self.validationLoss = Double(result.validationLoss)
+                        self.points.append(ClassifierEpoch(epoch: result.epoch, train: Double(result.trainingLoss),
+                            validation: Double(result.validationLoss), accuracy: nil))
+                        self.distributionKeys = dataset.manifest.keys
+                        self.distributions = ["Validation recorded": result.recordedCounts.map(Double.init),
+                                              "Validation predicted": result.predictedCounts.map(Double.init)]
+                        self.status = "MLX MLP epoch \(result.epoch)/\(epochCount)"
+                    }
+                }
+                if exclusive {
+                    try trainer.runExclusive(dataset: dataset, epochs: epochCount, batchSize: batchSize,
+                        includeIdle: idle, checkpointDirectory: directory,
+                        cancelled: { Task.isCancelled }, onEpoch: report)
+                } else {
+                    try trainer.runMultilabel(dataset: dataset, epochs: epochCount, batchSize: batchSize,
+                        flipProbability: flip, flipLeft: left, flipRight: right, checkpointDirectory: directory,
+                        cancelled: { Task.isCancelled }, onEpoch: report)
+                }
+            }
+            do {
+                try await withTaskCancellationHandler(operation: { try await worker.value },
+                    onCancel: { worker.cancel() })
+                self?.status = Task.isCancelled ? "Stopped" : "Completed"
+            } catch {
+                self?.status = "MLX training failed: \(error.localizedDescription)"
+            }
+            self?.running = false
+            self?.nativeTask = nil
+        }
+    }
+    #endif
+
+    func stop() {
+        #if canImport(MLX) && canImport(MLXNN) && canImport(MLXOptimizers)
+        if let nativeTask { status = "Stopping…"; nativeTask.cancel(); return }
+        #endif
+        if process?.isRunning == true { status = "Stopping…"; process?.interrupt() }
+    }
+    func stopForWindowClose() {
+        #if canImport(MLX) && canImport(MLXNN) && canImport(MLXOptimizers)
+        nativeTask?.cancel()
+        #endif
+        if process?.isRunning == true { process?.terminate() }
+    }
 }
 
 #endif // Native Python-backed controller exists on macOS only.
