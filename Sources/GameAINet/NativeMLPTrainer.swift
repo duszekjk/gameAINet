@@ -91,6 +91,7 @@ struct NativeMLPDataset {
         let keys: [Int]
         let groups: [String]
         let explicitValidation: Bool
+        let exclusiveTargets: [Int]?
     }
 
     struct Geometry: Decodable {
@@ -163,9 +164,11 @@ struct NativeMLPDataset {
 
     /// Match the Python undersampling policy: scarce directional/idle classes
     /// set the cap; optional handbrake examples are retained.
-    func balancedTrainingIndices() -> [Int] {
+    func balancedTrainingIndices(indices: [Int]? = nil, exclusive: [Int]? = nil) -> [Int] {
+        let training = indices ?? self.training
         let keys = manifest.keys.count
         func active(_ i: Int) -> [Int] {
+            if let exclusive { return [exclusive[i] == 0 ? keys : exclusive[i] - 1] }
             let a = (0..<keys).filter { labels[i * keys + $0] > 0 }
             return a.isEmpty ? [keys] : a
         }
@@ -344,6 +347,68 @@ extension NativeMLPTrainer {
         }
         model.update(parameters: ModuleParameters.unflattened(arrays.map { ($0.key, $0.value) }))
         eval(model.parameters())
+    }
+}
+ 
+extension NativeMLPTrainer {
+    /// Exclusive labels are resolved from original event timestamps by the cache
+    /// exporter. A negative target means ambiguous and must be excluded.
+    func runExclusive(dataset: NativeMLPDataset, epochs: Int, batchSize: Int,
+                      includeIdle: Bool, checkpointDirectory: URL? = nil,
+                      cancelled: () -> Bool, onEpoch: (EpochResult) -> Void) throws {
+        guard case .exclusive = objective, epochs > 0, batchSize > 0,
+              let targets = dataset.manifest.exclusiveTargets,
+              targets.count == dataset.manifest.rows,
+              targets.allSatisfy({ (-1...dataset.manifest.keys.count).contains($0) }) else {
+            throw NativeMLPDataset.DatasetError.invalidBatch
+        }
+        let keys = dataset.manifest.keys.count
+        let offset = includeIdle ? 0 : 1
+        let train = dataset.training.filter { targets[$0] >= offset }
+        let val = dataset.validation.filter { targets[$0] >= offset }
+        guard !train.isEmpty, !val.isEmpty else { throw NativeMLPDataset.DatasetError.emptySplit }
+        var best = Float.infinity
+        for epoch in 1...epochs {
+            if cancelled() { return }
+            let indices = dataset.balancedTrainingIndices(indices: train, exclusive: targets)
+            guard !indices.isEmpty else { throw NativeMLPDataset.DatasetError.emptySplit }
+            var trainSum: Double = 0, valSum: Double = 0
+            var recorded = Array(repeating: 0, count: keys)
+            var predicted = recorded
+            for start in stride(from: 0, to: indices.count, by: batchSize) {
+                if cancelled() { return }
+                let batch = indices[start..<min(start + batchSize, indices.count)]
+                let (x, _) = dataset.batch(batch)
+                let y = MLXArray(batch.map { Int32(targets[$0] - offset) })
+                trainSum += Double(trainBatch(inputs: x, targets: y)) * Double(batch.count)
+            }
+            for start in stride(from: 0, to: val.count, by: batchSize) {
+                if cancelled() { return }
+                let batch = val[start..<min(start + batchSize, val.count)]
+                let (x, _) = dataset.batch(batch)
+                let y = MLXArray(batch.map { Int32(targets[$0] - offset) })
+                valSum += Double(validationLoss(inputs: x, targets: y)) * Double(batch.count)
+                let classes = argMax(logits(inputs: x), axis: -1).asArray(Int32.self)
+                for (row, prediction) in zip(batch, classes) {
+                    let actual = targets[row] - 1
+                    let chosen = Int(prediction) + offset - 1
+                    if actual >= 0 { recorded[actual] += 1 }
+                    if chosen >= 0 && chosen < keys { predicted[chosen] += 1 }
+                }
+            }
+            let trainLoss = Float(trainSum / Double(indices.count))
+            let valLoss = Float(valSum / Double(val.count))
+            guard trainLoss.isFinite, valLoss.isFinite else { throw NativeMLPDataset.DatasetError.invalidValues }
+            if let directory = checkpointDirectory {
+                try saveWeights(to: directory.appendingPathComponent("latest.safetensors"), epoch: epoch, validationLoss: valLoss)
+                if valLoss < best {
+                    try saveWeights(to: directory.appendingPathComponent("best.safetensors"), epoch: epoch, validationLoss: valLoss)
+                    best = valLoss
+                }
+            }
+            onEpoch(EpochResult(epoch: epoch, trainingLoss: trainLoss, validationLoss: valLoss,
+                                thresholds: [], recordedCounts: recorded, predictedCounts: predicted))
+        }
     }
 }
 #endif
