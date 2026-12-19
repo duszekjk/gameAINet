@@ -1,8 +1,11 @@
 import SwiftUI
 import Combine
+#if os(macOS)
 import AppKit
+#endif
 
 struct DetectorBenchmarkView: View {
+#if os(macOS)
     let dataset: String
     let output: String
     let python: String
@@ -10,10 +13,13 @@ struct DetectorBenchmarkView: View {
     let busy: Bool
     let monitor: TrainingController
     @ObservedObject var controller: DetectorBenchmarkController
+#else
+    @StateObject private var controller = MobileBenchmarkPresentation()
+#endif
     var session: ProjectSessionBindings = .local
     @State private var selected = 0
     @State private var automatic = true
-    private var running: Bool { session.bool("benchmark.running", fallback: controller.process != nil) }
+    private var running: Bool { session.bool("benchmark.running", fallback: localRunning) }
     private var fineTuning: Bool { session.bool("benchmark.fineTuning", fallback: controller.fineTuning) }
     private var status: String { session.string("benchmark.status", fallback: controller.status) }
     private var latest: Int { session.integerValue("benchmark.latest", fallback: controller.latest) }
@@ -22,6 +28,31 @@ struct DetectorBenchmarkView: View {
     private var trainingTotal: Int { session.integerValue("benchmark.trainingTotal", fallback: controller.trainingTotal) }
     private var annotationCount: Int { session.integerValue("benchmark.annotationCount", fallback: controller.annotationCount) }
     private var metrics: [String: Double] { session.numbers("benchmark.trainingMetrics", local: controller.trainingMetrics) }
+    private var localRunning: Bool {
+#if os(macOS)
+        controller.process != nil
+#else
+        false
+#endif
+    }
+    private var blocked: Bool {
+        if session.isRemote { return session.bool("host.busy", fallback: true) }
+#if os(macOS)
+        return busy || dataset.isEmpty || localRunning
+#else
+        return true
+#endif
+    }
+    private func start(fineTune: Bool = false) {
+#if os(macOS)
+        controller.start(dataset: dataset, output: output, python: python, confidence: confidence, monitor: monitor, fineTune: fineTune)
+#endif
+    }
+    private func stop() {
+#if os(macOS)
+        controller.process?.terminate()
+#endif
+    }
     var body: some View {
         GeometryReader { viewport in
         WorkspaceSurface {
@@ -31,11 +62,11 @@ struct DetectorBenchmarkView: View {
                         WorkspaceSharedControls()
 
             WorkspacePanel(title: "Benchmark and fine-tuning", icon: "slider.horizontal.3", compact: true) {
-                Button("Benchmark 200 frames", systemImage: "speedometer") { session.action("benchmark.start") { controller.start(dataset: dataset, output: output, python: python, confidence: confidence, monitor: monitor) } }.buttonStyle(.glassProminent).disabled(controller.process != nil || (session.isRemote ? session.bool("host.busy", fallback: false) : busy || dataset.isEmpty))
+                Button("Benchmark 200 frames", systemImage: "speedometer") { session.action("benchmark.start") { start() } }.buttonStyle(.glassProminent).disabled(blocked)
                 Stepper("Fine-tune frames: \(session.integerValue("benchmark.fineTuneCount", fallback: controller.fineTuneCount))", value: session.integer($controller.fineTuneCount, field: "benchmark.fineTuneCount"), in: 500...10_000, step: 500).disabled(running)
                 HStack {
-                Button("Fine-tune detector") { session.action("benchmark.fineTune") { controller.start(dataset: dataset, output: output, python: python, confidence: confidence, monitor: monitor, fineTune: true) } }.buttonStyle(.glass).disabled((session.isRemote ? session.bool("host.busy", fallback: true) : controller.process != nil || busy || dataset.isEmpty))
-                Button("Stop", systemImage: "stop.fill") { session.action("benchmark.stop") { controller.process?.terminate() } }.buttonStyle(.glass).tint(.red).disabled(!running)
+                Button("Fine-tune detector") { session.action("benchmark.fineTune") { start(fineTune: true) } }.buttonStyle(.glass).disabled(blocked)
+                Button("Stop", systemImage: "stop.fill") { session.action("benchmark.stop") { stop() } }.buttonStyle(.glass).tint(.red).disabled(!running)
                             }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Preview navigation", icon: "photo", compact: true) {
@@ -52,7 +83,7 @@ struct DetectorBenchmarkView: View {
             WorkspacePanel(title: "Progress", icon: "clock") {
             Text(status).font(.callout).foregroundStyle(.secondary)
             if fineTuning {
-                ProgressView(value: Double(trainingTotal > 0 ? trainingEpoch : annotationCount), total: Double(max(1,trainingTotal > 0 ? trainingTotal : controller.fineTuneCount)))
+                ProgressView(value: Double(trainingTotal > 0 ? trainingEpoch : annotationCount), total: Double(max(1,trainingTotal > 0 ? trainingTotal : session.integerValue("benchmark.fineTuneCount", fallback: controller.fineTuneCount))))
             } else {
                 ProgressView(value: Double(max(0,latest+1)), total: Double(max(1,total)))
             }
@@ -69,13 +100,17 @@ struct DetectorBenchmarkView: View {
                                 Text(String(format: "%.5f", metrics[key] ?? 0)).monospacedDigit()
                             }
                         }
+#if os(macOS)
                         if !session.isRemote, let image = NSImage(contentsOfFile: controller.trainingPlot) {
                             Image(nsImage: image).resizable().scaledToFit()
                         }
+#endif
+#if os(macOS)
                         if !session.isRemote, let image = NSImage(contentsOfFile: controller.trainingPreview) {
                             Text("Validation predictions").font(.headline)
                             Image(nsImage: image).resizable().scaledToFit()
                         }
+#endif
                         DisclosureGroup("Training log") {
                             Text(session.string("benchmark.consoleLog", fallback: controller.consoleLog)).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                         }
@@ -88,9 +123,13 @@ struct DetectorBenchmarkView: View {
                     ForEach(["original","mapillary"], id: \.self) { name in
                         VStack {
                             Text(name == "mapillary" ? "Mapillary · 512 × 512" : "Original").font(.caption.bold())
+#if os(macOS)
                             if !session.isRemote && !controller.teacherFolder.isEmpty, let image = NSImage(contentsOfFile: URL(fileURLWithPath: controller.teacherFolder).appendingPathComponent(name + ".png").path) {
                                 Image(nsImage: image).resizable().interpolation(.none).scaledToFit()
                             } else { Text("Waiting for preview").font(.caption) }
+#else
+Text("Preview transfer deferred").font(.caption)
+#endif
                         }.frame(maxWidth: .infinity)
                     }
                 }
@@ -113,6 +152,14 @@ struct DetectorBenchmarkView: View {
         }.onAppear { if automatic { selected = max(0, latest) } }
         .onChange(of: latest) { _, value in if automatic { selected = max(0, value) } }
     }
+    private func displayedStats(_ name: String) -> [String: Double]? {
+        if session.isRemote { return session.numbers("benchmark.stats." + name) }
+        return controller.stats[name]
+    }
+    private func displayedError(_ name: String) -> String? {
+        if session.isRemote { let value = session.string("benchmark.errors." + name, fallback: ""); return value.isEmpty ? nil : value }
+        return controller.errors[name]
+    }
     private func columnTitle(_ name: String) -> String {
         switch name {
         case "crop256": return "256 × 256 · stretched"
@@ -127,7 +174,7 @@ struct DetectorBenchmarkView: View {
     private func preview(_ name: String, title: String, width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.headline)
-            if let stat = controller.stats[name], let ms = stat["mean_ms"], let fps = stat["fps"], let p95 = stat["p95_ms"] {
+            if let stat = displayedStats(name), let ms = stat["mean_ms"], let fps = stat["fps"], let p95 = stat["p95_ms"] {
                 HStack {
                     VStack(alignment: .leading) { Text("Latency").font(.caption); Text(String(format: "%.1f ms", ms)).font(.title2.monospacedDigit()) }
                     Spacer()
@@ -135,20 +182,25 @@ struct DetectorBenchmarkView: View {
                 }
                     .help(String(format: "Mean %.1f ms · p95 %.1f ms · %.1f FPS", ms, p95, fps))
             }
-            if let error = controller.errors[name] {
+            if let error = displayedError(name) {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
-            if latest >= 0, let image = NSImage(contentsOfFile: URL(fileURLWithPath: controller.folder).appendingPathComponent(String(format: "%04d", selected)).appendingPathComponent(name + ".jpg").path) {
+            #if os(macOS)
+            if !session.isRemote, latest >= 0, let image = NSImage(contentsOfFile: URL(fileURLWithPath: controller.folder).appendingPathComponent(String(format: "%04d", selected)).appendingPathComponent(name + ".jpg").path) {
                 Image(nsImage: image).resizable().scaledToFit()
             } else {
-                Text("No result").frame(maxWidth: .infinity, minHeight: 100)
+                Text(session.isRemote ? "Preview transfer deferred" : "No result").frame(maxWidth: .infinity, minHeight: 100)
             }
+#else
+            Text("Preview transfer deferred").frame(maxWidth: .infinity, minHeight: 100)
+#endif
         }.frame(width: width, alignment: .leading).padding(8)
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
 }
 
+#if os(macOS)
 @MainActor
 final class DetectorBenchmarkController: ObservableObject {
     @Published var trainingEpoch = 0
@@ -248,3 +300,16 @@ final class DetectorBenchmarkController: ObservableObject {
         do { try p.run() } catch { process = nil; status = error.localizedDescription; try? pipe.fileHandleForWriting.close() }
     }
 }
+
+#else
+private final class MobileBenchmarkPresentation: ObservableObject {
+    @Published var fineTuneCount = 1000
+    let fineTuning = false
+    let status = "", consoleLog = "", teacherStatus = ""
+    let latest = -1, total = 200, trainingEpoch = 0, trainingTotal = 0, annotationCount = 0
+    let trainingElapsed = 0.0, trainingETA = 0.0
+    let trainingMetrics: [String: Double] = [:]
+    let stats: [String: [String: Double]] = [:]
+    let errors: [String: String] = [:]
+}
+#endif

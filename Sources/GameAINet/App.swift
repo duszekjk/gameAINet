@@ -443,19 +443,19 @@ if activeRemoteBindings.isRemote {
 #else
                 PlayView(session: bindings).id(selection.deviceID.uuidString + selection.projectID)
 #endif
-            } else if selectedTab == 4, useNativeMacViews {
+            } else if selectedTab == 4, device?.presentationPlatform == .mac {
 #if os(macOS)
                 DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer, controller: benchmark, session: bindings)
                     .id(selection.deviceID.uuidString + selection.projectID)
 #else
-                EmptyView()
+                DetectorBenchmarkView(session: bindings).id(selection.deviceID.uuidString + selection.projectID)
 #endif
-            } else if selectedTab == 3, useNativeMacViews {
+            } else if selectedTab == 3, device?.presentationPlatform == .mac {
 #if os(macOS)
                 ArchitectureComparisonView(trainer: trainer, mlp: mlp, controller: architecture, session: bindings)
                     .id(selection.deviceID.uuidString + selection.projectID)
 #else
-                EmptyView()
+                ArchitectureComparisonView(session: bindings).id(selection.deviceID.uuidString + selection.projectID)
 #endif
             } else if selectedTab == 2, let state, state.fields["play.running"] != nil {
                 ScrollView { VStack(alignment: .leading, spacing: 12) {
@@ -1288,6 +1288,10 @@ if activeRemoteBindings.isRemote {
             return FileManager.default.fileExists(atPath: root.appendingPathComponent(modelMode == "vision" ? "advanced" : modelMode).appendingPathComponent(name).path)
                 || (modelMode == "vision" && FileManager.default.fileExists(atPath: root.appendingPathComponent(name).path))
         }.map { .text($0) })
+        for (name, stats) in benchmark.stats {
+            fields["benchmark.stats." + name] = .object(stats.filter { $0.value.isFinite }.mapValues { .number($0) })
+        }
+        for (name, error) in benchmark.errors { fields["benchmark.errors." + name] = .text(error) }
         fields["benchmark.running"] = .bool(benchmark.process != nil)
         fields["benchmark.fineTuning"] = .bool(benchmark.fineTuning)
         fields["benchmark.status"] = .text(benchmark.status)

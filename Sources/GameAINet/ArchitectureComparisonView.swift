@@ -1,13 +1,21 @@
 import SwiftUI
 import Combine
 import WebKit
+#if os(macOS)
 import AppKit
+#else
+import UIKit
+#endif
 import Foundation
 
 struct ArchitectureComparisonView: View {
+#if os(macOS)
     let trainer: TrainingController
     let mlp: MLPTrainingController
     @ObservedObject var controller: ArchitectureGenerationController
+#else
+    @StateObject private var controller = MobileArchitecturePresentation()
+#endif
     var session: ProjectSessionBindings = .local
     private var isGenerating: Bool { session.bool("architecture.running", fallback: controller.isGenerating) }
     private var status: String { session.string("architecture.status", fallback: controller.status) }
@@ -15,10 +23,15 @@ struct ArchitectureComparisonView: View {
         if session.isRemote { let error = session.string("architecture.error", fallback: ""); return error.isEmpty ? nil : error }
         return controller.generationError
     }
+    private func generate() {
+#if os(macOS)
+        controller.generate(outputPath: trainer.output)
+#endif
+    }
     var body: some View {
         GeometryReader { viewport in
         WorkspaceSurface {
-                WorkspaceHeading(title: "Network architecture", subtitle: status, icon: "point.3.connected.trianglepath.dotted", trailing: AnyView(HStack { if isGenerating { ProgressView().controlSize(.small) }; Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { session.action("architecture.generate") { controller.generate(outputPath: trainer.output) } }.buttonStyle(.glass).disabled(isGenerating || (session.isRemote && session.bool("host.busy", fallback: true))) }))
+                WorkspaceHeading(title: "Network architecture", subtitle: status, icon: "point.3.connected.trianglepath.dotted", trailing: AnyView(HStack { if isGenerating { ProgressView().controlSize(.small) }; Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { session.action("architecture.generate") { generate() } }.buttonStyle(.glass).disabled(isGenerating || (session.isRemote && session.bool("host.busy", fallback: true))) }))
         GlassEffectContainer(spacing: 12) {
         WorkspaceMosaic(viewport: viewport.size) {
             if let generationError {
@@ -26,8 +39,12 @@ struct ArchitectureComparisonView: View {
                     HStack {
                         Spacer()
                         Button("Copy error", systemImage: "doc.on.doc") {
+ #if os(macOS)
                             NSPasteboard.general.clearContents()
                             NSPasteboard.general.setString(generationError, forType: .string)
+#else
+                            UIPasteboard.general.string = generationError
+#endif
                         }.buttonStyle(.glass)
                     }
                     ScrollView {
@@ -36,12 +53,14 @@ struct ArchitectureComparisonView: View {
                     }.frame(maxHeight: .infinity)
                 }.workspaceCell(.large)
             } else if !session.isRemote, let documentURL = controller.documentURL {
+#if os(macOS)
                 ForEach(["mlp", "simple", "advanced", "alexnet"].filter { FileManager.default.fileExists(atPath: documentURL.appendingPathComponent($0 + ".svg").path) }, id: \.self) { name in
                     WorkspacePanel(title: ["mlp": "MLP", "simple": "Simple Vision", "advanced": "Advanced Vision", "alexnet": "AlexNet · torchvision"][name] ?? name, icon: "point.3.connected.trianglepath.dotted", kind: .chart) {
                         ArchitectureWebView(url: documentURL.appendingPathComponent(name + ".html"))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                     }.workspaceCell(.large)
                 }
+ #endif
             } else {
                 VStack(spacing: 10) {
                     Image(systemName: "point.3.connected.trianglepath.dotted").font(.largeTitle)
@@ -57,6 +76,7 @@ struct ArchitectureComparisonView: View {
 
 }
 
+#if os(macOS)
 final class ArchitectureGenerationController: ObservableObject {
     @Published var status = "Select Generate to trace the installed PyTorch models."
     @Published var documentURL: URL?
@@ -203,3 +223,11 @@ private struct ArchitectureWebView: NSViewRepresentable {
         }
     }
 }
+
+#else
+private final class MobileArchitecturePresentation: ObservableObject {
+    let status = "", isGenerating = false
+    let generationError: String? = nil
+    let documentURL: URL? = nil
+}
+#endif
