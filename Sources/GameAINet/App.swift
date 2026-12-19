@@ -159,8 +159,8 @@ if activeRemoteBindings.isRemote {
                     Text("Simple Vision").tag("simple")
                     Text("YOLO + MLP").tag("mlp")
                 }.pickerStyle(.menu).disabled(editableProjectBusy)
-                    if selectedTab == 1 {
-                        TrainingRunModePicker(resume: activeRemoteBindings.toggle($trainer.resumeTraining, field: "training.resume"), output: trainer.output, folder: modelMode == "vision" ? "advanced" : modelMode)
+                    if selectedTab == 1 && !activeRemoteBindings.isRemote {
+                        TrainingRunModePicker(resume: $trainer.resumeTraining, output: trainer.output, folder: modelMode == "vision" ? "advanced" : modelMode)
                     }
                 }),
                 keyboard: selectedTab == 4 ? nil : AnyView(VStack(alignment: .leading, spacing: 6) {
