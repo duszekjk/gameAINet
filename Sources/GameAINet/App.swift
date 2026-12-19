@@ -156,10 +156,7 @@ if activeRemoteBindings.isRemote {
     Button { activeRemoteBindings.action("record.refreshTargets") {} } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
 } else {
 #if os(macOS)
-    WorkspaceLabeledPicker("Window or display", selection: $recorder.selectedTargetID) {
-        Text("Choose a source").tag("")
-        ForEach(recorder.availableTargets) { Text($0.name).tag($0.id) }
-    }
+    WorkspaceCaptureSourcePicker(selection: $recorder.selectedTargetID, options: recorder.availableTargets.map { .init(id: $0.id, name: $0.name) })
     Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "arrow.clockwise") }.buttonStyle(.glass).help("Refresh sources")
 #endif
 }
@@ -1331,6 +1328,7 @@ if activeRemoteBindings.isRemote {
         }
         recorder.configuration = p.configuration
 #if os(macOS)
+        recorder.capturePreferenceProject = p.id
         let previousDataset = trainer.dataset
         if !previousDataset.isEmpty {
             saveKeyboardSelection(trainer.selectedAdvancedKeys, dataset: previousDataset, mode: "advanced", associatedDataset: trainer.advancedSelectionDataset)

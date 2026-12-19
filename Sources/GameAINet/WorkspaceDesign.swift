@@ -904,12 +904,14 @@ struct WorkspaceCaptureSourcePicker: View {
     @Binding var selection: String
     let options: [Option]
     @State private var frozenOptions: [Option] = []
+    @State private var sourceSearch = ""
     @State private var showing = false
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("Window or display").font(.caption).foregroundStyle(.secondary)
             Button {
                 frozenOptions = options
+                sourceSearch = ""
                 showing = true
             } label: {
                 HStack {
@@ -921,7 +923,7 @@ struct WorkspaceCaptureSourcePicker: View {
             }.buttonStyle(.bordered)
             .sheet(isPresented: $showing) {
                 NavigationStack {
-                    List(frozenOptions) { option in
+                    List(frozenOptions.filter { sourceSearch.isEmpty || $0.name.localizedCaseInsensitiveContains(sourceSearch) }) { option in
                         Button {
                             selection = option.id
                             showing = false
@@ -934,6 +936,7 @@ struct WorkspaceCaptureSourcePicker: View {
                         }.buttonStyle(.plain)
                     }
                     .navigationTitle("Window or display")
+                    .searchable(text: $sourceSearch, prompt: "Search windows and displays")
                     .toolbar {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Cancel") { showing = false }

@@ -22,9 +22,11 @@ enum RecorderError: LocalizedError {
 final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelegate {
     @Published var configuration = RecorderConfiguration()
     @Published var availableTargets: [CaptureTarget] = []
+    var capturePreferenceProject = ""
     private var restoringTarget = false
     private func sourceKey(_ id: String) -> String {
-        id.hasPrefix("window:") ? "GameAINet.capture.windowName" : "GameAINet.capture.displayName"
+        let base = id.hasPrefix("window:") ? "GameAINet.capture.windowName" : "GameAINet.capture.displayName"
+        return capturePreferenceProject.isEmpty ? base : base + "." + capturePreferenceProject
     }
     private func stableSourceName(_ target: CaptureTarget) -> String {
         target.name.replacingOccurrences(of: #" \[\d+×\d+ pt\]$"#, with: "", options: .regularExpression)
@@ -87,13 +89,19 @@ final class Recorder: NSObject, ObservableObject, SCStreamOutput, SCStreamDelega
                 .map { CaptureTarget(kind: .window($0.windowID),
                     name: "\($0.owningApplication?.applicationName ?? "App") — \($0.title ?? "Window") [\(Int($0.frame.width))×\(Int($0.frame.height)) pt]") }
             let targets = area == .window ? windows : displays
-            let key = area == .window ? "GameAINet.capture.windowName" : "GameAINet.capture.displayName"
+            let key = sourceKey(area == .window ? "window:" : "display:")
             let remembered = UserDefaults.standard.string(forKey: key)
-            let matching = targets.filter { stableSourceName($0) == remembered }
-            let current = targets.first { $0.id == selectedTargetID }
-            let resolved = current.flatMap { target in
-                remembered == nil || stableSourceName(target) == remembered ? target : nil
-            } ?? (matching.count == 1 ? matching.first : nil)
+            let application = remembered?.components(separatedBy: " — ").first
+            let matching = targets.filter { target in
+                guard let remembered else { return false }
+                if area == .window {
+                    return target.name.components(separatedBy: " — ").first == application
+                }
+                return stableSourceName(target) == remembered
+            }
+            let current = matching.first { $0.id == selectedTargetID }
+            let exact = matching.first { stableSourceName($0) == remembered }
+            let resolved = current ?? exact ?? matching.first
             restoringTarget = true
             availableTargets = targets
             selectedTargetID = resolved?.id ?? ""
