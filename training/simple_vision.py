@@ -213,7 +213,19 @@ class Frames(Dataset):
 
 def build(backbone, count, pretrained=False, freeze=False):
     factory = getattr(models, BACKBONES[backbone])
-    net = factory(weights=models.get_model_weights(factory).DEFAULT if pretrained else None)
+    weights = models.get_model_weights(factory).DEFAULT if pretrained else None
+    if weights is not None:
+        # Distinguish an uncached torchvision download from an idle training loop.
+        # This is particularly important for large ResNet weights on macOS.
+        from urllib.parse import urlparse
+        cached = Path(torch.hub.get_dir()) / "checkpoints" / Path(urlparse(weights.url).path).name
+        if cached.is_file():
+            emit("info", message=f"{backbone}: loading pretrained weights from {cached} ({cached.stat().st_size / 1048576:.1f} MiB)")
+        else:
+            emit("info", message=f"{backbone}: pretrained weights missing from cache; torchvision will download {weights.url}. No epoch progress until the download completes.")
+    emit("info", message=f"{backbone}: constructing network architecture")
+    net = factory(weights=weights)
+    emit("info", message=f"{backbone}: model constructed; configuring classifier")
     if freeze:
         for p in net.parameters():
             p.requires_grad_(False)
@@ -383,6 +395,8 @@ def train(args):
                         emit("info", message=f"Epoch {epoch}: first {'training' if i == 0 else 'validation'} batch transferred; starting forward pass…")
                     if i==0: opt.zero_grad(set_to_none=True)
                     logits = net(x)
+                    if step == 1:
+                        emit("info", message=f"Epoch {epoch}: first {'training' if i == 0 else 'validation'} forward pass completed; computing loss…")
                     if single:
                         target = torch.where(y.any(dim=1), y.argmax(dim=1)+1, 0) if include_none else y.argmax(dim=1)
                         loss = criterion(logits,target)
