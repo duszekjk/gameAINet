@@ -8,6 +8,9 @@ final class RemoteTransport {
     var onError: ((String) -> Void)?
     var onConnect: ((UUID) -> Void)?
 
+    private let serviceType: String
+    init(serviceType: String = RemoteProtocol.serviceType) { self.serviceType = serviceType }
+
     private var listener: NWListener?
     private var browser: NWBrowser?
     private var links: [UUID: NWConnection] = [:]
@@ -38,7 +41,7 @@ final class RemoteTransport {
         serviceName = groupPrefix + deviceID.uuidString.lowercased()
         let current = generation
         let l = try NWListener(using: parameters())
-        l.service = NWListener.Service(name: serviceName, type: RemoteProtocol.serviceType)
+        l.service = NWListener.Service(name: serviceName, type: serviceType)
         l.newConnectionHandler = { [weak self] connection in
             guard let self, self.generation == current else { connection.cancel(); return }
             self.attach(connection)
@@ -50,7 +53,7 @@ final class RemoteTransport {
         listener = l
         l.start(queue: .main)
 
-        let b = NWBrowser(for: .bonjour(type: RemoteProtocol.serviceType, domain: nil), using: parameters())
+        let b = NWBrowser(for: .bonjour(type: serviceType, domain: nil), using: parameters())
         b.browseResultsChangedHandler = { [weak self] results, _ in
             guard let self, self.generation == current else { return }
             self.discovered = Set(results.compactMap { result in
