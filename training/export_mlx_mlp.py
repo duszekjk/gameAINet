@@ -22,6 +22,34 @@ def export(cache, metadata, dataset, output):
         raise ValueError("Invalid cache values")
     if not all(isinstance(group, str) for group in groups):
         raise ValueError("Invalid recording groups")
+    # Resolve exclusive targets using the same event ordering as the Python trainer.
+    from mlp_pipeline import recording_data, rows
+    frames = recording_data(dataset, keys)
+    if len(frames) != len(y):
+        raise ValueError("Cache frame count mismatch; rebuild preprocessing")
+    exclusive = []
+    last_group = None
+    for i, (group, t, path, target) in enumerate(frames):
+        if group != groups[i] or not np.array_equal(target, y[i]):
+            raise ValueError("Cache frame order or labels changed; rebuild preprocessing")
+        if group != last_group:
+            events = sorted((float(e["t"]), j, int(float(e["keycode"])))
+                            for j, e in enumerate(rows(path.parent / "events.csv"))
+                            if e.get("type") == "key_down" and float(e.get("autorepeat") or 0) == 0)
+            cursor, recent, last_group = 0, {}, group
+        while cursor < len(events) and events[cursor][0] <= t:
+            stamp, order, key = events[cursor]
+            recent[key] = (stamp, order)
+            cursor += 1
+        active = np.flatnonzero(y[i])
+        if len(active) == 0:
+            exclusive.append(0)
+        elif len(active) == 1:
+            exclusive.append(int(active[0]) + 1)
+        elif any(keys[k] not in recent for k in active):
+            exclusive.append(-1)
+        else:
+            exclusive.append(int(max(active, key=lambda k: recent[keys[k]])) + 1)
     output.parent.mkdir(parents=True, exist_ok=True)
     if output.exists():
         raise FileExistsError(output)
@@ -32,7 +60,7 @@ def export(cache, metadata, dataset, output):
         y.tofile(stage / "labels.f32")
         (stage / "manifest.json").write_text(json.dumps({
             "rows": len(x), "features": x.shape[1], "keys": keys,
-            "groups": groups,
+            "groups": groups, "exclusiveTargets": exclusive,
             "explicitValidation": any((dataset / n).is_dir() for n in ("val", "validation")),
         }))
         (stage / "preprocessing.json").write_text(json.dumps(meta))
