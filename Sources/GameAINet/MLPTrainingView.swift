@@ -448,12 +448,10 @@ final class MLPTrainingController: ObservableObject {
             status = "Native baseline requires pretrained and backbone freezing to be disabled."
             return
         }
-        guard !monitor.colorAugmentation || (monitor.brightnessAugmentation == 0 &&
-            monitor.contrastAugmentation == 0 && monitor.saturationAugmentation == 0 &&
-            monitor.sharpnessAugmentation == 0 && monitor.hueAugmentation == 0) else {
-            status = "Native color augmentation is not available yet. Set its strengths to zero for MLX."
-            return
-        }
+        let augmentation = monitor.colorAugmentation ? NativeVisionAugmentation(
+            brightness: monitor.brightnessAugmentation, contrast: monitor.contrastAugmentation,
+            saturation: monitor.saturationAugmentation, sharpness: monitor.sharpnessAugmentation,
+            hue: monitor.hueAugmentation) : NativeVisionAugmentation()
         guard ["native-baseline-v1", "mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"].contains(simpleBackbone) else {
             status = "MLX currently supports Native CNN baseline, MobileNetV3 Small/Large, ResNet-18/34/50/101 and EfficientNet B0/B2/B3/B4."
             return
@@ -511,7 +509,7 @@ final class MLPTrainingController: ObservableObject {
                     flipProbability: flip,
                     flipKeys: flipLeftCode.flatMap { left in flipRightCode.map { (left, $0) } },
                     checkpointDirectory: checkpointDirectory, workers: workers, prefetchSteps: prefetchSteps,
-                    cancelled: { Task.isCancelled },
+                    augmentation: augmentation, cancelled: { Task.isCancelled },
                     onEpoch: { result in
                         let synchronizer = DispatchSemaphore(value: 0)
                         Task { @MainActor [weak self] in
