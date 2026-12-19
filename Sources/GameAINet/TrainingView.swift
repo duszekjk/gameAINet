@@ -296,7 +296,7 @@ struct TrainingView: View {
                 SharedTrainingDropoutPanel(currentFrameDropout: session.number($trainer.currentFrameDropout, field: "training.currentFrameDropout"), controlHistoryDropout: session.number($trainer.controlHistoryDropout, field: "training.controlHistoryDropout"))
                 SharedTrainingAugmentationPanel(colorAugmentation: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"), brightnessAugmentation: session.number($trainer.brightnessAugmentation, field: "training.brightnessAugmentation"), contrastAugmentation: session.number($trainer.contrastAugmentation, field: "training.contrastAugmentation"), saturationAugmentation: session.number($trainer.saturationAugmentation, field: "training.saturationAugmentation"), sharpnessAugmentation: session.number($trainer.sharpnessAugmentation, field: "training.sharpnessAugmentation"), hueAugmentation: session.number($trainer.hueAugmentation, field: "training.hueAugmentation"), dataset: session.isRemote ? "" : datasetPath, flipProbability: session.number($trainer.flipProbability, field: "training.flipProbability"), flipLeft: session.text($trainer.flipLeft, field: "training.flipLeft"), flipRight: session.text($trainer.flipRight, field: "training.flipRight"))
                 WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
-                    Picker("Metric", selection: session.text($trainer.qualityMetric, field: "training.qualityMetric")) {
+                    WorkspaceLabeledPicker("Metric", selection: session.text($trainer.qualityMetric, field: "training.qualityMetric")) {
                         Text("Unweighted MSE").tag("mse")
                         Text("Weighted loss").tag("weighted")
                     }
@@ -1196,7 +1196,7 @@ struct MobileTrainingView: View {
                     if activeMode == "vision" {
                     if isMacHost {
                 WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
-                    Picker("Metric", selection: session.text(.constant("mse"), field: "training.qualityMetric")) {
+                    WorkspaceLabeledPicker("Metric", selection: session.text(.constant("mse"), field: "training.qualityMetric")) {
                         Text("Unweighted MSE").tag("mse")
                         Text("Weighted loss").tag("weighted")
                     }
@@ -1295,7 +1295,7 @@ struct SharedTrainingArchitecturePanel: View {
     let chooseCheckpoint: () -> Void
     var body: some View {
                 WorkspacePanel(title: "Model architecture and initial weights", icon: "brain.head.profile", infoTopic: "encoder", settingsColumns: true) {
-                    Picker("Image encoder", selection: $backbone) {
+                    WorkspaceLabeledPicker("Image encoder", selection: $backbone) {
                         Text("MobileNetV3 Small").tag("mobilenet")
                         Text("MobileNetV3 Large").tag("mobilenet_large")
                         Text("ResNet18").tag("resnet18")
@@ -1307,7 +1307,7 @@ struct SharedTrainingArchitecturePanel: View {
                         Text("EfficientNet-B3").tag("efficientnet_b3")
                         Text("EfficientNet-B4").tag("efficientnet_b4")
                     }
-                    Picker("Initialize weights", selection: $initializationMode) {
+                    WorkspaceLabeledPicker("Initialize weights", selection: $initializationMode) {
                         Text("Random — all weights").tag("random")
                         Text("ImageNet — visual encoder only").tag("imagenet")
                         Text("Previous model — shared core, new controls").tag("core")
@@ -1338,32 +1338,32 @@ struct SharedTrainingArchitecturePanel: View {
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         HStack { Text("Dense network widths").font(.headline); EducationInfoButton(topic: "fusion") }
-                        Picker("Fusion layers", selection: $fusionWidth) {
+                        WorkspaceLabeledPicker("Fusion layers", selection: $fusionWidth) {
                             ForEach([1024,2048,3072,4096], id: \.self) { Text("\($0) units").tag($0) }
                         }
-                        Picker("Action GRU", selection: $actionWidth) {
+                        WorkspaceLabeledPicker("Action GRU", selection: $actionWidth) {
                             ForEach([256,512,768,1024], id: \.self) { Text("\($0) units").tag($0) }
                         }
-                        Picker("Long-context summary", selection: $summaryWidth) {
+                        WorkspaceLabeledPicker("Long-context summary", selection: $summaryWidth) {
                             ForEach([256,512,768,1024], id: \.self) { Text("\($0) units").tag($0) }
                         }
                     }
                     .disabled(resumeTraining)
                     Toggle("Predict four future RGB frames (64×64 grid)", isOn: $predictFutureFrames)
                     if predictFutureFrames {
-                        Picker("Future diversity loss weight", selection: $futureDiversityWeight) {
+                        WorkspaceLabeledPicker("Future diversity loss weight", selection: $futureDiversityWeight) {
                             Text("Off").tag(0.0)
                             ForEach([0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0], id: \.self) {
                                 Text(String($0)).tag($0)
                             }
                         }
                         Group {
-                            Picker("Future diversity MAE threshold", selection: $futureDiversityThreshold) {
+                            WorkspaceLabeledPicker("Future diversity MAE threshold", selection: $futureDiversityThreshold) {
                                 ForEach([0.05, 0.1, 0.15, 0.2, 0.25, 0.3, 0.4, 0.5], id: \.self) {
                                     Text(String($0)).tag($0)
                                 }
                             }
-                            Picker("Sampled pixels per image", selection: $futureDiversityPixels) {
+                            WorkspaceLabeledPicker("Sampled pixels per image", selection: $futureDiversityPixels) {
                                 ForEach([16, 32, 64, 128, 256, 512, 1024], id: \.self) {
                                     Text(String($0)).tag($0)
                                 }
@@ -1371,7 +1371,7 @@ struct SharedTrainingArchitecturePanel: View {
                         }
                         .disabled(futureDiversityWeight == 0)
                     }
-                    Picker("Mouse signal", selection: $mouseMode) {
+                    WorkspaceLabeledPicker("Mouse signal", selection: $mouseMode) {
                         Text("Automatic detection").tag("auto")
                         Text("Cursor displacement").tag("cursor")
                         Text("Raw mouse delta").tag("raw")
@@ -1385,13 +1385,13 @@ struct SharedTrainingDropoutPanel: View {
     @Binding var controlHistoryDropout: Double
     var body: some View {
                 WorkspacePanel(title: "Structured input dropout", icon: "slider.horizontal.3", infoTopic: "dropout", compact: true) {
-                    Picker("Current frame", selection: $currentFrameDropout) {
+                    WorkspaceLabeledPicker("Current frame", selection: $currentFrameDropout) {
                         Text("Off").tag(0.0)
                         Text("0.1%").tag(0.001)
                         Text("0.5% (default)").tag(0.005)
                         Text("1%").tag(0.01)
                     }
-                    Picker("Keyboard + mouse history", selection: $controlHistoryDropout) {
+                    WorkspaceLabeledPicker("Keyboard + mouse history", selection: $controlHistoryDropout) {
                         Text("Off").tag(0.0)
                         Text("0.1%").tag(0.001)
                         Text("0.5% (default)").tag(0.005)
@@ -1409,17 +1409,17 @@ private struct SharedTrainingBatchPanels: View {
     @Binding var tbpttFrames: Int
     var body: some View {
                 WorkspacePanel(title: "Epochs and batches", icon: "slider.horizontal.3", infoTopic: "batch-size", settingsColumns: true) {
-                    Picker(resumeTraining ? "Additional epochs" : "Epochs", selection: $epochs) {
+                    WorkspaceLabeledPicker(resumeTraining ? "Additional epochs" : "Epochs", selection: $epochs) {
                         ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in Text(n.formatted()).tag(n) }
                     }
                     .pickerStyle(.menu)
-                    Picker("Batch size", selection: $batchSize) {
+                    WorkspaceLabeledPicker("Batch size", selection: $batchSize) {
                         ForEach([1,2,4,8,16,32,64,128], id: \.self) { Text(String($0)).tag($0) }
                     }
                     Stepper("Video-only streams per batch: \(videoStreams)", value: $videoStreams, in: 0...max(0, batchSize - 1))
                     }.workspaceCell(.small)
                 WorkspacePanel(title: "Recurrent backpropagation", icon: "slider.horizontal.3", infoTopic: "tbptt", compact: true) {
-                    Picker("Recurrent backpropagation", selection: $tbpttFrames) {
+                    WorkspaceLabeledPicker("Recurrent backpropagation", selection: $tbpttFrames) {
                         Text("Detached (1 frame)").tag(1)
                         Text("2 frames").tag(2)
                         Text("3 frames").tag(3)
@@ -1504,19 +1504,19 @@ struct SharedTrainingLossPanel: View {
     @Binding var mouseLossScale: Double
     var body: some View {
                 WorkspacePanel(title: "Loss function", icon: "slider.horizontal.3", infoTopic: "loss", compact: true) {
-                    Picker("Objective", selection: $lossMode) {
+                    WorkspaceLabeledPicker("Objective", selection: $lossMode) {
                         Text("Frequency-weighted MSE (one-hot)").tag("mse")
                         Text("Frequency-weighted MAE (one-hot)").tag("mae")
                         Text("Composite (CE / BCE / Huber)").tag("composite")
                     }
-                    Picker("Keyboard weight", selection: $actionLossScale) {
+                    WorkspaceLabeledPicker("Keyboard weight", selection: $actionLossScale) {
                         Text("1×").tag(1.0)
                         Text("10×").tag(10.0)
                         Text("25×").tag(25.0)
                         Text("100× (default)").tag(100.0)
                         Text("200×").tag(200.0)
                     }
-                    Picker("Mouse weight", selection: $mouseLossScale) {
+                    WorkspaceLabeledPicker("Mouse weight", selection: $mouseLossScale) {
                         Text("1×").tag(1.0)
                         Text("10×").tag(10.0)
                         Text("100×").tag(100.0)

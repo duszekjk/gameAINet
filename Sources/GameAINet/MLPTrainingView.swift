@@ -572,7 +572,7 @@ struct MLPTrainingView: View {
             }.workspaceCell(.small)
             if !simple {
             WorkspacePanel(title: "Training duration", icon: "clock", infoTopic: "epochs") {
-                Picker(session.bool("training.resume", fallback: trainer.resumeTraining) ? "Additional epochs" : "Epochs", selection: session.integer($controller.epochs, field: "training.mlp.epochs")) {
+                WorkspaceLabeledPicker(session.bool("training.resume", fallback: trainer.resumeTraining) ? "Additional epochs" : "Epochs", selection: session.integer($controller.epochs, field: "training.mlp.epochs")) {
                     ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in
                         Text(n.formatted()).tag(n)
                     }
@@ -876,7 +876,7 @@ struct SharedSimpleClassifierPanel: View {
     let running: Bool
     var body: some View {
 WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizontal.3", infoTopic: "simple", settingsColumns: true) {
-                    Picker("Encoder", selection: $simpleBackbone) {
+                    WorkspaceLabeledPicker("Encoder", selection: $simpleBackbone) {
                         ForEach(["mobilenet", "mobilenet_large", "resnet18", "resnet34", "resnet50", "resnet101", "efficientnet", "efficientnet_b2", "efficientnet_b3", "efficientnet_b4"], id: \.self) { name in
                             Text(name).tag(name)
                         }
@@ -884,10 +884,10 @@ WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizon
                     Toggle("Pretrained weights", isOn: $simplePretrained)
                     Toggle("Freeze encoder", isOn: $simpleFreeze)
                         .disabled(!simplePretrained)
-                    Picker("Batch size", selection: $simpleBatch) {
+                    WorkspaceLabeledPicker("Batch size", selection: $simpleBatch) {
                         ForEach([1,2,4,8,16,32,64,128,256,512,1024], id: \.self) { n in Text(String(n)).tag(n) }
                     }
-                    Picker(resumeTraining ? "Additional epochs" : "Epochs", selection: $epochs) {
+                    WorkspaceLabeledPicker(resumeTraining ? "Additional epochs" : "Epochs", selection: $epochs) {
                         ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in
                             Text(n.formatted()).tag(n)
                         }
@@ -924,7 +924,7 @@ struct SharedDetectorPanel: View {
     let running: Bool
     var body: some View {
 WorkspacePanel(title: "Detector and feature preprocessing", icon: "slider.horizontal.3", infoTopic: "detector", settingsColumns: true) {
-                Picker("Detector", selection: $detector) {
+                WorkspaceLabeledPicker("Detector", selection: $detector) {
                     Text("Driving: Fine-tuned YOLO26s-sem 256 + YOLO26n 512").tag("yolo26roadft")
                     Text("Driving: Original YOLO26s-sem 256 + YOLO26n 512").tag("yolo26road")
                     Text("Driving: YOLOPv2 (objects + road + lanes)").tag("yolopv2")
@@ -965,12 +965,12 @@ struct SharedDenseMLPPanel: View {
 WorkspacePanel(title: "Dense MLP architecture and optimization", icon: "brain.head.profile", infoTopic: "mlp", settingsColumns: true) {
                 TextField("Hidden units (comma-separated)", text: $hidden)
                     .textFieldStyle(.roundedBorder)
-                Picker("Dropout", selection: $dropout) {
+                WorkspaceLabeledPicker("Dropout", selection: $dropout) {
                     ForEach([0.0, 0.1, 0.2, 0.3, 0.5], id: \.self) { value in
                         Text("\(Int(value * 100))%").tag(value)
                     }
                 }
-                Picker("Batch size", selection: $batch) {
+                WorkspaceLabeledPicker("Batch size", selection: $batch) {
                     ForEach([16,32,64,128,256], id: \.self) { n in
                         Text(String(n)).tag(n)
                     }

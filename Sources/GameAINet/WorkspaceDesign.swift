@@ -94,13 +94,24 @@ private struct WorkspaceFittedContent<Content: View>: View {
     let bounds: CGSize
     let content: Content
 
+    private var contentScale: CGFloat {
+#if os(iOS)
+        UIDevice.current.userInterfaceIdiom == .pad ? 0.8 : 1
+#else
+        1
+#endif
+    }
+
     var body: some View {
+        let scale = contentScale
         ViewThatFits(in: .vertical) {
             content.fixedSize(horizontal: false, vertical: true)
             ScrollView(.vertical) {
                 content
             }
         }
+        .frame(width: bounds.width / scale, height: bounds.height / scale, alignment: .topLeading)
+        .scaleEffect(scale, anchor: .topLeading)
         .frame(width: bounds.width, height: bounds.height, alignment: .topLeading)
         .clipped()
     }
@@ -864,5 +875,23 @@ private struct WorkspaceSettingsFlow: Layout {
         for (index, view) in subviews.enumerated() {
             view.place(at: CGPoint(x: bounds.minX + points[index].x, y: bounds.minY + points[index].y), anchor: .topLeading, proposal: ProposedViewSize(width: width, height: nil))
         }
+    }
+}
+
+/// Keep setting labels visible regardless of the platform's automatic picker style.
+struct WorkspaceLabeledPicker<Selection: Hashable, Content: View>: View {
+    let title: String
+    @Binding var selection: Selection
+    @ViewBuilder var content: () -> Content
+    init(_ title: String, selection: Binding<Selection>, @ViewBuilder content: @escaping () -> Content) {
+        self.title = title; self._selection = selection; self.content = content
+    }
+    var body: some View {
+        HStack(spacing: 5) {
+            Text(title).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 2)
+            Picker(title, selection: $selection, content: content).pickerStyle(.menu).labelsHidden()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
