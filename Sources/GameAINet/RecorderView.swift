@@ -241,7 +241,7 @@ struct RecorderView: View {
                     WorkspacePanel(title: "Capture source", icon: "camera", infoTopic: "capture-source", settingsColumns: true) {
                         if !mobileHost {
                         if displayConfig.area == .center {
-                            Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { expandedCapture.toggle() }.buttonStyle(.borderless)
+                            Button(expandedCapture ? "Show less" : "More settings", systemImage: expandedCapture ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedCapture.toggle() } }.buttonStyle(.borderless)
                         }
                         WorkspaceSettingsColumns(expanded: expandedCapture) {
                         RecordingSettingsPicker("Area", selection: Binding(get: { displayConfig.area }, set: { newValue in
@@ -309,7 +309,7 @@ Button { session.action("record.refreshTargets") { Task { await recorder.refresh
                         }
                     }.glassEffectID("capture", in: glassNamespace).workspaceCell(!mobileHost && expandedCapture && displayConfig.area == .center ? .medium : .small)
                     WorkspacePanel(title: "Screenshots", icon: "camera", settingsColumns: true) {
-                        Button(expandedScreenshots ? "Show less" : "More settings", systemImage: expandedScreenshots ? "chevron.up" : "chevron.down") { expandedScreenshots.toggle() }.buttonStyle(.borderless)
+                        Button(expandedScreenshots ? "Show less" : "More settings", systemImage: expandedScreenshots ? "chevron.up" : "chevron.down") { withAnimation(.spring(response: 0.45, dampingFraction: 0.82)) { expandedScreenshots.toggle() } }.buttonStyle(.borderless)
                         WorkspaceSettingsColumns(expanded: expandedScreenshots) {
                         RecordingSettingsPicker("Resolution", selection: Binding(get: { displayConfig.outputSize }, set: { newValue in session.set("record.outputSize", .text(newValue.rawValue)) { recorder.configuration.outputSize = newValue } })) {
                     ForEach(OutputSize.allCases) { Text($0.rawValue).tag($0) }
