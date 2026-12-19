@@ -225,6 +225,9 @@ extension NativeMLPTrainer {
         let epoch: Int
         let trainingLoss: Float
         let validationLoss: Float
+        let thresholds: [Float]
+        let recordedCounts: [Int]
+        let predictedCounts: [Int]
     }
 
     /// Initial multilabel epoch runner. Exclusive targets require timestamp-based
@@ -259,30 +262,63 @@ extension NativeMLPTrainer {
                 trainSum += Double(trainBatch(inputs: x, targets: y)) * Double(batch.count)
             }
             let validation = dataset.validation
+            var probabilities: [Float] = []
+            var targets: [Float] = []
             for start in stride(from: 0, to: validation.count, by: batchSize) {
                 if cancelled() { return }
                 let batch = validation[start..<min(start + batchSize, validation.count)]
                 let (x, y) = dataset.batch(batch)
                 valSum += Double(validationLoss(inputs: x, targets: y)) * Double(batch.count)
+                probabilities += sigmoid(logits(inputs: x)).asArray(Float.self)
+                targets += y.asArray(Float.self)
             }
             let trainLoss = Float(trainSum / Double(indices.count))
             let valLoss = Float(valSum / Double(validation.count))
             guard trainLoss.isFinite, valLoss.isFinite else { throw NativeMLPDataset.DatasetError.invalidValues }
+            let keys = dataset.manifest.keys.count
+            let thresholds = Self.calibrate(probabilities: probabilities, targets: targets, keys: keys)
+            var recorded = Array(repeating: 0, count: keys)
+            var predicted = recorded
+            for i in targets.indices {
+                let k = i % keys
+                if targets[i] > 0 { recorded[k] += 1 }
+                if probabilities[i] >= thresholds[k] { predicted[k] += 1 }
+            }
             if let directory = checkpointDirectory {
-                try saveWeights(to: directory.appendingPathComponent("latest.safetensors"), epoch: epoch, validationLoss: valLoss)
+                try saveWeights(to: directory.appendingPathComponent("latest.safetensors"), epoch: epoch, validationLoss: valLoss, thresholds: thresholds)
                 if valLoss < best {
-                    try saveWeights(to: directory.appendingPathComponent("best.safetensors"), epoch: epoch, validationLoss: valLoss)
+                    try saveWeights(to: directory.appendingPathComponent("best.safetensors"), epoch: epoch, validationLoss: valLoss, thresholds: thresholds)
                     best = valLoss
                 }
             }
-            onEpoch(EpochResult(epoch: epoch, trainingLoss: trainLoss, validationLoss: valLoss))
+            onEpoch(EpochResult(epoch: epoch, trainingLoss: trainLoss, validationLoss: valLoss, thresholds: thresholds, recordedCounts: recorded, predictedCounts: predicted))
         }
     }
 }
  
 extension NativeMLPTrainer {
+    /// Exact per-key F1 maximization, evaluating tied scores together.
+    static func calibrate(probabilities: [Float], targets: [Float], keys: Int) -> [Float] {
+        precondition(keys > 0 && probabilities.count == targets.count && targets.count.isMultiple(of: keys))
+        let rows = targets.count / keys
+        return (0..<keys).map { key in
+            let positives = (0..<rows).reduce(0) { $0 + (targets[$1 * keys + key] > 0 ? 1 : 0) }
+            guard positives > 0 else { return 1.000001 }
+            let order = (0..<rows).sorted { probabilities[$0 * keys + key] > probabilities[$1 * keys + key] }
+            var tp = 0, best: Float = -1, threshold: Float = 0.5
+            for (position, row) in order.enumerated() {
+                let score = probabilities[row * keys + key]
+                if targets[row * keys + key] > 0 { tp += 1 }
+                if position + 1 < rows && probabilities[order[position + 1] * keys + key] == score { continue }
+                let f1 = 2 * Float(tp) / Float(position + 1 + positives)
+                if f1 > best { best = f1; threshold = score }
+            }
+            return threshold
+        }
+    }
+
     /// Weight-only checkpoint for inference or initialization, not optimizer resume.
-    func saveWeights(to url: URL, epoch: Int, validationLoss: Float) throws {
+    func saveWeights(to url: URL, epoch: Int, validationLoss: Float, thresholds: [Float] = []) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = directory.appendingPathComponent(UUID().uuidString + ".safetensors")
@@ -290,7 +326,7 @@ extension NativeMLPTrainer {
         let arrays = Dictionary(uniqueKeysWithValues: model.parameters().flattened())
         try MLX.save(arrays: arrays, metadata: [
             "backend": "mlx-swift", "mode": "mlp", "epoch": String(epoch),
-            "validationLoss": String(validationLoss), "optimizerIncluded": "false"
+            "validationLoss": String(validationLoss), "optimizerIncluded": "false", "thresholds": thresholds.map { String($0) }.joined(separator: ",")
         ], url: temporary)
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
