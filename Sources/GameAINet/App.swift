@@ -1,3 +1,4 @@
+import Combine
 import SwiftUI
 import Charts
 #if os(iOS)
@@ -22,6 +23,7 @@ struct GameAINetApp: App {
     @AppStorage("GameAINet.remote.deviceID") private var remoteDeviceID = UUID().uuidString
     @State private var remoteSettings = false
     @State private var remoteRevision: UInt64 = 0
+    @State private var lastRemotePublication = Date.distantPast
     @State private var remoteSelection: RemoteSelection?
     private struct RemoteSelection { let deviceID: UUID; let projectID: String; let name: String }
     @State private var selectedTab = 0
@@ -225,6 +227,9 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 DispatchQueue.main.async { publishRemoteCatalog() }
             }
             .onChange(of: projects.selectedProjectID) { publishRemoteCatalog(); publishRemoteState() }
+            .onReceive(Timer.publish(every: 0.25, on: .main, in: .common).autoconnect()) { _ in
+                publishRemoteState()
+            }
             .onReceive(recorder.objectWillChange) { _ in
                 DispatchQueue.main.async { publishRemoteState() }
             }
@@ -434,7 +439,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         guard projectID == projects.selectedProjectID,
               let data = try? JSONEncoder().encode(recorder.configuration),
               let json = String(data: data, encoding: .utf8) else { return nil }
-        return .init(projectID: projectID, revision: remoteRevision, fields: [
+        var fields: [String: RemoteProtocol.Value] = [
             "record.configuration": .text(json),
             "record.recording": .bool(recorder.isRecording),
             "record.waiting": .bool(recorder.isWaiting),
@@ -451,11 +456,31 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             "record.frameHistory": .array(recorder.statistics.frameHistory.map { .integer($0) }),
             "record.inputHistory": .array(recorder.statistics.inputHistory.map { .integer($0) }),
             "host.busy": .bool(busy)
-        ])
+        ]
+#if os(macOS)
+        fields["play.running"] = .bool(player.running)
+        fields["play.starting"] = .bool(player.starting)
+        fields["play.stopping"] = .bool(player.stopping)
+        fields["play.status"] = .text(player.status)
+        fields["play.predictions"] = .integer(player.predictions)
+        fields["play.capturedFrames"] = .integer(player.capturedFrames)
+        fields["play.fps"] = .number(player.actualInferenceFPS)
+        fields["play.latency.latest"] = .number(player.latestLatencyMs)
+        fields["play.latency.mean"] = .number(player.meanLatencyMs)
+        fields["play.latency.max"] = .number(player.maxLatencyMs)
+        fields["play.latency.p95"] = .number(player.p95LatencyMs)
+        fields["play.activeKeys"] = .array(player.activeKeys.map { .integer($0) })
+        fields["play.executedActions"] = .integer(player.executedActions)
+        fields["play.inferenceState"] = .text(player.inferenceState)
+#endif
+        return .init(projectID: projectID, revision: remoteRevision, fields: fields)
     }
 
     private func publishRemoteState() {
         guard remoteEnabled, !remote.devices.isEmpty else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastRemotePublication) >= 0.2 else { return }
+        lastRemotePublication = now
         remoteRevision &+= 1
         if let state = remoteState(projects.selectedProjectID) { remote.publish(state) }
     }
