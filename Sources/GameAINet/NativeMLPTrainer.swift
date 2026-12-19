@@ -1138,7 +1138,22 @@ extension NativeVisionBaselineTrainer {
         let epochETA: Double
         let totalETA: Double
     }
-    enum RunError: Error { case invalidConfiguration }
+    enum RunError: LocalizedError {
+        case invalidConfiguration
+        case nonFiniteLoss(epoch: Int, phase: String, batch: Int)
+        case nonFinitePredictions(epoch: Int, batch: Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .invalidConfiguration:
+                return "Invalid native Vision Simple training configuration."
+            case let .nonFiniteLoss(epoch, phase, batch):
+                return "MLX produced a non-finite loss in epoch \(epoch), \(phase) batch \(batch). Training stopped before saving an invalid checkpoint."
+            case let .nonFinitePredictions(epoch, batch):
+                return "MLX produced non-finite validation predictions in epoch \(epoch), batch \(batch)."
+            }
+        }
+    }
 
     func run(dataset: NativeVisionDataset, cache: NativeVisionImageCache, epochs: Int,
              batchSize: Int, balanceTopN: Int? = nil, includeIdle: Bool = true,
@@ -1182,7 +1197,7 @@ extension NativeVisionBaselineTrainer {
             }
             // Limit queued float32 image payloads to approximately 512 MiB.
             let batchBytes = max(1, batchSize * cache.side * cache.side * 3 * MemoryLayout<Float>.stride)
-            let depth = prefetchSteps <= 0 ? 0 : max(1, min(prefetchSteps, 16, 536_870_912 / batchBytes))
+            let depth = max(0, min(prefetchSteps, 16, 536_870_912 / batchBytes))
             let pipeline = NativeVisionPrefetch()
             defer { pipeline.drain() }
             if depth > 0 {
@@ -1196,8 +1211,12 @@ extension NativeVisionBaselineTrainer {
                 let next = start + depth * batchSize
                 if depth > 0 && next < training.count { pipeline.submit { try prepare(next) } }
                 let (x, y) = batch.tensors()
-                trainLoss += Double(trainBatch(images: x, targets: y)) * Double(batch.count)
+                let loss = trainBatch(images: x, targets: y)
                 let completed = start / batchSize + 1
+                guard loss.isFinite else {
+                    throw RunError.nonFiniteLoss(epoch: epoch, phase: "training", batch: completed)
+                }
+                trainLoss += Double(loss) * Double(batch.count)
                 if completed == 1 || completed % 10 == 0 || completed == trainBatches {
                     report("train", completed, trainBatches, trainLoss / Double(start + batch.count))
                 }
@@ -1226,8 +1245,12 @@ extension NativeVisionBaselineTrainer {
                 let value = exclusive ? crossEntropy(logits: logits, targets: y, reduction: .mean) :
                     binaryCrossEntropy(logits: logits, targets: y, withLogits: true, reduction: .mean)
                 eval(value, logits)
-                valLoss += Double(value.item(Float.self)) * Double(batch.count)
+                let loss = value.item(Float.self)
                 let completed = start / batchSize + 1
+                guard loss.isFinite else {
+                    throw RunError.nonFiniteLoss(epoch: epoch, phase: "validation", batch: completed)
+                }
+                valLoss += Double(loss) * Double(batch.count)
                 if completed == 1 || completed % 10 == 0 || completed == valBatches {
                     report("validation", completed, valBatches, valLoss / Double(start + batch.count))
                 }
@@ -1240,7 +1263,11 @@ extension NativeVisionBaselineTrainer {
                     for value in recorded { let k = Int(value) - offset; if recordedCounts.indices.contains(k) { recordedCounts[k] += 1 } }
                     for value in predicted { let k = Int(value) - offset; if predictedCounts.indices.contains(k) { predictedCounts[k] += 1 } }
                 } else {
-                    probabilities += sigmoid(logits).asArray(Float.self)
+                    let batchProbabilities = sigmoid(logits).asArray(Float.self)
+                    guard batchProbabilities.allSatisfy({ $0.isFinite }) else {
+                        throw RunError.nonFinitePredictions(epoch: epoch, batch: completed)
+                    }
+                    probabilities += batchProbabilities
                     targets += y.asArray(Float.self)
                 }
             }
