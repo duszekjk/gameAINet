@@ -490,10 +490,11 @@ private final class MosaicOptimizer: ObservableObject {
 }
 
 private enum MosaicPacking {
-    static func pack(columns: Int, cells: [MosaicCell], order: [Int], rightFirst: Bool = false) -> [MosaicPlacement] {
+    static func pack(columns: Int, cells: [MosaicCell], order: [Int], rightFirst: Bool = false, deadline: TimeInterval) -> [MosaicPlacement]? {
         var occupied: [UInt64] = []
         var result: [MosaicPlacement] = []
         for index in order {
+            guard !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
             let size = cells[index]
             let span = size.columns
             let rows = size.rows
@@ -503,6 +504,7 @@ private enum MosaicPacking {
             let scan = rightFirst ? Array(candidates.reversed()) : candidates
             let baseMask: UInt64 = span == 64 ? UInt64.max : (UInt64(1) << span) - 1
             while chosenColumn == nil {
+                guard !Task.isCancelled, ProcessInfo.processInfo.systemUptime < deadline else { return nil }
                 while occupied.count < row + rows { occupied.append(0) }
                 for column in scan {
                     if (row..<(row + rows)).allSatisfy({ y in
@@ -525,6 +527,7 @@ private enum MosaicPacking {
 
     static func optimize(_ request: MosaicRequest) -> MosaicPlan {
         let start = ProcessInfo.processInfo.systemUptime
+        let deadline = start + 0.15
         let cells = request.cells
         let visible = Array(cells.indices)
         let width = CGFloat(request.width)
@@ -558,8 +561,8 @@ private enum MosaicPacking {
             let scale = pitch / 144
             for order in orders {
                 for rightFirst in [false, true] {
-                    if best != nil && (Task.isCancelled || ProcessInfo.processInfo.systemUptime - start >= 1) { break search }
-                    let placements = pack(columns: columns, cells: cells, order: order, rightFirst: rightFirst)
+                    if Task.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline { break search }
+                    guard let placements = pack(columns: columns, cells: cells, order: order, rightFirst: rightFirst, deadline: deadline) else { break search }
                     let rows = max(1, placements.map { $0.row + $0.height }.max() ?? 1)
                     let height = CGFloat(rows) * pitch
                     let empty = CGFloat(columns * rows - totalArea) / CGFloat(columns * rows)
@@ -578,7 +581,16 @@ private enum MosaicPacking {
                 }
             }
         }
-        return MosaicPlan(columns: best!.0, placements: best!.1)
+        if let best { return MosaicPlan(columns: best.0, placements: best.1) }
+        var row = 0, column = 0, shelfHeight = 0
+        var placements: [MosaicPlacement] = []
+        for cell in cells {
+            if column + cell.columns > maximum { row += shelfHeight; column = 0; shelfHeight = 0 }
+            placements.append(MosaicPlacement(index: cell.index, column: column, row: row, width: cell.columns, height: cell.rows))
+            column += cell.columns
+            shelfHeight = max(shelfHeight, cell.rows)
+        }
+        return MosaicPlan(columns: maximum, placements: placements)
     }
 
 }

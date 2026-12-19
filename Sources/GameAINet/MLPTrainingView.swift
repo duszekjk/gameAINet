@@ -585,7 +585,7 @@ struct MLPTrainingView: View {
                 SharedSimpleBalancePanel(simpleBalance: session.toggle($controller.simpleBalance, field: "training.simple.balance"), simpleBalanceTop: session.integer($controller.simpleBalanceTop, field: "training.simple.simpleBalanceTop"), running: isRunning)
                 WorkspacePanel(title: "", icon: "keyboard") {
                     if session.isRemote {
-                        SharedRemoteKeySelectionPanel(session: session, field: "training.simple.keys", choicesField: "training.classifier.distributionKeys", selection: session.keySelection($controller.selectedSimpleKeys, field: "training.simple.keys"))
+                        SharedRemoteKeySelectionPanel(session: session, field: "training.simple.keys", choicesField: "training.keyboardVocabulary", selection: session.keySelection($controller.selectedSimpleKeys, field: "training.simple.keys"))
                     } else {
 #if os(macOS)
                         KeyboardSelectionView(directory: trainer.dataset, selection: session.keySelection($controller.selectedSimpleKeys, field: "training.simple.keys"), selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })

@@ -269,7 +269,7 @@ struct TrainingView: View {
                             Label("Keyboard vocabulary locked", systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary)
                         }
                         if session.isRemote {
-                            SharedRemoteKeySelectionPanel(session: session, field: "training.advanced.keys", choicesField: "training.distributionKeys", selection: session.keySelection($trainer.selectedAdvancedKeys, field: "training.advanced.keys"))
+                            SharedRemoteKeySelectionPanel(session: session, field: "training.advanced.keys", choicesField: "training.keyboardVocabulary", selection: session.keySelection($trainer.selectedAdvancedKeys, field: "training.advanced.keys"))
                         } else {
 #if os(macOS)
                             KeyboardSelectionView(directory: trainer.dataset, selection: session.keySelection($trainer.selectedAdvancedKeys, field: "training.advanced.keys"), selectionDataset: $trainer.advancedSelectionDataset, onCount: { keyboardCount = $0 })

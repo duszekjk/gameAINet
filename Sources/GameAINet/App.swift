@@ -30,6 +30,12 @@ struct GameAINetApp: App {
     @State private var remoteStartingAction: String?
     @State private var remoteStartToken: UUID?
     @State private var lastStatisticsRefresh = Date.distantPast
+#if os(macOS)
+    @State private var remoteKeyboardKeys: [Int] = []
+    @State private var remoteKeyboardDataset = ""
+    @State private var remoteKeyboardRefresh = Date.distantPast
+    @State private var remoteKeyboardTask: Task<Void, Never>?
+#endif
     @State private var experimentSnapshot: RemoteProtocol.Value = .array([])
     @State private var experimentSnapshotDate = Date.distantPast
     @State private var experimentSnapshotProject = ""
@@ -263,6 +269,9 @@ if activeRemoteBindings.isRemote {
                     lastStatisticsRefresh = Date()
                     recorder.refreshStatistics()
                 }
+#if os(macOS)
+                refreshRemoteKeyboard()
+#endif
                 publishRemoteState()
             }
             .onReceive(mobileTrainer.objectWillChange) { _ in
@@ -1030,6 +1039,7 @@ if activeRemoteBindings.isRemote {
         fields["training.learningRate"] = .number(trainer.learningRate)
         fields["training.backbone"] = .text(trainer.backbone)
         fields["training.resume"] = .bool(trainer.resumeTraining)
+        fields["training.keyboardVocabulary"] = .array((remoteKeyboardDataset == trainer.dataset ? remoteKeyboardKeys : []).map { .integer($0) })
         fields["training.distributionKeys"] = .array(trainer.distributionKeys.map { .integer($0) })
         fields["training.distributions"] = .object(trainer.distributions.mapValues { values in .array(values.map { .number($0) }) })
         fields["training.inferenceMedianMs"] = trainer.inferenceMedianMs.map { .number($0) } ?? .null
@@ -1247,6 +1257,32 @@ if activeRemoteBindings.isRemote {
         return recorder.isRecording || recorder.isWaiting
 #endif
     }
+#if os(macOS)
+    private func refreshRemoteKeyboard() {
+        guard remoteEnabled, !remote.devices.isEmpty else { return }
+        let dataset = trainer.dataset
+        if remoteKeyboardDataset != dataset {
+            remoteKeyboardTask?.cancel()
+            remoteKeyboardTask = nil
+            remoteKeyboardDataset = dataset
+            remoteKeyboardKeys = []
+            remoteKeyboardRefresh = .distantPast
+        }
+        guard !dataset.isEmpty, remoteKeyboardTask == nil,
+              Date().timeIntervalSince(remoteKeyboardRefresh) >= 10 else { return }
+        remoteKeyboardRefresh = Date()
+        remoteKeyboardTask = Task { @MainActor in
+            let keys = await Task.detached(priority: .utility) {
+                InputFrequencyReader.keyboardPressCounts(URL(fileURLWithPath: dataset)).keys.sorted()
+            }.value
+            guard !Task.isCancelled, remoteKeyboardDataset == dataset else { return }
+            remoteKeyboardKeys = keys
+            remoteKeyboardTask = nil
+            publishRemoteState()
+        }
+    }
+#endif
+
     private func applyProject() {
 #if os(macOS)
         benchmark.resetResults()
@@ -1263,6 +1299,9 @@ if activeRemoteBindings.isRemote {
 #if os(macOS)
         trainer.dataset = p.destinationPath
         trainer.output = p.checkpointPath
+        if !trainer.running { trainer.restoreMetrics() }
+        if !mlp.running { mlp.restoreMetrics(output: p.checkpointPath, simple: modelMode == "simple") }
+        refreshRemoteKeyboard()
 #endif
         Task { await recorder.refreshTargets() }
     }
