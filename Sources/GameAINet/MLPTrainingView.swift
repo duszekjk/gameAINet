@@ -7,7 +7,7 @@ import AppKit
 
 // Deliberately separate from TrainingController: never modifies the advanced model
 // configuration, image checkpoints, or trainer's running process.
-struct ClassifierEpoch: Identifiable {
+struct ClassifierEpoch: Identifiable, Codable, Sendable {
     var id: Int { epoch }
     let epoch: Int
     let train: Double
@@ -516,7 +516,17 @@ final class MLPTrainingController: ObservableObject {
         let finalEpoch = startingEpoch + epochCount
         running = true
         simpleRun = true
-        points = []
+        let metricsURL = checkpointDirectory.appendingPathComponent("metrics.json")
+        let historical: [ClassifierEpoch]
+        if resume, let data = try? Data(contentsOf: metricsURL),
+           let decoded = try? JSONDecoder().decode([ClassifierEpoch].self, from: data) {
+            historical = decoded.filter { $0.epoch > 0 && $0.epoch <= startingEpoch }
+                .sorted { $0.epoch < $1.epoch }
+        } else {
+            historical = []
+        }
+        points = historical
+        resumeMonitor = monitor
         distributionKeys = []
         distributions = [:]
         vocabularyKeys = []
@@ -552,13 +562,15 @@ final class MLPTrainingController: ObservableObject {
                     try model.restoreCheckpoint(from: initialCheckpoint, keys: dataset.keys,
                         includeIdle: idle, imageSide: cache.side)
                 }
+                var history = historical
+                var metricsError: Error?
                 try model.run(dataset: dataset, cache: cache, epochs: epochCount,
                     batchSize: batchSize, balanceTopN: balancing, includeIdle: idle,
                     flipProbability: flip,
                     flipKeys: flipLeftCode.flatMap { left in flipRightCode.map { (left, $0) } },
                     checkpointDirectory: checkpointDirectory, workers: workers, prefetchSteps: prefetchSteps,
                     augmentation: augmentation, startingEpoch: startingEpoch, previousBest: previousBest,
-                    cancelled: { Task.isCancelled },
+                    cancelled: { Task.isCancelled || metricsError != nil },
                     onBatch: { batch in
                         let synchronizer = DispatchSemaphore(value: 0)
                         Task { @MainActor [weak self] in
@@ -578,6 +590,15 @@ final class MLPTrainingController: ObservableObject {
                         synchronizer.wait()
                     },
                     onEpoch: { result in
+                        let point = ClassifierEpoch(epoch: result.number, train: result.trainingLoss,
+                            validation: result.validationLoss, accuracy: result.accuracy)
+                        history.removeAll { $0.epoch >= point.epoch }
+                        history.append(point)
+                        do {
+                            try JSONEncoder().encode(history).write(to: metricsURL, options: .atomic)
+                        } catch {
+                            metricsError = error
+                        }
                         let synchronizer = DispatchSemaphore(value: 0)
                         Task { @MainActor [weak self] in
                             defer { synchronizer.signal() }
@@ -588,9 +609,8 @@ final class MLPTrainingController: ObservableObject {
                             self.trainLoss = result.trainingLoss
                             self.validationLoss = result.validationLoss
                             self.validationAccuracy = result.accuracy
-                            self.points.append(ClassifierEpoch(epoch: result.number,
-                                train: result.trainingLoss, validation: result.validationLoss,
-                                accuracy: result.accuracy))
+                            self.points.append(point)
+                            self.resumeMonitor?.resumeTraining = true
                             self.distributionKeys = dataset.keys
                             self.vocabularyKeys = dataset.keys
                             self.distributions = [
@@ -600,6 +620,7 @@ final class MLPTrainingController: ObservableObject {
                         }
                         synchronizer.wait()
                     })
+                if let metricsError { throw metricsError }
                 return dataset.keys
             }
             do {
