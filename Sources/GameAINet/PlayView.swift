@@ -202,6 +202,7 @@ struct PlayView: View {
                     Button("Best") { session.action("play.checkpoint", arguments: ["value": .text("best.pt")]) { chooseCheckpoint("best.pt") } }
                     Button("Latest") { session.action("play.checkpoint", arguments: ["value": .text("latest.pt")]) { chooseCheckpoint("latest.pt") } }
                     Button("Browse…") {
+#if os(macOS)
                         let panel = NSOpenPanel()
                         panel.allowedContentTypes = [UTType(filenameExtension: "pt") ?? .data]
                         panel.canChooseDirectories = false
