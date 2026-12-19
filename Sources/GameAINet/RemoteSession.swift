@@ -9,6 +9,10 @@ final class RemoteSession: ObservableObject {
     @Published private(set) var pending: Set<UUID> = []
 
     private let transport = RemoteTransport()
+    private let fast = RemoteTransport(serviceType: "_gameainet-fast._tcp")
+    private var fastPeers: [UUID: UUID] = [:]
+    private var fastRequests: [UUID: RemoteProtocol.Command] = [:]
+    private let criticalActions: Set<String> = ["record.start", "record.stop", "play.start", "play.stop"]
     private var peers: [UUID: RemoteProtocol.Device] = [:]
     private var completed: [UUID: [UUID: RemoteProtocol.CommandResult]] = [:]
     private var requests: [UUID: UUID] = [:]
@@ -30,6 +34,7 @@ final class RemoteSession: ObservableObject {
             }
             self.lastSent.removeValue(forKey: link)
             for id in self.requests.filter({ $0.value == link }).map({ $0.key }) {
+                self.fastRequests.removeValue(forKey: id)
                 self.pending.remove(id)
                 self.requests.removeValue(forKey: id)
                 self.lastError = "Connection lost; command outcome unknown."
@@ -37,6 +42,19 @@ final class RemoteSession: ObservableObject {
             self.refreshDevices()
         }
         transport.onError = { [weak self] error in self?.lastError = error }
+        fast.onConnect = { [weak self] link in
+            guard let self, let local = self.local else { return }
+            self.fast.send(.hello(local), to: link)
+        }
+        fast.onMessage = { [weak self] link, message in self?.receiveFast(link, message.payload) }
+        fast.onDisconnect = { [weak self] link in
+            guard let self, let peer = self.fastPeers.removeValue(forKey: link) else { return }
+            for (id, command) in Array(self.fastRequests) {
+                guard let ordinary = self.requests[id], self.peers[ordinary]?.id == peer else { continue }
+                self.fastRequests.removeValue(forKey: id)
+                self.transport.send(.command(command), to: ordinary)
+            }
+        }
     }
 
     func start(_ device: RemoteProtocol.Device) {
@@ -44,9 +62,14 @@ final class RemoteSession: ObservableObject {
         local = device
         do { try transport.start(deviceID: device.id, username: device.username) }
         catch { lastError = error.localizedDescription }
+        do { try fast.start(deviceID: device.id, username: device.username) }
+        catch { /* Ordinary transport remains available. */ }
     }
 
     func stop() {
+        fastRequests.removeAll()
+        fastPeers.removeAll()
+        fast.stop()
         transport.stop()
         local = nil
         peers.removeAll()
@@ -95,7 +118,18 @@ final class RemoteSession: ObservableObject {
         let command = RemoteProtocol.Command(id: UUID(), projectID: projectID, action: action, arguments: arguments)
         pending.insert(command.id)
         requests[command.id] = link
-        transport.send(open ? .openProject(command) : .command(command), to: link)
+        if !open, arguments.isEmpty, criticalActions.contains(action),
+           let priority = fastPeers.first(where: { $0.value == deviceID })?.key {
+            fastRequests[command.id] = command
+            fast.send(.command(command), to: priority)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
+                guard let self, let retry = self.fastRequests.removeValue(forKey: command.id),
+                      self.requests[command.id] == link else { return }
+                self.transport.send(.command(retry), to: link)
+            }
+        } else {
+            transport.send(open ? .openProject(command) : .command(command), to: link)
+        }
         return command.id
     }
 
@@ -154,6 +188,7 @@ final class RemoteSession: ObservableObject {
             }
         case .result(let result):
             guard requests[result.id] == link else { return }
+            fastRequests.removeValue(forKey: result.id)
             requests.removeValue(forKey: result.id)
             pending.remove(result.id)
             if !result.accepted { lastError = result.error ?? "Command rejected." }
@@ -161,6 +196,38 @@ final class RemoteSession: ObservableObject {
             handle(command, peer: peer.id, link: link, open: true)
         case .command(let command):
             handle(command, peer: peer.id, link: link, open: false)
+        }
+    }
+
+    private func receiveFast(_ link: UUID, _ payload: RemoteProtocol.Payload) {
+        guard let local else { fast.close(link); return }
+        if case .hello(let device) = payload {
+            guard device.username == local.username, device.id != local.id,
+                  !fastPeers.values.contains(device.id) else { fast.close(link); return }
+            fastPeers[link] = device.id
+            return
+        }
+        guard let peer = fastPeers[link], let ordinary = peers.first(where: { $0.value.id == peer })?.key else {
+            fast.close(link); return
+        }
+        switch payload {
+        case .command(let command):
+            guard command.arguments.isEmpty, criticalActions.contains(command.action) else { fast.close(link); return }
+            let result: RemoteProtocol.CommandResult
+            if let cached = completed[peer]?[command.id] { result = cached }
+            else {
+                result = execute?(command, false) ?? .init(id: command.id, accepted: false, error: "Host action unavailable.")
+                completed[peer, default: [:]][command.id] = result
+            }
+            fast.send(.result(result), to: link)
+            if result.accepted, let state = snapshot?(command.projectID) { publish(state) }
+        case .result(let result):
+            guard requests[result.id] == ordinary else { return }
+            fastRequests.removeValue(forKey: result.id)
+            requests.removeValue(forKey: result.id)
+            pending.remove(result.id)
+            if !result.accepted { lastError = result.error ?? "Command rejected." }
+        default: fast.close(link)
         }
     }
 
