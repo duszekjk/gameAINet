@@ -1017,16 +1017,29 @@ struct NativeVisionDataset: Sendable {
     }
 }
 
+private struct NativeVisionSeededGenerator: RandomNumberGenerator {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E3779B97F4A7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58476D1CE4E5B9
+        z = (z ^ (z >> 27)) &* 0x94D049BB133111EB
+        return z ^ (z >> 31)
+    }
+}
+
 extension NativeVisionDataset {
     /// Undersampling cap follows the mean of the most frequent selected keys.
-    func balancedIndices(topN: Int, samples: [Sample]) -> [Int] {
+    func balancedIndices(topN: Int, samples: [Sample], seed: UInt64 = UInt64.random(in: UInt64.min...UInt64.max)) -> [Int] {
+        var rng = NativeVisionSeededGenerator(seed: seed)
         let counts = Dictionary(uniqueKeysWithValues: keys.map { key in
             (key, samples.reduce(0) { $0 + ($1.keys.contains(key) ? 1 : 0) })
         })
         let common = counts.values.filter { $0 > 0 }.sorted(by: >).prefix(max(1, topN))
         let cap = common.isEmpty ? samples.count : max(1, Int((Double(common.reduce(0, +)) / Double(common.count)).rounded(.toNearestOrEven)))
         let situations = samples.map { sample in sample.keys.isEmpty ? [-1] : sample.keys.sorted() }
-        let order = samples.indices.shuffled().map { i in
+        let order = samples.indices.shuffled(using: &rng).map { i in
             (i, situations[i].map { counts[$0] ?? samples.count }.min() ?? samples.count)
         }.sorted { $0.1 < $1.1 }
         var used: [Int: Int] = [:], keep: [Int] = []
@@ -1038,7 +1051,7 @@ extension NativeVisionDataset {
                 for key in active { used[key, default: 0] += 1 }
             }
         }
-        return keep.shuffled()
+        return keep.shuffled(using: &rng)
     }
 
     func prepareBatch(samples: [Sample], indices: ArraySlice<Int>, cache: NativeVisionImageCache,
@@ -1164,9 +1177,8 @@ extension NativeVisionBaselineTrainer {
         if flipProbability > 0 {
             guard let (l, r) = flipKeys, l != r, dataset.keys.contains(l), dataset.keys.contains(r) else { throw RunError.invalidConfiguration }
         }
-        // Validation must retain its original distribution. Rebalancing validation
-        // changes the measured task and makes comparisons with PyTorch misleading.
-        let validation = Array(dataset.validation.indices)
+        // Match Python's fixed balanced validation policy when balancing is enabled.
+        let validation = balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.validation, seed: 42) } ?? Array(dataset.validation.indices)
         guard !validation.isEmpty else { throw RunError.invalidConfiguration }
         var best = Double.infinity
         let runStarted = Date()
