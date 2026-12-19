@@ -717,14 +717,14 @@ final class NativeCheckpointAdamW {
 
 final class NativeVisionBaselineTrainer {
     let model: NativeVisionBaseline
-    let optimizer: AdamW
+    let optimizer: NativeCheckpointAdamW
     let exclusive: Bool
     let backbone: String
 
     init(output: Int, learningRate: Float, exclusive: Bool, backbone: String = "native-baseline-v1") {
         self.backbone = backbone
         model = NativeVisionBaseline(output: output, backbone: backbone)
-        optimizer = AdamW(learningRate: learningRate)
+        optimizer = NativeCheckpointAdamW(learningRate: learningRate)
         self.exclusive = exclusive
         eval(model.parameters())
     }
@@ -741,7 +741,7 @@ final class NativeVisionBaselineTrainer {
         model.train()
         let (value, gradients) = valueAndGrad(model: model, loss)(model, images, targets)
         optimizer.update(model: model, gradients: gradients)
-        eval(model.parameters(), optimizer.state, value)
+        eval(model.parameters(), value)
         return value.item(Float.self)
     }
 
@@ -1402,7 +1402,7 @@ extension NativeVisionBaselineTrainer {
     /// Weight-only warm start. The optimizer is intentionally not restored.
     /// Validate the complete parameter layout before modifying the model.
     func loadWeights(from url: URL) throws {
-        let arrays = try MLX.loadArrays(url: url)
+        let arrays = try MLX.loadArrays(url: url).filter { !$0.key.hasPrefix("__optimizer__.") }
         let expected = Dictionary(uniqueKeysWithValues: model.parameters().flattened())
         guard Set(arrays.keys) == Set(expected.keys),
               arrays.allSatisfy({ expected[$0.key]?.shape == $0.value.shape }) else {
@@ -1423,13 +1423,17 @@ extension NativeVisionBaselineTrainer {
         // preserve these statistics along with the trainable weights.
         let parameters = model.parameters()
         eval(parameters)
-        try MLX.save(arrays: Dictionary(uniqueKeysWithValues: parameters.flattened()), metadata: [
+        var arrays = Dictionary(uniqueKeysWithValues: parameters.flattened())
+        for (key, value) in optimizer.first { arrays["__optimizer__.first." + key] = value }
+        for (key, value) in optimizer.second { arrays["__optimizer__.second." + key] = value }
+        try MLX.save(arrays: arrays, metadata: [
             "backend": "mlx-swift", "mode": "simple", "backbone": backbone,
             "keys": keys.map { String($0) }.joined(separator: ","), "exclusive": String(exclusive),
             "includeIdle": String(includeIdle), "imageSide": String(imageSide), "normalized": "false",
             "epoch": String(epoch), "validationLoss": String(validationLoss),
             "parameterScope": "all-including-frozen",
-            "thresholds": thresholds.map { String($0) }.joined(separator: ","), "optimizerIncluded": "false"
+            "thresholds": thresholds.map { String($0) }.joined(separator: ","), "optimizerIncluded": "true",
+            "optimizer": "native-adamw-uncorrected-v1", "learningRate": String(optimizer.learningRate)
         ], url: temporary)
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
