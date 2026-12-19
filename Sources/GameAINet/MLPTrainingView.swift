@@ -392,6 +392,7 @@ struct MLPTrainingView: View {
     var openEpochSignal: () -> Void = {}
     @ObservedObject var controller: MLPTrainingController
     @ObservedObject var trainer: TrainingController
+    var session: ProjectSessionBindings = .local
     var simple = false
     @State private var keyboardCount = 0
     @State private var selectedPreview: String? = nil
@@ -439,7 +440,7 @@ struct MLPTrainingView: View {
             }.workspaceCell(.small)
             if !simple {
             WorkspacePanel(title: "Training duration", icon: "clock", infoTopic: "epochs") {
-                Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: $controller.epochs) {
+                Picker(trainer.resumeTraining ? "Additional epochs" : "Epochs", selection: session.integer($controller.epochs, field: "training.mlp.epochs")) {
                     ForEach([5, 10, 20, 50, 100, 150, 200, 250, 300, 500, 1000, 2000, 3000, 4000, 5000, 6000, 7000, 8000, 9000, 10000], id: \.self) { n in
                         Text(n.formatted()).tag(n)
                     }
@@ -448,14 +449,14 @@ struct MLPTrainingView: View {
             }.workspaceCell(.small).disabled(controller.running)
             }
             if simple {
-                SharedSimpleClassifierPanel(simpleBackbone: $controller.simpleBackbone, simplePretrained: $controller.simplePretrained, simpleFreeze: $controller.simpleFreeze, simpleBatch: $controller.simpleBatch, simpleLR: $controller.simpleLR, epochs: $controller.simpleEpochs, resumeTraining: trainer.resumeTraining, running: controller.running)
-                SharedSimpleBalancePanel(simpleBalance: $controller.simpleBalance, simpleBalanceTop: $controller.simpleBalanceTop, running: controller.running)
+                SharedSimpleClassifierPanel(simpleBackbone: $controller.simpleBackbone, simplePretrained: $controller.simplePretrained, simpleFreeze: $controller.simpleFreeze, simpleBatch: session.integer($controller.simpleBatch, field: "training.simple.batch"), simpleLR: session.number($controller.simpleLR, field: "training.simple.learningRate"), epochs: session.integer($controller.simpleEpochs, field: "training.simple.epochs"), resumeTraining: trainer.resumeTraining, running: controller.running)
+                SharedSimpleBalancePanel(simpleBalance: session.toggle($controller.simpleBalance, field: "training.simple.balance"), simpleBalanceTop: $controller.simpleBalanceTop, running: controller.running)
                 WorkspacePanel(title: "", icon: "keyboard") {
                     KeyboardSelectionView(directory: trainer.dataset, selection: $controller.selectedSimpleKeys, selectionDataset: $controller.simpleSelectionDataset, onCount: { keyboardCount = $0 })
                 }.workspaceCell(.keyboard(count: keyboardCount)).disabled(controller.running)
             } else {
             SharedDetectorPanel(detector: $controller.detector, customWeights: $controller.customWeights, confidence: $controller.confidence, detectionWorkers: $controller.detectionWorkers, detectionBatch: $controller.detectionBatch, running: controller.running)
-            SharedDenseMLPPanel(hidden: $controller.hidden, dropout: $controller.dropout, batch: $controller.batch, learningRate: $controller.learningRate, running: controller.running)
+            SharedDenseMLPPanel(hidden: $controller.hidden, dropout: $controller.dropout, batch: session.integer($controller.batch, field: "training.mlp.batch"), learningRate: session.number($controller.learningRate, field: "training.mlp.learningRate"), running: controller.running)
             WorkspacePanel(title: "Select driving keys (MLP outputs)", icon: "slider.horizontal.3", infoTopic: "driving-keys", settingsColumns: true) {
                 HStack {
                     Button("Arrow keys") { controller.keys = "126,125,123,124,49" }
