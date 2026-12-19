@@ -30,19 +30,19 @@ final class NativeMLP: Module {
 }
 
 final class NativeMLPTrainer {
-    enum Objective {
+    enum Objective: Equatable {
         case multilabel
         case exclusive
     }
 
     let model: NativeMLP
-    let optimizer: AdamW
+    let optimizer: NativeCheckpointAdamW
     let objective: Objective
 
     init(input: Int, hidden: [Int], output: Int, dropout: Float,
          learningRate: Float, objective: Objective) {
         self.model = NativeMLP(input: input, hidden: hidden, output: output, dropout: dropout)
-        self.optimizer = AdamW(learningRate: learningRate)
+        self.optimizer = NativeCheckpointAdamW(learningRate: learningRate)
         self.objective = objective
         eval(model.parameters())
     }
@@ -65,7 +65,7 @@ final class NativeMLPTrainer {
         let lossAndGrad = valueAndGrad(model: model, loss)
         let (value, gradients) = lossAndGrad(model, inputs, targets)
         optimizer.update(model: model, gradients: gradients)
-        eval(model.parameters(), optimizer.state, value)
+        eval(model.parameters(), value)
         return value.item(Float.self)
     }
 
@@ -322,16 +322,19 @@ extension NativeMLPTrainer {
         }
     }
 
-    /// Weight-only checkpoint for inference or initialization, not optimizer resume.
+    /// Model and named optimizer moments at an epoch boundary.
     func saveWeights(to url: URL, epoch: Int, validationLoss: Float, thresholds: [Float] = []) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = directory.appendingPathComponent(UUID().uuidString + ".safetensors")
         defer { try? FileManager.default.removeItem(at: temporary) }
-        let arrays = Dictionary(uniqueKeysWithValues: model.parameters().flattened())
+        var arrays = Dictionary(uniqueKeysWithValues: model.parameters().flattened())
+        for (key, value) in optimizer.first { arrays["__optimizer__.first." + key] = value }
+        for (key, value) in optimizer.second { arrays["__optimizer__.second." + key] = value }
         try MLX.save(arrays: arrays, metadata: [
             "backend": "mlx-swift", "mode": "mlp", "epoch": String(epoch),
-            "validationLoss": String(validationLoss), "optimizerIncluded": "false", "thresholds": thresholds.map { String($0) }.joined(separator: ",")
+            "validationLoss": String(validationLoss), "optimizerIncluded": "true", "optimizer": "native-adamw-uncorrected-v1",
+            "learningRate": String(optimizer.learningRate), "objective": objective == .exclusive ? "exclusive" : "multilabel", "thresholds": thresholds.map { String($0) }.joined(separator: ",")
         ], url: temporary)
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
@@ -341,7 +344,7 @@ extension NativeMLPTrainer {
     }
 
     func loadWeights(from url: URL) throws {
-        let arrays = try MLX.loadArrays(url: url)
+        let arrays = try MLX.loadArrays(url: url).filter { !$0.key.hasPrefix("__optimizer__.") }
         let expected = Dictionary(uniqueKeysWithValues: model.parameters().flattened())
         guard Set(arrays.keys) == Set(expected.keys),
               arrays.allSatisfy({ expected[$0.key]?.shape == $0.value.shape }) else {
