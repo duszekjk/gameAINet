@@ -560,7 +560,7 @@ if activeRemoteBindings.isRemote {
         flag("training.simple.includeNone", $mlp.simpleIncludeNone)
         integer("benchmark.fineTuneCount", $benchmark.fineTuneCount, 500...10000)
         flag("training.simple.simultaneous", $mlp.simpleSimultaneous)
-        registry.register("training.simple.keys", binding: $mlp.selectedSimpleKeys,
+        registry.register("training.simple.keys", binding: Binding(get: { mlp.selectedSimpleKeys }, set: { mlp.simpleSelectionDataset = trainer.dataset; mlp.selectedSimpleKeys = $0 }),
             decode: { value -> Set<Int>?? in
                 if case .null = value { return .some(nil) }
                 guard case .array(let items) = value else { return nil }
@@ -568,7 +568,7 @@ if activeRemoteBindings.isRemote {
                 guard keys.count == items.count else { return nil }
                 return .some(Set(keys))
             }, encode: { keys in keys.map { .array($0.sorted().map { .integer($0) }) } ?? .null })
-        registry.register("training.advanced.keys", binding: $trainer.selectedAdvancedKeys,
+        registry.register("training.advanced.keys", binding: Binding(get: { trainer.selectedAdvancedKeys }, set: { trainer.advancedSelectionDataset = trainer.dataset; trainer.selectedAdvancedKeys = $0 }),
             decode: { value -> Set<Int>?? in
                 if case .null = value { return .some(nil) }
                 guard case .array(let items) = value else { return nil }
@@ -1314,6 +1314,14 @@ if activeRemoteBindings.isRemote {
         recorder.configuration = p.configuration
 #if os(macOS)
         trainer.dataset = p.destinationPath
+        if trainer.advancedSelectionDataset != trainer.dataset {
+            trainer.selectedAdvancedKeys = nil
+            trainer.advancedSelectionDataset = trainer.dataset
+        }
+        if mlp.simpleSelectionDataset != trainer.dataset {
+            mlp.selectedSimpleKeys = nil
+            mlp.simpleSelectionDataset = trainer.dataset
+        }
         trainer.output = p.checkpointPath
         if !trainer.running { trainer.restoreMetrics() }
         if !mlp.running { mlp.restoreMetrics(output: p.checkpointPath, simple: modelMode == "simple") }

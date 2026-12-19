@@ -1274,6 +1274,8 @@ struct SharedRemoteKeySelectionPanel: View {
             names: Dictionary(keys.map { ($0.0, $0.1) }, uniquingKeysWith: { _, last in last }),
             loading: session.value(choicesField) == nil,
             selection: $selection)
+            .disabled(session.value(field) == nil)
+            .opacity(session.value(field) == nil ? 0.4 : 1)
 
     }
 }

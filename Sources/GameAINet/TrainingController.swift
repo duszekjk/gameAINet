@@ -163,8 +163,12 @@ final class TrainingController: ObservableObject {
                                          metric: qualityMetric, secondsPerEpoch: duration,
                                          split: "train")
     }
-    @Published var selectedAdvancedKeys: Set<Int>? = nil
-    @Published var advancedSelectionDataset: String? = nil
+    @Published var selectedAdvancedKeys: Set<Int>? = (UserDefaults.standard.array(forKey: "GameAINet.advanced.selectedKeys") as? [Int]).map { Set($0) } {
+        didSet { UserDefaults.standard.set(selectedAdvancedKeys?.sorted(), forKey: "GameAINet.advanced.selectedKeys") }
+    }
+    @Published var advancedSelectionDataset: String? = UserDefaults.standard.string(forKey: "GameAINet.advanced.selectionDataset") {
+        didSet { UserDefaults.standard.set(advancedSelectionDataset, forKey: "GameAINet.advanced.selectionDataset") }
+    }
     @Published var resumeTraining = UserDefaults.standard.bool(forKey: "GameAINet.training.resumeTraining")
     @Published var initializationMode = UserDefaults.standard.string(forKey: "GameAINet.training.initializationMode") ?? (UserDefaults.standard.object(forKey: "GameAINet.training.usePretrainedWeights") as? Bool ?? true ? "imagenet" : "random")
     @Published var initializationCheckpoint = UserDefaults.standard.string(forKey: "GameAINet.training.initializationCheckpoint") ?? ""
