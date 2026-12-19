@@ -340,6 +340,8 @@ struct ProjectSessionBindings {
                        set: { mode in remoteAction("training.mode", ["value": .text(mode)]) })
     }
 
+    var isMobileHost: Bool { hostPlatform == .iPad || hostPlatform == .iPhone }
+
     func action(_ name: String, arguments: [String: RemoteProtocol.Value] = [:], local: () -> Void) {
         if let remoteAction { remoteAction(name, arguments) } else { local() }
     }

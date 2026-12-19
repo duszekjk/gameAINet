@@ -1184,6 +1184,7 @@ struct MobileTrainingView: View {
     @State private var unusedPython = ""
     private var activeMode: String { session.string("training.mode", fallback: modelMode) }
     private var active: Bool { session.bool("training.running", fallback: false) || session.bool("training.classifier.running", fallback: false) }
+    private var isMacHost: Bool { session.isRemote && session.hostPlatform == .mac }
     var body: some View {
         GeometryReader { viewport in
             WorkspaceSurface {
@@ -1203,11 +1204,20 @@ struct MobileTrainingView: View {
                             Text(session.string(prefix + "status", fallback: ""))
                             LabeledContent("Epoch", value: "\(session.integerValue(prefix + "currentEpoch", fallback: 0)) / \(session.integerValue(prefix + "targetEpoch", fallback: 0))")
                             ProgressView(value: max(0, min(1, session.doubleValue(prefix + "phaseProgress", fallback: 0))))
+                            if isMacHost {
+                                if case .array(let epochs)? = session.value(classifierMode ? "training.classifier.history" : "training.advanced.history") {
+                                    Text("Completed epochs: \(epochs.count)").font(.caption.monospacedDigit())
+                                }
+                            }
                             Button("Stop training") { session.action("training.stop") {} }.buttonStyle(.glassProminent)
                         }.workspaceCell(.wide)
                     }
                     WorkspaceAction(title: "Start training", icon: "play.fill") { session.action("training.start") {} }
                         .disabled(!session.isRemote || active || session.bool("host.busy", fallback: true)).workspaceCell(.tiny)
+                    if isMacHost && activeMode != "vision" {
+                        WorkspaceAction(title: "Preprocess dataset", icon: "gearshape") { session.action("training.prepare") {} }
+                            .disabled(active || session.bool("host.busy", fallback: true)).workspaceCell(.tiny)
+                    }
                     WorkspacePanel(title: "Dataset and checkpoints", icon: "folder", compact: true) {
                         Text(session.string("training.dataset", fallback: projects.project(id: projects.selectedProjectID)?.destinationPath ?? "No project")).font(.caption)
                         Text(session.string("training.output", fallback: projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "")).font(.caption)
