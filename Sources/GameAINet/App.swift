@@ -370,6 +370,31 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                                 action: recording || waiting ? "record.stop" : "record.start")
                 }.buttonStyle(.glassProminent)
                     .disabled(!recording && !waiting && state.fields["host.busy"] == .bool(true))
+            } else if selectedTab == 2, let state, state.fields["play.running"] != nil {
+                if case .text(let status)? = state.fields["play.status"] { Text(status) }
+                if case .number(let fps)? = state.fields["play.fps"] { LabeledContent("Inference FPS", value: String(format: "%.1f", fps)) }
+                if case .number(let latency)? = state.fields["play.latency.mean"] { LabeledContent("Mean latency", value: String(format: "%.1f ms", latency)) }
+                let running = state.fields["play.running"] == .bool(true) || state.fields["play.starting"] == .bool(true)
+                Button(running ? "Stop Playing" : "Start Playing") {
+                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: running ? "play.stop" : "play.start")
+                }.buttonStyle(.borderedProminent)
+                    .disabled(state.fields["play.stopping"] == .bool(true) || (!running && state.fields["host.busy"] == .bool(true)))
+            } else if selectedTab == 1, let state, state.fields["training.running"] != nil {
+                let classifier = state.fields["training.mode"] != .text("vision")
+                let prefix = classifier ? "training.classifier." : "training."
+                if case .text(let status)? = state.fields[prefix + "status"] { Text(status) }
+                if case .integer(let epoch)? = state.fields[prefix + "currentEpoch"],
+                   case .integer(let target)? = state.fields[prefix + "targetEpoch"] {
+                    LabeledContent("Epoch", value: "\(epoch) / \(target)")
+                }
+                if case .number(let progress)? = state.fields[prefix + "phaseProgress"], progress.isFinite {
+                    ProgressView(value: min(1, max(0, progress)))
+                }
+                let running = state.fields["training.running"] == .bool(true) || state.fields["training.classifier.running"] == .bool(true)
+                Button(running ? "Stop Training" : "Start Training") {
+                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: running ? "training.stop" : "training.start")
+                }.buttonStyle(.borderedProminent)
+                    .disabled(!running && state.fields["host.busy"] == .bool(true))
             } else {
                 Text("Remote controls for this view are not yet available.").foregroundStyle(.secondary)
             }
@@ -409,6 +434,38 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     Task { if !busy { await recorder.start(destination: URL(fileURLWithPath: project.destinationPath)) } }
                 case "record.stop":
                     Task { await recorder.stop() }
+#if os(macOS)
+                case "play.start":
+                    guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
+                    let speedPath = UserDefaults.standard.string(forKey: "GameAINet.play.speedSession." + project.id) ?? ""
+                    guard speedPath.isEmpty || FileManager.default.fileExists(atPath: URL(fileURLWithPath: speedPath).appendingPathComponent("speed_region.json").path) else {
+                        return .init(id: command.id, accepted: false, error: "Invalid speedometer configuration.")
+                    }
+                    player.correctionDestination = URL(fileURLWithPath: project.destinationPath)
+                    player.speedSession = speedPath.isEmpty ? nil : URL(fileURLWithPath: speedPath)
+                    player.python = trainer.python
+                    if player.checkpoint.isEmpty {
+                        let folder = URL(fileURLWithPath: project.checkpointPath)
+                        let candidate = folder.appendingPathComponent((modelMode == "vision" ? "advanced" : modelMode) + "/best.pt").path
+                        let legacy = folder.appendingPathComponent("best.pt").path
+                        player.checkpoint = modelMode == "vision" && !FileManager.default.fileExists(atPath: candidate) && FileManager.default.fileExists(atPath: legacy) ? legacy : candidate
+                    }
+                    player.singleFramePlayback = modelMode == "simple" || modelMode == "mlp"
+                    player.captureConfiguration = recorder.configuration
+                    player.selectedTargetID = recorder.selectedTargetID
+                    Task { await player.start(activateSelectedGame: true) }
+                case "play.stop":
+                    Task { await player.stop() }
+                case "training.start":
+                    guard !busy, !trainer.dataset.isEmpty, !trainer.output.isEmpty else {
+                        return .init(id: command.id, accepted: false, error: "Host is busy or training paths are missing.")
+                    }
+                    if modelMode == "vision" { trainer.start() }
+                    else { mlp.start(command: "train", dataset: trainer.dataset, output: trainer.output, python: trainer.python, simple: modelMode == "simple", monitor: trainer) }
+                case "training.stop":
+                    if trainer.running { trainer.stop() }
+                    if mlp.running { mlp.stop() }
+#endif
                 case "record.configuration":
                     guard !busy, case .text(let json)? = command.arguments["configuration"],
                           let config = try? JSONDecoder().decode(RecorderConfiguration.self, from: Data(json.utf8)),
