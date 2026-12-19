@@ -1225,16 +1225,44 @@ struct MobileTrainingView: View {
                             .disabled(active || session.bool("host.busy", fallback: true)).workspaceCell(.tiny)
                     }
                     WorkspacePanel(title: "Dataset and checkpoints", icon: "folder", compact: true) {
-                        Text(session.string("training.dataset", fallback: projects.project(id: projects.selectedProjectID)?.destinationPath ?? "No project")).font(.caption)
-                        Text(session.string("training.output", fallback: projects.project(id: projects.selectedProjectID)?.checkpointPath ?? "")).font(.caption)
+                        LabeledContent("Dataset", value: session.string("training.dataset", fallback: projects.project(id: projects.selectedProjectID)?.destinationPath ?? "No project"))
+                        LabeledContent("Checkpoints", value: session.string("training.output", fallback: projects.project(id: projects.selectedProjectID)?.checkpointPath ?? ""))
                     }.workspaceCell(.small)
-                    SharedTrainingAugmentationPanel(colorAugmentation: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"), brightnessAugmentation: session.number($trainer.brightnessAugmentation, field: "training.brightnessAugmentation"), contrastAugmentation: session.number($trainer.contrastAugmentation, field: "training.contrastAugmentation"), saturationAugmentation: session.number($trainer.saturationAugmentation, field: "training.saturationAugmentation"), sharpnessAugmentation: session.number($trainer.sharpnessAugmentation, field: "training.sharpnessAugmentation"), hueAugmentation: session.number($trainer.hueAugmentation, field: "training.hueAugmentation"), dataset: session.isRemote ? "" : (projects.project(id: projects.selectedProjectID)?.destinationPath ?? ""))
+                    SharedTrainingAugmentationPanel(colorAugmentation: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"), brightnessAugmentation: session.number($trainer.brightnessAugmentation, field: "training.brightnessAugmentation"), contrastAugmentation: session.number($trainer.contrastAugmentation, field: "training.contrastAugmentation"), saturationAugmentation: session.number($trainer.saturationAugmentation, field: "training.saturationAugmentation"), sharpnessAugmentation: session.number($trainer.sharpnessAugmentation, field: "training.sharpnessAugmentation"), hueAugmentation: session.number($trainer.hueAugmentation, field: "training.hueAugmentation"), dataset: session.isRemote ? "" : (projects.project(id: projects.selectedProjectID)?.destinationPath ?? ""), flipProbability: isMacHost ? session.number(.constant(0.0), field: "training.flipProbability") : nil, flipLeft: isMacHost ? session.text(.constant(""), field: "training.flipLeft") : nil, flipRight: isMacHost ? session.text(.constant(""), field: "training.flipRight") : nil)
                     if activeMode == "vision" {
+                    if isMacHost {
+                WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
+                    Picker("Metric", selection: session.text(.constant("mse"), field: "training.qualityMetric")) {
+                        Text("Unweighted MSE").tag("mse")
+                        Text("Weighted loss").tag("weighted")
+                    }
+                    HStack {
+                        Text("Good enough when loss ≤")
+                        TextField("Target loss", value: session.number(.constant(0.0), field: "training.qualityTarget"), format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 110)
+                    }
+                }.workspaceCell(.small)
+                WorkspacePanel(title: "Recurrent state", icon: "slider.horizontal.3", infoTopic: "gru", compact: true) {
+                    HStack {
+                        Text("Recurrent input clip (±)")
+                        TextField("1.0", value: session.number(.constant(1.0), field: "training.stateClip"), format: .number)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 100)
+                    }
+                    }.workspaceCell(.small)
+                SharedCachePrefetchPanel(total: session.number(.constant(0.0), field: "training.totalCacheGiB"), validation: session.number(.constant(0.0), field: "training.validationCacheGiB"), workers: session.integer(.constant(1), field: "training.prefetchWorkers"), steps: session.integer(.constant(1), field: "training.prefetchSteps"), maximum: session.doubleValue("host.maximumCacheGiB", fallback: 0))
+                WorkspacePanel(title: "Profiling and gradients", icon: "slider.horizontal.3", infoTopic: "gradient-accumulation", compact: true) {
+                    Stepper("Profiling steps: \(session.integerValue("training.profileSteps", fallback: 0))", value: session.integer(.constant(1), field: "training.profileSteps"), in: 0...64)
+                    Stepper("Gradient accumulation frames: \(session.integerValue("training.sequenceLength", fallback: 2))", value: session.integer(.constant(1), field: "training.sequenceLength"), in: 2...32)
+                    }.workspaceCell(.small)
+
+                    }
                     SharedTrainingBatchPanels(resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), epochs: session.integer($trainer.epochs, field: "training.epochs"), batchSize: session.integer($trainer.batchSize, field: "training.batchSize"), videoStreams: session.integer($trainer.videoStreams, field: "training.videoStreams"), tbpttFrames: session.integer($trainer.tbpttFrames, field: "training.tbpttFrames"))
                     SharedTrainingOptimizerPanel(learningRate: session.number($trainer.learningRate, field: "training.learningRate"), learningRateText: $learningRateText, python: $unusedPython)
                         SharedTrainingLossPanel(lossMode: session.text($trainer.lossMode, field: "training.lossMode"), actionLossScale: session.number($trainer.actionLossScale, field: "training.actionLossScale"), mouseLossScale: session.number($trainer.mouseLossScale, field: "training.mouseLossScale"))
                         SharedTrainingDropoutPanel(currentFrameDropout: session.number($trainer.currentFrameDropout, field: "training.currentFrameDropout"), controlHistoryDropout: session.number($trainer.controlHistoryDropout, field: "training.controlHistoryDropout"))
-                        SharedTrainingArchitecturePanel(backbone: session.text($trainer.backbone, field: "training.backbone"), initializationMode: session.text($trainer.initializationMode, field: "training.initializationMode"), resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: session.integer($trainer.fusionWidth, field: "training.fusionWidth"), actionWidth: session.integer($trainer.actionWidth, field: "training.actionWidth"), summaryWidth: session.integer($trainer.summaryWidth, field: "training.summaryWidth"), predictFutureFrames: session.toggle($trainer.predictFutureFrames, field: "training.predictFutureFrames"), futureDiversityWeight: session.number($trainer.futureDiversityWeight, field: "training.futureDiversityWeight"), futureDiversityThreshold: session.number($trainer.futureDiversityThreshold, field: "training.futureDiversityThreshold"), futureDiversityPixels: session.integer($trainer.futureDiversityPixels, field: "training.futureDiversityPixels"), mouseMode: session.text($trainer.mouseMode, field: "training.mouseMode"), canChooseCheckpoint: false, chooseCheckpoint: {})
+                        SharedTrainingArchitecturePanel(backbone: session.text($trainer.backbone, field: "training.backbone"), initializationMode: session.text($trainer.initializationMode, field: "training.initializationMode"), resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), initializationCheckpoint: session.text($trainer.initializationCheckpoint, field: "training.initializationCheckpoint"), fusionWidth: session.integer($trainer.fusionWidth, field: "training.fusionWidth"), actionWidth: session.integer($trainer.actionWidth, field: "training.actionWidth"), summaryWidth: session.integer($trainer.summaryWidth, field: "training.summaryWidth"), predictFutureFrames: session.toggle($trainer.predictFutureFrames, field: "training.predictFutureFrames"), futureDiversityWeight: session.number($trainer.futureDiversityWeight, field: "training.futureDiversityWeight"), futureDiversityThreshold: session.number($trainer.futureDiversityThreshold, field: "training.futureDiversityThreshold"), futureDiversityPixels: session.integer($trainer.futureDiversityPixels, field: "training.futureDiversityPixels"), mouseMode: session.text($trainer.mouseMode, field: "training.mouseMode"), canChooseCheckpoint: false, chooseCheckpoint: {})
                     } else {
                         if activeMode != "simple" {
                         WorkspacePanel(title: "Training duration", icon: "clock", infoTopic: "epochs") {
