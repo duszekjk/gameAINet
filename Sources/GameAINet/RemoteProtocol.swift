@@ -2,7 +2,7 @@ import Foundation
 
 // Transport-independent wire types. No image payloads or local credentials.
 enum RemoteProtocol {
-    static let version = 2
+    static let version = 3
     static let serviceType = "_gameainet._tcp"
     static let maximumMessageBytes = 8 * 1024 * 1024
 
