@@ -21,21 +21,37 @@ struct TrainingView: View {
 #endif
     // Only implemented backends are selectable. Keep the existing Python route intact.
     @AppStorage("GameAINet.training.backend") private var trainingBackend = "pytorch"
+    private var nativeMLXAvailable: Bool {
+#if os(macOS) && canImport(MLX) && canImport(MLXNN) && canImport(MLXOptimizers)
+        return activeMode == "mlp" && !session.isRemote
+#else
+        return false
+#endif
+    }
     private var backendSelector: some View {
         Menu {
             Button {
                 trainingBackend = "pytorch"
             } label: {
-                if trainingBackend == "pytorch" {
+                if trainingBackend != "mlx" || !nativeMLXAvailable {
                     Label("PyTorch (Python)", systemImage: "checkmark")
                 } else {
                     Text("PyTorch (Python)")
                 }
             }
-            Button("MLX (Swift) — in development") {}.disabled(true)
+            Button {
+                trainingBackend = "mlx"
+            } label: {
+                if trainingBackend == "mlx" && nativeMLXAvailable {
+                    Label("MLX (Swift) — experimental", systemImage: "checkmark")
+                } else {
+                    Text("MLX (Swift) — experimental")
+                }
+            }
+            .disabled(!nativeMLXAvailable)
             Button("TensorFlow — planned") {}.disabled(true)
         } label: {
-            Label("Backend: PyTorch", systemImage: "cpu")
+            Label(trainingBackend == "mlx" && nativeMLXAvailable ? "Backend: MLX (Swift)" : "Backend: PyTorch", systemImage: "cpu")
                 .font(.subheadline)
         }
         .disabled(isTraining || session.isRemote)
