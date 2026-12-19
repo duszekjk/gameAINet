@@ -48,6 +48,18 @@ enum RemoteProtocol {
         let error: String?
     }
 
+    enum CriticalAction: UInt8, Codable {
+        case startRecording = 1, stopRecording = 2, startPlaying = 3, stopPlaying = 4
+        var command: String {
+            switch self {
+            case .startRecording: return "record.start"
+            case .stopRecording: return "record.stop"
+            case .startPlaying: return "play.start"
+            case .stopPlaying: return "play.stop"
+            }
+        }
+    }
+
     enum Payload: Codable, Equatable {
         case hello(Device)
         case catalog(Device)
@@ -70,7 +82,19 @@ enum RemoteProtocol {
 
     // Length-prefixed JSON; TCP reads may split or combine messages.
     static func encode(_ envelope: Envelope) throws -> Data {
-        let payload = try JSONEncoder().encode(envelope)
+        let payload: Data
+        if case .command(let command) = envelope.payload,
+           command.arguments.isEmpty,
+           let action = [CriticalAction.startRecording, .stopRecording, .startPlaying, .stopPlaying].first(where: { $0.command == command.action }) {
+            // Binary fast path: marker, version, action, UUID, UTF-8 project ID.
+            var uuid = command.id.uuid
+            var bytes = Data([0xFF, UInt8(version), action.rawValue])
+            withUnsafeBytes(of: &uuid) { bytes.append(contentsOf: $0) }
+            bytes.append(contentsOf: command.projectID.utf8)
+            payload = bytes
+        } else {
+            payload = try JSONEncoder().encode(envelope)
+        }
         guard !payload.isEmpty, payload.count <= maximumMessageBytes else {
             throw WireError.invalidLength
         }
@@ -93,7 +117,20 @@ enum RemoteProtocol {
                     throw WireError.invalidLength
                 }
                 guard buffer.count >= length + 4 else { break }
-                let message = try JSONDecoder().decode(Envelope.self, from: Data(buffer.dropFirst(4).prefix(length)))
+                let payload = Data(buffer.dropFirst(4).prefix(length))
+                let message: Envelope
+                if payload.first == 0xFF {
+                    let bytes = Array(payload)
+                    guard bytes.count >= 20, Int(bytes[1]) == RemoteProtocol.version,
+                          let action = CriticalAction(rawValue: bytes[2]),
+                          let project = String(bytes: bytes.dropFirst(19), encoding: .utf8) else {
+                        throw WireError.invalidLength
+                    }
+                    let id = UUID(uuid: (bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8], bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15], bytes[16], bytes[17], bytes[18]))
+                    message = Envelope(payload: .command(.init(id: id, projectID: project, action: action.command, arguments: [:])))
+                } else {
+                    message = try JSONDecoder().decode(Envelope.self, from: payload)
+                }
                 guard message.version == RemoteProtocol.version else {
                     throw WireError.unsupportedVersion
                 }
