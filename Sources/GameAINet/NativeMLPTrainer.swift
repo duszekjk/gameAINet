@@ -677,6 +677,44 @@ final class NativeVisionBaseline: Module {
     }
 }
 
+/// AdamW with named moment tensors, using the same uncorrected moment
+/// equations as MLX Swift 0.31.3. Unlike the library's internal state tree,
+/// these tensors can be serialized and restored by the application.
+final class NativeCheckpointAdamW {
+    let learningRate: Float
+    private(set) var first: [String: MLXArray] = [:]
+    private(set) var second: [String: MLXArray] = [:]
+
+    init(learningRate: Float) { self.learningRate = learningRate }
+
+    func update(model: Module, gradients: ModuleParameters) {
+        let parameters = Dictionary(uniqueKeysWithValues: model.parameters().flattened())
+        var updated: [(String, MLXArray)] = []
+        for (key, gradient) in gradients.flattened() {
+            guard let parameter = parameters[key] else { preconditionFailure("Unknown gradient parameter: \(key)") }
+            let m = 0.9 * (first[key] ?? MLXArray.zeros(like: parameter)) + 0.1 * gradient
+            let v = 0.999 * (second[key] ?? MLXArray.zeros(like: parameter)) + 0.001 * square(gradient)
+            first[key] = m
+            second[key] = v
+            updated.append((key, parameter * (1 - learningRate * 0.01) - learningRate * m / (sqrt(v) + 1e-8)))
+        }
+        model.update(parameters: ModuleParameters.unflattened(updated))
+        eval(Array(first.values) + Array(second.values))
+    }
+
+    func restore(first: [String: MLXArray], second: [String: MLXArray], model: Module) throws {
+        let expected = Dictionary(uniqueKeysWithValues: model.trainableParameters().flattened())
+        guard Set(first.keys) == Set(expected.keys), Set(second.keys) == Set(expected.keys),
+              first.allSatisfy({ expected[$0.key]?.shape == $0.value.shape }),
+              second.allSatisfy({ expected[$0.key]?.shape == $0.value.shape }) else {
+            throw NativeMLPDataset.DatasetError.invalidDimensions
+        }
+        self.first = first
+        self.second = second
+        eval(Array(first.values) + Array(second.values))
+    }
+}
+
 final class NativeVisionBaselineTrainer {
     let model: NativeVisionBaseline
     let optimizer: AdamW
