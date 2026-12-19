@@ -1149,7 +1149,9 @@ extension NativeVisionBaselineTrainer {
         if flipProbability > 0 {
             guard let (l, r) = flipKeys, l != r, dataset.keys.contains(l), dataset.keys.contains(r) else { throw RunError.invalidConfiguration }
         }
-        let validation = balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.validation) } ?? Array(dataset.validation.indices)
+        // Validation must retain its original distribution. Rebalancing validation
+        // changes the measured task and makes comparisons with PyTorch misleading.
+        let validation = Array(dataset.validation.indices)
         guard !validation.isEmpty else { throw RunError.invalidConfiguration }
         var best = Double.infinity
         let runStarted = Date()
@@ -1180,7 +1182,7 @@ extension NativeVisionBaselineTrainer {
             }
             // Limit queued float32 image payloads to approximately 512 MiB.
             let batchBytes = max(1, batchSize * cache.side * cache.side * 3 * MemoryLayout<Float>.stride)
-            let depth = max(0, min(prefetchSteps, 16, max(1, 536_870_912 / batchBytes)))
+            let depth = prefetchSteps <= 0 ? 0 : max(1, min(prefetchSteps, 16, 536_870_912 / batchBytes))
             let pipeline = NativeVisionPrefetch()
             defer { pipeline.drain() }
             if depth > 0 {
@@ -1223,6 +1225,7 @@ extension NativeVisionBaselineTrainer {
                 let logits = model(x)
                 let value = exclusive ? crossEntropy(logits: logits, targets: y, reduction: .mean) :
                     binaryCrossEntropy(logits: logits, targets: y, withLogits: true, reduction: .mean)
+                eval(value, logits)
                 valLoss += Double(value.item(Float.self)) * Double(batch.count)
                 let completed = start / batchSize + 1
                 if completed == 1 || completed % 10 == 0 || completed == valBatches {
