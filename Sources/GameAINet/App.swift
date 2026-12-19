@@ -21,6 +21,7 @@ struct GameAINetApp: App {
     @AppStorage("GameAINet.remote.enabled") private var remoteEnabled = false
     @AppStorage("GameAINet.remote.deviceID") private var remoteDeviceID = UUID().uuidString
     @State private var remoteSettings = false
+    @State private var remoteRevision: UInt64 = 0
     @State private var selectedTab = 0
     @State private var searchQuery = ""
 #if os(macOS)
@@ -219,7 +220,10 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             .onReceive(projects.$projects) { _ in
                 DispatchQueue.main.async { publishRemoteCatalog() }
             }
-            .onChange(of: projects.selectedProjectID) { publishRemoteCatalog() }
+            .onChange(of: projects.selectedProjectID) { publishRemoteCatalog(); publishRemoteState() }
+            .onReceive(recorder.objectWillChange) { _ in
+                DispatchQueue.main.async { publishRemoteState() }
+            }
             .sheet(isPresented: $remoteSettings) {
                 VStack(alignment: .leading, spacing: 16) {
                     Text("Remote Control").font(.title2.bold())
@@ -341,8 +345,32 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         guard remoteEnabled, !remoteUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
         if UUID(uuidString: remoteDeviceID) == nil { remoteDeviceID = UUID().uuidString }
         remote.execute = { command, open in
-            guard open, let project = projects.project(id: command.projectID) else {
+            guard let project = projects.project(id: command.projectID) else {
                 return .init(id: command.id, accepted: false, error: "Unsupported command or unknown project.")
+            }
+            if !open {
+                guard projects.selectedProjectID == project.id else {
+                    return .init(id: command.id, accepted: false, error: "Project is not active.")
+                }
+                switch command.action {
+                case "record.start":
+                    guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
+                    Task { if !busy { await recorder.start(destination: URL(fileURLWithPath: project.destinationPath)) } }
+                case "record.stop":
+                    Task { await recorder.stop() }
+                case "record.configuration":
+                    guard !busy, case .text(let json)? = command.arguments["configuration"],
+                          let config = try? JSONDecoder().decode(RecorderConfiguration.self, from: Data(json.utf8)),
+                          RecorderConfiguration.frameRateOptions.contains(config.framesPerSecond),
+                          (0.1...1).contains(config.centerFraction), (0...1).contains(config.jpegQuality),
+                          (1...16).contains(config.parallelRecordingStreams ?? 1) else {
+                        return .init(id: command.id, accepted: false, error: "Invalid configuration or host is busy.")
+                    }
+                    recorder.configuration = config
+                default:
+                    return .init(id: command.id, accepted: false, error: "Unsupported command.")
+                }
+                return .init(id: command.id, accepted: true, error: nil)
             }
             guard !busy || projects.selectedProjectID == project.id else {
                 return .init(id: command.id, accepted: false, error: "Host is busy with another project.")
@@ -352,7 +380,28 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
             publishRemoteCatalog()
             return .init(id: command.id, accepted: accepted, error: accepted ? nil : "Unable to open project.")
         }
+        remote.snapshot = { projectID in remoteState(projectID) }
         remote.start(remoteCatalog())
+    }
+
+    private func remoteState(_ projectID: String) -> RemoteProtocol.Snapshot? {
+        guard projectID == projects.selectedProjectID,
+              let data = try? JSONEncoder().encode(recorder.configuration),
+              let json = String(data: data, encoding: .utf8) else { return nil }
+        return .init(projectID: projectID, revision: remoteRevision, fields: [
+            "record.configuration": .text(json),
+            "record.recording": .bool(recorder.isRecording),
+            "record.waiting": .bool(recorder.isWaiting),
+            "record.status": .text(recorder.status),
+            "record.error": recorder.errorText.map { .text($0) } ?? .null,
+            "host.busy": .bool(busy)
+        ])
+    }
+
+    private func publishRemoteState() {
+        guard remoteEnabled, !remote.devices.isEmpty else { return }
+        remoteRevision &+= 1
+        if let state = remoteState(projects.selectedProjectID) { remote.publish(state) }
     }
 
     private func publishRemoteCatalog() {
