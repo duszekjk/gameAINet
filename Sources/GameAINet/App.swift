@@ -477,6 +477,45 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         fields["training.distributions"] = .object(trainer.distributions.mapValues { values in .array(values.map { .number($0) }) })
         fields["training.inferenceMedianMs"] = trainer.inferenceMedianMs.map { .number($0) } ?? .null
         fields["training.inferenceP95Ms"] = trainer.inferenceP95Ms.map { .number($0) } ?? .null
+        func metric(_ value: Double?) -> RemoteProtocol.Value {
+            guard let value, value.isFinite else { return .null }
+            return .number(value)
+        }
+        fields["training.advanced.history"] = .array(trainer.points.map { point in
+            .object(["epoch": .integer(point.epoch), "train": metric(point.train),
+                     "validation": metric(point.validation), "keyboard": metric(point.keyboard),
+                     "mouse": metric(point.mouse), "trainKeyboard": metric(point.trainKeyboard),
+                     "trainMouse": metric(point.trainMouse), "trainMSE": metric(point.trainMSE),
+                     "validationMSE": metric(point.validationMSE)])
+        })
+        fields["training.classifier.running"] = .bool(mlp.running)
+        fields["training.classifier.status"] = .text(mlp.status)
+        fields["training.classifier.currentEpoch"] = .integer(mlp.currentEpoch)
+        fields["training.classifier.targetEpoch"] = .integer(mlp.targetEpoch)
+        fields["training.classifier.phase"] = .text(mlp.phase)
+        fields["training.classifier.phaseProgress"] = metric(mlp.phaseProgress)
+        fields["training.classifier.epochETA"] = metric(mlp.epochETA)
+        fields["training.classifier.totalETA"] = metric(mlp.totalETA)
+        fields["training.classifier.trainLoss"] = metric(mlp.trainLoss)
+        fields["training.classifier.validationLoss"] = metric(mlp.validationLoss)
+        fields["training.classifier.validationAccuracy"] = metric(mlp.validationAccuracy)
+        fields["training.classifier.history"] = .array(mlp.points.map { point in
+            .object(["epoch": .integer(point.epoch), "train": metric(point.train),
+                     "validation": metric(point.validation), "accuracy": metric(point.accuracy)])
+        })
+        fields["training.classifier.distributionKeys"] = .array(mlp.distributionKeys.map { .integer($0) })
+        fields["training.classifier.distributions"] = .object(mlp.distributions.mapValues { $0.map { metric($0) } }.mapValues { .array($0) })
+        fields["training.simple.epochs"] = .integer(mlp.simpleEpochs)
+        fields["training.simple.batch"] = .integer(mlp.simpleBatch)
+        fields["training.simple.learningRate"] = metric(mlp.simpleLR)
+        fields["training.simple.backbone"] = .text(mlp.simpleBackbone)
+        fields["training.simple.balance"] = .bool(mlp.simpleBalance)
+        fields["training.simple.includeNone"] = .bool(mlp.simpleIncludeNone)
+        fields["training.simple.simultaneous"] = .bool(mlp.simpleSimultaneous)
+        fields["training.mlp.epochs"] = .integer(mlp.epochs)
+        fields["training.mlp.batch"] = .integer(mlp.batch)
+        fields["training.mlp.learningRate"] = metric(mlp.learningRate)
+        fields["training.mlp.detector"] = .text(mlp.detector)
         fields["play.running"] = .bool(player.running)
         fields["play.starting"] = .bool(player.starting)
         fields["play.stopping"] = .bool(player.stopping)
