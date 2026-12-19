@@ -1569,14 +1569,34 @@ struct SharedCachePrefetchPanel: View {
     @Binding var steps: Int
     let maximum: Double
     private var training: Double { max(0, total - validation) }
+    private var trainingLimit: Double { maximum.isFinite ? max(0, maximum - validation) : 0 }
+    private var validationLimit: Double { maximum.isFinite ? max(0, maximum - training) : 0 }
+
+    // A stepped SwiftUI Slider requires at least one full positive step.
+    // A host without a cache budget (or an exhausted budget) has no adjustable range.
+    @ViewBuilder
+    private func cacheSlider(title: String, value: Binding<Double>, limit: Double) -> some View {
+        if limit >= 1 {
+            Slider(value: Binding(get: { min(limit, max(0, value.wrappedValue)) },
+                                  set: { value.wrappedValue = $0 }),
+                   in: 0...limit, step: 1) {
+                Text(title)
+            }
+        } else {
+            LabeledContent(title) {
+                Text("Unavailable").foregroundStyle(.secondary)
+            }
+        }
+    }
+
     var body: some View {
         WorkspacePanel(title: "Image cache and prefetch", icon: "slider.horizontal.3", infoTopic: "prefetch", compact: true) {
-            Slider(value: Binding(get: { training }, set: { total = $0 + validation }), in: 0...max(0.001, maximum - validation), step: 1) {
-                Text("Training: \(Int(training)) GiB")
-            }
-            Slider(value: Binding(get: { validation }, set: { let oldTraining = training; validation = $0; total = oldTraining + $0 }), in: 0...max(0.001, maximum - training), step: 1) {
-                Text("Validation: \(Int(validation)) GiB")
-            }
+            cacheSlider(title: "Training: \(Int(training)) GiB",
+                        value: Binding(get: { training }, set: { total = $0 + validation }),
+                        limit: trainingLimit)
+            cacheSlider(title: "Validation: \(Int(validation)) GiB",
+                        value: Binding(get: { validation }, set: { let oldTraining = training; validation = $0; total = oldTraining + $0 }),
+                        limit: validationLimit)
             HStack(spacing: 4) {
                 Text("Prefetch").font(.caption)
                 Stepper("Workers: \(workers)", value: $workers, in: 1...32)
