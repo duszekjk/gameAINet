@@ -367,9 +367,9 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 if case .text(let status)? = state.fields["play.status"] { Text(status) }
                 if case .number(let fps)? = state.fields["play.fps"] { LabeledContent("Inference FPS", value: String(format: "%.1f", fps)) }
                 if case .number(let latency)? = state.fields["play.latency.mean"] { LabeledContent("Mean latency", value: String(format: "%.1f ms", latency)) }
-                ForEach(["predictions", "capturedFrames", "executedActions"], id: \.self) { key in
+                ForEach(["predictions", "capturedFrames", "executedActions", "suppressedActions", "cancelledActions", "duplicateActions", "recoveryActions", "deferredKeyTransitions"], id: \.self) { key in
                     if case .integer(let value)? = state.fields["play." + key] {
-                        LabeledContent(key == "predictions" ? "Predictions" : key == "capturedFrames" ? "Captured frames" : "Executed actions", value: String(value))
+                        LabeledContent(key, value: String(value))
                     }
                 }
                 ForEach(["latest", "max", "p95"], id: \.self) { key in
@@ -381,6 +381,20 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                 if case .array(let keys)? = state.fields["play.activeKeys"] {
                     LabeledContent("Active key codes", value: keys.compactMap { if case .integer(let key) = $0 { return String(key) }; return nil }.joined(separator: ", "))
                 }
+                let bindings = ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID] }, remoteAction: { action, arguments in
+                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
+                })
+                WorkspacePanel(title: "Playback settings", icon: "slider.horizontal.3") {
+                    Toggle("automatic Human Override", isOn: bindings.toggle(.constant(false), field: "play.automaticHumanOverride"))
+                    Toggle("speed Limiter Enabled", isOn: bindings.toggle(.constant(false), field: "play.speedLimiterEnabled"))
+                    Toggle("recovery Enabled", isOn: bindings.toggle(.constant(false), field: "play.recoveryEnabled"))
+                    Toggle("unlimited Inference FPS", isOn: bindings.toggle(.constant(false), field: "play.unlimitedInferenceFPS"))
+                    Toggle("dynamic Threshold Enabled", isOn: bindings.toggle(.constant(false), field: "play.dynamicThresholdEnabled"))
+                    TextField("speed Limit", value: bindings.number(.constant(0.0), field: "play.speedLimit"), format: .number)
+                    TextField("recovery Wait", value: bindings.number(.constant(0.0), field: "play.recoveryWait"), format: .number)
+                    TextField("recovery Pulse", value: bindings.number(.constant(0.0), field: "play.recoveryPulse"), format: .number)
+                    TextField("key Confidence Threshold", value: bindings.number(.constant(0.0), field: "play.keyConfidenceThreshold"), format: .number)
+                }.disabled(state.fields["host.busy"] == .bool(true))
                 let running = state.fields["play.running"] == .bool(true) || state.fields["play.starting"] == .bool(true)
                 Button(running ? "Stop Playing" : "Start Playing") {
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: running ? "play.stop" : "play.start")
@@ -415,48 +429,19 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                         Toggle(key == "training.resume" ? "Resume training" : key.hasSuffix(".balance") ? "Balance classes" : key.hasSuffix(".includeNone") ? "Include no-key frames" : "Allow simultaneous keys", isOn: bindings.toggle(.constant(false), field: key))
                     }
                 }.disabled(state.fields["host.busy"] == .bool(true))
-                DisclosureGroup("Advanced settings") {
-                    if mode == "vision" {
-                        Toggle("Predict Future Frames", isOn: bindings.toggle(.constant(false), field: "training.predictFutureFrames"))
-                        Toggle("Color Augmentation", isOn: bindings.toggle(.constant(false), field: "training.colorAugmentation"))
-                        TextField("Future Diversity Weight", value: bindings.number(.constant(0.0), field: "training.futureDiversityWeight"), format: .number)
-                        TextField("Future Diversity Threshold", value: bindings.number(.constant(0.0), field: "training.futureDiversityThreshold"), format: .number)
-                        TextField("Mouse Loss Scale", value: bindings.number(.constant(0.0), field: "training.mouseLossScale"), format: .number)
-                        TextField("Action Loss Scale", value: bindings.number(.constant(0.0), field: "training.actionLossScale"), format: .number)
-                        TextField("Current Frame Dropout", value: bindings.number(.constant(0.0), field: "training.currentFrameDropout"), format: .number)
-                        TextField("Control History Dropout", value: bindings.number(.constant(0.0), field: "training.controlHistoryDropout"), format: .number)
-                        TextField("Brightness Augmentation", value: bindings.number(.constant(0.0), field: "training.brightnessAugmentation"), format: .number)
-                        TextField("Contrast Augmentation", value: bindings.number(.constant(0.0), field: "training.contrastAugmentation"), format: .number)
-                        TextField("Saturation Augmentation", value: bindings.number(.constant(0.0), field: "training.saturationAugmentation"), format: .number)
-                        TextField("Sharpness Augmentation", value: bindings.number(.constant(0.0), field: "training.sharpnessAugmentation"), format: .number)
-                        TextField("Hue Augmentation", value: bindings.number(.constant(0.0), field: "training.hueAugmentation"), format: .number)
-                        TextField("Flip Probability", value: bindings.number(.constant(0.0), field: "training.flipProbability"), format: .number)
-                        TextField("Quality Target", value: bindings.number(.constant(0.0), field: "training.qualityTarget"), format: .number)
-                        TextField("State Clip", value: bindings.number(.constant(0.0), field: "training.stateClip"), format: .number)
-                        TextField("Total Cache Gi B", value: bindings.number(.constant(0.0), field: "training.totalCacheGiB"), format: .number)
-                        TextField("Validation Cache Gi B", value: bindings.number(.constant(0.0), field: "training.validationCacheGiB"), format: .number)
-                        TextField("Future Diversity Pixels", value: bindings.integer(.constant(1), field: "training.futureDiversityPixels"), format: .number)
-                        TextField("Fusion Width", value: bindings.integer(.constant(1), field: "training.fusionWidth"), format: .number)
-                        TextField("Action Width", value: bindings.integer(.constant(1), field: "training.actionWidth"), format: .number)
-                        TextField("Summary Width", value: bindings.integer(.constant(1), field: "training.summaryWidth"), format: .number)
-                        TextField("Prefetch Workers", value: bindings.integer(.constant(1), field: "training.prefetchWorkers"), format: .number)
-                        TextField("Prefetch Steps", value: bindings.integer(.constant(1), field: "training.prefetchSteps"), format: .number)
-                        TextField("Video Streams", value: bindings.integer(.constant(1), field: "training.videoStreams"), format: .number)
-                        TextField("Tbptt Frames", value: bindings.integer(.constant(1), field: "training.tbpttFrames"), format: .number)
-                        TextField("Profile Steps", value: bindings.integer(.constant(1), field: "training.profileSteps"), format: .number)
-                        TextField("Sequence Length", value: bindings.integer(.constant(1), field: "training.sequenceLength"), format: .number)
-                    } else if mode == "simple" {
-                        Toggle("Pretrained", isOn: bindings.toggle(.constant(false), field: "training.simple.simplePretrained"))
-                        Toggle("Freeze", isOn: bindings.toggle(.constant(false), field: "training.simple.simpleFreeze"))
-                        TextField("Balance Top", value: bindings.integer(.constant(1), field: "training.simple.simpleBalanceTop"), format: .number)
-                    } else {
-                        Toggle("Simultaneous", isOn: bindings.toggle(.constant(false), field: "training.mlp.mlpSimultaneous"))
-                        TextField("Confidence", value: bindings.number(.constant(0.0), field: "training.mlp.confidence"), format: .number)
-                        TextField("Dropout", value: bindings.number(.constant(0.0), field: "training.mlp.dropout"), format: .number)
-                        TextField("Detection Workers", value: bindings.integer(.constant(1), field: "training.mlp.detectionWorkers"), format: .number)
-                        TextField("Detection Batch", value: bindings.integer(.constant(1), field: "training.mlp.detectionBatch"), format: .number)
-                    }
-                }.disabled(state.fields["host.busy"] == .bool(true))
+                if mode == "vision" {
+                    SharedTrainingArchitecturePanel(backbone: bindings.text(.constant("mobilenet"), field: "training.backbone"), initializationMode: bindings.text(.constant("imagenet"), field: "training.initializationMode"), resumeTraining: bindings.toggle(.constant(false), field: "training.resume"), initializationCheckpoint: .constant("Host checkpoint"), fusionWidth: bindings.integer(.constant(1), field: "training.fusionWidth"), actionWidth: bindings.integer(.constant(1), field: "training.actionWidth"), summaryWidth: bindings.integer(.constant(1), field: "training.summaryWidth"), predictFutureFrames: bindings.toggle(.constant(false), field: "training.predictFutureFrames"), futureDiversityWeight: bindings.number(.constant(0.0), field: "training.futureDiversityWeight"), futureDiversityThreshold: bindings.number(.constant(0.0), field: "training.futureDiversityThreshold"), futureDiversityPixels: bindings.integer(.constant(1), field: "training.futureDiversityPixels"), mouseMode: bindings.text(.constant("auto"), field: "training.mouseMode"), canChooseCheckpoint: false, chooseCheckpoint: {})
+                    SharedTrainingDropoutPanel(currentFrameDropout: bindings.number(.constant(0.0), field: "training.currentFrameDropout"), controlHistoryDropout: bindings.number(.constant(0.0), field: "training.controlHistoryDropout"))
+                    SharedTrainingLossPanel(lossMode: bindings.text(.constant("mse"), field: "training.lossMode"), actionLossScale: bindings.number(.constant(0.0), field: "training.actionLossScale"), mouseLossScale: bindings.number(.constant(0.0), field: "training.mouseLossScale"))
+                } else if mode == "simple" {
+                    SharedSimpleClassifierPanel(simpleBackbone: bindings.text(.constant("mobilenet"), field: "training.simple.backbone"), simplePretrained: bindings.toggle(.constant(false), field: "training.simple.simplePretrained"), simpleFreeze: bindings.toggle(.constant(false), field: "training.simple.simpleFreeze"), simpleBatch: bindings.integer(.constant(1), field: "training.simple.batch"), simpleLR: bindings.number(.constant(0.0), field: "training.simple.learningRate"), epochs: bindings.integer(.constant(1), field: "training.simple.epochs"), resumeTraining: false, running: state.fields["host.busy"] == .bool(true))
+                    SharedSimpleBalancePanel(simpleBalance: bindings.toggle(.constant(false), field: "training.simple.balance"), simpleBalanceTop: bindings.integer(.constant(1), field: "training.simple.simpleBalanceTop"), running: state.fields["host.busy"] == .bool(true))
+                } else {
+                    SharedDetectorPanel(detector: bindings.text(.constant("yolo26roadft"), field: "training.mlp.detector"), customWeights: .constant(""), confidence: bindings.number(.constant(0.0), field: "training.mlp.confidence"), detectionWorkers: bindings.integer(.constant(1), field: "training.mlp.detectionWorkers"), detectionBatch: bindings.integer(.constant(1), field: "training.mlp.detectionBatch"), running: state.fields["host.busy"] == .bool(true))
+                    SharedDenseMLPPanel(hidden: bindings.text(.constant("256,128"), field: "training.mlp.hidden"), dropout: bindings.number(.constant(0.0), field: "training.mlp.dropout"), batch: bindings.integer(.constant(1), field: "training.mlp.batch"), learningRate: bindings.number(.constant(0.0), field: "training.mlp.learningRate"), running: state.fields["host.busy"] == .bool(true))
+                }
+                SharedTrainingAugmentationPanel(colorAugmentation: bindings.toggle(.constant(false), field: "training.colorAugmentation"), brightnessAugmentation: bindings.number(.constant(0.0), field: "training.brightnessAugmentation"), contrastAugmentation: bindings.number(.constant(0.0), field: "training.contrastAugmentation"), saturationAugmentation: bindings.number(.constant(0.0), field: "training.saturationAugmentation"), sharpnessAugmentation: bindings.number(.constant(0.0), field: "training.sharpnessAugmentation"), hueAugmentation: bindings.number(.constant(0.0), field: "training.hueAugmentation"), dataset: "")
+                SharedCachePrefetchPanel(total: bindings.number(.constant(0.0), field: "training.totalCacheGiB"), validation: bindings.number(.constant(0.0), field: "training.validationCacheGiB"), workers: bindings.integer(.constant(1), field: "training.prefetchWorkers"), steps: bindings.integer(.constant(1), field: "training.prefetchSteps"), maximum: bindings.doubleValue("host.maximumCacheGiB", fallback: 0))
                 let classifier = mode != "vision"
                 let prefix = classifier ? "training.classifier." : "training."
                 if case .text(let status)? = state.fields[prefix + "status"] { Text(status) }
@@ -569,6 +554,28 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         flag("training.simple.balance", $mlp.simpleBalance)
         flag("training.simple.includeNone", $mlp.simpleIncludeNone)
         flag("training.simple.simultaneous", $mlp.simpleSimultaneous)
+        func allowedText(_ key: String, _ binding: Binding<String>, _ values: [String]) {
+            registry.register(key, binding: binding, decode: { if case .text(let v) = $0 { return v }; return nil }, encode: { .text($0) }, validate: { values.contains($0) })
+        }
+        allowedText("training.backbone", $trainer.backbone, ["mobilenet","mobilenet_large","resnet18","resnet34","resnet50","resnet101","efficientnet","efficientnet_b2","efficientnet_b3","efficientnet_b4"])
+        allowedText("training.initializationMode", $trainer.initializationMode, ["random","imagenet","core","full"])
+        allowedText("training.mouseMode", $trainer.mouseMode, ["auto","cursor","raw"])
+        allowedText("training.lossMode", $trainer.lossMode, ["mse","mae","composite"])
+        allowedText("training.qualityMetric", $trainer.qualityMetric, ["mse","weighted"])
+        allowedText("training.simple.backbone", $mlp.simpleBackbone, ["mobilenet","mobilenet_large","resnet18","resnet34","resnet50","resnet101","efficientnet","efficientnet_b2","efficientnet_b3","efficientnet_b4"])
+        allowedText("training.mlp.detector", $mlp.detector, ["yolo26roadft","yolo26road","yolopv2","pidnet","bdd11n","bdd11s","carla11s","yolo11n","yolo11s","yolov8n","yolov8s","yolo26n","custom"])
+        flag("play.automaticHumanOverride", $player.automaticHumanOverride)
+        flag("play.speedLimiterEnabled", $player.speedLimiterEnabled)
+        flag("play.recoveryEnabled", $player.recoveryEnabled)
+        flag("play.unlimitedInferenceFPS", $player.unlimitedInferenceFPS)
+        flag("play.dynamicThresholdEnabled", $player.dynamicThresholdEnabled)
+        fraction("play.speedLimit", $player.speedLimit, 5...400)
+        fraction("play.recoveryWait", $player.recoveryWait, 1...300)
+        fraction("play.recoveryPulse", $player.recoveryPulse, 0.1...5)
+        fraction("play.keyConfidenceThreshold", $player.keyConfidenceThreshold, 0.5...0.99)
+        integer("play.accelerationKey", $player.accelerationKey, 0...255)
+        integer("play.brakeKey", $player.brakeKey, 0...255)
+        registry.register("training.mlp.hidden", binding: $mlp.hidden, decode: { if case .text(let v) = $0 { return v }; return nil }, encode: { .text($0) }, validate: { value in let widths = value.split(separator: ","); return !widths.isEmpty && widths.count <= 16 && widths.allSatisfy { Int($0.trimmingCharacters(in: .whitespaces)).map { (1...65536).contains($0) } ?? false } })
         flag("training.predictFutureFrames", $trainer.predictFutureFrames)
         flag("training.colorAugmentation", $trainer.colorAugmentation)
         fraction("training.futureDiversityWeight", $trainer.futureDiversityWeight, 0...100)
@@ -848,6 +855,32 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         fields["play.activeKeys"] = .array(player.activeKeys.map { .integer($0) })
         fields["play.executedActions"] = .integer(player.executedActions)
         fields["play.inferenceState"] = .text(player.inferenceState)
+        fields["host.maximumCacheGiB"] = metric(TrainingController.maximumCacheGiB)
+        fields["play.suppressedActions"] = .integer(player.suppressedActions)
+        fields["play.cancelledActions"] = .integer(player.cancelledActions)
+        fields["play.duplicateActions"] = .integer(player.duplicateActions)
+        fields["play.recoveryActions"] = .integer(player.recoveryActions)
+        fields["play.deferredKeyTransitions"] = .integer(player.deferredKeyTransitions)
+        fields["play.speedKmh"] = metric(player.speedKmh)
+        fields["play.predictedSpeedKmh"] = metric(player.predictedSpeedKmh)
+        fields["play.dynamicThreshold"] = metric(player.dynamicThreshold)
+        fields["play.predictionThreshold"] = metric(player.predictionThreshold)
+        fields["play.noKeyProbability"] = metric(player.noKeyProbability)
+        fields["play.focusState"] = .text(player.focusState)
+        fields["play.lastExecuted"] = .text(player.lastExecuted)
+        fields["play.predictionAge"] = .text(player.predictionAge)
+        fields["play.stuckStatus"] = .text(player.stuckStatus)
+        fields["play.speedStatus"] = .text(player.speedStatus)
+        fields["play.mousePredictionStatus"] = .text(player.mousePredictionStatus)
+        fields["play.modelKeys"] = .array(player.modelKeys.map { .integer($0) })
+        fields["play.desiredKeys"] = .array(player.desiredKeys.map { .integer($0) })
+        fields["play.activeButtons"] = .array(player.activeButtons.map { .integer($0) })
+        fields["play.keyProbabilities"] = .object(player.keyProbabilities.mapValues { metric($0) })
+        fields["play.keyThresholds"] = .object(player.keyThresholds.mapValues { metric($0) })
+        fields["training.classifier.preprocessCompleted"] = .integer(mlp.preprocessCompleted)
+        fields["training.classifier.preprocessTotal"] = .integer(mlp.preprocessTotal)
+        fields["training.classifier.preprocessFPS"] = metric(mlp.preprocessFPS)
+        fields["training.classifier.preprocessElapsed"] = metric(mlp.preprocessElapsed)
 #endif
         fields.merge(projectSettings().fields) { _, registered in registered }
         return .init(projectID: projectID, revision: remoteRevision, fields: fields)
