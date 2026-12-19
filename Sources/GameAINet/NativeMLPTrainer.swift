@@ -665,4 +665,121 @@ struct NativeVisionDataset {
         guard !training.isEmpty, !validation.isEmpty else { throw DatasetError.emptySplit }
     }
 }
+
+extension NativeVisionDataset {
+    /// Undersampling cap follows the mean of the most frequent selected keys.
+    func balancedIndices(topN: Int, samples: [Sample]) -> [Int] {
+        let counts = Dictionary(uniqueKeysWithValues: keys.map { key in
+            (key, samples.reduce(0) { $0 + ($1.keys.contains(key) ? 1 : 0) })
+        })
+        let common = counts.values.filter { $0 > 0 }.sorted(by: >).prefix(max(1, topN))
+        let cap = common.isEmpty ? samples.count : max(1, Int((Double(common.reduce(0, +)) / Double(common.count)).rounded(.toNearestOrEven)))
+        let situations = samples.map { sample in sample.keys.isEmpty ? [-1] : sample.keys.sorted() }
+        let order = samples.indices.shuffled().map { i in
+            (i, situations[i].map { counts[$0] ?? samples.count }.min() ?? samples.count)
+        }.sorted { $0.1 < $1.1 }
+        var used: [Int: Int] = [:], keep: [Int] = []
+        for (i, _) in order {
+            let active = situations[i]
+            let rare = active.contains { $0 != -1 && (counts[$0] ?? Int.max) <= cap }
+            if rare || active.allSatisfy({ used[$0, default: 0] < cap }) {
+                keep.append(i)
+                for key in active { used[key, default: 0] += 1 }
+            }
+        }
+        return keep.shuffled()
+    }
+
+    func batch(samples: [Sample], indices: ArraySlice<Int>, cache: NativeVisionImageCache,
+               exclusive: Bool, includeIdle: Bool, flipProbability: Double = 0,
+               flipKeys: (Int, Int)? = nil, normalize: Bool = false) throws -> (MLXArray, MLXArray) {
+        var urls: [URL] = [], flips: [Bool] = [], binary: [Float] = [], classes: [Int32] = []
+        for i in indices {
+            let sample = samples[i]
+            var active = sample.keys
+            let flip = flipKeys != nil && Double.random(in: 0..<1) < flipProbability
+            if flip, let (left, right) = flipKeys {
+                let l = active.remove(left) != nil, r = active.remove(right) != nil
+                if l { active.insert(right) }
+                if r { active.insert(left) }
+            }
+            urls.append(sample.image); flips.append(flip)
+            if exclusive {
+                if active.isEmpty && includeIdle { classes.append(0) }
+                else {
+                    guard active.count == 1, let key = active.first, let index = keys.firstIndex(of: key) else {
+                        throw DatasetError.invalidRecording(sample.image)
+                    }
+                    classes.append(Int32(index + (includeIdle ? 1 : 0)))
+                }
+            } else {
+                binary += keys.map { active.contains($0) ? 1 : 0 }
+            }
+        }
+        let images = try cache.batch(urls: urls, flips: flips, normalize: normalize)
+        let targets = exclusive ? MLXArray(classes) : MLXArray(binary, [indices.count, keys.count])
+        return (images, targets)
+    }
+}
+
+extension NativeVisionBaselineTrainer {
+    struct Epoch {
+        let number: Int
+        let trainingLoss: Double
+        let validationLoss: Double
+        let accuracy: Double
+        let trainingSamples: Int
+        let validationSamples: Int
+    }
+    enum RunError: Error { case invalidConfiguration }
+
+    func run(dataset: NativeVisionDataset, cache: NativeVisionImageCache, epochs: Int,
+             batchSize: Int, balanceTopN: Int? = nil, includeIdle: Bool = true,
+             flipProbability: Double = 0, flipKeys: (Int, Int)? = nil,
+             cancelled: () -> Bool, onEpoch: (Epoch) -> Void) throws {
+        guard epochs > 0, batchSize > 0, (0...1).contains(flipProbability) else { throw RunError.invalidConfiguration }
+        if flipProbability > 0 {
+            guard let (l, r) = flipKeys, l != r, dataset.keys.contains(l), dataset.keys.contains(r) else { throw RunError.invalidConfiguration }
+        }
+        let validation = balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.validation) } ?? Array(dataset.validation.indices)
+        guard !validation.isEmpty else { throw RunError.invalidConfiguration }
+        for epoch in 1...epochs {
+            if cancelled() { return }
+            let training = balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.training) } ?? dataset.training.indices.shuffled()
+            guard !training.isEmpty else { throw RunError.invalidConfiguration }
+            var trainLoss = 0.0, valLoss = 0.0, correct = 0, total = 0
+            for start in stride(from: 0, to: training.count, by: batchSize) {
+                if cancelled() { return }
+                let indices = training[start..<min(start + batchSize, training.count)]
+                let (x, y) = try dataset.batch(samples: dataset.training, indices: indices, cache: cache,
+                    exclusive: exclusive, includeIdle: includeIdle, flipProbability: flipProbability, flipKeys: flipKeys)
+                trainLoss += Double(trainBatch(images: x, targets: y)) * Double(indices.count)
+            }
+            model.train(false)
+            for start in stride(from: 0, to: validation.count, by: batchSize) {
+                if cancelled() { return }
+                let indices = validation[start..<min(start + batchSize, validation.count)]
+                let (x, y) = try dataset.batch(samples: dataset.validation, indices: indices, cache: cache,
+                    exclusive: exclusive, includeIdle: includeIdle)
+                let logits = model(x)
+                let value = exclusive ? crossEntropy(logits: logits, targets: y, reduction: .mean) :
+                    binaryCrossEntropy(logits: logits, targets: y, withLogits: true, reduction: .mean)
+                valLoss += Double(value.item(Float.self)) * Double(indices.count)
+                if exclusive {
+                    let predicted = argMax(logits, axis: 1).asArray(Int32.self)
+                    let recorded = y.asArray(Int32.self)
+                    correct += zip(predicted, recorded).filter { $0.0 == $0.1 }.count
+                    total += recorded.count
+                } else {
+                    let predicted = logits.asArray(Float.self), recorded = y.asArray(Float.self)
+                    correct += zip(predicted, recorded).filter { ($0.0 >= 0) == ($0.1 > 0) }.count
+                    total += recorded.count
+                }
+            }
+            onEpoch(Epoch(number: epoch, trainingLoss: trainLoss / Double(training.count),
+                validationLoss: valLoss / Double(validation.count), accuracy: Double(correct) / Double(max(1, total)),
+                trainingSamples: training.count, validationSamples: validation.count))
+        }
+    }
+}
 #endif
