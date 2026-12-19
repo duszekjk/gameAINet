@@ -471,11 +471,93 @@ final class NativeResidualBottleneck: Module, UnaryLayer {
     }
 }
 
+/// MobileNetV3 inverted residual with optional squeeze-and-excitation.
+final class NativeMobileBlock: Module, UnaryLayer {
+    let expansion: Sequential?
+    let depthwise: Sequential
+    let squeeze: Conv2d?
+    let excite: Conv2d?
+    let project: Sequential
+    let residual: Bool
+    let hard: Bool
+
+    init(input: Int, expanded: Int, output: Int, kernel: Int, stride: Int, se: Bool, hard: Bool) {
+        self.hard = hard
+        residual = stride == 1 && input == output
+        expansion = input == expanded ? nil : Sequential(layers: [
+            Conv2d(inputChannels: input, outputChannels: expanded, kernelSize: 1, bias: false),
+            BatchNorm(featureCount: expanded)
+        ])
+        depthwise = Sequential(layers: [
+            Conv2d(inputChannels: expanded, outputChannels: expanded, kernelSize: kernel, stride: stride, padding: kernel / 2, groups: expanded, bias: false),
+            BatchNorm(featureCount: expanded)
+        ])
+        let reduced = max(8, Int((Double(expanded) / 4 / 8).rounded()) * 8)
+        squeeze = se ? Conv2d(inputChannels: expanded, outputChannels: reduced, kernelSize: 1) : nil
+        excite = se ? Conv2d(inputChannels: reduced, outputChannels: expanded, kernelSize: 1) : nil
+        project = Sequential(layers: [
+            Conv2d(inputChannels: expanded, outputChannels: output, kernelSize: 1, bias: false),
+            BatchNorm(featureCount: output)
+        ])
+    }
+
+    private func activate(_ x: MLXArray) -> MLXArray {
+        hard ? x * clip(x + 3, min: 0, max: 6) / 6 : relu(x)
+    }
+
+    func callAsFunction(_ x: MLXArray) -> MLXArray {
+        var y = expansion.map { activate($0(x)) } ?? x
+        y = activate(depthwise(y))
+        if let squeeze, let excite {
+            let pooled = mean(y, axes: [1, 2], keepDims: true)
+            y = y * (clip(excite(relu(squeeze(pooled))) + 3, min: 0, max: 6) / 6)
+        }
+        y = project(y)
+        return residual ? x + y : y
+    }
+}
+
+final class NativeHardSwish: Module, UnaryLayer {
+    func callAsFunction(_ x: MLXArray) -> MLXArray { x * clip(x + 3, min: 0, max: 6) / 6 }
+}
+
 final class NativeVisionBaseline: Module {
     let features: Sequential
     let classifier: Linear
 
     init(output: Int, backbone: String = "native-baseline-v1") {
+        if backbone == "mobilenet" || backbone == "mobilenet_large" {
+            let small = backbone == "mobilenet"
+            // kernel, expansion, output, stride, squeeze-excitation, hard-swish
+            let specs: [(Int, Int, Int, Int, Bool, Bool)] = small ? [
+                (3,16,16,2,true,false), (3,72,24,2,false,false), (3,88,24,1,false,false),
+                (5,96,40,2,true,true), (5,240,40,1,true,true), (5,240,40,1,true,true),
+                (5,120,48,1,true,true), (5,144,48,1,true,true),
+                (5,288,96,2,true,true), (5,576,96,1,true,true), (5,576,96,1,true,true)
+            ] : [
+                (3,16,16,1,false,false), (3,64,24,2,false,false), (3,72,24,1,false,false),
+                (5,72,40,2,true,false), (5,120,40,1,true,false), (5,120,40,1,true,false),
+                (3,240,80,2,false,true), (3,200,80,1,false,true), (3,184,80,1,false,true),
+                (3,184,80,1,false,true), (3,480,112,1,true,true), (3,672,112,1,true,true),
+                (5,672,160,2,true,true), (5,960,160,1,true,true), (5,960,160,1,true,true)
+            ]
+            var layers: [UnaryLayer] = [
+                Conv2d(inputChannels: 3, outputChannels: 16, kernelSize: 3, stride: 2, padding: 1, bias: false),
+                BatchNorm(featureCount: 16), NativeHardSwish()
+            ]
+            var input = 16
+            for (kernel, expanded, width, stride, se, hard) in specs {
+                layers.append(NativeMobileBlock(input: input, expanded: expanded, output: width, kernel: kernel, stride: stride, se: se, hard: hard))
+                input = width
+            }
+            let finalWidth = small ? 576 : 960
+            layers.append(Conv2d(inputChannels: input, outputChannels: finalWidth, kernelSize: 1, bias: false))
+            layers.append(BatchNorm(featureCount: finalWidth))
+            layers.append(NativeHardSwish())
+            features = Sequential(layers: layers)
+            classifier = Linear(finalWidth, output)
+            return
+        }
         if ["resnet18", "resnet34", "resnet50", "resnet101"].contains(backbone) {
             var layers: [UnaryLayer] = [Conv2d(inputChannels: 3, outputChannels: 64, kernelSize: 7, stride: 2, padding: 3, bias: false), BatchNorm(featureCount: 64), ReLU(), MaxPool2d(kernelSize: 3, stride: 2, padding: 1)]
             let depths = backbone == "resnet18" ? [2, 2, 2, 2] : (backbone == "resnet101" ? [3, 4, 23, 3] : [3, 4, 6, 3])
