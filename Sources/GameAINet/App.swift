@@ -15,6 +15,8 @@ struct GameAINetApp: App {
     @StateObject private var trainer = TrainingController()
     @StateObject private var mlp = MLPTrainingController()
     @StateObject private var player = PlayController()
+    @StateObject private var benchmark = DetectorBenchmarkController()
+    @StateObject private var architecture = ArchitectureGenerationController()
 #endif
     @StateObject private var projects = ProjectStore()
     @StateObject private var remote = RemoteSession()
@@ -95,8 +97,8 @@ struct GameAINetApp: App {
 #if os(macOS)
                 case 1: TrainingView(trainer: trainer, projects: projects, mlp: mlp, selectedTab: $selectedTab)
                 case 2: PlayView(player: player, trainer: trainer, projects: projects, recorder: recorder)
-                case 4: DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer)
-                case 3: ArchitectureComparisonView(trainer: trainer, mlp: mlp)
+                case 4: DetectorBenchmarkView(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, busy: busy, monitor: trainer, controller: benchmark)
+                case 3: ArchitectureComparisonView(trainer: trainer, mlp: mlp, controller: architecture)
                 case 5: ExperimentComparisonView(output: trainer.output)
 #else
                 case 1: TrainingView(projects: projects)
@@ -469,6 +471,53 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: running ? "training.stop" : "training.start")
                 }.buttonStyle(.borderedProminent)
                     .disabled(!running && state.fields["host.busy"] == .bool(true))
+            } else if selectedTab == 4, let state, state.fields["benchmark.running"] != nil {
+                let bindings = ProjectSessionBindings(remoteState: { remote.snapshots[selection.deviceID] }, remoteAction: { action, arguments in
+                    remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: action, arguments: arguments)
+                })
+                let running = bindings.bool("benchmark.running", fallback: false)
+                ScrollView {
+                    WorkspacePanel(title: "Benchmark and fine-tuning", icon: "speedometer") {
+                        Stepper("Fine-tune frames: \(bindings.integerValue("benchmark.fineTuneCount", fallback: 1000))", value: bindings.integer(.constant(1000), field: "benchmark.fineTuneCount"), in: 500...10000, step: 500).disabled(running)
+                        Button("Benchmark 200 frames") { bindings.action("benchmark.start") {} }.disabled(bindings.bool("host.busy", fallback: true))
+                        Button("Fine-tune detector") { bindings.action("benchmark.fineTune") {} }.disabled(bindings.bool("host.busy", fallback: true))
+                        Button("Stop") { bindings.action("benchmark.stop") {} }.disabled(!running)
+                    }
+                    WorkspacePanel(title: "Progress", icon: "clock") {
+                        Text(bindings.string("benchmark.status", fallback: ""))
+                        if bindings.bool("benchmark.fineTuning", fallback: false) {
+                            LabeledContent("Epoch", value: "\(bindings.integerValue("benchmark.trainingEpoch", fallback: 0)) / \(bindings.integerValue("benchmark.trainingTotal", fallback: 0))")
+                            Text(bindings.string("benchmark.teacherStatus", fallback: ""))
+                        } else {
+                            ProgressView(value: Double(max(0, bindings.integerValue("benchmark.latest", fallback: -1) + 1)), total: Double(max(1, bindings.integerValue("benchmark.total", fallback: 200))))
+                        }
+                        if case .object(let metrics)? = state.fields["benchmark.trainingMetrics"] {
+                            ForEach(metrics.keys.sorted(), id: \.self) { key in
+                                if case .number(let value)? = metrics[key] { LabeledContent(key, value: String(format: "%.5g", value)) }
+                            }
+                        }
+                    }
+                    if case .object(let stats)? = state.fields["benchmark.stats"] {
+                        ForEach(stats.keys.sorted(), id: \.self) { key in
+                            WorkspacePanel(title: key, icon: "chart.bar") {
+                                if case .object(let values)? = stats[key] {
+                                    ForEach(values.keys.sorted(), id: \.self) { metric in
+                                        if case .number(let value)? = values[metric] { LabeledContent(metric, value: String(format: "%.5g", value)) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Text(bindings.string("benchmark.consoleLog", fallback: "")).font(.caption.monospaced()).textSelection(.enabled)
+                }
+            } else if selectedTab == 3, let state, state.fields["architecture.running"] != nil {
+                WorkspacePanel(title: "Network architecture", icon: "point.3.connected.trianglepath.dotted") {
+                    if case .text(let status)? = state.fields["architecture.status"] { Text(status) }
+                    if case .text(let error)? = state.fields["architecture.error"] { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+                    if state.fields["architecture.running"] == .bool(true) { ProgressView() }
+                    Button("Generate / Refresh") { remote.send(deviceID: selection.deviceID, projectID: selection.projectID, action: "architecture.generate") }.disabled(state.fields["host.busy"] == .bool(true))
+                    Text("Graph transfer is deferred.").foregroundStyle(.secondary)
+                }
             } else {
                 Text("Remote controls for this view are not yet available.").foregroundStyle(.secondary)
             }
@@ -553,6 +602,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         flag("training.resume", $trainer.resumeTraining)
         flag("training.simple.balance", $mlp.simpleBalance)
         flag("training.simple.includeNone", $mlp.simpleIncludeNone)
+        integer("benchmark.fineTuneCount", $benchmark.fineTuneCount, 500...10000)
         flag("training.simple.simultaneous", $mlp.simpleSimultaneous)
         func allowedText(_ key: String, _ binding: Binding<String>, _ values: [String]) {
             registry.register(key, binding: binding, decode: { if case .text(let v) = $0 { return v }; return nil }, encode: { .text($0) }, validate: { values.contains($0) })
@@ -645,6 +695,15 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
                     if recorder.isWaiting { recorder.cancelWaiting() }
                     else { Task { await recorder.stop() } }
 #if os(macOS)
+                case "benchmark.start", "benchmark.fineTune":
+                    guard !busy, !trainer.dataset.isEmpty else { return .init(id: command.id, accepted: false, error: "Host is busy or dataset unavailable.") }
+                    benchmark.start(dataset: trainer.dataset, output: trainer.output, python: trainer.python, confidence: mlp.confidence, monitor: trainer, fineTune: command.action == "benchmark.fineTune")
+                case "benchmark.stop":
+                    guard let process = benchmark.process else { return .init(id: command.id, accepted: false, error: "No active benchmark.") }
+                    process.terminate()
+                case "architecture.generate":
+                    guard !busy else { return .init(id: command.id, accepted: false, error: "Host is busy.") }
+                    architecture.generate(outputPath: trainer.output)
                 case "record.target":
                     guard !busy, case .text(let target)? = command.arguments["value"],
                           recorder.availableTargets.contains(where: { $0.id == target }) else {
@@ -855,6 +914,26 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
         fields["play.activeKeys"] = .array(player.activeKeys.map { .integer($0) })
         fields["play.executedActions"] = .integer(player.executedActions)
         fields["play.inferenceState"] = .text(player.inferenceState)
+        fields["benchmark.running"] = .bool(benchmark.process != nil)
+        fields["benchmark.fineTuning"] = .bool(benchmark.fineTuning)
+        fields["benchmark.status"] = .text(benchmark.status)
+        fields["benchmark.latest"] = .integer(benchmark.latest)
+        fields["benchmark.total"] = .integer(benchmark.total)
+        fields["benchmark.trainingEpoch"] = .integer(benchmark.trainingEpoch)
+        fields["benchmark.trainingTotal"] = .integer(benchmark.trainingTotal)
+        fields["benchmark.annotationCount"] = .integer(benchmark.annotationCount)
+        fields["benchmark.trainingElapsed"] = metric(benchmark.trainingElapsed)
+        fields["benchmark.trainingETA"] = metric(benchmark.trainingETA)
+        fields["benchmark.trainingMetrics"] = .object(benchmark.trainingMetrics.mapValues { metric($0) })
+        fields["benchmark.stats"] = .object(benchmark.stats.mapValues { .object($0.mapValues { metric($0) }) })
+        fields["benchmark.errors"] = .object(benchmark.errors.mapValues { .text($0) })
+        fields["benchmark.resolutions"] = .object(benchmark.resolutions.mapValues { .text($0) })
+        fields["benchmark.teacherStatus"] = .text(benchmark.teacherStatus)
+        fields["benchmark.consoleLog"] = .text(benchmark.consoleLog)
+        fields["architecture.running"] = .bool(architecture.isGenerating)
+        fields["architecture.status"] = .text(architecture.status)
+        fields["architecture.error"] = architecture.generationError.map { .text($0) } ?? .null
+        fields["architecture.available"] = .bool(architecture.documentURL != nil)
         fields["host.maximumCacheGiB"] = metric(TrainingController.maximumCacheGiB)
         fields["play.suppressedActions"] = .integer(player.suppressedActions)
         fields["play.cancelledActions"] = .integer(player.cancelledActions)
@@ -964,7 +1043,7 @@ Button { Task { await recorder.refreshTargets() } } label: { Image(systemName: "
 #endif
     private var busy: Bool {
 #if os(macOS)
-        recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running || player.starting || player.stopping
+        recorder.isRecording || recorder.isWaiting || trainer.running || mlp.running || player.running || player.starting || player.stopping || benchmark.process != nil || architecture.isGenerating
 #else
         recorder.isRecording || recorder.isWaiting
 #endif

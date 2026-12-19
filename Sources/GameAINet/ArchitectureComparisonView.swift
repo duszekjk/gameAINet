@@ -6,18 +6,14 @@ import Foundation
 struct ArchitectureComparisonView: View {
     let trainer: TrainingController
     let mlp: MLPTrainingController
-    @State private var status = "Select Generate to trace the installed PyTorch models."
-    @State private var documentURL: URL?
-    @State private var isGenerating = false
-    @State private var generationError: String?
-
+    @ObservedObject var controller: ArchitectureGenerationController
     var body: some View {
         GeometryReader { viewport in
         WorkspaceSurface {
-                WorkspaceHeading(title: "Network architecture", subtitle: status, icon: "point.3.connected.trianglepath.dotted", trailing: AnyView(HStack { if isGenerating { ProgressView().controlSize(.small) }; Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { generate() }.buttonStyle(.glass).disabled(isGenerating) }))
+                WorkspaceHeading(title: "Network architecture", subtitle: controller.status, icon: "point.3.connected.trianglepath.dotted", trailing: AnyView(HStack { if controller.isGenerating { ProgressView().controlSize(.small) }; Button("Generate / Refresh", systemImage: "arrow.trianglehead.clockwise") { controller.generate(outputPath: trainer.output) }.buttonStyle(.glass).disabled(controller.isGenerating) }))
         GlassEffectContainer(spacing: 12) {
         WorkspaceMosaic(viewport: viewport.size) {
-            if let generationError {
+            if let generationError = controller.generationError {
                 WorkspacePanel(title: "Generation error", icon: "exclamationmark.triangle", kind: .chart) {
                     HStack {
                         Spacer()
@@ -31,7 +27,7 @@ struct ArchitectureComparisonView: View {
                             .textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
                     }.frame(maxHeight: .infinity)
                 }.workspaceCell(.large)
-            } else if let documentURL {
+            } else if let documentURL = controller.documentURL {
                 ForEach(["mlp", "simple", "advanced", "alexnet"].filter { FileManager.default.fileExists(atPath: documentURL.appendingPathComponent($0 + ".svg").path) }, id: \.self) { name in
                     WorkspacePanel(title: ["mlp": "MLP", "simple": "Simple Vision", "advanced": "Advanced Vision", "alexnet": "AlexNet · torchvision"][name] ?? name, icon: "point.3.connected.trianglepath.dotted", kind: .chart) {
                         ArchitectureWebView(url: documentURL.appendingPathComponent(name + ".html"))
@@ -51,13 +47,21 @@ struct ArchitectureComparisonView: View {
         }
     }
 
-    private func generate() {
+}
+
+final class ArchitectureGenerationController: ObservableObject {
+    @Published var status = "Select Generate to trace the installed PyTorch models."
+    @Published var documentURL: URL?
+    @Published var isGenerating = false
+    @Published var generationError: String?
+
+    func generate(outputPath: String) {
         guard !isGenerating else { return }
         isGenerating = true
         generationError = nil
         status = "Tracing four network architectures…"
-        let configuration = ["--checkpoints", trainer.output]
-        Task.detached(priority: .userInitiated) {
+        let configuration = ["--checkpoints", outputPath]
+        Task.detached(priority: .userInitiated) { [self] in
             do {
                 let root = try Self.repositoryRoot()
                 let output = FileManager.default.temporaryDirectory

@@ -1121,6 +1121,7 @@ import Combine
     }
 }
 struct TrainingView: View {
+    var session: ProjectSessionBindings = .local
     @StateObject private var classifier = MobileClassifierSettings()
     @ObservedObject var projects: ProjectStore
     @StateObject private var trainer = MobileTrainingSettings()

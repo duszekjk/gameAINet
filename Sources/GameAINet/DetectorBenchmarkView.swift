@@ -8,29 +8,9 @@ struct DetectorBenchmarkView: View {
     let confidence: Double
     let busy: Bool
     let monitor: TrainingController
-    @State private var trainingEpoch = 0
-    @State private var trainingTotal = 0
-    @State private var trainingMetrics: [String: Double] = [:]
-    @State private var trainingPlot = ""
-    @State private var trainingPreview = ""
-    @State private var trainingElapsed = 0.0
-    @State private var trainingETA = 0.0
-    @State private var consoleLog = ""
-    @State private var annotationCount = 0
-    @State private var fineTuneCount = 1000
-    @State private var fineTuning = false
-    @State private var teacherFolder = ""
-    @State private var teacherStatus = ""
-    @State private var process: Process?
-    @State private var folder = ""
-    @State private var latest = -1
+    @ObservedObject var controller: DetectorBenchmarkController
     @State private var selected = 0
-    @State private var total = 200
     @State private var automatic = true
-    @State private var status = "Ready"
-    @State private var stats: [String: [String: Double]] = [:]
-    @State private var resolutions: [String: String] = [:]
-    @State private var errors: [String: String] = [:]
     var body: some View {
         GeometryReader { viewport in
         WorkspaceSurface {
@@ -40,64 +20,64 @@ struct DetectorBenchmarkView: View {
                         WorkspaceSharedControls()
 
             WorkspacePanel(title: "Benchmark and fine-tuning", icon: "slider.horizontal.3", compact: true) {
-                Button("Benchmark 200 frames", systemImage: "speedometer") { start() }.buttonStyle(.glassProminent).disabled(process != nil || busy || dataset.isEmpty)
-                Stepper("Fine-tune frames: \(fineTuneCount)", value: $fineTuneCount, in: 500...10_000, step: 500).disabled(process != nil)
+                Button("Benchmark 200 frames", systemImage: "speedometer") { controller.start(dataset: dataset, output: output, python: python, confidence: confidence, monitor: monitor) }.buttonStyle(.glassProminent).disabled(controller.process != nil || busy || dataset.isEmpty)
+                Stepper("Fine-tune frames: \(controller.fineTuneCount)", value: $controller.fineTuneCount, in: 500...10_000, step: 500).disabled(controller.process != nil)
                 HStack {
-                Button("Fine-tune detector") { start(fineTune: true) }.buttonStyle(.glass).disabled(process != nil || busy || dataset.isEmpty)
-                Button("Stop", systemImage: "stop.fill") { process?.terminate() }.buttonStyle(.glass).tint(.red).disabled(process == nil)
+                Button("Fine-tune detector") { controller.start(dataset: dataset, output: output, python: python, confidence: confidence, monitor: monitor, fineTune: true) }.buttonStyle(.glass).disabled(controller.process != nil || busy || dataset.isEmpty)
+                Button("Stop", systemImage: "stop.fill") { controller.process?.terminate() }.buttonStyle(.glass).tint(.red).disabled(controller.process == nil)
                             }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Preview navigation", icon: "photo", compact: true) {
                 HStack {
-                    Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { _, value in if value { selected = max(0,latest) } }
+                    Toggle("Follow newest", isOn: $automatic).onChange(of: automatic) { _, value in if value { selected = max(0,controller.latest) } }
                     Spacer()
-                    Text("\(latest < 0 ? 0 : selected+1) / \(total)")
+                    Text("\(controller.latest < 0 ? 0 : selected+1) / \(controller.total)")
                 }
                 HStack {
                     Button("Previous", systemImage: "chevron.left") { automatic = false; selected -= 1 }.buttonStyle(.glass).disabled(selected <= 0)
-                    Button("Next", systemImage: "chevron.right") { automatic = false; selected += 1 }.buttonStyle(.glass).disabled(selected >= latest)
+                    Button("Next", systemImage: "chevron.right") { automatic = false; selected += 1 }.buttonStyle(.glass).disabled(selected >= controller.latest)
                 }
             }.workspaceCell(.small)
             WorkspacePanel(title: "Progress", icon: "clock") {
-            Text(status).font(.callout).foregroundStyle(.secondary)
-            if fineTuning {
-                ProgressView(value: Double(trainingTotal > 0 ? trainingEpoch : annotationCount), total: Double(max(1,trainingTotal > 0 ? trainingTotal : fineTuneCount)))
+            Text(controller.status).font(.callout).foregroundStyle(.secondary)
+            if controller.fineTuning {
+                ProgressView(value: Double(controller.trainingTotal > 0 ? controller.trainingEpoch : controller.annotationCount), controller.total: Double(max(1,controller.trainingTotal > 0 ? controller.trainingTotal : controller.fineTuneCount)))
             } else {
-                ProgressView(value: Double(max(0,latest+1)), total: Double(max(1,total)))
+                ProgressView(value: Double(max(0,controller.latest+1)), controller.total: Double(max(1,controller.total)))
             }
             }.workspaceCell(.wide)
-            if fineTuning && trainingTotal > 0 {
+            if controller.fineTuning && controller.trainingTotal > 0 {
                 WorkspacePanel(title: "Fine-tuning results", icon: "slider.horizontal.3") {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Epoch \(trainingEpoch) / \(trainingTotal)").font(.title2.bold())
-                        Text(String(format: "Elapsed %.1f min · ETA %.1f min", trainingElapsed / 60, trainingETA / 60))
-                        ForEach(trainingMetrics.keys.sorted(), id: \.self) { key in
+                        Text("Epoch \(controller.trainingEpoch) / \(controller.trainingTotal)").font(.title2.bold())
+                        Text(String(format: "Elapsed %.1f min · ETA %.1f min", controller.trainingElapsed / 60, controller.trainingETA / 60))
+                        ForEach(controller.trainingMetrics.keys.sorted(), id: \.self) { key in
                             HStack {
                                 Text(key)
                                 Spacer()
-                                Text(String(format: "%.5f", trainingMetrics[key] ?? 0)).monospacedDigit()
+                                Text(String(format: "%.5f", controller.trainingMetrics[key] ?? 0)).monospacedDigit()
                             }
                         }
-                        if let image = NSImage(contentsOfFile: trainingPlot) {
+                        if let image = NSImage(contentsOfFile: controller.trainingPlot) {
                             Image(nsImage: image).resizable().scaledToFit()
                         }
-                        if let image = NSImage(contentsOfFile: trainingPreview) {
+                        if let image = NSImage(contentsOfFile: controller.trainingPreview) {
                             Text("Validation predictions").font(.headline)
                             Image(nsImage: image).resizable().scaledToFit()
                         }
                         DisclosureGroup("Training log") {
-                            Text(consoleLog).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
+                            Text(controller.consoleLog).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                         }
                     }
                 }.workspaceCell(.large)
-            } else if fineTuning {
+            } else if controller.fineTuning {
                 WorkspacePanel(title: "Teacher annotations", icon: "slider.horizontal.3") {
-                Text(teacherStatus).font(.headline)
+                Text(controller.teacherStatus).font(.headline)
                 HStack(alignment: .top) {
                     ForEach(["original","mapillary"], id: \.self) { name in
                         VStack {
                             Text(name == "mapillary" ? "Mapillary · 512 × 512" : "Original").font(.caption.bold())
-                            if !teacherFolder.isEmpty, let image = NSImage(contentsOfFile: URL(fileURLWithPath: teacherFolder).appendingPathComponent(name + ".png").path) {
+                            if !controller.teacherFolder.isEmpty, let image = NSImage(contentsOfFile: URL(fileURLWithPath: controller.teacherFolder).appendingPathComponent(name + ".png").path) {
                                 Image(nsImage: image).resizable().interpolation(.none).scaledToFit()
                             } else { Text("Waiting for preview").font(.caption) }
                         }.frame(maxWidth: .infinity)
@@ -119,7 +99,7 @@ struct DetectorBenchmarkView: View {
         }
         }
         }
-        }.onDisappear { process?.terminate() }
+        }.onChange(of: controller.latest) { _, value in if automatic { selected = max(0, value) } }
     }
     private func columnTitle(_ name: String) -> String {
         switch name {
@@ -135,7 +115,7 @@ struct DetectorBenchmarkView: View {
     private func preview(_ name: String, title: String, width: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(title).font(.headline)
-            if let stat = stats[name], let ms = stat["mean_ms"], let fps = stat["fps"], let p95 = stat["p95_ms"] {
+            if let stat = controller.stats[name], let ms = stat["mean_ms"], let fps = stat["fps"], let p95 = stat["p95_ms"] {
                 HStack {
                     VStack(alignment: .leading) { Text("Latency").font(.caption); Text(String(format: "%.1f ms", ms)).font(.title2.monospacedDigit()) }
                     Spacer()
@@ -143,10 +123,10 @@ struct DetectorBenchmarkView: View {
                 }
                     .help(String(format: "Mean %.1f ms · p95 %.1f ms · %.1f FPS", ms, p95, fps))
             }
-            if let error = errors[name] {
+            if let error = controller.errors[name] {
                 Text(error).font(.caption).foregroundStyle(.red)
             }
-            if latest >= 0, let image = NSImage(contentsOfFile: URL(fileURLWithPath: folder).appendingPathComponent(String(format: "%04d", selected)).appendingPathComponent(name + ".jpg").path) {
+            if controller.latest >= 0, let image = NSImage(contentsOfFile: URL(fileURLWithPath: controller.folder).appendingPathComponent(String(format: "%04d", selected)).appendingPathComponent(name + ".jpg").path) {
                 Image(nsImage: image).resizable().scaledToFit()
             } else {
                 Text("No result").frame(maxWidth: .infinity, minHeight: 100)
@@ -155,13 +135,39 @@ struct DetectorBenchmarkView: View {
             .background(.quaternary, in: RoundedRectangle(cornerRadius: 20))
     }
 
-    private func start(fineTune: Bool = false) {
+}
+
+final class DetectorBenchmarkController: ObservableObject {
+    @Published var trainingEpoch = 0
+    @Published var trainingTotal = 0
+    @Published var trainingMetrics: [String: Double] = [:]
+    @Published var trainingPlot = ""
+    @Published var trainingPreview = ""
+    @Published var trainingElapsed = 0.0
+    @Published var trainingETA = 0.0
+    @Published var consoleLog = ""
+    @Published var annotationCount = 0
+    @Published var fineTuneCount = 1000
+    @Published var fineTuning = false
+    @Published var teacherFolder = ""
+    @Published var teacherStatus = ""
+    @Published var process: Process?
+    @Published var folder = ""
+    @Published var latest = -1
+    @Published var total = 200
+    @Published var status = "Ready"
+    @Published var stats: [String: [String: Double]] = [:]
+    @Published var resolutions: [String: String] = [:]
+    @Published var errors: [String: String] = [:]
+
+    func start(dataset: String, output: String, python: String, confidence: Double, monitor: TrainingController, fineTune: Bool = false) {
+        guard process == nil, !dataset.isEmpty else { return }
         fineTuning = fineTune
         teacherFolder = ""; teacherStatus = ""
         trainingEpoch = 0; trainingTotal = 0; trainingMetrics = [:]; trainingPlot = ""; trainingPreview = ""; trainingElapsed = 0; trainingETA = 0; consoleLog = ""; annotationCount = 0
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let dir = URL(fileURLWithPath: output).appendingPathComponent("detector-benchmarks").appendingPathComponent(UUID().uuidString)
-        folder = dir.path; latest = -1; selected = 0; stats = [:]; errors = [:]; resolutions = [:]; automatic = true
+        folder = dir.path; latest = -1; stats = [:]; errors = [:]; resolutions = [:]
         let p = Process()
         p.executableURL = URL(fileURLWithPath: python == ".venv/bin/python" ? root.appendingPathComponent(python).path : python)
         p.currentDirectoryURL = root
@@ -177,7 +183,7 @@ struct DetectorBenchmarkView: View {
         }
         let pipe = Pipe(); p.standardOutput = pipe; p.standardError = pipe
         process = p; status = "Loading models…"
-        p.terminationHandler = { finished in DispatchQueue.main.async { process = nil; status = "Finished (exit \(finished.terminationStatus))" } }
+        p.terminationHandler = { finished in DispatchQueue.main.async { [self] in process = nil; status = "Finished (exit \(finished.terminationStatus))" } }
         DispatchQueue.global(qos: .userInitiated).async {
             var pending = Data()
             while true {
@@ -187,7 +193,7 @@ struct DetectorBenchmarkView: View {
                 while let end = pending.firstIndex(of: 10) {
                     let line = Data(pending[..<end]); pending.removeSubrange(...end)
                     if let event = try? JSONSerialization.jsonObject(with: line) as? [String: Any] {
-                        DispatchQueue.main.async {
+                        DispatchQueue.main.async { [self] in
                             if event["kind"] as? String == "fine_start" {
                                 trainingTotal = event["total"] as? Int ?? 50
                                 status = "Fine-tuning detector"
@@ -207,7 +213,6 @@ struct DetectorBenchmarkView: View {
                                 teacherStatus = ((event["accepted"] as? Bool ?? false) ? "Accepted" : "Rejected") + String(format: " · Unmapped pixels: %.1f%%", unmapped * 100)
                             } else if let i = event["index"] as? Int {
                                 latest = i; total = event["total"] as? Int ?? 200
-                                if automatic { selected = i }
                                 resolutions = event["resolutions"] as? [String:String] ?? [:]
                                 stats = event["stats"] as? [String:[String:Double]] ?? [:]
                                 errors = event["errors"] as? [String:String] ?? [:]
@@ -215,7 +220,7 @@ struct DetectorBenchmarkView: View {
                             } else if let message = event["message"] as? String { status = message }
                         }
                     } else if fineTune, let message = String(data: line, encoding: .utf8), !message.isEmpty {
-                        DispatchQueue.main.async { consoleLog = String((consoleLog + "\n" + message).suffix(16000)) }
+                        DispatchQueue.main.async { [self] in consoleLog = String((consoleLog + "\n" + message).suffix(16000)) }
                     }
                 }
             }
