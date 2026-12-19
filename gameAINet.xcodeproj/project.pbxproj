@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		B70000000000000000000002 = {isa = PBXBuildFile; fileRef = B70000000000000000000001; };
+		B70000000000000000000007 = {isa = PBXBuildFile; productRef = B70000000000000000000004; };
+		B70000000000000000000008 = {isa = PBXBuildFile; productRef = B70000000000000000000005; };
+		B70000000000000000000009 = {isa = PBXBuildFile; productRef = B70000000000000000000006; };
 		0000000000000000000000C8 /* App.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000064 /* App.swift */; };
 		0000000000000000000000C9 /* ArchitectureComparisonView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000065 /* ArchitectureComparisonView.swift */; };
 		0000000000000000000000CA /* Configuration.swift in Sources */ = {isa = PBXBuildFile; fileRef = 000000000000000000000066 /* Configuration.swift */; };
@@ -41,6 +45,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		B70000000000000000000001 = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeMLPTrainer.swift; sourceTree = "<group>"; };
 		000000000000000000000006 /* GameAINet.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = GameAINet.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		000000000000000000000064 /* App.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = App.swift; sourceTree = "<group>"; };
 		000000000000000000000065 /* ArchitectureComparisonView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ArchitectureComparisonView.swift; sourceTree = "<group>"; };
@@ -80,6 +85,9 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B70000000000000000000007,
+				B70000000000000000000008,
+				B70000000000000000000009,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -98,6 +106,7 @@
 		000000000000000000000003 /* GameAINet */ = {
 			isa = PBXGroup;
 			children = (
+				B70000000000000000000001,
 				000000000000000000000064 /* App.swift */,
 				A20000000000000000000002 /* RemoteSession.swift */,
 				A20000000000000000000001 /* RemoteTransport.swift */,
@@ -157,6 +166,7 @@
 			dependencies = (
 			);
 			name = GameAINet;
+			packageProductDependencies = (B70000000000000000000004, B70000000000000000000005, B70000000000000000000006);
 			productName = GameAINet;
 			productReference = 000000000000000000000006 /* GameAINet.app */;
 			productType = "com.apple.product-type.application";
@@ -180,6 +190,7 @@
 			);
 			mainGroup = 000000000000000000000002;
 			productRefGroup = 000000000000000000000004 /* Products */;
+			packageReferences = (B70000000000000000000003);
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
@@ -187,6 +198,15 @@
 			);
 		};
 /* End PBXProject section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		B70000000000000000000003 = {isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/ml-explore/mlx-swift.git"; requirement = {kind = exactVersion; version = 0.31.3; }; };
+/* End XCRemoteSwiftPackageReference section */
+/* Begin XCSwiftPackageProductDependency section */
+		B70000000000000000000004 = {isa = XCSwiftPackageProductDependency; package = B70000000000000000000003; productName = MLX; };
+		B70000000000000000000005 = {isa = XCSwiftPackageProductDependency; package = B70000000000000000000003; productName = MLXNN; };
+		B70000000000000000000006 = {isa = XCSwiftPackageProductDependency; package = B70000000000000000000003; productName = MLXOptimizers; };
+/* End XCSwiftPackageProductDependency section */
 
 /* Begin PBXResourcesBuildPhase section */
 		000000000000000000000009 /* Resources */ = {
@@ -205,6 +225,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				B70000000000000000000002,
 				0000000000000000000000C8 /* App.swift in Sources */,
 				A10000000000000000000002 /* RemoteSession.swift in Sources */,
 				A10000000000000000000001 /* RemoteTransport.swift in Sources */,
