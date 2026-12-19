@@ -57,6 +57,11 @@ struct TrainingView: View {
             if running && !session.isRemote { summaryMode = modelMode }
             else if mlp.currentEpoch == 0 { summaryMode = nil }
         }
+        .onChange(of: isTraining) { wasRunning, nowRunning in
+            if session.isRemote && wasRunning && !nowRunning {
+                summaryMode = dashboard.points.isEmpty ? nil : activeMode
+            }
+        }
         .onChange(of: modelMode) {  if !isTraining { summaryMode = nil } }
         .onChange(of: selectedProjectID) {  if !isTraining { summaryMode = nil } }
         .sheet(isPresented: $showEpochSignal) {
@@ -149,7 +154,7 @@ struct TrainingView: View {
                 if session.isRemote || !trainer.dataset.isEmpty {
                     WorkspacePanel(title: "", icon: "keyboard", compact: true) {
                         
-                        if trainer.resumeTraining || trainer.initializationMode == "full" {
+                        if session.bool("training.resume", fallback: trainer.resumeTraining) || session.string("training.initializationMode", fallback: trainer.initializationMode) == "full" {
                             Label("Keyboard vocabulary locked", systemImage: "lock.fill").font(.caption).foregroundStyle(.secondary)
                         }
                         if session.isRemote {
@@ -165,7 +170,7 @@ struct TrainingView: View {
                         }.workspaceCell(.medium)
                     }
                 }
-                SharedTrainingArchitecturePanel(backbone: session.text($trainer.backbone, field: "training.backbone"), initializationMode: session.text($trainer.initializationMode, field: "training.initializationMode"), resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), initializationCheckpoint: $trainer.initializationCheckpoint, fusionWidth: session.integer($trainer.fusionWidth, field: "training.fusionWidth"), actionWidth: session.integer($trainer.actionWidth, field: "training.actionWidth"), summaryWidth: session.integer($trainer.summaryWidth, field: "training.summaryWidth"), predictFutureFrames: session.toggle($trainer.predictFutureFrames, field: "training.predictFutureFrames"), futureDiversityWeight: session.number($trainer.futureDiversityWeight, field: "training.futureDiversityWeight"), futureDiversityThreshold: session.number($trainer.futureDiversityThreshold, field: "training.futureDiversityThreshold"), futureDiversityPixels: session.integer($trainer.futureDiversityPixels, field: "training.futureDiversityPixels"), mouseMode: session.text($trainer.mouseMode, field: "training.mouseMode"), canChooseCheckpoint: true, chooseCheckpoint: { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } })
+                SharedTrainingArchitecturePanel(backbone: session.text($trainer.backbone, field: "training.backbone"), initializationMode: session.text($trainer.initializationMode, field: "training.initializationMode"), resumeTraining: session.toggle($trainer.resumeTraining, field: "training.resume"), initializationCheckpoint: session.text($trainer.initializationCheckpoint, field: "training.initializationCheckpoint"), fusionWidth: session.integer($trainer.fusionWidth, field: "training.fusionWidth"), actionWidth: session.integer($trainer.actionWidth, field: "training.actionWidth"), summaryWidth: session.integer($trainer.summaryWidth, field: "training.summaryWidth"), predictFutureFrames: session.toggle($trainer.predictFutureFrames, field: "training.predictFutureFrames"), futureDiversityWeight: session.number($trainer.futureDiversityWeight, field: "training.futureDiversityWeight"), futureDiversityThreshold: session.number($trainer.futureDiversityThreshold, field: "training.futureDiversityThreshold"), futureDiversityPixels: session.integer($trainer.futureDiversityPixels, field: "training.futureDiversityPixels"), mouseMode: session.text($trainer.mouseMode, field: "training.mouseMode"), canChooseCheckpoint: !session.isRemote, chooseCheckpoint: { chooseCheckpoint { trainer.initializationCheckpoint = $0.path } })
                 SharedTrainingDropoutPanel(currentFrameDropout: session.number($trainer.currentFrameDropout, field: "training.currentFrameDropout"), controlHistoryDropout: session.number($trainer.controlHistoryDropout, field: "training.controlHistoryDropout"))
                 SharedTrainingAugmentationPanel(colorAugmentation: session.toggle($trainer.colorAugmentation, field: "training.colorAugmentation"), brightnessAugmentation: session.number($trainer.brightnessAugmentation, field: "training.brightnessAugmentation"), contrastAugmentation: session.number($trainer.contrastAugmentation, field: "training.contrastAugmentation"), saturationAugmentation: session.number($trainer.saturationAugmentation, field: "training.saturationAugmentation"), sharpnessAugmentation: session.number($trainer.sharpnessAugmentation, field: "training.sharpnessAugmentation"), hueAugmentation: session.number($trainer.hueAugmentation, field: "training.hueAugmentation"), dataset: session.isRemote ? "" : trainer.dataset, flipProbability: session.number($trainer.flipProbability, field: "training.flipProbability"), flipLeft: session.text($trainer.flipLeft, field: "training.flipLeft"), flipRight: session.text($trainer.flipRight, field: "training.flipRight"))
                 WorkspacePanel(title: "Target model quality", icon: "brain.head.profile", infoTopic: "quality", compact: true) {
@@ -183,10 +188,7 @@ struct TrainingView: View {
                 WorkspacePanel(title: "Recurrent state", icon: "slider.horizontal.3", infoTopic: "gru", compact: true) {
                     HStack {
                         Text("Recurrent input clip (±)")
-                        TextField("1.0", text: $stateClipText)
-                            .onChange(of: stateClipText) { _, text in
-                                if let value = Double(text.replacingOccurrences(of: ",", with: ".")), value.isFinite && value > 0 { trainer.stateClip = value }
-                            }
+                        TextField("1.0", value: session.number($trainer.stateClip, field: "training.stateClip"), format: .number)
                             .textFieldStyle(.roundedBorder)
                             .frame(width: 100)
                     }
@@ -209,14 +211,14 @@ struct TrainingView: View {
                     }
                 }.workspaceCell(.small)
             }
-            if let trainInput = trainer.trainingPreviewInput, let trainPredicted = trainer.trainingPreviewPredicted, let trainDifference = trainer.trainingPreviewDifference {
+            if !session.isRemote, let trainInput = trainer.trainingPreviewInput, let trainPredicted = trainer.trainingPreviewPredicted, let trainDifference = trainer.trainingPreviewDifference {
                 WorkspacePanel(title: "Training future-frame preview", icon: "photo", infoTopic: "future") {
                     Text("Training sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
                     futurePreview(input: trainInput, predicted: trainPredicted, difference: trainDifference)
                 }.workspaceCell(.large)
             }
-            if let input = trainer.previewInput, let predicted = trainer.previewPredicted, let difference = trainer.previewDifference {
+            if !session.isRemote, let input = trainer.previewInput, let predicted = trainer.previewPredicted, let difference = trainer.previewDifference {
                 WorkspacePanel(title: "Validation future-frame preview", icon: "photo") {
                     Text("Validation sample · input, predicted future frames, and 2× absolute RGB difference.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -241,7 +243,7 @@ struct TrainingView: View {
             }
             WorkspacePanel(title: "Process output", icon: "slider.horizontal.3") {
                 HStack {
-                    Text(trainer.status).foregroundStyle(.secondary)
+                    Text(dashboard.status).foregroundStyle(.secondary)
                     Spacer()
                     Button("Copy all logs") {
                         NSPasteboard.general.clearContents()
