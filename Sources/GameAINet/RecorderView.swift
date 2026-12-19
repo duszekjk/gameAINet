@@ -219,7 +219,23 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
                         }
 #else
                         if session.isRemote {
-                            Text("Capture source is managed by the host.").foregroundStyle(.secondary)
+                            if case .array(let targets)? = session.value("record.targets") {
+                                Picker("Window or display", selection: Binding(
+                                    get: { session.string("record.target", fallback: "") },
+                                    set: { chosen in session.action("record.target", arguments: ["value": .text(chosen)]) {} }
+                                )) {
+                                    Text("Choose a source").tag("")
+                                    ForEach(Array(targets.enumerated()), id: \.offset) { _, value in
+                                        if case .object(let target) = value,
+                                           case .text(let id)? = target["id"],
+                                           case .text(let name)? = target["name"] {
+                                            Text(name).tag(id)
+                                        }
+                                    }
+                                }
+                            } else {
+                                Text("Capture source is managed by the host.").foregroundStyle(.secondary)
+                            }
                         } else {
                         ForEach(recorder.availableCameras) { camera in
                             Toggle(camera.name, isOn: Binding(
@@ -509,24 +525,27 @@ Button { if !session.isRemote { Task { await recorder.refreshTargets() } } } lab
     }
 #endif
     private var recordingSubtitle: String {
+        if session.isRemote { return "Capture gameplay and synchronized controls on host" }
 #if os(macOS)
-        "Capture gameplay and synchronized controls"
+        return "Capture gameplay and synchronized controls"
 #else
-        "Capture cameras and synchronized device sensors"
+        return "Capture cameras and synchronized device sensors"
 #endif
     }
     private var recordedInputsTitle: String {
+        if session.isRemote { return "Recorded controls" }
 #if os(macOS)
-        "Recorded controls"
+        return "Recorded controls"
 #else
-        "Recorded sensors"
+        return "Recorded sensors"
 #endif
     }
     private var hasCaptureSource: Bool {
 #if os(macOS)
         session.isRemote ? !remoteTargets.isEmpty : !recorder.availableTargets.isEmpty
 #else
-        !(displayConfig.mobileCameraIDs ?? []).isEmpty
+        if session.isRemote { return session.value("record.targets") != nil }
+        return !(displayConfig.mobileCameraIDs ?? []).isEmpty
 #endif
     }
 #if os(iOS)
