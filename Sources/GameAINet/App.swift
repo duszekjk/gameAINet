@@ -31,7 +31,7 @@ struct GameAINetApp: App {
     @State private var remoteStartToken: UUID?
     @State private var lastStatisticsRefresh = Date.distantPast
 #if os(macOS)
-    @State private var remoteKeyboardKeys: [Int] = []
+    @State private var remoteKeyboardKeys: [Int: Int] = [:]
     @State private var remoteKeyboardDataset = ""
     @State private var remoteKeyboardRefresh = Date.distantPast
     @State private var remoteKeyboardTask: Task<Void, Never>?
@@ -551,7 +551,7 @@ if activeRemoteBindings.isRemote {
                 if case .null = value { return .some(nil) }
                 guard case .array(let items) = value else { return nil }
                 let keys = items.compactMap { item -> Int? in if case .integer(let k) = item, (0...255).contains(k) { return k }; return nil }
-                guard keys.count == items.count, !keys.isEmpty else { return nil }
+                guard keys.count == items.count else { return nil }
                 return .some(Set(keys))
             }, encode: { keys in keys.map { .array($0.sorted().map { .integer($0) }) } ?? .null })
         registry.register("training.advanced.keys", binding: $trainer.selectedAdvancedKeys,
@@ -559,7 +559,7 @@ if activeRemoteBindings.isRemote {
                 if case .null = value { return .some(nil) }
                 guard case .array(let items) = value else { return nil }
                 let keys = items.compactMap { item -> Int? in if case .integer(let k) = item, (0...255).contains(k) { return k }; return nil }
-                guard keys.count == items.count, !keys.isEmpty else { return nil }
+                guard keys.count == items.count else { return nil }
                 return .some(Set(keys))
             }, encode: { keys in keys.map { .array($0.sorted().map { .integer($0) }) } ?? .null })
         registry.register("training.mlp.keys", binding: $mlp.keys,
@@ -1039,7 +1039,9 @@ if activeRemoteBindings.isRemote {
         fields["training.learningRate"] = .number(trainer.learningRate)
         fields["training.backbone"] = .text(trainer.backbone)
         fields["training.resume"] = .bool(trainer.resumeTraining)
-        fields["training.keyboardVocabulary"] = .array((remoteKeyboardDataset == trainer.dataset ? remoteKeyboardKeys : []).map { .integer($0) })
+        fields["training.keyboardVocabulary"] = .array((remoteKeyboardDataset == trainer.dataset ? remoteKeyboardKeys : [:]).sorted { $0.key < $1.key }.map { key, count in
+            .object(["code": .integer(key), "name": .text(InputFrequencyReader.keyName(key)), "count": .integer(count)])
+        })
         fields["training.distributionKeys"] = .array(trainer.distributionKeys.map { .integer($0) })
         fields["training.distributions"] = .object(trainer.distributions.mapValues { values in .array(values.map { .number($0) }) })
         fields["training.inferenceMedianMs"] = trainer.inferenceMedianMs.map { .number($0) } ?? .null
@@ -1273,7 +1275,7 @@ if activeRemoteBindings.isRemote {
         remoteKeyboardRefresh = Date()
         remoteKeyboardTask = Task { @MainActor in
             let keys = await Task.detached(priority: .utility) {
-                InputFrequencyReader.keyboardPressCounts(URL(fileURLWithPath: dataset)).keys.sorted()
+                InputFrequencyReader.keyboardPressCounts(URL(fileURLWithPath: dataset))
             }.value
             guard !Task.isCancelled, remoteKeyboardDataset == dataset else { return }
             remoteKeyboardKeys = keys

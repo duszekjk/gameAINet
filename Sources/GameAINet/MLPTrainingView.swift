@@ -790,46 +790,7 @@ struct KeyboardSelectionView: View {
     @State private var loadedDirectory: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 4) {
-                Label("Select keyboard inputs to include", systemImage: "keyboard")
-                    .font(.headline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.5)
-                EducationInfoButton(topic: "keyboard-classes")
-                Spacer(minLength: 0)
-                Button("Select all") { selection = Set(counts.keys) }
-                Button("Deselect all") { selection = [] }
-            }.controlSize(.small)
-                .workspaceSearchable("Select keyboard inputs to include")
-            if loading && counts.isEmpty { ProgressView("Reading recorded keys…") }
-            else if counts.isEmpty { Text("No recorded keyboard keys found.").foregroundStyle(.secondary) }
-            else {
-                LazyVGrid(columns: cellSpan == .medium ? Array(repeating: GridItem(.flexible(minimum: 0), spacing: 5), count: 6) : [GridItem(.adaptive(minimum: 72), spacing: 5)], spacing: 5) {
-                    ForEach(counts.keys.sorted(), id: \.self) { key in
-                        let enabled = selection?.contains(key) ?? true
-                        Button {
-                            var next = selection ?? Set(counts.keys)
-                            if enabled { next.remove(key) } else { next.insert(key) }
-                            selection = next
-                        } label: {
-                            VStack(spacing: 2) {
-                                HStack(spacing: 3) { Text(InputFrequencyReader.keyName(key)).font(.caption.bold()); Image(systemName: enabled ? "checkmark.circle.fill" : "circle").font(.caption2) }
-                                Text("\((counts[key] ?? 0).formatted())").font(.caption2).monospacedDigit()
-                            }
-                            .foregroundStyle(enabled ? Color.white : Color.secondary)
-                            .frame(maxWidth: .infinity, minHeight: 32)
-                            .padding(4)
-                            .background(enabled ? accent : Color.clear, in: RoundedRectangle(cornerRadius: 9))
-                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(enabled ? accent : Color.secondary.opacity(0.3), lineWidth: 1))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 2)
-                Text("\(selection?.intersection(Set(counts.keys)).count ?? counts.count) of \(counts.count) keys selected.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-        }
+        SharedKeyboardSelectionGrid(counts: counts, names: Dictionary(uniqueKeysWithValues: counts.keys.map { ($0, InputFrequencyReader.keyName($0)) }), loading: loading, selection: $selection)
         .task(id: directory) {
             guard loadedDirectory != directory else { return }
             loading = true
@@ -853,6 +814,57 @@ struct KeyboardSelectionView: View {
 
 #endif
 import SwiftUI
+struct SharedKeyboardSelectionGrid: View {
+    @Environment(\.workspaceCellSpan) private var cellSpan
+    @Environment(\.workspaceAccent) private var accent
+    let counts: [Int: Int]
+    let names: [Int: String]
+    let loading: Bool
+    @Binding var selection: Set<Int>?
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 4) {
+                Label("Select keyboard inputs to include", systemImage: "keyboard")
+                    .font(.headline).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.5)
+                EducationInfoButton(topic: "keyboard-classes")
+                Spacer(minLength: 0)
+                Button("Select all") { selection = Set(counts.keys) }
+                Button("Deselect all") { selection = [] }
+            }.controlSize(.small)
+                .workspaceSearchable("Select keyboard inputs to include")
+            if loading && counts.isEmpty { ProgressView("Reading recorded keys…") }
+            else if counts.isEmpty { Text("No recorded keyboard keys found.").foregroundStyle(.secondary) }
+            else {
+                LazyVGrid(columns: cellSpan == .medium ? Array(repeating: GridItem(.flexible(minimum: 0), spacing: 5), count: 6) : [GridItem(.adaptive(minimum: 72), spacing: 5)], spacing: 5) {
+                    ForEach(counts.keys.sorted(), id: \.self) { key in
+                        let enabled = selection?.contains(key) ?? true
+                        Button {
+                            var next = selection ?? Set(counts.keys)
+                            if enabled { next.remove(key) } else { next.insert(key) }
+                            selection = next
+                        } label: {
+                            VStack(spacing: 2) {
+                                HStack(spacing: 3) { Text(names[key] ?? "Key \(key)").font(.caption.bold()); Image(systemName: enabled ? "checkmark.circle.fill" : "circle").font(.caption2) }
+                                Text("\((counts[key] ?? 0).formatted())").font(.caption2).monospacedDigit()
+                            }
+                            .foregroundStyle(enabled ? Color.white : Color.secondary)
+                            .frame(maxWidth: .infinity, minHeight: 32)
+                            .padding(4)
+                            .background(enabled ? accent : Color.clear, in: RoundedRectangle(cornerRadius: 9))
+                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(enabled ? accent : Color.secondary.opacity(0.3), lineWidth: 1))
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.vertical, 2)
+                Text("\(selection?.intersection(Set(counts.keys)).count ?? counts.count) of \(counts.count) keys selected.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
 struct SharedSimpleClassifierPanel: View {
     @Binding var simpleBackbone: String
     @Binding var simplePretrained: Bool

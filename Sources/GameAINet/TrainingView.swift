@@ -1262,25 +1262,19 @@ struct SharedRemoteKeySelectionPanel: View {
     let choicesField: String
     @Binding var selection: Set<Int>?
     var body: some View {
-        let available = session.integers(choicesField, fallback: []).sorted()
-        VStack(alignment: .leading, spacing: 8) {
-            if available.isEmpty {
-                Text("Waiting for host keyboard vocabulary").foregroundStyle(.secondary)
-            } else {
-                Button("All detected keys") { selection = nil }.buttonStyle(.glass)
-                ScrollView {
-                    ForEach(available, id: \.self) { key in
-                        Toggle("Key \(key)", isOn: Binding(
-                            get: { selection?.contains(key) ?? true },
-                            set: { included in
-                                var next = selection ?? Set(available)
-                                if included { next.insert(key) } else { next.remove(key) }
-                                selection = next
-                            }))
-                    }
-                }
-            }
+        let entries = session.objects(choicesField)
+        let keys = entries.compactMap { item -> (Int, String, Int)? in
+            guard case .integer(let code)? = item["code"],
+                  case .text(let name)? = item["name"],
+                  case .integer(let count)? = item["count"] else { return nil }
+            return (code, name, count)
         }
+        SharedKeyboardSelectionGrid(
+            counts: Dictionary(keys.map { ($0.0, $0.2) }, uniquingKeysWith: { _, last in last }),
+            names: Dictionary(keys.map { ($0.0, $0.1) }, uniquingKeysWith: { _, last in last }),
+            loading: session.value(choicesField) == nil,
+            selection: $selection)
+
     }
 }
 
