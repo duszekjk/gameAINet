@@ -510,6 +510,24 @@ final class MLPTrainingController: ObservableObject {
                     flipKeys: flipLeftCode.flatMap { left in flipRightCode.map { (left, $0) } },
                     checkpointDirectory: checkpointDirectory, workers: workers, prefetchSteps: prefetchSteps,
                     augmentation: augmentation, cancelled: { Task.isCancelled },
+                    onBatch: { batch in
+                        let synchronizer = DispatchSemaphore(value: 0)
+                        Task { @MainActor [weak self] in
+                            defer { synchronizer.signal() }
+                            guard let self, self.running else { return }
+                            self.currentEpoch = batch.epoch
+                            self.phase = batch.phase
+                            self.phaseProgress = Double(batch.completed) / Double(max(1, batch.total))
+                            let fraction = batch.phase == "train" ? self.phaseProgress * 0.8 : 0.8 + self.phaseProgress * 0.2
+                            self.progress = (Double(batch.epoch - 1) + fraction) / Double(epochCount)
+                            self.epochETA = batch.epochETA
+                            self.totalETA = batch.totalETA
+                            if batch.phase == "train" { self.trainLoss = batch.loss }
+                            else { self.validationLoss = batch.loss }
+                            self.status = "MLX \(batch.phase) · epoch \(batch.epoch)/\(epochCount) · batch \(batch.completed)/\(batch.total)"
+                        }
+                        synchronizer.wait()
+                    },
                     onEpoch: { result in
                         let synchronizer = DispatchSemaphore(value: 0)
                         Task { @MainActor [weak self] in
