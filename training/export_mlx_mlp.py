@@ -34,7 +34,7 @@ def export(cache, metadata, dataset, output):
             raise ValueError("Cache frame order or labels changed; rebuild preprocessing")
         if group != last_group:
             events = sorted((float(e["t"]), j, int(float(e["keycode"])))
-                            for j, e in enumerate(rows(path.parent / "events.csv"))
+                            for j, e in enumerate(rows(dataset / group / "events.csv"))
                             if e.get("type") == "key_down" and float(e.get("autorepeat") or 0) == 0)
             cursor, recent, last_group = 0, {}, group
         while cursor < len(events) and events[cursor][0] <= t:
