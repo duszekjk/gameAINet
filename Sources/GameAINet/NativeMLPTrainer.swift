@@ -240,9 +240,10 @@ extension NativeMLPTrainer {
     func runMultilabel(dataset: NativeMLPDataset, epochs: Int, batchSize: Int,
                        flipProbability: Double = 0, flipLeft: Int? = nil, flipRight: Int? = nil,
                        checkpointDirectory: URL? = nil,
+                      startingEpoch: Int = 0, previousBest: Float = .infinity,
                        cancelled: () -> Bool,
                        onEpoch: (EpochResult) -> Void) throws {
-        guard case .multilabel = objective, epochs > 0, batchSize > 0 else {
+        guard case .multilabel = objective, epochs > 0, startingEpoch >= 0, startingEpoch <= Int.max - epochs, batchSize > 0 else {
             throw NativeMLPDataset.DatasetError.invalidBatch
         }
         guard (0...1).contains(flipProbability) else { throw NativeMLPDataset.DatasetError.invalidBatch }
@@ -255,8 +256,8 @@ extension NativeMLPTrainer {
             }
             flipKeys = (l, r)
         }
-        var best = Float.infinity
-        for epoch in 1...epochs {
+        var best = previousBest
+        for epoch in (startingEpoch + 1)...(startingEpoch + epochs) {
             if cancelled() { return }
             let indices = dataset.balancedTrainingIndices()
             var trainSum: Double = 0, valSum: Double = 0
@@ -290,9 +291,9 @@ extension NativeMLPTrainer {
                 if probabilities[i] >= thresholds[k] { predicted[k] += 1 }
             }
             if let directory = checkpointDirectory {
-                try saveWeights(to: directory.appendingPathComponent("latest.safetensors"), epoch: epoch, validationLoss: valLoss, thresholds: thresholds)
+                try saveWeights(to: directory.appendingPathComponent("latest.safetensors"), epoch: epoch, validationLoss: valLoss, thresholds: thresholds, dataset: dataset)
                 if valLoss < best {
-                    try saveWeights(to: directory.appendingPathComponent("best.safetensors"), epoch: epoch, validationLoss: valLoss, thresholds: thresholds)
+                    try saveWeights(to: directory.appendingPathComponent("best.safetensors"), epoch: epoch, validationLoss: valLoss, thresholds: thresholds, dataset: dataset)
                     best = valLoss
                 }
             }
@@ -323,7 +324,7 @@ extension NativeMLPTrainer {
     }
 
     /// Model and named optimizer moments at an epoch boundary.
-    func saveWeights(to url: URL, epoch: Int, validationLoss: Float, thresholds: [Float] = []) throws {
+    func saveWeights(to url: URL, epoch: Int, validationLoss: Float, thresholds: [Float] = [], dataset: NativeMLPDataset? = nil, includeIdle: Bool = false) throws {
         let directory = url.deletingLastPathComponent()
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let temporary = directory.appendingPathComponent(UUID().uuidString + ".safetensors")
@@ -331,16 +332,53 @@ extension NativeMLPTrainer {
         var arrays = Dictionary(uniqueKeysWithValues: model.parameters().flattened())
         for (key, value) in optimizer.first { arrays["__optimizer__.first." + key] = value }
         for (key, value) in optimizer.second { arrays["__optimizer__.second." + key] = value }
-        try MLX.save(arrays: arrays, metadata: [
+        var metadata: [String: String] = [
             "backend": "mlx-swift", "mode": "mlp", "epoch": String(epoch),
             "validationLoss": String(validationLoss), "optimizerIncluded": "true", "optimizer": "native-adamw-uncorrected-v1",
             "learningRate": String(optimizer.learningRate), "objective": objective == .exclusive ? "exclusive" : "multilabel", "thresholds": thresholds.map { String($0) }.joined(separator: ",")
-        ], url: temporary)
+        ]
+        if let dataset {
+            metadata["keys"] = dataset.manifest.keys.map(String.init).joined(separator: ",")
+            metadata["features"] = String(dataset.manifest.features)
+            metadata["slots"] = String(dataset.geometry.slots)
+            metadata["classes"] = String(data: try JSONEncoder().encode(dataset.geometry.active_classes), encoding: .utf8)
+            metadata["roadFeatures"] = String(dataset.geometry.road_features)
+            metadata["includeIdle"] = String(includeIdle)
+        }
+        try MLX.save(arrays: arrays, metadata: metadata, url: temporary)
         if FileManager.default.fileExists(atPath: url.path) {
             _ = try FileManager.default.replaceItemAt(url, withItemAt: temporary)
         } else {
             try FileManager.default.moveItem(at: temporary, to: url)
         }
+    }
+
+    func resumeCheckpoint(from url: URL, dataset: NativeMLPDataset, includeIdle: Bool = false) throws -> Int {
+        let metadata = try NativeVisionBaselineTrainer.checkpointMetadata(at: url)
+        let classes = String(data: try JSONEncoder().encode(dataset.geometry.active_classes), encoding: .utf8)
+        let required = [
+            "backend": "mlx-swift", "mode": "mlp", "optimizerIncluded": "true",
+            "optimizer": "native-adamw-uncorrected-v1",
+            "objective": objective == .exclusive ? "exclusive" : "multilabel",
+            "keys": dataset.manifest.keys.map(String.init).joined(separator: ","),
+            "features": String(dataset.manifest.features), "slots": String(dataset.geometry.slots),
+            "classes": classes ?? "", "roadFeatures": String(dataset.geometry.road_features),
+            "includeIdle": String(includeIdle)
+        ]
+        for (key, value) in required where metadata[key] != value {
+            throw NativeVisionBaselineTrainer.CheckpointError.incompatibleMetadata(key)
+        }
+        guard let raw = metadata["epoch"], let epoch = Int(raw), epoch > 0 else {
+            throw NativeVisionBaselineTrainer.CheckpointError.incompatibleMetadata("epoch")
+        }
+        let arrays = try MLX.loadArrays(url: url)
+        func moments(_ prefix: String) -> [String: MLXArray] {
+            Dictionary(uniqueKeysWithValues: arrays.filter { $0.key.hasPrefix(prefix) }
+                .map { (String($0.key.dropFirst(prefix.count)), $0.value) })
+        }
+        try loadWeights(from: url)
+        try optimizer.restore(first: moments("__optimizer__.first."), second: moments("__optimizer__.second."), model: model)
+        return epoch
     }
 
     func loadWeights(from url: URL) throws {
@@ -360,8 +398,9 @@ extension NativeMLPTrainer {
     /// exporter. A negative target means ambiguous and must be excluded.
     func runExclusive(dataset: NativeMLPDataset, epochs: Int, batchSize: Int,
                       includeIdle: Bool, checkpointDirectory: URL? = nil,
+                      startingEpoch: Int = 0, previousBest: Float = .infinity,
                       cancelled: () -> Bool, onEpoch: (EpochResult) -> Void) throws {
-        guard case .exclusive = objective, epochs > 0, batchSize > 0,
+        guard case .exclusive = objective, epochs > 0, startingEpoch >= 0, startingEpoch <= Int.max - epochs, batchSize > 0,
               let targets = dataset.manifest.exclusiveTargets,
               targets.count == dataset.manifest.rows,
               targets.allSatisfy({ (-1...dataset.manifest.keys.count).contains($0) }) else {
@@ -372,8 +411,8 @@ extension NativeMLPTrainer {
         let train = dataset.training.filter { targets[$0] >= offset }
         let val = dataset.validation.filter { targets[$0] >= offset }
         guard !train.isEmpty, !val.isEmpty else { throw NativeMLPDataset.DatasetError.emptySplit }
-        var best = Float.infinity
-        for epoch in 1...epochs {
+        var best = previousBest
+        for epoch in (startingEpoch + 1)...(startingEpoch + epochs) {
             if cancelled() { return }
             let indices = dataset.balancedTrainingIndices(indices: train, exclusive: targets)
             guard !indices.isEmpty else { throw NativeMLPDataset.DatasetError.emptySplit }
@@ -405,9 +444,9 @@ extension NativeMLPTrainer {
             let valLoss = Float(valSum / Double(val.count))
             guard trainLoss.isFinite, valLoss.isFinite else { throw NativeMLPDataset.DatasetError.invalidValues }
             if let directory = checkpointDirectory {
-                try saveWeights(to: directory.appendingPathComponent("latest.safetensors"), epoch: epoch, validationLoss: valLoss)
+                try saveWeights(to: directory.appendingPathComponent("latest.safetensors"), epoch: epoch, validationLoss: valLoss, dataset: dataset, includeIdle: includeIdle)
                 if valLoss < best {
-                    try saveWeights(to: directory.appendingPathComponent("best.safetensors"), epoch: epoch, validationLoss: valLoss)
+                    try saveWeights(to: directory.appendingPathComponent("best.safetensors"), epoch: epoch, validationLoss: valLoss, dataset: dataset, includeIdle: includeIdle)
                     best = valLoss
                 }
             }
