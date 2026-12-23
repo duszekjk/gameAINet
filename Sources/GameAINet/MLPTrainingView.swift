@@ -5,6 +5,10 @@ import UIKit
 #if os(macOS)
 import AppKit
 import Foundation
+import CoreGraphics
+import CoreText
+import ImageIO
+import UniformTypeIdentifiers
 
 // Serial, bounded, best-effort EpochSignal transport. Never waits on network
 // from the training worker or main actor.
@@ -40,7 +44,82 @@ private final class NativeEpochSignal: @unchecked Sendable {
         timer.resume()
     }
 
-    private func enqueue(_ endpoint: String, fields: [String: String]) {
+    // Render on the upload queue, without SwiftUI or main-thread drawing.
+    private static func plot(_ history: [ClassifierEpoch]) -> Data? {
+        guard !history.isEmpty, let context = CGContext(data: nil, width: 1200, height: 800,
+            bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        context.setFillColor(CGColor(gray: 1, alpha: 1))
+        context.fill(CGRect(x: 0, y: 0, width: 1200, height: 800))
+        func label(_ text: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat = 18) {
+            let attributes: [NSAttributedString.Key: Any] = [
+                NSAttributedString.Key(kCTFontAttributeName as String): CTFontCreateWithName("Helvetica" as CFString, size, nil),
+                NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0.15, alpha: 1)]
+            let line = CTLineCreateWithAttributedString(NSAttributedString(string: text, attributes: attributes))
+            context.textPosition = CGPoint(x: x, y: y)
+            CTLineDraw(line, context)
+        }
+        let first = history.map(\.epoch).min() ?? 1
+        let last = history.map(\.epoch).max() ?? first
+        let blue = CGColor(red: 0.12, green: 0.35, blue: 0.8, alpha: 1)
+        let orange = CGColor(red: 0.85, green: 0.35, blue: 0.08, alpha: 1)
+        func panel(_ title: String, y: CGFloat, series: [(String, CGColor, [(Int, Double)])], maximum: Double) {
+            let x: CGFloat = 100, w: CGFloat = 1040, h: CGFloat = 245
+            label(title, x, y+h+40, 24)
+            for i in 0...4 {
+                let fraction = CGFloat(i)/4
+                let gy = y+h*fraction
+                context.setStrokeColor(CGColor(gray: 0.85, alpha: 1))
+                context.setLineWidth(1)
+                context.move(to: CGPoint(x: x, y: gy))
+                context.addLine(to: CGPoint(x: x+w, y: gy))
+                context.strokePath()
+                label(String(format: "%.3g", maximum*Double(fraction)), 12, gy-5)
+                let epoch = first + Int((Double(last-first)*Double(i)/4).rounded())
+                label(String(epoch), x+w*fraction-8, y-24)
+            }
+            label("Epoch", x+w/2-20, y-47)
+            for (index, item) in series.enumerated() {
+                let (name, color, values) = item
+                let legendX = x+CGFloat(index)*240
+                context.setFillColor(color)
+                context.fill(CGRect(x: legendX, y: y+h+12, width: 18, height: 5))
+                label(name, legendX+25, y+h+8)
+                context.setStrokeColor(color)
+                context.setLineWidth(2.5)
+                var started = false
+                for (epoch, value) in values where value.isFinite {
+                    let px = x+w*CGFloat(epoch-first)/CGFloat(max(1,last-first))
+                    let py = y+h*CGFloat(max(0,min(1,value/maximum)))
+                    let p = CGPoint(x: px, y: py)
+                    if started { context.addLine(to: p) } else { context.move(to: p); started = true }
+                }
+                context.strokePath()
+                if values.count == 1, let (epoch, value) = values.first, value.isFinite {
+                    context.fillEllipse(in: CGRect(x: x+w*CGFloat(epoch-first)/CGFloat(max(1,last-first))-4,
+                        y: y+h*CGFloat(max(0,min(1,value/maximum)))-4, width: 8, height: 8))
+                }
+            }
+        }
+        let train = history.map { ($0.epoch, $0.train) }
+        let validation = history.map { ($0.epoch, $0.validation) }
+        let accuracy = history.compactMap { point in point.accuracy.map { (point.epoch, $0) } }
+        let maximum = max(0.000001, (train+validation).map { $0.1 }.filter { $0.isFinite }.max() ?? 1)
+        panel("Training and validation loss", y: 460, series: [("Training", blue, train), ("Validation", orange, validation)], maximum: maximum)
+        if !accuracy.isEmpty {
+            panel("Validation accuracy", y: 80, series: [("Accuracy", blue, accuracy)], maximum: 1)
+        } else {
+            label("Validation accuracy unavailable for this run", 100, 240, 22)
+        }
+        guard let image = context.makeImage() else { return nil }
+        let data = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(data as CFMutableData, UTType.png.identifier as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(destination, image, nil)
+        guard CGImageDestinationFinalize(destination) else { return nil }
+        return data as Data
+    }
+
+    private func enqueue(_ endpoint: String, fields: [String: String], history: [ClassifierEpoch] = []) {
         guard slots.wait(timeout: .now()) == .success else { return }
         queue.async { [self] in
             defer { slots.signal() }
@@ -48,6 +127,11 @@ private final class NativeEpochSignal: @unchecked Sendable {
             var body = Data()
             for (key, value) in fields {
                 body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)\r\n".utf8))
+            }
+            if let png = Self.plot(history) {
+                body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"plots\"; filename=\"training-history.png\"\r\nContent-Type: image/png\r\n\r\n".utf8))
+                body.append(png)
+                body.append(Data("\r\n".utf8))
             }
             body.append(Data("--\(boundary)--\r\n".utf8))
             var request = URLRequest(url: base.appendingPathComponent(endpoint).appendingPathComponent(""))
@@ -67,7 +151,7 @@ private final class NativeEpochSignal: @unchecked Sendable {
         }
     }
 
-    func update(epoch: Int, metrics: [String: Double] = [:], status: String = "running", reset: Bool = false) {
+    func update(epoch: Int, metrics: [String: Double] = [:], status: String = "running", reset: Bool = false, history: [ClassifierEpoch] = []) {
         let finite = metrics.filter { $0.value.isFinite }
         guard let data = try? JSONSerialization.data(withJSONObject: finite),
               let json = String(data: data, encoding: .utf8) else { return }
@@ -77,7 +161,7 @@ private final class NativeEpochSignal: @unchecked Sendable {
         fields["status"] = status
         fields["target_epochs"] = String(target)
         if reset { fields["reset"] = "true" }
-        enqueue("update", fields: fields)
+        enqueue("update", fields: fields, history: history)
     }
 
     func finish(epoch: Int, status: String) {
@@ -699,7 +783,7 @@ final class MLPTrainingController: ObservableObject {
                             validation: result.validationLoss, accuracy: result.accuracy)
                         history.removeAll { $0.epoch >= point.epoch }
                         history.append(point)
-                        signal?.update(epoch: point.epoch, metrics: ["train_loss": point.train, "val_loss": point.validation, "val_accuracy": point.accuracy ?? .nan], reset: point.epoch == 1)
+                        signal?.update(epoch: point.epoch, metrics: ["train_loss": point.train, "val_loss": point.validation, "val_accuracy": point.accuracy ?? .nan], reset: point.epoch == 1, history: history)
                         do {
                             try JSONEncoder().encode(history).write(to: metricsURL, options: .atomic)
                         } catch {
@@ -838,7 +922,7 @@ final class MLPTrainingController: ObservableObject {
                         validation: Double(result.validationLoss), accuracy: nil)
                     history.removeAll { $0.epoch >= point.epoch }
                     history.append(point)
-                    signal?.update(epoch: point.epoch, metrics: ["train_loss": point.train, "val_loss": point.validation], reset: point.epoch == 1)
+                    signal?.update(epoch: point.epoch, metrics: ["train_loss": point.train, "val_loss": point.validation], reset: point.epoch == 1, history: history)
                     do { try JSONEncoder().encode(history).write(to: metricsURL, options: .atomic) }
                     catch { metricsError = error }
                     let synchronizer = DispatchSemaphore(value: 0)
