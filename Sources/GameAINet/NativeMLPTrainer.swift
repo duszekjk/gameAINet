@@ -467,12 +467,12 @@ final class NativeResidualBlock: Module, UnaryLayer {
     let projection: Sequential?
 
     init(input: Int, output: Int, stride: Int) {
-        conv1 = Conv2d(inputChannels: input, outputChannels: output, kernelSize: 3, stride: stride, padding: 1, bias: false)
+        conv1 = Conv2d(inputChannels: input, outputChannels: output, kernelSize: 3, stride: IntOrPair(stride), padding: 1, bias: false)
         conv2 = Conv2d(inputChannels: output, outputChannels: output, kernelSize: 3, padding: 1, bias: false)
         bn1 = BatchNorm(featureCount: output)
         bn2 = BatchNorm(featureCount: output)
         projection = input != output || stride != 1 ? Sequential(layers: [
-            Conv2d(inputChannels: input, outputChannels: output, kernelSize: 1, stride: stride, bias: false),
+            Conv2d(inputChannels: input, outputChannels: output, kernelSize: 1, stride: IntOrPair(stride), bias: false),
             BatchNorm(featureCount: output)
         ]) : nil
     }
@@ -495,13 +495,13 @@ final class NativeResidualBottleneck: Module, UnaryLayer {
     init(input: Int, width: Int, stride: Int) {
         let output = width * 4
         conv1 = Conv2d(inputChannels: input, outputChannels: width, kernelSize: 1, bias: false)
-        conv2 = Conv2d(inputChannels: width, outputChannels: width, kernelSize: 3, stride: stride, padding: 1, bias: false)
+        conv2 = Conv2d(inputChannels: width, outputChannels: width, kernelSize: 3, stride: IntOrPair(stride), padding: 1, bias: false)
         conv3 = Conv2d(inputChannels: width, outputChannels: output, kernelSize: 1, bias: false)
         bn1 = BatchNorm(featureCount: width)
         bn2 = BatchNorm(featureCount: width)
         bn3 = BatchNorm(featureCount: output)
         projection = input != output || stride != 1 ? Sequential(layers: [
-            Conv2d(inputChannels: input, outputChannels: output, kernelSize: 1, stride: stride, bias: false),
+            Conv2d(inputChannels: input, outputChannels: output, kernelSize: 1, stride: IntOrPair(stride), bias: false),
             BatchNorm(featureCount: output)
         ]) : nil
     }
@@ -531,7 +531,7 @@ final class NativeMobileBlock: Module, UnaryLayer {
             BatchNorm(featureCount: expanded)
         ])
         depthwise = Sequential(layers: [
-            Conv2d(inputChannels: expanded, outputChannels: expanded, kernelSize: kernel, stride: stride, padding: kernel / 2, groups: expanded, bias: false),
+            Conv2d(inputChannels: expanded, outputChannels: expanded, kernelSize: IntOrPair(kernel), stride: IntOrPair(stride), padding: IntOrPair(kernel / 2), groups: expanded, bias: false),
             BatchNorm(featureCount: expanded)
         ])
         let reduced = max(8, Int((Double(expanded) / 4 / 8).rounded()) * 8)
@@ -580,7 +580,7 @@ final class NativeEfficientBlock: Module, UnaryLayer {
             BatchNorm(featureCount: expanded)
         ])
         depthwise = Sequential(layers: [
-            Conv2d(inputChannels: expanded, outputChannels: expanded, kernelSize: kernel, stride: stride, padding: kernel / 2, groups: expanded, bias: false),
+            Conv2d(inputChannels: expanded, outputChannels: expanded, kernelSize: IntOrPair(kernel), stride: IntOrPair(stride), padding: IntOrPair(kernel / 2), groups: expanded, bias: false),
             BatchNorm(featureCount: expanded)
         ])
         let reduced = max(1, input / 4)
