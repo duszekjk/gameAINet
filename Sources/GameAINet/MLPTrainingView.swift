@@ -4,6 +4,90 @@ import UIKit
 #endif
 #if os(macOS)
 import AppKit
+import Foundation
+
+// Serial, bounded, best-effort EpochSignal transport. Never waits on network
+// from the training worker or main actor.
+private final class NativeEpochSignal: @unchecked Sendable {
+    private let queue = DispatchQueue(label: "GameAINet.native.epochsignal")
+    private let slots = DispatchSemaphore(value: 32)
+    private let session: URLSession
+    private let base: URL
+    private let token: String
+    private let identity: [String: String]
+    private let target: Int
+    private var timer: DispatchSourceTimer?
+
+    init?(url: String, project: String, version: String, token: String, target: Int) {
+        guard let base = URL(string: url), base.scheme == "https", base.host != nil,
+              !token.isEmpty, !token.contains("\r"), !token.contains("\n"),
+              [project, version].allSatisfy({ $0.range(of: "^[a-zA-Z0-9_-]+$", options: .regularExpression) != nil }) else { return nil }
+        self.base = base.appendingPathComponent("training").appendingPathComponent("api")
+        self.token = token
+        self.identity = ["project": project, "version": version]
+        self.target = target
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 10
+        config.timeoutIntervalForResource = 12
+        self.session = URLSession(configuration: config)
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .seconds(60))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            self.enqueue("heartbeat", fields: self.identity)
+        }
+        self.timer = timer
+        timer.resume()
+    }
+
+    private func enqueue(_ endpoint: String, fields: [String: String]) {
+        guard slots.wait(timeout: .now()) == .success else { return }
+        queue.async { [self] in
+            defer { slots.signal() }
+            let boundary = "epochsignal-" + UUID().uuidString
+            var body = Data()
+            for (key, value) in fields {
+                body.append(Data("--\(boundary)\r\nContent-Disposition: form-data; name=\"\(key)\"\r\n\r\n\(value)\r\n".utf8))
+            }
+            body.append(Data("--\(boundary)--\r\n".utf8))
+            var request = URLRequest(url: base.appendingPathComponent(endpoint).appendingPathComponent(""))
+            request.httpMethod = "POST"
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            request.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
+            request.httpBody = body
+            let done = DispatchSemaphore(value: 0)
+            let task = session.dataTask(with: request) { _, response, error in
+                defer { done.signal() }
+                if error != nil || (response as? HTTPURLResponse).map({ !(200..<300).contains($0.statusCode) }) != false {
+                    NSLog("EpochSignal native upload failed; training continues")
+                }
+            }
+            task.resume()
+            if done.wait(timeout: .now() + 13) == .timedOut { task.cancel() }
+        }
+    }
+
+    func update(epoch: Int, metrics: [String: Double] = [:], status: String = "running", reset: Bool = false) {
+        let finite = metrics.filter { $0.value.isFinite }
+        guard let data = try? JSONSerialization.data(withJSONObject: finite),
+              let json = String(data: data, encoding: .utf8) else { return }
+        var fields = identity
+        fields["epoch"] = String(epoch)
+        fields["metrics"] = json
+        fields["status"] = status
+        fields["target_epochs"] = String(target)
+        if reset { fields["reset"] = "true" }
+        enqueue("update", fields: fields)
+    }
+
+    func finish(epoch: Int, status: String) {
+        timer?.cancel()
+        timer = nil
+        update(epoch: epoch, status: status)
+        queue.async { [self] in session.finishTasksAndInvalidate() }
+    }
+}
+
 
 // Deliberately separate from TrainingController: never modifies the advanced model
 // configuration, image checkpoints, or trainer's running process.
@@ -542,6 +626,14 @@ final class MLPTrainingController: ObservableObject {
         epochStarted = Date()
         lines = []
         status = "Loading native Vision Simple recordings…"
+        let signal: NativeEpochSignal? = {
+            
+            let fallback = URL(fileURLWithPath: output).lastPathComponent.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+            return NativeEpochSignal(url: monitor.epochSignalURL, project: monitor.epochSignalProject,
+                version: monitor.epochSignalVersion.isEmpty ? (fallback.isEmpty ? "training" : fallback) : monitor.epochSignalVersion,
+                token: monitor.epochSignalToken, target: finalEpoch)
+        }()
+        signal?.update(epoch: startingEpoch)
         nativeTask = Task { [weak self] in
             let worker = Task.detached(priority: .userInitiated) { () throws -> [Int] in
                 let dataset = try NativeVisionDataset(root: root, selectedKeys: selected,
@@ -591,6 +683,7 @@ final class MLPTrainingController: ObservableObject {
                             validation: result.validationLoss, accuracy: result.accuracy)
                         history.removeAll { $0.epoch >= point.epoch }
                         history.append(point)
+                        signal?.update(epoch: point.epoch, metrics: ["train_loss": point.train, "val_loss": point.validation, "val_accuracy": point.accuracy ?? .nan], reset: point.epoch == 1)
                         do {
                             try JSONEncoder().encode(history).write(to: metricsURL, options: .atomic)
                         } catch {
@@ -628,6 +721,8 @@ final class MLPTrainingController: ObservableObject {
             } catch {
                 self?.status = Task.isCancelled || worker.isCancelled ? "Stopped" : "MLX Vision Simple failed: \(error.localizedDescription)"
             }
+            signal?.finish(epoch: self?.points.last?.epoch ?? startingEpoch,
+                status: Task.isCancelled ? "stopped" : (self?.status.lowercased().contains("failed") == true ? "failed" : "finished"))
             self?.running = false
             self?.nativeTask = nil
         }
@@ -699,6 +794,14 @@ final class MLPTrainingController: ObservableObject {
         validationAccuracy = nil
         status = "Loading MLX dataset…"
         trainingStarted = Date()
+        let signal: NativeEpochSignal? = {
+            guard let monitor = resumeMonitor else { return nil }
+            let fallback = output.lastPathComponent.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
+            return NativeEpochSignal(url: monitor.epochSignalURL, project: monitor.epochSignalProject,
+                version: monitor.epochSignalVersion.isEmpty ? (fallback.isEmpty ? "training" : fallback) : monitor.epochSignalVersion,
+                token: monitor.epochSignalToken, target: finalEpoch)
+        }()
+        signal?.update(epoch: startingEpoch)
         nativeTask = Task { [weak self] in
             defer { if removeCacheAfterRun { try? FileManager.default.removeItem(at: cache) } }
             let worker = Task.detached(priority: .userInitiated) {
@@ -719,6 +822,7 @@ final class MLPTrainingController: ObservableObject {
                         validation: Double(result.validationLoss), accuracy: nil)
                     history.removeAll { $0.epoch >= point.epoch }
                     history.append(point)
+                    signal?.update(epoch: point.epoch, metrics: ["train_loss": point.train, "val_loss": point.validation], reset: point.epoch == 1)
                     do { try JSONEncoder().encode(history).write(to: metricsURL, options: .atomic) }
                     catch { metricsError = error }
                     let synchronizer = DispatchSemaphore(value: 0)
@@ -759,6 +863,8 @@ final class MLPTrainingController: ObservableObject {
             } catch {
                 self?.status = "MLX training failed: \(error.localizedDescription)"
             }
+            signal?.finish(epoch: self?.points.last?.epoch ?? startingEpoch,
+                status: Task.isCancelled ? "stopped" : (self?.status.lowercased().contains("failed") == true ? "failed" : "finished"))
             self?.running = false
             self?.nativeTask = nil
         }
