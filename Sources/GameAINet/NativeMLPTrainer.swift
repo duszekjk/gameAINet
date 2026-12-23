@@ -41,6 +41,8 @@ final class NativeMLPTrainer {
 
     init(input: Int, hidden: [Int], output: Int, dropout: Float,
          learningRate: Float, objective: Objective) {
+        Memory.cacheLimit = 0
+        Memory.clearCache()
         self.model = NativeMLP(input: input, hidden: hidden, output: output, dropout: dropout)
         self.optimizer = NativeCheckpointAdamW(learningRate: learningRate)
         self.objective = objective
@@ -764,6 +766,8 @@ final class NativeVisionBaselineTrainer {
     let backbone: String
 
     init(output: Int, learningRate: Float, exclusive: Bool, backbone: String = "native-baseline-v1") {
+        Memory.cacheLimit = 0
+        Memory.clearCache()
         self.backbone = backbone
         model = NativeVisionBaseline(output: output, backbone: backbone)
         optimizer = NativeCheckpointAdamW(learningRate: learningRate)
