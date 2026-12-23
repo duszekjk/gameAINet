@@ -45,6 +45,22 @@ private final class NativeEpochSignal: @unchecked Sendable {
     }
 
     // Render on the upload queue, without SwiftUI or main-thread drawing.
+    struct RunIdentity: Codable {
+        let project: String
+        let version: String
+    }
+
+    static func runIdentity(directory: URL, resume: Bool, project: String, version: String) throws -> RunIdentity {
+        let file = directory.appendingPathComponent("epochsignal-identity.json")
+        if resume, FileManager.default.fileExists(atPath: file.path) {
+            return try JSONDecoder().decode(RunIdentity.self, from: Data(contentsOf: file))
+        }
+        let identity = RunIdentity(project: project, version: version)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try JSONEncoder().encode(identity).write(to: file, options: .atomic)
+        return identity
+    }
+
     private static func plot(_ history: [ClassifierEpoch]) -> Data? {
         guard !history.isEmpty, let context = CGContext(data: nil, width: 1200, height: 800,
             bitsPerComponent: 8, bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
@@ -729,11 +745,18 @@ final class MLPTrainingController: ObservableObject {
         let signal: NativeEpochSignal? = {
             
             let fallback = URL(fileURLWithPath: output).lastPathComponent.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-            return NativeEpochSignal(url: monitor.epochSignalURL, project: monitor.epochSignalProject,
-                version: monitor.epochSignalVersion.isEmpty ? (fallback.isEmpty ? "training" : fallback) : monitor.epochSignalVersion,
-                token: monitor.epochSignalToken, target: finalEpoch)
+            do {
+                let identity = try NativeEpochSignal.runIdentity(directory: checkpointDirectory, resume: resume,
+                    project: monitor.epochSignalProject,
+                    version: monitor.epochSignalVersion.isEmpty ? (fallback.isEmpty ? "training" : fallback) : monitor.epochSignalVersion)
+                return NativeEpochSignal(url: monitor.epochSignalURL, project: identity.project,
+                    version: identity.version, token: monitor.epochSignalToken, target: finalEpoch)
+            } catch {
+                NSLog("EpochSignal identity could not be persisted or restored: %@", error.localizedDescription)
+                return nil
+            }
         }()
-        signal?.update(epoch: startingEpoch)
+        signal?.update(epoch: startingEpoch, history: historical)
         nativeTask = Task { [weak self] in
             let worker = Task.detached(priority: .userInitiated) { () throws -> [Int] in
                 let dataset = try NativeVisionDataset(root: root, selectedKeys: selected,
@@ -897,11 +920,18 @@ final class MLPTrainingController: ObservableObject {
         let signal: NativeEpochSignal? = {
             guard let monitor = resumeMonitor else { return nil }
             let fallback = output.lastPathComponent.lowercased().replacingOccurrences(of: "[^a-z0-9]+", with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "-"))
-            return NativeEpochSignal(url: monitor.epochSignalURL, project: monitor.epochSignalProject,
-                version: monitor.epochSignalVersion.isEmpty ? (fallback.isEmpty ? "training" : fallback) : monitor.epochSignalVersion,
-                token: monitor.epochSignalToken, target: finalEpoch)
+            do {
+                let identity = try NativeEpochSignal.runIdentity(directory: directory, resume: resume,
+                    project: monitor.epochSignalProject,
+                    version: monitor.epochSignalVersion.isEmpty ? (fallback.isEmpty ? "training" : fallback) : monitor.epochSignalVersion)
+                return NativeEpochSignal(url: monitor.epochSignalURL, project: identity.project,
+                    version: identity.version, token: monitor.epochSignalToken, target: finalEpoch)
+            } catch {
+                NSLog("EpochSignal identity could not be persisted or restored: %@", error.localizedDescription)
+                return nil
+            }
         }()
-        signal?.update(epoch: startingEpoch)
+        signal?.update(epoch: startingEpoch, history: historical)
         nativeTask = Task { [weak self] in
             defer { if removeCacheAfterRun { try? FileManager.default.removeItem(at: cache) } }
             let worker = Task.detached(priority: .userInitiated) {
