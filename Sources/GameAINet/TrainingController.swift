@@ -181,7 +181,23 @@ final class TrainingController: ObservableObject {
     @Published var profileSteps = UserDefaults.standard.object(forKey: "GameAINet.training.profileSteps") as? Int ?? 8
     @Published var sequenceLength = UserDefaults.standard.object(forKey: "GameAINet.training.sequenceLength") as? Int ?? 8
     @Published var learningRate = UserDefaults.standard.object(forKey: "GameAINet.training.learningRate") as? Double ?? 0.0001
-    @Published var running = false
+    private var trainingSleepActivity: NSObjectProtocol?
+    @Published var running = false {
+        didSet {
+            #if os(macOS)
+            if running {
+                if trainingSleepActivity == nil {
+                    trainingSleepActivity = ProcessInfo.processInfo.beginActivity(
+                        options: [.userInitiated, .idleSystemSleepDisabled],
+                        reason: "GameAINet model training")
+                }
+            } else if let activity = trainingSleepActivity {
+                ProcessInfo.processInfo.endActivity(activity)
+                trainingSleepActivity = nil
+            }
+            #endif
+        }
+    }
     @Published var status = "Ready"
     @Published var points: [TrainingPoint] = []
     @Published private(set) var distributionKeys: [Int] = []
