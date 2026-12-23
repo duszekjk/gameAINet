@@ -203,7 +203,23 @@ final class MLPTrainingController: ObservableObject {
     @Published private(set) var totalETA: Double?
     private var epochStarted = Date()
     private var trainingStarted = Date()
-    @Published private(set) var running = false
+    private var trainingSleepActivity: NSObjectProtocol?
+    @Published private(set) var running = false {
+        didSet {
+            #if os(macOS)
+            if running {
+                if trainingSleepActivity == nil {
+                    trainingSleepActivity = ProcessInfo.processInfo.beginActivity(
+                        options: [.userInitiated, .idleSystemSleepDisabled],
+                        reason: "GameAINet model training")
+                }
+            } else if let activity = trainingSleepActivity {
+                ProcessInfo.processInfo.endActivity(activity)
+                trainingSleepActivity = nil
+            }
+            #endif
+        }
+    }
     @Published private(set) var status = "Ready"
     @Published private(set) var progress = 0.0
     @Published private(set) var trainLoss: Double?
