@@ -170,10 +170,7 @@ final class MLPTrainingController: ObservableObject {
         let nativeRequested = !simple && command == "train" &&
             UserDefaults.standard.string(forKey: "GameAINet.training.backend") == "mlx"
         let nativeCache = nativeRequested ? URL(fileURLWithPath: output).appendingPathComponent("mlx-cache-" + UUID().uuidString) : nil
-        if nativeRequested && monitor.resumeTraining {
-            status = "Full MLX optimizer resume is not available yet. Select fresh training."
-            return
-        }
+        let nativeResume = nativeRequested && monitor.resumeTraining
         resumeMonitor = monitor
         resumeCheckpointPath = URL(fileURLWithPath: output).appendingPathComponent(simple ? "simple" : "mlp").appendingPathComponent("latest.pt").path
         autoResumePending = command == "train" && !monitor.resumeTraining
@@ -237,7 +234,7 @@ final class MLPTrainingController: ObservableObject {
             let right = !simple && roles.count >= 4 ? roles[3] : flipRight
             worker.arguments?.append(contentsOf: ["--horizontal-flip", String(flipProbability), "--flip-left", left, "--flip-right", right])
         }
-        if command == "train" {
+        if command == "train" && !nativeRequested {
             if monitor.resumeTraining {
                 worker.arguments?.append("--resume")
             } else if monitor.initializationMode == "full" {
@@ -300,7 +297,7 @@ final class MLPTrainingController: ObservableObject {
                     if let nativeCache {
                         #if canImport(MLX) && canImport(MLXNN) && canImport(MLXOptimizers)
                         if finished.terminationStatus == 0 {
-                            self?.startNativeMLP(cache: nativeCache, output: URL(fileURLWithPath: output), removeCacheAfterRun: true)
+                            self?.startNativeMLP(cache: nativeCache, output: URL(fileURLWithPath: output), removeCacheAfterRun: true, resume: nativeResume)
                         } else {
                             try? FileManager.default.removeItem(at: nativeCache)
                         }
@@ -638,7 +635,7 @@ final class MLPTrainingController: ObservableObject {
 
     /// Entry point for an already exported feature cache. The existing Python
     /// start path remains unchanged until preparation and backend routing are wired.
-    func startNativeMLP(cache: URL, output: URL, removeCacheAfterRun: Bool = false) {
+    func startNativeMLP(cache: URL, output: URL, removeCacheAfterRun: Bool = false, resume: Bool = false) {
         guard !running else { return }
         let widths = hidden.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
         guard !widths.isEmpty, widths.count <= 6, widths.allSatisfy({ (1...2048).contains($0) }),
@@ -657,13 +654,43 @@ final class MLPTrainingController: ObservableObject {
             status = "Exclusive-action horizontal augmentation is not implemented yet"
             return
         }
+        let directory = output.appendingPathComponent("mlp-mlx", isDirectory: true)
+        let latest = directory.appendingPathComponent("latest.safetensors")
+        let metricsURL = directory.appendingPathComponent("metrics.json")
+        let startingEpoch: Int
+        let previousBest: Float
+        if resume {
+            do {
+                let metadata = try NativeVisionBaselineTrainer.checkpointMetadata(at: latest)
+                let best = try NativeVisionBaselineTrainer.checkpointMetadata(at: directory.appendingPathComponent("best.safetensors"))
+                guard let raw = metadata["epoch"], let epoch = Int(raw), epoch > 0, epoch <= Int.max - epochCount,
+                      let rawLoss = best["validationLoss"], let loss = Float(rawLoss), loss.isFinite else {
+                    throw NativeVisionBaselineTrainer.CheckpointError.incompatibleMetadata("epoch or best loss")
+                }
+                startingEpoch = epoch
+                previousBest = loss
+            } catch {
+                status = "Cannot resume MLX MLP: \(error.localizedDescription)"
+                if removeCacheAfterRun { try? FileManager.default.removeItem(at: cache) }
+                return
+            }
+        } else {
+            startingEpoch = 0
+            previousBest = .infinity
+        }
+        let historical: [ClassifierEpoch]
+        if resume, let data = try? Data(contentsOf: metricsURL),
+           let decoded = try? JSONDecoder().decode([ClassifierEpoch].self, from: data) {
+            historical = decoded.filter { $0.epoch > 0 && $0.epoch <= startingEpoch }.sorted { $0.epoch < $1.epoch }
+        } else { historical = [] }
+        let finalEpoch = startingEpoch + epochCount
         running = true
         simpleRun = false
-        points = []
+        points = historical
         distributions = [:]
         distributionKeys = []
-        currentEpoch = 0
-        targetEpoch = epochCount
+        currentEpoch = startingEpoch
+        targetEpoch = finalEpoch
         progress = 0
         phase = "train"
         phaseProgress = 0
@@ -672,7 +699,6 @@ final class MLPTrainingController: ObservableObject {
         validationAccuracy = nil
         status = "Loading MLX dataset…"
         trainingStarted = Date()
-        let directory = output.appendingPathComponent("mlp-mlx", isDirectory: true)
         nativeTask = Task { [weak self] in
             defer { if removeCacheAfterRun { try? FileManager.default.removeItem(at: cache) } }
             let worker = Task.detached(priority: .userInitiated) {
@@ -680,31 +706,51 @@ final class MLPTrainingController: ObservableObject {
                 let trainer = NativeMLPTrainer(input: dataset.manifest.features, hidden: widths,
                     output: dataset.manifest.keys.count + (exclusive && idle ? 1 : 0),
                     dropout: drop, learningRate: rate, objective: exclusive ? .exclusive : .multilabel)
+                if resume {
+                    let restored = try trainer.resumeCheckpoint(from: latest, dataset: dataset, includeIdle: exclusive && idle)
+                    guard restored == startingEpoch else {
+                        throw NativeVisionBaselineTrainer.CheckpointError.incompatibleMetadata("epoch changed")
+                    }
+                }
+                var history = historical
+                var metricsError: Error?
                 let report: (NativeMLPTrainer.EpochResult) -> Void = { result in
+                    let point = ClassifierEpoch(epoch: result.epoch, train: Double(result.trainingLoss),
+                        validation: Double(result.validationLoss), accuracy: nil)
+                    history.removeAll { $0.epoch >= point.epoch }
+                    history.append(point)
+                    do { try JSONEncoder().encode(history).write(to: metricsURL, options: .atomic) }
+                    catch { metricsError = error }
+                    let synchronizer = DispatchSemaphore(value: 0)
                     Task { @MainActor [weak self] in
+                        defer { synchronizer.signal() }
                         guard let self, self.running else { return }
                         self.currentEpoch = result.epoch
-                        self.progress = Double(result.epoch) / Double(epochCount)
+                        self.progress = Double(result.epoch - startingEpoch) / Double(epochCount)
                         self.phaseProgress = 1
                         self.trainLoss = Double(result.trainingLoss)
                         self.validationLoss = Double(result.validationLoss)
-                        self.points.append(ClassifierEpoch(epoch: result.epoch, train: Double(result.trainingLoss),
-                            validation: Double(result.validationLoss), accuracy: nil))
+                        self.points.append(point)
+                        self.resumeMonitor?.resumeTraining = true
                         self.distributionKeys = dataset.manifest.keys
                         self.distributions = ["Validation recorded": result.recordedCounts.map(Double.init),
                                               "Validation predicted": result.predictedCounts.map(Double.init)]
-                        self.status = "MLX MLP epoch \(result.epoch)/\(epochCount)"
+                        self.status = "MLX MLP epoch \(result.epoch)/\(finalEpoch)"
                     }
+                    synchronizer.wait()
                 }
                 if exclusive {
                     try trainer.runExclusive(dataset: dataset, epochs: epochCount, batchSize: batchSize,
                         includeIdle: idle, checkpointDirectory: directory,
-                        cancelled: { Task.isCancelled }, onEpoch: report)
+                        startingEpoch: startingEpoch, previousBest: previousBest,
+                        cancelled: { Task.isCancelled || metricsError != nil }, onEpoch: report)
                 } else {
                     try trainer.runMultilabel(dataset: dataset, epochs: epochCount, batchSize: batchSize,
                         flipProbability: flip, flipLeft: left, flipRight: right, checkpointDirectory: directory,
-                        cancelled: { Task.isCancelled }, onEpoch: report)
+                        startingEpoch: startingEpoch, previousBest: previousBest,
+                        cancelled: { Task.isCancelled || metricsError != nil }, onEpoch: report)
                 }
+                if let metricsError { throw metricsError }
             }
             do {
                 try await withTaskCancellationHandler(operation: { try await worker.value },
