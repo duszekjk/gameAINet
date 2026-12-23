@@ -272,6 +272,75 @@ final class PlayController: NSObject, ObservableObject, SCStreamOutput, SCStream
     private var lastCapture: TimeInterval = 0
     private let imageContext = CIContext()
 
+    private struct RememberedGame: Codable {
+        let bundleID: String
+        let applicationPath: String?
+        let title: String?
+    }
+
+    /// Resolve a persistent project target, never a stale window ID.
+    func prepareGame(projectID: String, selectedID: String, preferSelection: Bool = false) async -> Bool {
+        let key = "GameAINet.play.game." + projectID
+        let saved = UserDefaults.standard.data(forKey: key).flatMap {
+            try? JSONDecoder().decode(RememberedGame.self, from: $0)
+        }
+        func windows() async throws -> [SCWindow] {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
+            return content.windows.filter { $0.frame.width > 200 && $0.frame.height > 200 &&
+                $0.owningApplication?.bundleIdentifier != Bundle.main.bundleIdentifier }
+        }
+        func remember(_ window: SCWindow) -> Bool {
+            guard let owner = window.owningApplication, !owner.bundleIdentifier.isEmpty else { return false }
+            let app = NSRunningApplication(processIdentifier: owner.processID)
+            let identity = RememberedGame(bundleID: owner.bundleIdentifier, applicationPath: app?.bundleURL?.path, title: window.title)
+            if let data = try? JSONEncoder().encode(identity) { UserDefaults.standard.set(data, forKey: key) }
+            selectedTargetID = "window:\(window.windowID)"
+            return true
+        }
+        func match(_ identity: RememberedGame, in candidates: [SCWindow]) -> SCWindow? {
+            let owned = candidates.filter { $0.owningApplication?.bundleIdentifier == identity.bundleID }
+            let exact = owned.filter { $0.title == identity.title }
+            if exact.count == 1 { return exact.first }
+            return owned.count == 1 ? owned.first : nil
+        }
+        do {
+            var candidates = try await windows()
+            if (saved == nil || preferSelection), let selected = candidates.first(where: { "window:\($0.windowID)" == selectedID }) {
+                return remember(selected)
+            }
+            guard let saved else { status = "Select the game window once to remember it for this project."; return false }
+            if let window = match(saved, in: candidates) { return remember(window) }
+            if candidates.contains(where: { $0.owningApplication?.bundleIdentifier == saved.bundleID }) {
+                status = "Multiple game windows found. Select the intended window."; return false
+            }
+            let running = NSRunningApplication.runningApplications(withBundleIdentifier: saved.bundleID).first
+            if let running {
+                running.unhide()
+                running.activate(options: [])
+            } else {
+                let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: saved.bundleID)
+                    ?? saved.applicationPath.map { URL(fileURLWithPath: $0) }
+                guard let url else { status = "Remembered game application could not be located."; return false }
+                status = "Launching game…"
+                let configuration = NSWorkspace.OpenConfiguration()
+                configuration.activates = true
+                _ = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
+            }
+            status = "Waiting for game window…"
+            for _ in 0..<60 {
+                try await Task.sleep(nanoseconds: 500_000_000)
+                candidates = try await windows()
+                if let window = match(saved, in: candidates) {
+                    guard remember(window) else { return false }
+                    status = "Game window found. Prepare gameplay, then press Play again."
+                    return false
+                }
+            }
+            status = "Game window not found. Open gameplay and select the window if necessary."
+        } catch { status = "Could not prepare game: \(error.localizedDescription)" }
+        return false
+    }
+
     func refresh() async {
         do {
             let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
