@@ -576,7 +576,14 @@ struct PlayView: View {
         if player.checkpoint.isEmpty { chooseCheckpoint("best.pt") }
         player.singleFramePlayback = modelMode == "simple" || modelMode == "mlp"
         player.captureConfiguration = recorder.configuration
-        player.selectedTargetID = recorder.selectedTargetID
+        if recorder.configuration.area == .window {
+            guard await player.prepareGame(projectID: projectID, selectedID: recorder.selectedTargetID) else {
+                lastStartRequest = player.status
+                return
+            }
+        } else {
+            player.selectedTargetID = recorder.selectedTargetID
+        }
         await player.start(activateSelectedGame: fromButton)
     }
 
@@ -585,7 +592,7 @@ struct PlayView: View {
     }
 
     private func refreshProjectWindow() async {
-        // Capture source is selected in the shared header.
+        await player.refresh()
     }
 
 #else
