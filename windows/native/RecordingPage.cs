@@ -20,6 +20,7 @@ public sealed class RecordingPage : UserControl
     private readonly TextBlock _clicks = Ui.Text("0", 24, true);
     private readonly TextBlock _scrolls = Ui.Text("0", 24, true);
     private readonly TextBlock _actualFps = Ui.Text("0", 24, true);
+    private readonly TextBlock _totalFrames = Ui.Text("0", 64, true);
     private readonly Canvas _frameHistory = new() { Height = 140 };
     private readonly Canvas _eventHistory = new() { Height = 140 };
     private readonly List<(double time, double frames, double events)> _history = new();
@@ -44,7 +45,7 @@ public sealed class RecordingPage : UserControl
         canvas.Children.Add(line);
     }
     private void UpdateCharts() {
-        var rates = _history.Zip(_history.Skip(1), (a,b) => (frames: 60*(b.frames-a.frames)/Math.Max(.001,b.time-a.time), events: 60*(b.events-a.events)/Math.Max(.001,b.time-a.time))).ToArray();
+        var rates = _history.Zip(_history.Skip(1), (a,b) => (frames: (b.frames-a.frames)/Math.Max(.001,b.time-a.time), events: (b.events-a.events)/Math.Max(.001,b.time-a.time))).ToArray();
         DrawHistory(_frameHistory, rates.Select(x=>x.frames).ToArray());
         DrawHistory(_eventHistory, rates.Select(x=>x.events).ToArray());
     }
@@ -253,12 +254,12 @@ public sealed class RecordingPage : UserControl
         body.Children.Add(Ui.Action("Equalize dataset", "\uE8CB", async (_, _) => await EqualizeAsync()));
         _setupPanels.AddRange(body.Children.OfType<FrameworkElement>().Where(x => x.Tag is not int tag || tag != -1));
         body.Children.Add(_start);
+        body.Children.Add(Ui.Sized(Ui.Metric("Recorded frames", _totalFrames), 2));
         body.Children.Add(_stop);
         body.Children.Add(Ui.Sized(Ui.Section("Recording status", toolbar), 1));
         body.Children.Add(Ui.Section("Latest session", _lastSession,
             Ui.Text("Recordings are saved directly to the selected project's recordings folder.")));
         int liveStart = body.Children.Count;
-        body.Children.Add(Ui.Section("Live recording preview", _liveInfo, Ui.ImagePreview(_livePreview, "Live recording frame")));
         body.Children.Add(Ui.Metric("Elapsed", _elapsed));
         body.Children.Add(Ui.Metric("Size", _bytes));
         body.Children.Add(Ui.Metric("Keys", _keys));
@@ -266,9 +267,11 @@ public sealed class RecordingPage : UserControl
         body.Children.Add(Ui.Metric("Clicks", _clicks));
         body.Children.Add(Ui.Metric("Scroll events", _scrolls));
         body.Children.Add(Ui.Metric("Actual FPS", _actualFps));
-        body.Children.Add(Ui.Section("Frames per minute", _frameHistory));
-        body.Children.Add(Ui.Section("Input events per minute", _eventHistory));
+        body.Children.Add(Ui.Sized(Ui.Section("Frames per second", _frameHistory), 4));
+        body.Children.Add(Ui.Sized(Ui.Section("Input events per second", _eventHistory), 4));
+        body.Children.Add(Ui.Section("Live recording preview", _liveInfo, Ui.ImagePreview(_livePreview, "Live recording frame")));
         _livePanels.AddRange(body.Children.Skip(liveStart).OfType<FrameworkElement>());
+        _livePanels.Add((FrameworkElement)body.Children[body.Children.IndexOf(_stop)-1]);
         _sessions.SelectionChanged += (_,_) => PreviewSession();
         var browser=new Grid { ColumnSpacing=8 };
         browser.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(1,GridUnitType.Star) });
@@ -499,19 +502,19 @@ public sealed class RecordingPage : UserControl
         if (eventObject["status"] is { } status) _status.Text = status.ToString();
         string stage = Ui.Value(eventObject["stage"], "");
         if (stage == "request_start") { _ = StartAsync(); return; }
-        if (stage == "starting") { _frames.Text = "Frames: 0"; _events.Text = "Events: 0"; }
+        if (stage == "starting") { _totalFrames.Text = "0"; _frames.Text = "Frames: 0"; _events.Text = "Events: 0"; }
         if (stage == "recording") { _liveRoot = _shell.ActiveProject?.Recordings; _lastPreviewFile = null; _previewTimer.Start(); }
         if (stage == "exited" || stage == "error") { _ = _shell.RefreshBackgroundAsync(); SetRecording(false); _previewTimer.Stop(); _liveRoot = null; if (stage == "error" || Ui.Integer(eventObject["exit_code"]) != 0) _shell.Report(_status.Text + "\n" + _log.Text, InfoBarSeverity.Error); }
         if (Ui.Value(eventObject["kind"], "") == "recording_stats" && eventObject["data"] is JsonObject stats) {
             double elapsed = Ui.Number(stats["elapsed"]), frames = Ui.Number(stats["frames"]), events = Ui.Number(stats["events"]);
-            _frames.Text = $"Frames: {frames:0}"; _events.Text = $"Events: {events:0}";
+            _totalFrames.Text = frames.ToString("N0"); _frames.Text = $"Frames: {frames:0}"; _events.Text = $"Events: {events:0}";
             _elapsed.Text = $"{elapsed:F0} s"; _bytes.Text = $"{Ui.Number(stats["bytes"])/1048576:F1} MiB";
             var eventCounts = stats["counts"] as JsonObject;
             _keys.Text = (Ui.Number(eventCounts?["key_down"]) + Ui.Number(eventCounts?["key_up"])).ToString("F0");
             _moves.Text = Ui.Number(eventCounts?["mouse_move"]).ToString("F0");
             _clicks.Text = Ui.Number(eventCounts?["mouse_down"]).ToString("F0");
             _scrolls.Text = Ui.Number(eventCounts?["scroll"]).ToString("F0");
-            _actualFps.Text = (frames/Math.Max(.001,elapsed)).ToString("F1");
+            _actualFps.Text = (_history.Count > 0 && elapsed > _history[^1].time ? Math.Max(0, frames - _history[^1].frames)/(elapsed - _history[^1].time) : frames/Math.Max(.001,elapsed)).ToString("F1");
             _history.Add((elapsed,frames,events)); if (_history.Count > 120) _history.RemoveAt(0); UpdateCharts();
         }
         if (eventObject["line"] is not { } raw) return;
@@ -525,6 +528,7 @@ public sealed class RecordingPage : UserControl
                 _status.Text = "Recording";
                 if (!_previewTimer.IsEnabled) { _liveRoot = _shell.ActiveProject?.Recordings; _previewTimer.Start(); }
             }
+            _totalFrames.Text = counts.Groups[1].Value;
             _frames.Text = "Frames: " + counts.Groups[1].Value;
             _events.Text = "Events: " + counts.Groups[2].Value;
         }
