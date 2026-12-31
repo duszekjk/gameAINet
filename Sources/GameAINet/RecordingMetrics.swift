@@ -10,6 +10,8 @@ struct RecordingSnapshot {
     var elapsed: TimeInterval = 0
     var framesPerSecond: [Int] = []
     var eventsPerSecond: [Int] = []
+    var fpsHistory: [Int] = []
+    var eventRateHistory: [Int] = []
     var frameHistory: [Int] = []
     var inputHistory: [Int] = []
 }
@@ -36,6 +38,9 @@ final class RecordingMetrics {
         lock.lock(); defer { lock.unlock() }
         data.frames += 1
         data.bytes += bytes
+        let second = max(0, Int(ProcessInfo.processInfo.systemUptime - started))
+        while data.fpsHistory.count <= second { data.fpsHistory.append(0) }
+        data.fpsHistory[second] += 1
         let minute = max(0, Int((ProcessInfo.processInfo.systemUptime - started) / 60))
         while data.frameHistory.count <= minute { data.frameHistory.append(0) }
         data.frameHistory[minute] += 1
@@ -53,6 +58,9 @@ final class RecordingMetrics {
         case "scroll": data.scrolls += 1
         default: return
         }
+        let second = max(0, Int(ProcessInfo.processInfo.systemUptime - started))
+        while data.eventRateHistory.count <= second { data.eventRateHistory.append(0) }
+        data.eventRateHistory[second] += 1
         let minute = max(0, Int((ProcessInfo.processInfo.systemUptime - started) / 60))
         while data.inputHistory.count <= minute { data.inputHistory.append(0) }
         data.inputHistory[minute] += 1
@@ -70,6 +78,11 @@ final class RecordingMetrics {
         copy.eventsPerSecond = Array(copy.eventsPerSecond.prefix(completed))
         if copy.framesPerSecond.count < completed { copy.framesPerSecond += Array(repeating: 0, count: completed - copy.framesPerSecond.count) }
         if copy.eventsPerSecond.count < completed { copy.eventsPerSecond += Array(repeating: 0, count: completed - copy.eventsPerSecond.count) }
+        let completed = Int(copy.elapsed)
+        copy.fpsHistory = Array(copy.fpsHistory.prefix(completed))
+        copy.eventRateHistory = Array(copy.eventRateHistory.prefix(completed))
+        if copy.fpsHistory.count < completed { copy.fpsHistory += Array(repeating: 0, count: completed - copy.fpsHistory.count) }
+        if copy.eventRateHistory.count < completed { copy.eventRateHistory += Array(repeating: 0, count: completed - copy.eventRateHistory.count) }
         return copy
     }
 }
