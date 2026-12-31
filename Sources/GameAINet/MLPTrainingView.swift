@@ -650,10 +650,7 @@ final class MLPTrainingController: ObservableObject {
         } else {
             initialCheckpoint = nil
         }
-        guard !simplePretrained && !simpleFreeze else {
-            status = "Native baseline requires pretrained and backbone freezing to be disabled."
-            return
-        }
+        // Native MLX always optimizes all trainable layers; Python initialization preferences do not apply.
         let augmentation = monitor.colorAugmentation ? NativeVisionAugmentation(
             brightness: monitor.brightnessAugmentation, contrast: monitor.contrastAugmentation,
             saturation: monitor.saturationAugmentation, sharpness: monitor.sharpnessAugmentation,
@@ -1029,6 +1026,14 @@ struct MLPTrainingView: View {
 #endif
     var session: ProjectSessionBindings = .local
     var simple = false
+    @AppStorage("GameAINet.training.backend") private var trainingBackend = "pytorch"
+    private var localNativeBackend: Bool {
+#if os(macOS) && canImport(MLX) && canImport(MLXNN) && canImport(MLXOptimizers)
+        !session.isRemote && trainingBackend == "mlx"
+#else
+        false
+#endif
+    }
     var mobileDataset = ""
     var mobileOutput = ""
     private var datasetPath: String {
@@ -1146,6 +1151,21 @@ struct MLPTrainingView: View {
                     WorkspaceMosaic(viewport: viewport.size) {
                         WorkspaceSharedControls()
 #if os(macOS)
+                        if !session.isRemote {
+                            WorkspacePanel(title: "Training backend", icon: "cpu", compact: true) {
+                                Picker("Backend", selection: $trainingBackend) {
+                                    Text("PyTorch (Python)").tag("pytorch")
+#if canImport(MLX) && canImport(MLXNN) && canImport(MLXOptimizers)
+                                    Text("MLX (Native)").tag("mlx")
+#endif
+                                }
+                                .pickerStyle(.segmented)
+                                Text(localNativeBackend ? "Native MLX training" : "Python / PyTorch training")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }.workspaceCell(.small).disabled(isRunning)
+                        }
+#endif
+#if os(macOS)
                         TrainingSpeedometerPanel(dataset: session.isRemote ? "" : trainer.dataset).workspaceCell(.tiny)
 #endif
             WorkspaceAction(title: "Start training", icon: "play.fill") { startClassifier() }
@@ -1205,22 +1225,8 @@ struct MLPTrainingView: View {
             }.workspaceCell(.small).disabled(isRunning)
             }
             if simple {
-                #if os(macOS)
-                if !session.isRemote && UserDefaults.standard.string(forKey: "GameAINet.training.backend") == "mlx" {
-                    WorkspacePanel(title: "MLX architecture", icon: "cpu", compact: true) {
-                        Text("Experimental native CNN baseline, MobileNetV3 Small/Large, ResNet-18/34/50/101 and EfficientNet B0/B2/B3/B4. Pretrained weights and freezing are not supported.")
-                            .font(.caption)
-                        Button("Use native CNN baseline") {
-                            controller.simpleBackbone = "native-baseline-v1"
-                            controller.simplePretrained = false
-                            controller.simpleFreeze = false
-                        }
-                        .disabled(isRunning)
-                    }.workspaceCell(.small)
-                }
-                #endif
                 SharedSimpleClassifierPanel(simpleBackbone: session.text($controller.simpleBackbone, field: "training.simple.backbone"), simplePretrained: session.toggle($controller.simplePretrained, field: "training.simple.simplePretrained"), simpleFreeze: session.toggle($controller.simpleFreeze, field: "training.simple.simpleFreeze"), simpleBatch: session.integer($controller.simpleBatch, field: "training.simple.batch"), simpleLR: session.number($controller.simpleLR, field: "training.simple.learningRate"), epochs: session.integer($controller.simpleEpochs, field: "training.simple.epochs"), resumeTraining: session.bool("training.resume", fallback: trainer.resumeTraining), running: isRunning,
-                    offerNativeBaseline: !session.isRemote && UserDefaults.standard.string(forKey: "GameAINet.training.backend") == "mlx")
+                    offerNativeBaseline: localNativeBackend)
                 SharedSimpleBalancePanel(simpleBalance: session.toggle($controller.simpleBalance, field: "training.simple.balance"), simpleBalanceTop: session.integer($controller.simpleBalanceTop, field: "training.simple.simpleBalanceTop"), running: isRunning)
                 WorkspacePanel(title: "", icon: "keyboard") {
                     if session.isRemote {
@@ -1521,9 +1527,15 @@ WorkspacePanel(title: "Image classifier and optimization", icon: "slider.horizon
                             Text(name == "native-baseline-v1" ? "Native CNN baseline (MLX only)" : name).tag(name)
                         }
                     }
-                    Toggle("Pretrained weights", isOn: $simplePretrained)
-                    Toggle("Freeze encoder", isOn: $simpleFreeze)
-                        .disabled(!simplePretrained)
+                    if offerNativeBaseline {
+                        LabeledContent("Initialization", value: resumeTraining ? "Resume checkpoint" : "Random or compatible MLX checkpoint")
+                        Text("All trainable layers are optimized. ImageNet pretrained weights are not available in MLX.")
+                            .font(.caption).foregroundStyle(.secondary)
+                    } else {
+                        Toggle("Pretrained weights", isOn: $simplePretrained)
+                        Toggle("Freeze encoder", isOn: $simpleFreeze)
+                            .disabled(!simplePretrained)
+                    }
                     WorkspaceLabeledPicker("Batch size", selection: $simpleBatch) {
                         ForEach([1,2,4,8,16,32,64,128,256,512,1024], id: \.self) { n in Text(String(n)).tag(n) }
                     }
