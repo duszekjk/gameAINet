@@ -91,6 +91,8 @@ struct RecorderView: View {
         stats.clicks = session.integerValue("record.clicks", fallback: 0)
         stats.scrolls = session.integerValue("record.scrolls", fallback: 0)
         stats.sensorSamples = session.integerValue("record.sensorSamples", fallback: 0)
+        stats.fpsHistory = session.integers("record.fpsHistory", fallback: [])
+        stats.eventRateHistory = session.integers("record.eventRateHistory", fallback: [])
         stats.frameHistory = session.integers("record.frameHistory", fallback: [])
         stats.inputHistory = session.integers("record.inputHistory", fallback: [])
         return stats
@@ -435,18 +437,17 @@ Button { session.action("record.refreshTargets") { Task { await recorder.refresh
 #endif
                 }
                 Text(recordingStatus).font(.callout)
-                Text(session.string("record.sourceDimensions", fallback: recorder.selectedSourceDimensions)).font(.caption).foregroundStyle(.secondary)
                 if let error = recordingError { Text(error).foregroundStyle(.red) }
                 if !session.isRemote, let hotkeyError { Text(hotkeyError).foregroundStyle(.red) }
                 GlassEffectContainer(spacing: 12) {
                 WorkspaceMosaic(viewport: viewport.size) {
+                    liveMetric("Recorded frames", displayStats.frames.formatted()).workspaceCell(.small)
                     WorkspaceAction(title: waiting ? "Cancel waiting" : "Stop recording", icon: "stop.circle", active: true) {
                         stopRecording()
                     }.workspaceCell(.tiny)
-                    liveChart(title: "Frames per minute", values: displayStats.frameHistory).workspaceCell(.large)
-                    liveChart(title: "Input events per minute", values: displayStats.inputHistory).workspaceCell(.large)
-                    WorkspaceMetric(label: "Frames", value: String(displayStats.frames)).workspaceCell(.small)
-                    WorkspaceMetric(label: "Elapsed", value: "\(Int(displayStats.elapsed)) s").workspaceCell(.small)
+                    WorkspaceMetric(label: "FPS", value: displayStats.fpsHistory.last.map { String($0) } ?? "—").workspaceCell(.tiny)
+                    WorkspaceMetric(label: "Resolution", value: session.string("record.sourceDimensions", fallback: recorder.selectedSourceDimensions)).workspaceCell(.small)
+                    WorkspaceMetric(label: "Elapsed", value: "\(Int(displayStats.elapsed)) s").workspaceCell(.tiny)
                     WorkspaceMetric(label: "Size", value: ByteCountFormatter.string(fromByteCount: displayStats.bytes, countStyle: .file)).workspaceCell(.small)
                     if mobileHost {
                         WorkspaceMetric(label: "Sensor samples", value: String(displayStats.sensorSamples)).workspaceCell(.small)
@@ -456,6 +457,10 @@ Button { session.action("record.refreshTargets") { Task { await recorder.refresh
                         WorkspaceMetric(label: "Clicks", value: String(displayStats.clicks)).workspaceCell(.small)
                     }
                 }
+                WorkspaceMosaic(viewport: viewport.size) {
+                    liveChart(title: "Frames per second", values: displayStats.fpsHistory).workspaceCell(.medium)
+                    liveChart(title: "Input events per second", values: displayStats.eventRateHistory).workspaceCell(.medium)
+                }
                 }
             }
         }
@@ -464,7 +469,7 @@ Button { session.action("record.refreshTargets") { Task { await recorder.refresh
     private func liveMetric(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 5) {
             Text(label).font(.caption).foregroundStyle(.secondary)
-            Text(value).font(.system(.largeTitle, design: .rounded).weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.6)
+            Text(value).font(.system(size: 96, weight: .bold, design: .rounded)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.2).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -480,9 +485,10 @@ Button { session.action("record.refreshTargets") { Task { await recorder.refresh
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 Chart(Array(values.enumerated()), id: \.offset) { entry in
-                    BarMark(x: .value("Minute", entry.offset + 1), y: .value("Count", entry.element))
-                        .foregroundStyle(Color.red.gradient)
-                        .cornerRadius(4)
+                    LineMark(x: .value("Second", entry.offset + 1), y: .value("Rate", entry.element))
+                        .foregroundStyle(Color.red)
+                    PointMark(x: .value("Second", entry.offset + 1), y: .value("Rate", entry.element))
+                        .foregroundStyle(Color.red).symbolSize(8)
                 }
                 .frame(maxHeight: .infinity)
             }
@@ -568,18 +574,18 @@ Button { session.action("record.refreshTargets") { Task { await recorder.refresh
 #else
             Text("Sensor samples: \(stats.sensorSamples)").font(.caption)
 #endif
-            if !stats.frameHistory.isEmpty {
-                Text("Frames per minute").font(.caption)
-                Chart(Array(stats.frameHistory.enumerated()), id: \.offset) { entry in
-                    BarMark(x: .value("Minute", entry.offset + 1), y: .value("Frames", entry.element)).foregroundStyle(Color.red.gradient).cornerRadius(3)
+            if !stats.fpsHistory.isEmpty {
+                Text("Frames per second").font(.caption)
+                Chart(Array(stats.fpsHistory.enumerated()), id: \.offset) { entry in
+                    LineMark(x: .value("Second", entry.offset + 1), y: .value("Frames", entry.element)).foregroundStyle(Color.red).symbol(.circle)
                 }
-                .chartXAxisLabel("Recording minute")
+                .chartXAxisLabel("Recording second")
                 .frame(height: 190)
             }
-            if !stats.inputHistory.isEmpty {
-                Text("Input events per minute").font(.caption)
-                Chart(Array(stats.inputHistory.enumerated()), id: \.offset) { entry in
-                    BarMark(x: .value("Minute", entry.offset + 1), y: .value("Events", entry.element)).foregroundStyle(Color.blue.gradient).cornerRadius(3)
+            if !stats.eventRateHistory.isEmpty {
+                Text("Input events per second").font(.caption)
+                Chart(Array(stats.eventRateHistory.enumerated()), id: \.offset) { entry in
+                    LineMark(x: .value("Second", entry.offset + 1), y: .value("Events", entry.element)).foregroundStyle(Color.blue).symbol(.circle)
                 }
                 .frame(height: 110)
             }
