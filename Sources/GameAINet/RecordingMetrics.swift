@@ -8,6 +8,8 @@ struct RecordingSnapshot {
     var clicks = 0
     var scrolls = 0
     var elapsed: TimeInterval = 0
+    var framesPerSecond: [Int] = []
+    var eventsPerSecond: [Int] = []
     var frameHistory: [Int] = []
     var inputHistory: [Int] = []
 }
@@ -37,6 +39,9 @@ final class RecordingMetrics {
         let minute = max(0, Int((ProcessInfo.processInfo.systemUptime - started) / 60))
         while data.frameHistory.count <= minute { data.frameHistory.append(0) }
         data.frameHistory[minute] += 1
+        let second = max(0, Int(ProcessInfo.processInfo.systemUptime - started))
+        while data.framesPerSecond.count <= second { data.framesPerSecond.append(0) }
+        data.framesPerSecond[second] += 1
     }
 
     func recordInput(_ type: String) {
@@ -51,12 +56,20 @@ final class RecordingMetrics {
         let minute = max(0, Int((ProcessInfo.processInfo.systemUptime - started) / 60))
         while data.inputHistory.count <= minute { data.inputHistory.append(0) }
         data.inputHistory[minute] += 1
+        let second = max(0, Int(ProcessInfo.processInfo.systemUptime - started))
+        while data.eventsPerSecond.count <= second { data.eventsPerSecond.append(0) }
+        data.eventsPerSecond[second] += 1
     }
 
     func snapshot() -> RecordingSnapshot {
         lock.lock(); defer { lock.unlock() }
         var copy = data
         copy.elapsed = max(0, (finished ?? ProcessInfo.processInfo.systemUptime) - started)
+        let completed = Int(copy.elapsed)
+        copy.framesPerSecond = Array(copy.framesPerSecond.prefix(completed))
+        copy.eventsPerSecond = Array(copy.eventsPerSecond.prefix(completed))
+        if copy.framesPerSecond.count < completed { copy.framesPerSecond += Array(repeating: 0, count: completed - copy.framesPerSecond.count) }
+        if copy.eventsPerSecond.count < completed { copy.eventsPerSecond += Array(repeating: 0, count: completed - copy.eventsPerSecond.count) }
         return copy
     }
 }
