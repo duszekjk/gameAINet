@@ -1255,7 +1255,7 @@ extension NativeVisionBaselineTrainer {
     func run(dataset: NativeVisionDataset, cache: NativeVisionImageCache, epochs: Int,
              batchSize: Int, balanceTopN: Int? = nil, includeIdle: Bool = true,
              flipProbability: Double = 0, flipKeys: (Int, Int)? = nil,
-             checkpointDirectory: URL? = nil, workers: Int = 4, prefetchSteps: Int = 1, augmentation: NativeVisionAugmentation = .init(),
+             checkpointDirectory: URL? = nil, workers: Int = 4, prefetchSteps: Int = 0, augmentation: NativeVisionAugmentation = .init(),
              startingEpoch: Int = 0, previousBest: Double = .infinity,
              cancelled: () -> Bool, onBatch: (BatchProgress) -> Void = { _ in }, onEpoch: (Epoch) -> Void) throws {
         guard epochs > 0, startingEpoch >= 0, startingEpoch <= Int.max - epochs, batchSize > 0, (0...1).contains(flipProbability) else { throw RunError.invalidConfiguration }
@@ -1292,9 +1292,8 @@ extension NativeVisionBaselineTrainer {
                     exclusive: exclusiveMode, includeIdle: includeIdle, flipProbability: flipProbability,
                     flipKeys: flipKeys, workers: workers, augmentation: augmentation)
             }
-            // Limit queued float32 image payloads to approximately 512 MiB.
-            let batchBytes = max(1, batchSize * cache.side * cache.side * 3 * MemoryLayout<Float>.stride)
-            let depth = max(0, min(prefetchSteps, 16, 536_870_912 / batchBytes))
+            // Disable asynchronous prefetching while diagnosing native MLX memory and execution stalls.
+            let depth = 0
             let pipeline = NativeVisionPrefetch()
             defer { pipeline.drain() }
             if depth > 0 {
