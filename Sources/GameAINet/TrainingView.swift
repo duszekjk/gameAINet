@@ -160,14 +160,21 @@ struct TrainingView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            if !isTraining && !session.isRemote {
+#if os(macOS)
+            if !session.isRemote {
                 HStack {
                     Spacer()
-                    backendSelector
+                    if isTraining {
+                        Label(trainingBackend == "mlx" && nativeMLXAvailable ? "Training backend: MLX (Native)" : "Training backend: PyTorch (Python)", systemImage: "cpu")
+                            .font(.subheadline)
+                    } else if activeMode == "vision" {
+                        backendSelector
+                    }
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 6)
             }
+#endif
             Group {
                 if remotePreprocessing {
                     preprocessingDashboard
