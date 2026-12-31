@@ -45,7 +45,6 @@ final class RecordingMetrics {
         let minute = max(0, Int((ProcessInfo.processInfo.systemUptime - started) / 60))
         while data.frameHistory.count <= minute { data.frameHistory.append(0) }
         data.frameHistory[minute] += 1
-        let second = max(0, Int(ProcessInfo.processInfo.systemUptime - started))
         while data.framesPerSecond.count <= second { data.framesPerSecond.append(0) }
         data.framesPerSecond[second] += 1
     }
@@ -66,7 +65,6 @@ final class RecordingMetrics {
         let minute = max(0, Int((ProcessInfo.processInfo.systemUptime - started) / 60))
         while data.inputHistory.count <= minute { data.inputHistory.append(0) }
         data.inputHistory[minute] += 1
-        let second = max(0, Int(ProcessInfo.processInfo.systemUptime - started))
         while data.eventsPerSecond.count <= second { data.eventsPerSecond.append(0) }
         data.eventsPerSecond[second] += 1
     }
@@ -80,7 +78,6 @@ final class RecordingMetrics {
         copy.eventsPerSecond = Array(copy.eventsPerSecond.prefix(completed))
         if copy.framesPerSecond.count < completed { copy.framesPerSecond += Array(repeating: 0, count: completed - copy.framesPerSecond.count) }
         if copy.eventsPerSecond.count < completed { copy.eventsPerSecond += Array(repeating: 0, count: completed - copy.eventsPerSecond.count) }
-        let completed = Int(copy.elapsed)
         copy.fpsHistory = Array(copy.fpsHistory.prefix(completed))
         copy.eventRateHistory = Array(copy.eventRateHistory.prefix(completed))
         if copy.fpsHistory.count < completed { copy.fpsHistory += Array(repeating: 0, count: completed - copy.fpsHistory.count) }
