@@ -1022,6 +1022,8 @@ if activeRemoteBindings.isRemote {
             "record.scrolls": .integer(recorder.statistics.scrolls),
             "record.sensorSamples": .integer(recorder.statistics.sensorSamples),
             "record.elapsed": .number(recorder.statistics.elapsed),
+            "record.fpsHistory": .array(recorder.statistics.fpsHistory.map { .integer($0) }),
+            "record.eventRateHistory": .array(recorder.statistics.eventRateHistory.map { .integer($0) }),
             "record.frameHistory": .array(recorder.statistics.frameHistory.map { .integer($0) }),
             "record.inputHistory": .array(recorder.statistics.inputHistory.map { .integer($0) }),
             "host.busy": .bool(busy)
