@@ -271,6 +271,34 @@ def balanced_indices(situations, counts, cap, rng):
     rng.shuffle(keep)
     return keep, used
 
+def cap_control_samples(pairs, keys, cap, seed):
+    """Random removal, preferring single-key frames for the first two draws."""
+    if cap <= 0:
+        return pairs
+    rng = random.Random(seed)
+    vocabulary = set(keys)
+    states = [s & vocabulary for _, s in pairs]
+    pools = {k: set() for k in keys}
+    for i, state in enumerate(states):
+        for k in state:
+            pools[k].add(i)
+    removed = set()
+    for k in sorted(keys):
+        # Dense candidate list with lazy removal of previously excluded frames.
+        candidates = sorted(pools[k])
+        while len(pools[k]) > cap:
+            for attempt in range(3):
+                while True:
+                    i = rng.choice(candidates)
+                    if i not in removed:
+                        break
+                if len(states[i]) == 1 or attempt == 2:
+                    break
+            removed.add(i)
+            for active in states[i]:
+                pools[active].remove(i)
+    return [pair for i, pair in enumerate(pairs) if i not in removed]
+
 from epochsignal import add_monitor_arguments, monitored_classifier, report_classifier_epoch
 import time
 
@@ -288,6 +316,9 @@ def train(args):
         validation = [(p,s) for p,s in validation if s & set(keys)]
         if not pairs or not validation:
             raise ValueError("Forced-key mode requires active-key frames in both splits")
+    pairs = cap_control_samples(pairs, keys, args.max_control_samples, args.seed)
+    if not pairs:
+        raise ValueError('Control cap removed all training samples')
     offset = int(single and include_none)
     out = Path(args.output) / "simple"
     out.mkdir(parents=True, exist_ok=True)
@@ -536,6 +567,7 @@ if __name__=="__main__":
     p.add_argument("--single-action", action="store_true")
     p.add_argument("--force-key", action="store_true")
     p.add_argument("--balance", action="store_true")
+    p.add_argument("--max-control-samples", type=int, default=0)
     p.add_argument("--balance-top", type=int, default=4)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--lr",type=float,default=.001)
@@ -559,6 +591,7 @@ if __name__=="__main__":
     if not all(math.isfinite(v) and v >= 0 for v in (args.brightness, args.contrast, args.saturation, args.sharpness, args.hue)) or args.hue > .5: p.error('Invalid color augmentation range')
     if not 0 <= args.horizontal_flip <= 1: p.error('Invalid horizontal flip probability')
     if args.prefetch_workers < 1 or args.prefetch_steps < 0 or not all(math.isfinite(v) and v >= 0 for v in (args.training_cache_gib, args.validation_cache_gib)): p.error('Invalid prefetch or cache settings')
+    if args.max_control_samples < 0: p.error("max-control-samples must be nonnegative")
     if args.balance_top < 1: p.error("balance-top must be positive")
     if min(args.epochs,args.batch,args.lr)<=0: p.error("Positive epochs, batch and learning rate required")
     try:
