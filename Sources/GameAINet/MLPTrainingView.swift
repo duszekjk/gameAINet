@@ -403,6 +403,7 @@ final class MLPTrainingController: ObservableObject {
                                 "--backbone", simpleBackbone, "--epochs", String(simpleEpochs),
                                 "--batch", String(simpleBatch), "--lr", String(simpleLR)]
             if let keys = selectedSimpleKeys { worker.arguments?.append(contentsOf: ["--keys", keys.sorted().map(String.init).joined(separator: ",")]) }
+            worker.arguments?.append(contentsOf: ["--max-control-samples", String(UserDefaults.standard.integer(forKey: "GameAINet.simple.maxControlSamples"))])
             if simpleBalance { worker.arguments?.append(contentsOf: ["--balance", "--balance-top", String(simpleBalanceTop)]) }
             if command == "train" {
                 worker.arguments?.append(contentsOf: ["--prefetch-workers", String(monitor.prefetchWorkers),
@@ -666,6 +667,7 @@ final class MLPTrainingController: ObservableObject {
         let rate = Float(simpleLR), exclusive = !simpleSimultaneous
         let idle = simpleIncludeNone, selected = selectedSimpleKeys
         let balancing = simpleBalance ? simpleBalanceTop : nil
+        let maxControlSamples = UserDefaults.standard.integer(forKey: "GameAINet.simple.maxControlSamples")
         let flip = monitor.colorAugmentation ? flipProbability : 0
         let flipLeftCode = Int(flipLeft.trimmingCharacters(in: .whitespaces))
         let flipRightCode = Int(flipRight.trimmingCharacters(in: .whitespaces))
@@ -774,7 +776,7 @@ final class MLPTrainingController: ObservableObject {
                 var history = historical
                 var metricsError: Error?
                 try model.run(dataset: dataset, cache: cache, epochs: epochCount,
-                    batchSize: batchSize, balanceTopN: balancing, includeIdle: idle,
+                    batchSize: batchSize, balanceTopN: balancing, maxControlSamples: maxControlSamples, includeIdle: idle,
                     flipProbability: flip,
                     flipKeys: flipLeftCode.flatMap { left in flipRightCode.map { (left, $0) } },
                     checkpointDirectory: checkpointDirectory, workers: workers, prefetchSteps: prefetchSteps,
@@ -1261,7 +1263,7 @@ struct MLPTrainingView: View {
 #if os(macOS)
                 if !session.isRemote && !trainer.dataset.isEmpty {
                     WorkspacePanel(title: "", icon: "chart.xyaxis.line") {
-                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: controller.selectedSimpleKeys, compact: true)
+                        InputFrequencyChart(directory: URL(fileURLWithPath: trainer.dataset), selectedKeys: controller.selectedSimpleKeys, compact: true, showsControlCap: true)
                     }.workspaceCell(.medium)
                 }
 #endif
