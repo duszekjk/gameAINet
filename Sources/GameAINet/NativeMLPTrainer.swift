@@ -1114,6 +1114,29 @@ private struct NativeVisionSeededGenerator: RandomNumberGenerator {
 }
 
 extension NativeVisionDataset {
+    func cappedIndices(_ indices: [Int], maximum: Int, seed: UInt64 = 42) -> [Int] {
+        guard maximum > 0 else { return indices }
+        var rng = NativeVisionSeededGenerator(seed: seed)
+        var pools: [Int: Set<Int>] = [:]
+        for i in indices {
+            for key in training[i].keys { pools[key, default: []].insert(i) }
+        }
+        var removed = Set<Int>()
+        for key in keys.sorted() {
+            let candidates = (pools[key] ?? []).sorted()
+            while (pools[key]?.count ?? 0) > maximum {
+                var chosen = candidates[0]
+                for attempt in 0..<3 {
+                    repeat { chosen = candidates.randomElement(using: &rng)! } while removed.contains(chosen)
+                    if training[chosen].keys.count == 1 || attempt == 2 { break }
+                }
+                removed.insert(chosen)
+                for active in training[chosen].keys { pools[active]?.remove(chosen) }
+            }
+        }
+        return indices.filter { !removed.contains($0) }
+    }
+
     /// Undersampling cap follows the mean of the most frequent selected keys.
     func balancedIndices(topN: Int, samples: [Sample], seed: UInt64 = UInt64.random(in: UInt64.min...UInt64.max)) -> [Int] {
         var rng = NativeVisionSeededGenerator(seed: seed)
@@ -1253,7 +1276,7 @@ extension NativeVisionBaselineTrainer {
     }
 
     func run(dataset: NativeVisionDataset, cache: NativeVisionImageCache, epochs: Int,
-             batchSize: Int, balanceTopN: Int? = nil, includeIdle: Bool = true,
+             batchSize: Int, balanceTopN: Int? = nil, maxControlSamples: Int = 0, includeIdle: Bool = true,
              flipProbability: Double = 0, flipKeys: (Int, Int)? = nil,
              checkpointDirectory: URL? = nil, workers: Int = 4, prefetchSteps: Int = 1, augmentation: NativeVisionAugmentation = .init(),
              startingEpoch: Int = 0, previousBest: Double = .infinity,
@@ -1269,7 +1292,7 @@ extension NativeVisionBaselineTrainer {
         let runStarted = Date()
         for epoch in (startingEpoch + 1)...(startingEpoch + epochs) {
             if cancelled() { return }
-            let training = balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.training) } ?? dataset.training.indices.shuffled()
+            let training = dataset.cappedIndices(balanceTopN.map { dataset.balancedIndices(topN: $0, samples: dataset.training) } ?? dataset.training.indices.shuffled(), maximum: maxControlSamples)
             guard !training.isEmpty else { throw RunError.invalidConfiguration }
             let epochStarted = Date()
             var trainLoss = 0.0, valLoss = 0.0, correct = 0, total = 0
